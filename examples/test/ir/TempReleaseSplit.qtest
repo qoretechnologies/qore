@@ -104,7 +104,6 @@ for (int pass = 0; pass < 2; ++pass) {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
         TmpDir dir("qore-temp-release-split-");
         *string fixture;
         *string expected;
@@ -467,6 +466,7 @@ for (int pass = 0; pass < 2; ++pass) {
         foreach string prefix in (("", SmallEnv)) {
             foreach string level in (("-O0", "-O3")) {
                 string label = prefix + level;
+                string qcc = TestInterpreter::require_qcc_compiler();
                 string out = run((qcc, level, "-o", executable, getFixture()), prefix);
                 assertNRegex("cannot serialize function|slot map walk did not assign", out, label);
                 assertEq(ast, runFixture((executable,)), label);
@@ -503,6 +503,7 @@ for (int pass = 0; pass < 2; ++pass) {
         assertGt(10, partial, "splits with inline releases and calls at the exits");
         string executable = dir.path + "/order";
         string prefix = "QORE_JIT_EXIT_CLEANUP_INLINE_CAP=1000 QORE_JIT_TEMP_RELEASE_INLINE_TEMPS=24 ";
+        string qcc = TestInterpreter::require_qcc_compiler();
         run((qcc, "-O3", "-o", executable, src), prefix);
         assertEq(ast, runFixture((executable,)), "aot");
     }

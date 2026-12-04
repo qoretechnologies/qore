@@ -12,7 +12,6 @@ class GenericSpecializationProgramsBase inherits QUnit::Test {
         int part;
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
         string source = get_script_dir() + "/GenericSpecializationPrograms.qr";
         const Expected = "ast: ok\nir: ok\njit: ok\ntiered: ok\n";
     }
@@ -69,6 +68,7 @@ class GenericSpecializationProgramsBase inherits QUnit::Test {
         TmpDir dir("qore-generic-spec-programs-");
         foreach string level in (("-O0", "-O3")) {
             string executable = dir.path + "/fixture";
+            string qcc = TestInterpreter::require_qcc_compiler();
             run((qcc, level, "-o", executable, source));
             assertEq(Expected, runProgram((executable,)), level);
         }
