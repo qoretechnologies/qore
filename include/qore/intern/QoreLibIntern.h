@@ -3043,7 +3043,7 @@ public:
     DLLLOCAL QoreHashNode* getStringToDomainMap() const;
 };
 
-DLLLOCAL extern ParseOptionMaps pomaps;
+DLLLOCAL extern ParseOptionMaps& pomaps;
 
 //! Returns the QDOM_* bit for a functional domain name as given in a \c [dom=...] attribute list or a module's
 //! \c domains key (the names of the \c DOM_* constants, or the qpp names PROCESS and MODULES; case-insensitive,

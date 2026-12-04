@@ -94,7 +94,9 @@ extern bool threads_initialized;
 #include <map>
 #include "qore/intern/QoreNeverDestroyed.h"
 
-ParseOptionMaps pomaps;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ParseOptionMaps> pomaps_storage;
+ParseOptionMaps& pomaps = pomaps_storage.value;
 
 // the insertions into the value sets of the parse options are not under way when fork() copies the process
 // (issue #6177; see SyncParseOptions)
@@ -579,9 +581,18 @@ QoreListNode* domain_bitfield_to_string_list(int64 i, ExceptionSink* xsink) {
 //public symbols
 const char** qore_warnings = qore_warnings_l;
 unsigned qore_num_warnings = NUM_WARNINGS;
-qore_program_private::qore_program_set_t qore_program_private::qore_program_set;
-qore_program_private::programid_to_program_map_t qore_program_private::programid_to_program_map;
-QoreRWLock qore_program_private::lck_programMap;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::set<QoreProgram*>> qore_program_private_qore_program_set_storage;
+qore_program_private::qore_program_set_t& qore_program_private::qore_program_set
+    = qore_program_private_qore_program_set_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<qore_program_id_t, QoreProgram*>>
+    qore_program_private_programid_to_program_map_storage;
+qore_program_private::programid_to_program_map_t& qore_program_private::programid_to_program_map
+    = qore_program_private_programid_to_program_map_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreRWLock> qore_program_private_lck_programMap_storage;
+QoreRWLock& qore_program_private::lck_programMap = qore_program_private_lck_programMap_storage.value;
 qore_program_id_t qore_program_private::programIdCounter = 1;
 
 namespace {
@@ -1056,7 +1067,8 @@ public:
     }
 };
 
-QoreProgramRegistryForkHandler program_registry_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreProgramRegistryForkHandler> program_registry_fork_handler;
 
 //! the fork handler of the stripe locks of the Programs' thread containers, which are leaf locks never held together
 //! (see qore_program_private_base::thread_container_shards and QoreForkHandlers.h)
@@ -4436,7 +4448,11 @@ void qore_program_private::exportGlobalVariable(ExceptionSink* xsink, const char
         readonly, import_as);
 }
 
-qore_program_private_base::OpaqueTargetShard qore_program_private_base::opaque_shards[1u << OpaqueTargetShardBits];
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<qore_program_private_base::OpaqueTargetShard
+    [1u << qore_program_private_base::OpaqueTargetShardBits]> opaque_shards_storage;
+qore_program_private_base::OpaqueTargetShard (&qore_program_private_base::opaque_shards)
+    [1u << OpaqueTargetShardBits] = opaque_shards_storage.value;
 
 namespace {
 //! the fork handler of the opaque target registry's shard locks, which are leaf locks never held together (see
@@ -4470,7 +4486,8 @@ public:
     }
 };
 
-OpaqueTargetShardsForkHandler opaque_target_shards_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<OpaqueTargetShardsForkHandler> opaque_target_shards_fork_handler;
 
 #ifdef DEBUG
 //! false once the registry's shards are about to be destroyed at process exit; constant-initialized

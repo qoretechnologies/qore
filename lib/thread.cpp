@@ -328,7 +328,9 @@ constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls{QORE
 // default thread creation attribute
 QorePThreadAttr ta_default;
 
-DLLLOCAL QoreThreadList thread_list;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadList> thread_list_storage;
+DLLLOCAL QoreThreadList& thread_list = thread_list_storage.value;
 
 DLLLOCAL QoreClass* initThreadPoolClass(QoreNamespace& ns);
 
@@ -820,8 +822,11 @@ struct ThreadLocalVarRegistry {
     }
 };
 
-ThreadLocalVarRegistry tlv_registry;
-QoreForkThreadLock tlv_registry_fork_handler(tlv_registry.lck, QFLR_LEAF, "thread_local_vars");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ThreadLocalVarRegistry> tlv_registry_storage;
+ThreadLocalVarRegistry& tlv_registry = tlv_registry_storage.value;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreForkThreadLock> tlv_registry_fork_handler(tlv_registry.lck, QFLR_LEAF, "thread_local_vars");
 
 std::atomic<uint64_t> tlv_serial_counter{0};
 }
@@ -22197,7 +22202,8 @@ public:
     }
 };
 
-QoreThreadListForkHandler thread_list_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreThreadListForkHandler> thread_list_fork_handler;
 QoreThreadCountersForkHandler thread_counters_fork_handler;
 QoreCondWakerForkHandler cond_waker_fork_handler;
 QoreThreadReaperForkHandler thread_reaper_fork_handler;

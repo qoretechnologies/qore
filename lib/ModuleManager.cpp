@@ -159,7 +159,9 @@ const pthread_mutexattr_t* qore_module_manager_mutex_attr() {
 #endif
 }
 
-QoreModuleManager QMM;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreModuleManager> QMM_storage;
+QoreModuleManager& QMM = QMM_storage.value;
 
 void QoreModuleManager::forkChild(int tid) {
     // the threads that waited for or loaded modules do not exist in the child
@@ -207,7 +209,8 @@ public:
     }
 };
 
-QoreModuleManagerForkHandler qmm_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreModuleManagerForkHandler> qmm_fork_handler;
 }
 ModuleManager MM;
 

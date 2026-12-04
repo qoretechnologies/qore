@@ -190,12 +190,17 @@ static QoreThreadLock& lck_group = lck_group_storage.value;
 #endif
 
 // time zone information source
-QoreTimeZoneManager QTZM;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreTimeZoneManager> QTZM_storage;
+QoreTimeZoneManager& QTZM = QTZM_storage.value;
 
 // the time zone maps can be used in a child process created with fork() (see QoreForkHandlers.h); a zone is loaded
 // with the zone map locked, which can check for cancellation (the thread list)
-static QoreForkRWLock qtzm_fork_handler(QTZM.getZoneLockForFork(), QFLR_TIME_ZONES, "time_zones");
-static QoreForkRWLock qtzm_offset_fork_handler(QTZM.getOffsetLockForFork(), QFLR_LEAF, "utc_offset_zones");
+// never destroyed, like the locks that it handles (qore#8458)
+static QoreNeverDestroyed<QoreForkRWLock> qtzm_fork_handler(QTZM.getZoneLockForFork(), QFLR_TIME_ZONES, "time_zones");
+// never destroyed, like the locks that it handles (qore#8458)
+static QoreNeverDestroyed<QoreForkRWLock> qtzm_offset_fork_handler(QTZM.getOffsetLockForFork(), QFLR_LEAF,
+    "utc_offset_zones");
 
 // parse location for objects parsed on the command-line
 QoreCommandLineLocation qoreCommandLineLocation;
