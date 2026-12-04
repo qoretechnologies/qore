@@ -1,0 +1,105 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AnthropicDataProvider
+%requires AzureOpenAiDataProvider
+%requires ClickFunnelsDataProvider
+%requires ConstantContactDataProvider
+%requires ConvertApiDataProvider
+%requires GoHighLevelDataProvider
+%requires KitDataProvider
+%requires PineconeDataProvider
+
+%exec-class FieldCaptionIdentitiesTest
+
+class FieldCaptionIdentitiesTest inherits QUnit::Test {
+    constructor() : Test("FieldCaptionIdentities", "1.0") {
+        addTestCase("custom field keys and catalogue group names", \groupsTest());
+        addTestCase("stored sort directions", \sortTest());
+        addTestCase("field captions shared with choice labels", \choicesTest());
+        set_return_value(main());
+    }
+
+    groupsTest() {
+        foreach string app in (("Kit", "ConstantContact")) {
+            hash<auto> actions = DataProvider::DataProviderActionCatalog::getActionHashEx(app);
+            foreach string action in (("create-custom-field", "update-custom-field", "delete-custom-field",
+                    "list-custom-fields")) {
+                assertEq(("Custom Fields",), actions{action}.groups, app + "/" + action);
+            }
+            if (app == "ConstantContact") {
+                assertEq(("Custom Fields",), actions{"get-custom-field"}.groups);
+            }
+        }
+        hash<auto> actions = DataProvider::DataProviderActionCatalog::getActionHashEx("GoHighLevel");
+        list<auto> stored = ({"id": "test-field", "field_value": "saved text"},);
+        GoHighLevelDataProvider::GoHighLevelContactDataType contact();
+        auto field = contact.getFields().customFields;
+        assertEq("Custom fields", field.getDisplayName());
+        assertEq(stored, field.acceptsValue(stored));
+        foreach string action in (("create-contact", "update-contact")) {
+            hash<auto> option = actions{action}.options.customFields;
+            assertEq("Custom fields", option.display_name, action);
+            assertEq(stored, option.type.acceptsValue(stored), action);
+        }
+    }
+
+    sortTest() {
+        hash<auto> actions = DataProvider::DataProviderActionCatalog::getActionHashEx("ClickFunnels");
+        foreach string action in (("list-contacts", "list-contact-tags", "list-orders", "list-products",
+                "list-funnels", "list-courses", "list-enrollments", "list-fulfillments", "list-forms",
+                "list-form-submissions", "list-applied-tags")) {
+            hash<auto> option = actions{action}.options.sort_order;
+            checkSortOption(option, action);
+        }
+        foreach hash<auto> info in ((
+            ClickFunnelsDataProvider::ClickFunnelsContactsDataProvider::ProviderInfo,
+            ClickFunnelsDataProvider::ClickFunnelsContactTagsDataProvider::ProviderInfo,
+            ClickFunnelsDataProvider::ClickFunnelsAppliedTagsDataProvider::ProviderInfo,
+            ClickFunnelsDataProvider::ClickFunnelsCoursesDataProvider::ProviderInfo,
+            ClickFunnelsDataProvider::ClickFunnelsEnrollmentsDataProvider::ProviderInfo,
+            ClickFunnelsDataProvider::ClickFunnelsFunnelsDataProvider::ProviderInfo,
+            ClickFunnelsDataProvider::ClickFunnelsOrdersDataProvider::ProviderInfo,
+            ClickFunnelsDataProvider::ClickFunnelsProductsDataProvider::ProviderInfo,
+        )) {
+            checkSortOption(info.search_options.sort_order, info.name);
+        }
+    }
+
+    private checkSortOption(hash<auto> option, string name) {
+        assertEq("Sort order", option.display_name, name);
+        assertEq(("asc", "desc"), (map $1.value, option.allowed_values), name);
+        assertEq(("Ascending", "Descending"), (map $1.display_name, option.allowed_values), name);
+    }
+
+    choicesTest() {
+        auto limit = AnthropicDataProvider::AnthropicMessageRequestDataType.getFields().max_tokens;
+        assertEq("Max tokens", limit.getDisplayName());
+        assertEq(128, limit.acceptsValue(128));
+        auto reason = AnthropicDataProvider::AnthropicMessageResponseDataType.getFields().stop_reason;
+        assertEq("max_tokens", reason.acceptsValue("max_tokens"));
+        assertEq(("Max Tokens",), (map $1.display_name, reason.getAllowedValues(), $1.value == "max_tokens"));
+
+        auto filename = ConvertApiDataProvider::ConvertApiFileResultDataType.getFields().FileName;
+        assertEq("File name", filename.getDisplayName());
+        assertEq("report.pdf", filename.acceptsValue("report.pdf"));
+        ConvertApiDataProvider::ConvertApiMergePdfRequestDataType merge_type();
+        auto bookmarks = merge_type.getFields().BookmarksTableOfContents;
+        assertEq("filename", bookmarks.acceptsValue("filename"));
+        assertEq(("File Name",), (map $1.display_name, bookmarks.getAllowedValues(), $1.value == "filename"));
+
+        hash<auto> azure = AzureOpenAiDataProvider::AzureOpenAiDataProviderCommon::ConstructorOptions;
+        assertEq("API key", azure.api_key.display_name);
+        assertEq("api_key", azure.azure_auth_mode.default_value);
+        assertEq(("API Key",), (map $1.display_name, azure.azure_auth_mode.allowed_values, $1.value == "api_key"));
+        assertEq("API key", PineconeDataProvider::PineconeDataProvider::ConstructorOptions.apikey.display_name);
+        hash<auto> bindings = DataProvider::DataProviderActionCatalog::getAppActionEx("PineconeAdmin",
+            "list-role-bindings");
+        assertEq(("API Key",), (map $1.display_name, bindings.options.principal_type.allowed_values,
+            $1.value == "api_key"));
+    }
+}

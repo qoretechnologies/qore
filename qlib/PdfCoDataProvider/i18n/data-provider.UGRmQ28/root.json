@@ -6244,8 +6244,8 @@
           "message": "JSON object whose keys are camelCase field names and whose values are either `\"string\"` or `\"number\"`. Each key/value pair declares one column to extract for every line item.\n\n**Example**: `{\"description\": \"string\", \"quantity\": \"number\", \"unitPrice\": \"number\", \"totalPrice\": \"number\"}`"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.display_name": {
-          "source": "Custom Fields",
-          "message": "Custom Fields"
+          "source": "Custom fields",
+          "message": "Custom fields"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.short_desc": {
           "source": "Custom field names to extract",

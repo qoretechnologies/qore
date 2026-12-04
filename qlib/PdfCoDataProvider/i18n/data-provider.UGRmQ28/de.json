@@ -6244,7 +6244,7 @@
           "message": "JSON-Objekt, dessen Schlüssel Feldnamen in camelCase und dessen Werte entweder `\"string\"` oder `\"number\"` sind. Jedes Schlüssel-Wert-Paar deklariert eine Spalte, die für jede Rechnungsposition extrahiert werden soll.\n\n**Beispiel**: `{\"description\": \"string\", \"quantity\": \"number\", \"unitPrice\": \"number\", \"totalPrice\": \"number\"}`"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Benutzerdefinierte Felder"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.short_desc": {
