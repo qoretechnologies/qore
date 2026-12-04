@@ -44,7 +44,12 @@ The stop never happens inside a store, which holds the lvalue locks.
   `setValueIntern()` tests `WG_PROCESS_CONSTANT | WG_MEMBER_WRITE` with one test, as it tested `process_constant`
   (which stays the flag that is read elsewhere; `qore_object_mark_process_constant()` sets both).  A write of a
   watched member of a shared or registered object is noted first and then decided by the rules of a shared or
-  registered object; the end of a watch clears only `WG_WATCHED`.  Only when a bit is set do they continue in the
+  registered object; the end of a watch clears only `WG_WATCHED`.  What host code stores in a registered object is
+  marked by a walk between the note and the store, with no lock held (`setValueIntern()`, the merges); code that the
+  walk runs (a destructor of a value whose last reference it released) can have a debugger event that compares the
+  noted watches before the store, so the write is noted again for the writing thread after the walk
+  (`noteWatchedWriteAfterWalk()`; the record for the other Programs is made once, from the first note).  The write
+  of an lvalue walks with the object's lock held, where no code runs.  Only when a bit is set do they continue in the
   cold paths, which note the write (`qore_data_watch_note_object_write_pre()`) and arrange its record for the other
   Programs after the member is stored.  `takeMember()` with the C++ API makes the same test before it continues in the
   path that arranges the record.

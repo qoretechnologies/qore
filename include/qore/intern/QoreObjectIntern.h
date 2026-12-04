@@ -1093,6 +1093,19 @@ public:
     //! it for the other Programs with \a vl, through \a pending or now (qore#5565); see checkSharedChange()
     DLLLOCAL QORE_INTERN_NOINLINE void noteWatchedWrite(AutoVLock* vl, DataWatchPendingNote* pending) const;
 
+    //! notes a write of a watched member again for the writing thread once the marking walk of what host code stores
+    //! in a registered object ended, before the store (qore#5565, qore#7882)
+    /** The walk runs between the first note (noteWatchedWrite()) and the store with no lock held: code that it runs (a
+        destructor of a value whose last reference it released, or the hooks of a test) can have a debugger event of
+        the writing thread, which compares the noted watches then, before the value is stored, and clears the note.
+        The record for the other Programs is made once, from the first note, after the store
+    */
+    DLLLOCAL void noteWatchedWriteAfterWalk() const {
+        if (write_gate.load(std::memory_order_relaxed) & WG_WATCHED) {
+            (void)qore_data_watch_note_object_write_pre(obj);
+        }
+    }
+
     //! the rules of checkSharedChangeIntern() without the note of a watched object: of a registered object
     //! (qore#7882), then of a shared object (qore#6843); for callers that noted the write already
     DLLLOCAL QORE_INTERN_NOINLINE int checkSharedRuleIntern(const char* mem, ExceptionSink* xsink, bool del) const;

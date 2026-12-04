@@ -1138,6 +1138,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
                     return;
                 }
                 checked_state = getShareBits();
+                // code that the walk ran can have compared the watches of a watched member before the merge
+                noteWatchedWriteAfterWalk();
             }
 #ifdef DEBUG
             // a test runs code here, after the merge decided whether the object is shared or registered, and before it
@@ -1147,6 +1149,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
                 bound.release(xsink);
                 return;
             }
+            // the hook's code can have compared the watches of a watched member before the merge
+            noteWatchedWriteAfterWalk();
 #endif
             QoreAutoVarRWWriteLocker al(rml);
 
@@ -1303,6 +1307,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
                     return;
                 }
                 checked_state = getShareBits();
+                // code that the walk ran can have compared the watches of a watched member before the merge
+                noteWatchedWriteAfterWalk();
             }
 #ifdef DEBUG
             // a test runs code here, after the merge decided whether the object is shared or registered, and before it
@@ -1312,6 +1318,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
                 bound.release(xsink);
                 return;
             }
+            // the hook's code can have compared the watches of a watched member before the merge
+            noteWatchedWriteAfterWalk();
 #endif
             QoreAutoVarRWWriteLocker al(rml);
 
@@ -4585,6 +4593,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
                 return;
             }
             walked = true;
+            // code that the walk ran can have compared the watches of a watched member before the store
+            noteWatchedWriteAfterWalk();
 #ifdef DEBUG
             // a test fails the store here, as an allocation failure between the walk and the store would
             if (qore_dbg_registered_store_fails_once()) {

@@ -28,6 +28,7 @@ our HostHolder w_reg;
 our HostHolder w_late;
 our HostHolder w_shared;
 our HostHolder w_int;
+our HostHolder w_mark;
 
 #! the debugger, which records the stops and the reports as text
 class Recorder inherits DebugProgram {
@@ -153,6 +154,10 @@ string sub remove_slice(string key) {
         addTestCase("an object registered while a member is watched", \watchedThenRegisteredTest());
         addTestCase("a watched member of a shared object", \sharedTest());
         addTestCase("a watched typed member of a registered object", \typedMemberTest());
+        addTestCase("a debugger event in the marking walk of a C++ member write", \markWalkSetValueTest());
+        addTestCase("a debugger event in the marking walk of a hash merge", \markWalkHashMergeTest());
+        addTestCase("a debugger event in the marking walk of an object merge", \markWalkObjectMergeTest());
+        addTestCase("a debugger event after the marking walk of a merge", \markHookHashMergeTest());
         set_return_value(main());
     }
 
@@ -380,5 +385,83 @@ string sub remove_slice(string key) {
         assertEq("error: SANDBOX-REGISTRATION-ERROR", restricted.callFunction("assign_obj", w_int, 6),
             "restricted drop after the watch");
         assertEq("HostBox", w_int.v.className());
+    }
+
+    #! the marking walk of what the host stores in a registered object runs between the note of a watched write and
+    #! the store with no lock held; a debugger event of the writing thread there (here: code that the walk runs with
+    #! each object that it marks, or that a merge runs after the walk) consumes the note before the value is stored,
+    #! so the write is noted again after the walk.  The write of an lvalue walks with the object's lock held, where no
+    #! code runs
+    markWalkSetValueTest() {
+        markWalkCase("setvalue", False, sub (HostBox b) {
+            # a member write with the C++ API (QoreObject::setValue(), setValueIntern())
+            HostHolder outer();
+            outer.v = w_mark;
+            call_function("dbg_object_set_value", (outer,), "v", "v", b);
+        });
+    }
+
+    markWalkHashMergeTest() {
+        markWalkCase("hmerge", False, sub (HostBox b) {
+            # a merge of a hash (merge(h) with the walk)
+            w_mark += {"v": b};
+        });
+    }
+
+    markWalkObjectMergeTest() {
+        markWalkCase("omerge", False, sub (HostBox b) {
+            # a merge of another object (merge(o) with the walk)
+            HostHolder src();
+            src.v = b;
+            w_mark += src;
+        });
+    }
+
+    markHookHashMergeTest() {
+        markWalkCase("hook", True, sub (HostBox b) {
+            # code that a merge runs after its walk and before it takes the object's lock (a test's hook)
+            w_mark += {"v": b};
+        });
+    }
+
+    #! a watched member of a registered object written by \a write with code with debugger events in the window
+    #! between the note and the store: in the marking walk, or after it with \a after_walk
+    private markWalkCase(string name, bool after_walk, code write) {
+%ifdef QoreDebug
+        string k = key("mark-" + name);
+        w_mark = new HostHolder();
+        set_app_registry(k, w_mark);
+        int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "w_mark", "path": ("v",)});
+        on_exit dbg.removeDataBreakpoint(pgm, id);
+        int ran = 0;
+        if (after_walk) {
+            call_function("dbg_registration_mark_hook", sub () {
+                int n = 1;
+                n++;
+                ++ran;
+            });
+        } else {
+            # the objects stay readable
+            call_function("dbg_registration_contents_hook", bool sub (object o) {
+                int n = 1;
+                n++;
+                ++ran;
+                return False;
+            });
+        }
+        on_exit {
+            call_function("dbg_registration_contents_hook");
+            call_function("dbg_registration_mark_hook");
+        }
+        # the test holds the object: the old value that the debugger gets is a weak reference
+        HostBox b();
+        write(b);
+        assertEq(1, ran, "the code ran in the window");
+        assertEq(b, w_mark.v);
+        assertTrue(SandboxManager::isRegisteredObject(b), "marked");
+        assertEq(("stop w_mark.v: null -> <HostBox>",), events(), "noted after the store");
+%else
+        testSkip("debug builds only (dbg_registration_contents_hook(), dbg_registration_mark_hook())");
+%endif
     }
 }
