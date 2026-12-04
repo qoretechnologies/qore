@@ -1517,11 +1517,27 @@ LValueHelper::LValueHelper(ExceptionSink* xsink, bool for_assignment) : vl(xsink
 constinit thread_local void* qore_objcount_rec_block = nullptr;
 
 void qore_free_objcount_rec_block() {
-    if (qore_objcount_rec_block) {
+    if (reinterpret_cast<uintptr_t>(qore_objcount_rec_block) > 1) {
         std::allocator<ObjCountRec>().deallocate(static_cast<ObjCountRec*>(qore_objcount_rec_block), 1);
+    }
+    qore_objcount_rec_block = QORE_OBJCOUNT_REC_BLOCK_CLOSED;
+}
+
+void qore_open_objcount_rec_block() {
+    if (qore_objcount_rec_block == QORE_OBJCOUNT_REC_BLOCK_CLOSED) {
         qore_objcount_rec_block = nullptr;
     }
 }
+
+#ifdef DEBUG
+bool qore_dbg_objcount_rec_release(const QoreListNode* l) {
+    {
+        ocvec_t recs;
+        recs.emplace_back(l);
+    }
+    return reinterpret_cast<uintptr_t>(qore_objcount_rec_block) > 1;
+}
+#endif
 
 LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::move(o.tvec)), lvid_set(o.lvid_set),
         ref_pgms(std::move(o.ref_pgms)), ocvec(std::move(o.ocvec)), path_has_weak_step(o.path_has_weak_step),

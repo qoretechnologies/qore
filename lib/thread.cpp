@@ -3140,6 +3140,10 @@ public:
 
     void set(ThreadData* p) {
         thread_data_tls = p;
+        if (p) {
+            // a thread registered again keeps its lvalue object-count record block again (#5578)
+            qore_open_objcount_rec_block();
+        }
     }
 };
 }
