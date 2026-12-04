@@ -833,12 +833,13 @@ public:
    */
    DLLEXPORT static DateTime* makeRelativeFromSeconds(int64 n_second, int n_us, ExceptionSink* xsink);
 
-   //! Formats a date or duration string for an error message, bounded to at most 64 input bytes
-   /** Appends the input in single quotes, truncating at a UTF-8 character boundary with a \c "... (N bytes)"
-       marker when \a len exceeds 64 bytes, and escaping control characters, single quotes, backslashes, and
-       malformed UTF-8 bytes so that the result is bounded and valid UTF-8.
+   //! Formats a scalar or string input (date, duration, float, boolean, integer, etc.) for an error message, bounded
+   //! to at most 64 input bytes
+   /** Appends the input in single quotes as valid UTF-8, truncating at a UTF-8 character boundary with a
+       \c "... (N bytes)" marker when \a len exceeds 64 bytes, and escaping control characters, single quotes,
+       backslashes, and malformed UTF-8 bytes so that the output is bounded and valid UTF-8.
 
-       @param out the string to append the formatted quote to
+       @param out the string to append the formatted UTF-8 quote to
        @param str the input bytes
        @param len the length of \a str in bytes
 

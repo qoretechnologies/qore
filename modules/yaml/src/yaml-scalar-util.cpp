@@ -48,12 +48,14 @@ static DateTimeNode* dt_err(ExceptionSink* xsink, const char* val, size_t len, c
 
 static unsigned is_prec(const char* str, size_t len, ExceptionSink* xsink) {
     unsigned iteration = 0;
-    if (*str != '{')
+    if (len < 3 || str[0] != '{') {
         return 0;
+    }
 
     const char* p = str + 1;
+    const char* end = str + len;
     unsigned prec = 0;
-    while (isdigit(static_cast<unsigned char>(*p))) {
+    while (p < end && isdigit(static_cast<unsigned char>(*p))) {
         if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML scalar parsing")) {
             return 0;
         }
@@ -63,7 +65,7 @@ static unsigned is_prec(const char* str, size_t len, ExceptionSink* xsink) {
         }
         prec = prec * 10 + digit;
     }
-    if (p == (str + 1) || *p != '}' || static_cast<size_t>(p - str + 1) != len) {
+    if (p == (str + 1) || p == end || *p != '}' || (p + 1) != end) {
         return 0;
     }
     return prec;
@@ -170,31 +172,65 @@ double yaml_parse_float(const char* val, size_t len, ExceptionSink* xsink) {
 
 QoreNumberNode* yaml_parse_number(const char* val, size_t len, ExceptionSink* xsink) {
     assert(val);
+    auto invalid = [&]() -> QoreNumberNode* {
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "cannot parse number value %s", quoted.c_str());
+        return nullptr;
+    };
+    if (!len || memchr(val, '\0', len)) {
+        return invalid();
+    }
+    const char* end = val + len;
     bool sign = (*val == '-' || *val == '+');
 
     // check for @inf@ and @nan@
-    if (!strncasecmp(val + sign, "@nan@", 5) || !strncasecmp(val + sign, "@inf@", 5)) {
-        if (val[5 + sign] == 'n') {
-            if (len == static_cast<size_t>(6 + sign))
+    if (len >= static_cast<size_t>(5 + sign)
+            && (!strncasecmp(val + sign, "@nan@", 5) || !strncasecmp(val + sign, "@inf@", 5))) {
+        const char* p = val + sign + 5;
+        if (p == end) {
+            return new QoreNumberNode(val);
+        }
+        if (*p == 'n') {
+            ++p;
+            if (p == end) {
                 return new QoreNumberNode(val);
-            else {
-                unsigned prec = is_prec(val + sign + 6, len - sign - 6, xsink);
-                if (prec)
-                    return new QoreNumberNode(val, prec);
+            }
+            unsigned prec = is_prec(p, end - p, xsink);
+            if (*xsink) {
+                return nullptr;
+            }
+            if (prec) {
+                return new QoreNumberNode(val, prec);
             }
         }
+        return invalid();
+    }
+
+    bool integer;
+    const char* p = yaml_scan_numeric(val, len, integer, xsink);
+    if (*xsink) {
         return nullptr;
     }
-
-    const char* p = strchr(val, '{');
-    if (p) {
-        unsigned prec = is_prec(p, len - (p - val), xsink);
-        if (*xsink) return nullptr;
-        if (prec)
-            return new QoreNumberNode(val, prec);
+    if (!p) {
+        return invalid();
     }
-
-    return new QoreNumberNode(val);
+    if (p < end && *p == 'n') {
+        ++p;
+    }
+    if (p == end) {
+        return new QoreNumberNode(val);
+    }
+    if (*p == '{') {
+        unsigned prec = is_prec(p, end - p, xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        if (prec) {
+            return new QoreNumberNode(val, prec);
+        }
+    }
+    return invalid();
 }
 
 QoreValue yaml_try_parse_number(const char* val, size_t len, ExceptionSink* xsink, bool no_simple_numeric) {
