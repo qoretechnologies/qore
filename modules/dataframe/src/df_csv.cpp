@@ -922,6 +922,9 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     - an existing file that the process cannot open for writing is not replaced, as before, although rename() could
       replace it; a file in a directory that the process cannot write is not replaced either, as the temporary file
       cannot be made there
+    - the sandbox must allow creating, writing and deleting the temporary file, and writing and deleting an existing
+      target, which the rename removes (as for Qore::rename())
+    - a file of another owner in a directory with the sticky bit (/tmp) cannot be replaced: rename() fails with EPERM
     - an existing target that is not a regular file (a device such as \c /dev/null, a FIFO) cannot be replaced by a
       rename, so it is written to directly, as before
     - the file is synced before the rename, so that a crash after writeCSV() returns does not leave an empty or a
@@ -975,6 +978,11 @@ public:
             return 0;
         }
         if (exists) {
+            // the rename removes the existing file (its inode leaves the directory), so the sandbox must also allow
+            // deleting it, as for Qore::rename(), which needs create and delete access to a target that it replaces
+            if (sm && !sm->checkFilesystemAccess(target.c_str(), QSEC_WRITE | QSEC_CREATE | QSEC_DELETE, xsink)) {
+                return -1;
+            }
             // a file that the process cannot write is not replaced; it is opened without truncation to check the
             // same permissions (also ACLs) that open() with truncation checked before, and closed at once
             int wfd = ::open(target.c_str(), O_WRONLY | O_CLOEXEC | O_NOCTTY);
@@ -985,18 +993,12 @@ public:
         }
 
         // the temporary file is made in the directory of the target, so that the rename is atomic
-        std::string dir, base;
+        std::string dir;
         size_t slash = target.rfind('/');
         if (slash == std::string::npos) {
             dir = ".";
-            base = target;
         } else {
             dir = slash ? target.substr(0, slash) : std::string("/");
-            base = target.substr(slash + 1);
-        }
-        // the name is kept short enough for the longest name of a file system (255 bytes)
-        if (base.size() > 128) {
-            base.resize(128);
         }
 
         std::mt19937_64 rng;
@@ -1013,7 +1015,9 @@ public:
         // the mode of a new file is 0666 less the umask, as with open(); that of an existing file is set below
         mode_t create_mode = exists ? (st.st_mode & 0777) : 0666;
         for (int attempt = 0; attempt < 100; ++attempt) {
-            std::string name = dir + "/." + base + ".tmp-";
+            // the name does not depend on the name of the target, which may be as long as a name can be, or end in
+            // the middle of a multi-byte character if it were cut
+            std::string name = dir + "/.dataframe-csv-tmp-";
             for (int i = 0; i < 12; ++i) {
                 name += chars[rng() % (sizeof(chars) - 1)];
             }

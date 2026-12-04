@@ -71,8 +71,12 @@ try {
         addTestCase("file size limit", \sizeLimitTest());
         addTestCase("unwritable directory", \unwritableDirTest());
         addTestCase("not a regular file", \nonRegularTest());
+        addTestCase("FIFO reader closes", \fifoBrokenPipeTest());
+        addTestCase("long file names", \longNameTest());
         addTestCase("cancellation", \cancelTest());
+        addTestCase("cancellation while writing", \cancelWhileWritingTest());
         addTestCase("sandbox", \sandboxTest());
+        addTestCase("sandbox without delete access", \sandboxNoDeleteTest());
         set_return_value(main());
     }
 
@@ -261,6 +265,56 @@ try {
         assertEq("CHARACTER-DEVICE", hlstat("/dev/null").type, "/dev/null is still a device");
     }
 
+    #! a FIFO whose reader closes it early: the write fails with EPIPE (SIGPIPE is ignored by qore)
+    fifoBrokenPipeTest() {
+        TmpDir tmp("dataframe-csv-atomic-fifo");
+        string fifo = tmp.path + DirSep + "out.fifo";
+        assertEq(0, mkfifo(fifo, 0600), "the FIFO is made");
+        Queue result();
+        # the writer opens the FIFO, which waits for the reader, and writes much more than a pipe holds
+        background sub () {
+            try {
+                makeLargeFrame().writeCSV(fifo);
+                result.push("none");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        # the reader reads a few bytes and closes the FIFO, so that the writer has no reader any more
+        {
+            ReadOnlyFile f(fifo);
+            *binary b = f.readBinary(16);
+            assertTrue(exists b && b.size() > 0, "the reader reads the start of the file");
+            f.close();
+        }
+        string res = result.get();
+        assertRegex("^DATAFRAME-IO-ERROR: .*" + strerror(EPIPE), res, "the write error of the FIFO is raised");
+        assertEq("FIFO", hlstat(fifo).type, "the FIFO is kept");
+        assertEq(("out.fifo",), getEntries(tmp.path), "no temporary file is made for a FIFO");
+    }
+
+    #! the temporary name does not depend on the name of the target
+    longNameTest() {
+        TmpDir tmp("dataframe-csv-atomic-names");
+        # a name of 145 bytes of multi-byte characters, which a cut at a fixed length would split
+        string long_utf8 = "x" + strmul(binary_to_string(<c3a9>, "UTF-8"), 70) + ".csv";
+        assertEq(145, long_utf8.size(), "the multi-byte name has 145 bytes");
+        # a name of exactly 255 bytes, the longest name of the file systems
+        string long_ascii = strmul("n", 251) + ".csv";
+        assertEq(255, long_ascii.size(), "the ASCII name has 255 bytes");
+        foreach string name in ((long_utf8, long_ascii)) {
+            string path = tmp.path + DirSep + name;
+            # a new file, then a replaced one
+            (new DataFrame::DataFrame({"a": (1,)})).writeCSV(path);
+            assertEq("a\n1\n", ReadOnlyFile::readTextFile(path),
+                sprintf("a new file is written (%d bytes)", name.size()));
+            (new DataFrame::DataFrame({"a": (2,)})).writeCSV(path);
+            assertEq("a\n2\n", ReadOnlyFile::readTextFile(path),
+                sprintf("the file is replaced (%d bytes)", name.size()));
+        }
+        assertEq(2, getEntries(tmp.path).size(), "no temporary file is left");
+    }
+
     #! a cancelled thread writes nothing
     cancelTest() {
         TmpDir tmp("dataframe-csv-atomic-cancel");
@@ -275,6 +329,48 @@ try {
         assertThrows("THREAD-CANCELLED", write);
         assertEq(Original, ReadOnlyFile::readTextFile(path), "the existing file is unchanged");
         assertEq(("data.csv",), getEntries(tmp.path), "no temporary file is left");
+    }
+
+    #! the cancellation check in the write loop: the writer writes to a FIFO, and the reader cancels the writer after
+    #! the first data it reads
+    /** This is deterministic: when the reader has read the first data, the writer can write at most what the pipe and
+        its buffer hold (some 128 KiB) before it must wait for the reader, which is far from the end of the 4 MiB
+        file, so the writer reaches a check of the loop (every 100 rows) after the request.  A regular file cannot be
+        used for this, as nothing makes the writer wait at a known row; the removal of the temporary file of a regular
+        file is the same as for the other errors (encoding, file size limit), which are tested above.
+    */
+    cancelWhileWritingTest() {
+        TmpDir tmp("dataframe-csv-atomic-cancel-fifo");
+        string fifo = tmp.path + DirSep + "out.fifo";
+        assertEq(0, mkfifo(fifo, 0600), "the FIFO is made");
+        Queue result();
+        DataFrame::DataFrame df = makeLargeFrame(120000);
+        int writer = background sub () {
+            try {
+                df.writeCSV(fifo);
+                result.push("none");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        int total = 0;
+        {
+            ReadOnlyFile f(fifo);
+            *binary b = f.readBinary(16);
+            assertTrue(exists b && b.size() > 0, "the reader reads the start of the file");
+            total += b.size();
+            cancel_thread(writer);
+            # the rest is read, so that the writer is never blocked by the reader, until the writer closes the FIFO
+            while (*binary chunk = f.readBinary(65536)) {
+                if (!chunk.size()) {
+                    break;
+                }
+                total += chunk.size();
+            }
+        }
+        assertEq("THREAD-CANCELLED", result.get(), "the writer is cancelled in the write loop");
+        assertLt(1024 * 1024, total, "the writer stopped long before the end of the file");
+        assertEq(("out.fifo",), getEntries(tmp.path), "no temporary file is made");
     }
 
     #! a sandboxed program replaces a file in its sandbox root, also through a link that stays in the root
@@ -319,6 +415,43 @@ sub write_csv(string path, int v) {
         assertEq(("secret.csv",), getEntries(outside), "nothing is created outside the root");
         assertEq(("data.csv", "inside-link.csv", "outside-link.csv"), getEntries(allowed),
             "no temporary file is left in the root");
+    }
+
+    #! the rename removes the existing file, so the sandbox must allow deleting it
+    sandboxNoDeleteTest() {
+        TmpDir tmp("dataframe-csv-atomic-sandbox-nodelete");
+        string dir = tmp.path + DirSep + "data";
+        mkdir(dir);
+        string path = writeOriginal(dir, "data.csv");
+
+        Program program(PO_NO_CHILD_PO_RESTRICTIONS);
+        program.parse("
+%modern
+%requires dataframe
+
+sub write_csv(string path) {
+    DataFrame::DataFrame df({\"a\": (1,)});
+    df.writeCSV(path);
+}
+        ", "dataframe_csv_atomic_sandbox_nodelete");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        # files in the directory may be read, written and created, but not deleted
+        sm.addFilesystemAllowedPath(dir, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        program.setSandboxManager(sm);
+
+        # the rules of a policy are prefixes of paths, so a policy cannot allow deleting the temporary file but not
+        # the target in the same directory; the target is checked first, so its denial names the target itself
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "'[^']*/data\\.csv'.*delete", \program.callFunction(),
+            ("write_csv", path), "an existing file that the sandbox does not allow to delete is not replaced");
+        assertEq(Original, ReadOnlyFile::readTextFile(path), "the file is unchanged");
+        assertEq(("data.csv",), getEntries(dir), "no temporary file is left");
+    }
+
+    #! returns a frame whose CSV text has about 37 bytes per row
+    private static DataFrame::DataFrame makeLargeFrame(int rows = 30000) {
+        return new DataFrame::DataFrame({"v": map sprintf("value-%08d-abcdefghijklmnopqrstuvwxyz", $1),
+            xrange(rows)});
     }
 
     #! writes the original content to a new file and returns its path
