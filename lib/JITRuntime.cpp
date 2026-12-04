@@ -16831,22 +16831,24 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
         return toBits(QoreValue());
     }
 
+    // (HELD) the call Program context of the call: the reference's Program (see above); only declared in that
+    // instantiation, so that the others are unchanged.  Declared before the entry into the Program, so that it is set
+    // before the Program is entered and restored after the Program is left, as QoreFunction::evalFunction() sets it
+    // around the call's CodeEvaluationHelper: the thread entry handlers of the Program see the same context
+    struct QoreNoCallContext {};
+    [[maybe_unused]] std::conditional_t<HELD, std::optional<ProgramCallContextHelper>, QoreNoCallContext> ref_call_ctx;
     // Set up program thread context (only if program differs from caller's program, or if the caller's program is
     // current but not entered and has thread entry handlers to run)
     std::optional<ProgramThreadCountContextHelper> ptcch;
-    // (HELD) the call Program context of the call: the reference's Program (see above); only declared in that
-    // instantiation, so that the others are unchanged
-    struct QoreNoCallContext {};
-    [[maybe_unused]] std::conditional_t<HELD, std::optional<ProgramCallContextHelper>, QoreNoCallContext> ref_call_ctx;
     if constexpr (HELD) {
         assert(pgm && exec_pgm == pgm && exec_pgm != caller_pgm);
+        ref_call_ctx.emplace(pgm);
         ptcch.emplace(xsink, exec_pgm, true, true);
         // the Program is entered unless an exception was raised
         if (!ptcch->entered() && *xsink) {
             clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
             return toBits(QoreValue());
         }
-        ref_call_ctx.emplace(pgm);
     } else if (exec_pgm != caller_pgm
             || (qore_program_private::hasThreadEntryHandlers(*exec_pgm) && thread_entry_pending(exec_pgm))) {
         ptcch.emplace(xsink, exec_pgm, true);
@@ -17574,6 +17576,26 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_t(cons
 template <bool CONSUME>
 static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held(const AbstractQoreNode* node,
         uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
+    // a reference that a Program object gave (Program::getCallReference()) records the call as a lent call before the
+    // checks of the call, as the generic call path does (FunctionCallReferenceNode::dispatchValue(), qore#7678): the
+    // callee's code, and the threads that it starts, answer as with the generic call path; the record is removed when
+    // this returns, after a miss as well, so that the generic call path makes its own
+    std::optional<QoreLentProgramInfoHelper> lent_info;
+    {
+        QoreProgram* lent_pgm;
+        const LocalFunctionCallReferenceNode* lref = qore_get_exact_function_call_reference(node, lent_pgm);
+        // the reference has a Program, so it is a FunctionCallReferenceNode (qore_rt_admit_function_reference())
+        assert(lref && lent_pgm);
+        if (lent_pgm && static_cast<const FunctionCallReferenceNode*>(lref)->isLentProgram()) {
+            lent_info.emplace(lent_pgm, xsink);
+            // a call whose record cannot be made is refused, as by the generic call path
+            if (*xsink) {
+                clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+                result = toBits(QoreValue());
+                return true;
+            }
+        }
+    }
     QoreFunctionReferenceCall call;
     switch (qore_rt_admit_function_reference<true>(node, nargs, true, [args, nargs, xsink](const UserVariantBase* uvb) {
                 return closureDirectArgsNeedNoBinding<true>(uvb, args, nargs, xsink);
@@ -17588,11 +17610,10 @@ static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held(const 
         case QoreFunctionReferenceAdmission::Admitted:
             break;
     }
-    // the facts are read again after the hold: a function of the caller's Program or of a module's is called as by the
-    // call without the hold
-    if (!call.cross_pgm || call.ref_pgm == call.caller_pgm) {
-        return false;
-    }
+    // the admission without REF_PGM found the reference's Program to be another Program than the caller's on this
+    // thread, which cannot change since (the reference's Program is the reference's, the caller's is the thread's),
+    // and with REF_PGM, a function of a module's Program is a miss: the call runs in the reference's Program, held
+    assert(call.cross_pgm && call.ref_pgm && call.ref_pgm != call.caller_pgm);
     assert(call.pin.held() && call.ref_pgm == call.uvb->pgm);
 #ifdef DEBUG
     qore_dbg_function_reference_fast_calls.fetch_add(1, std::memory_order_relaxed);

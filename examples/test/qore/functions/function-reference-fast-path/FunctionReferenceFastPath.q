@@ -867,9 +867,12 @@ run_case("trusted sandbox-bound reference", string sub () {
 run_case("sandboxed Program's function through Program::getCallReference()", string sub () {
     return probe_n(sandboxed.getCallReference("probe"), denied, N);
 });
+# the budget is of each call: spin() exhausts it by construction (it never returns), whatever the machine's speed, and
+# no call of inc() comes near it (a call is microseconds; the limit leaves room for a compilation of inc() in a call
+# under valgrind or TSan)
 run_case("sandboxed Program's function with a wall-time budget", string sub () {
     SandboxManager limited();
-    limited.setWallTimeLimit(200);
+    limited.setWallTimeLimit(1000);
     Program p(get_parse_options());
     p.setSandboxManager(limited);
     p.parse("%modern
@@ -885,4 +888,60 @@ int sub spin(int x) { while (True) { ++x; } }
     } catch (hash<ExceptionInfo> ex) {
         return sprintf("%d %s %y", t, ex.err, ex.arg);
     }
+});
+
+# a Program that has a restriction of the caller's Program (qore#8342): its references take the fast path, and its
+# code is refused what the restriction denies it, as with the generic call path
+const RestrictedOptions = PO_MODERN | PO_NO_FILESYSTEM;
+run_case("restricted Program's reference called by a Program with its restrictions", string sub () {
+    Program p(RestrictedOptions);
+    p.parse("string sub probe(string path) {
+    try {
+        return sprintf(\"%y\", call_function(\"is_file\", path));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+code sub mk_ref() { return \\probe(); }
+", "restricted callee");
+    Program c(RestrictedOptions);
+    c.parse("string sub probe_n(code c, string path, int n) {
+    string s;
+    for (int i = 0; i < n; ++i) {
+        s = c(path);
+    }
+    return s;
+}
+", "restricted caller");
+    return c.callFunction("probe_n", p.callFunction("mk_ref"), denied, N);
+});
+
+# a reference that a Program object gave (Program::getCallReference()) to code restricted from external information,
+# to a function of a Program with the same restrictions and no temporary directory of its own: its calls are lent
+# calls (qore#7678, qore#7860), in which the Program's code answers the requests of information as for the borrower
+# (here with the borrower's temporary directory), as with the generic call path
+const LentOptions = PO_MODERN | PO_NO_EXTERNAL_INFO | PO_NO_FILESYSTEM;
+string borrower_dir = sprintf("%s%sqore-funcref-borrower-%d-%d", ENV.TMPDIR ?? "/tmp", DirSep, getpid(), now_us().getEpochSeconds() * 1000000 + now_us().microseconds());
+mkdir(borrower_dir);
+on_exit rmdir(borrower_dir);
+run_case("lent reference called by a borrower with the same restrictions", string sub () {
+    # tmp_location()
+    load_module("Util");
+    Program h(LentOptions);
+    h.loadModule("Util");
+    h.parse("string sub info() { try { return tmp_location(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+", "lent host");
+    Program r(LentOptions);
+    r.setTempDir(borrower_dir);
+    r.parse("string sub lent_loop(Program h, int n) {
+    code c = h.getCallReference(\"info\");
+    string s;
+    for (int i = 0; i < n; ++i) {
+        s = c();
+    }
+    return s;
+}
+", "borrower");
+    string s = r.callFunction("lent_loop", h, N);
+    return s == borrower_dir ? "the borrower's directory" : sprintf("not the borrower's directory: %y", s);
 });
