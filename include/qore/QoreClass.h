@@ -1860,7 +1860,10 @@ public:
     DLLLOCAL QoreClassHolder(QoreClass* c) : c(c) {
     }
 
-    //! deletes the QoreClass object if still managed
+    //! releases the reference to the QoreClass object if still managed
+    /** The class is deleted with its last reference: a subclass references each of its ancestors, so a parent class
+        released here while a subclass exists is kept until the subclass is destroyed
+    */
     DLLEXPORT ~QoreClassHolder();
 
     //! implicit conversion to QoreClass*
@@ -1881,6 +1884,11 @@ private:
 };
 
 //! creates a builtin class
+/** @note A builtin class must never be deleted directly (with \c delete) while it is referenced, as by a subclass, a
+    namespace or an object: it is released, by the namespace that it is added to or with QoreClassHolder, and deleted
+    with its last reference.  A subclass references each of its ancestors and keeps pointers to their class objects,
+    which deleting one would leave dangling (qore#8487).
+*/
 class QoreBuiltinClass : public QoreClass {
 public:
     //! Creates the object and marks it as a builtin class
