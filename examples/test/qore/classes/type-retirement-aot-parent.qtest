@@ -66,7 +66,7 @@ Program p(PO_NEW_STYLE);
 p.loadModule(\"TraAotParentB\");
 p.parse(\"class Foo inherits TraAotParentB::B {}\\nlist<auto> sub mk() { list<Foo> a = (); return (a,); }\", \"x\");
 list<auto> kept = p.callFunction(\"mk\");
-# an immortal type, as a saturated reference count makes it: the declarations are retired with tombstones (issue #6419)
+# an immortal type, as a type cached in an immortal type is: the declarations are retired with tombstones (issue #6419)
 # (the list returned and its elements have derived types)
 call_function(\"dbg_make_type_immortal\", kept);
 map call_function(\"dbg_make_type_immortal\", $1), kept;

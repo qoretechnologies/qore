@@ -52,7 +52,7 @@ class TypeRetirementEpochsTest inherits QUnit::Test {
         started.get();
 
         # a Program whose class a derived type names: the class is retired with the derived type when the Program is
-        # deleted; the type of the value kept is made immortal (as a saturated reference count makes it), so that the
+        # deleted; the type of the value kept is made immortal (as a type cached in an immortal type is), so that the
         # derived type is retired with a tombstone (issue #6419: a mortal one keeps the class while the value lives)
         list<auto> kept;
         {

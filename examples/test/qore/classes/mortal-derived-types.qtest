@@ -73,6 +73,8 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
             \concurrentScanners());
         addTestCase("a type that caches itself is made immortal once", \selfCachedImmortal());
         addTestCase("a type cached in an immortal type is immortal", \immortalKeyKeepsCached());
+        addTestCase("a failed allocation while a type is made immortal changes nothing", \immortalFailAlloc());
+        addTestCase("the second scan compares every counter of a type, not their sums", \refCountsCompare());
         set_return_value(main());
     }
 
@@ -590,6 +592,78 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
 
     #! a mortal type cached in an immortal one after it became immortal is made immortal when it is stored; the
     #! reference type cached in a list type is made immortal with it (issue #6419)
+    #! the types that a type made immortal keeps are collected before any is made immortal, and a type is made immortal
+    #! before it is cached: a failed allocation in the collection leaves every type mortal and the cache unset, and a
+    #! retry makes them immortal (issue #6419)
+    immortalFailAlloc() {
+        checkDebug();
+        free();
+        list<auto> nested;
+        list<auto> star;
+        list<auto> empty;
+        {
+            Program p(Opts);
+            p.parse(Src, "immortal-fail-direct");
+            nested = p.callFunction("mknested");
+            delete p;
+        }
+        {
+            Program p(Opts);
+            p.parse(Src, "immortal-fail-cached");
+            star = p.callFunction("mkstar");
+            empty = p.callFunction("mkempty");
+            delete p;
+        }
+        on_exit call_function("dbg_type_immortal_fail_alloc", 0);
+
+        # made immortal directly: the collection fails after list<list<Foo>> was collected, at list<Foo>
+        hash<auto> m = call_function("dbg_type_mortality", nested);
+        assertEq("list<list<object<Foo>>>", m.name);
+        assertEq(("list<object<Foo>>",), (map $1.name, m.components));
+        call_function("dbg_type_immortal_fail_alloc", 2);
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { call_function("dbg_make_type_immortal", nested); });
+        m = call_function("dbg_type_mortality", nested);
+        assertFalse(m.immortal, "the type is not immortal after the failure: " + sprintf("%y", m));
+        assertEq((False,), (map $1.immortal, m.components), "its component is not immortal: " + sprintf("%y", m));
+        assertTrue(call_function("dbg_make_type_immortal", nested), "a retry makes the type immortal");
+        m = call_function("dbg_type_mortality", nested);
+        assertTrue(m.immortal);
+        assertEq((True,), (map $1.immortal, m.components), "the retry makes its component immortal");
+
+        # cached in an immortal type: the collection fails at the cached type, which is not cached then
+        assertEq("list<*object<Foo>>", widenRange(star));
+        assertTrue(call_function("dbg_make_type_immortal", empty));
+        call_function("dbg_type_immortal_fail_alloc", 1);
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { widenRange(empty); });
+        m = call_function("dbg_type_mortality", empty);
+        assertEq((), (select m.cached, $1.name == "list<*object<Foo>>"),
+            "list<*Foo> is not cached after the failure: " + sprintf("%y", m));
+        assertTrue(call_function("dbg_type_mortality", star).mortal, "list<*Foo> is still mortal");
+        assertEq("list<*object<Foo>>", widenRange(empty), "a retry caches list<*Foo>");
+        m = call_function("dbg_type_mortality", empty);
+        list<hash<auto>> star_cached = (select m.cached, $1.name == "list<*object<Foo>>");
+        assertEq(1, star_cached.size(), "list<*Foo> is cached after the retry: " + sprintf("%y", m));
+        assertTrue(star_cached[0].immortal, "the cached type is immortal");
+        assertTrue(call_function("dbg_type_mortality", star).immortal);
+    }
+
+    #! the second phase of a scan frees a group only if every counter of each type is as in its snapshot: counters
+    #! with a reference moved to another shard have the same sums, but are not the same (issue #6419)
+    refCountsCompare() {
+        checkDebug();
+        list<auto> l;
+        {
+            Program p(Opts);
+            p.parse(Src, "ref-counts-compare");
+            l = p.callFunction("mkempty");
+            delete p;
+        }
+        *hash<auto> h = call_function("dbg_type_ref_counts_compare", l);
+        assertEq({"same": True, "moved": False}, h);
+        remove l;
+        free();
+    }
+
     immortalKeyKeepsCached() {
         checkDebug();
         free();

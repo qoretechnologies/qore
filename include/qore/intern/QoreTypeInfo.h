@@ -1675,7 +1675,7 @@ public:
 
     //! Returns true if the type has links to the bases of a mortal derived type
     /** A type without them (a builtin type, a type of a module Program, a derived type of builtin types) is never
-        counted by its holders, which test this first and skip the reference word (issue #6419)
+        counted by its holders, which test this first and skip the reference counts (issue #6419)
     */
     DLLLOCAL static bool hasBaseLinks(const QoreTypeInfo* ti) {
         return ti && ti->base_links;

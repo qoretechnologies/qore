@@ -2188,7 +2188,9 @@ void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vect
         unit.reset(new CodeUnit);
         unit->rt = rt;
         // the mortal derived types that the module's code embeds (issue #6419)
-        unit->type_refs = std::move(qore_jit_unit_type_refs);
+        if (qore_jit_unit_type_refs) {
+            unit->type_refs = std::move(*qore_jit_unit_type_refs);
+        }
         std::sort(symbols.begin(), symbols.end());
         symbols.erase(std::unique(symbols.begin(), symbols.end()), symbols.end());
         unit->symbols = std::move(symbols);
@@ -2463,16 +2465,30 @@ size_t QoreJIT::dbgGetCompiledFunctionCount() const {
 #endif
 
 namespace {
-//! Drops the mortal derived types collected for a JIT code unit (qore_jit_unit_type_refs) when a compile starts and
-//! when it ends: a unit made by the compile has taken them; a failed compile releases them (issue #6419)
+//! Owns the mortal derived types collected for the JIT code unit of a compile (qore_jit_unit_type_refs points to them
+//! while the compile runs): a unit made by the compile takes them; a failed compile releases them when it ends
+//! (issue #6419)
+/** The thread-local variable is a pointer to the set that this scope owns, not the set itself, so that no
+    thread-local object has a destructor that runs when the thread ends, which code run then could use after its
+    destruction (qore#8424)
+*/
 class QoreJITUnitTypeRefsScope {
 public:
-    QoreJITUnitTypeRefsScope() {
-        qore_jit_unit_type_refs.reset();
+    QoreJITUnitTypeRefsScope() : prev(qore_jit_unit_type_refs) {
+        qore_jit_unit_type_refs = &refs;
     }
     ~QoreJITUnitTypeRefsScope() {
-        qore_jit_unit_type_refs.reset();
+        qore_jit_unit_type_refs = prev;
     }
+
+    QoreJITUnitTypeRefsScope(const QoreJITUnitTypeRefsScope&) = delete;
+    QoreJITUnitTypeRefsScope& operator=(const QoreJITUnitTypeRefsScope&) = delete;
+
+private:
+    //! the types collected in this scope
+    std::unique_ptr<QoreTypeRefSet> refs;
+    //! the set of the enclosing scope of the thread
+    std::unique_ptr<QoreTypeRefSet>* prev;
 };
 }
 

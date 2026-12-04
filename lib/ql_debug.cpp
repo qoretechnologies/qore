@@ -1248,6 +1248,26 @@ static QoreValue f_dbg_wait_type_scan_held(const QoreListNode* params, RuntimeCo
     return qore_dbg_wait_type_scan_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
 }
 
+static QoreValue f_dbg_type_immortal_fail_alloc(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_fail_immortal_cascade(
+        static_cast<int>(get_param_value(params, 0).getAsBigInt())));
+}
+
+static QoreValue f_dbg_type_ref_counts_compare(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    bool same_unchanged = false;
+    bool moved_unchanged = false;
+    if (!qore_dbg_type_ref_counts_compare(get_param_value(params, 0).getFullTypeInfo(), same_unchanged,
+            moved_unchanged)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("same", same_unchanged, xsink);
+    h->setKeyValue("moved", moved_unchanged, xsink);
+    return h.release();
+}
+
 static QoreValue f_dbg_type_scan_held_min_epoch(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return static_cast<int64>(qore_dbg_type_scan_held_min_epoch());
@@ -45188,6 +45208,10 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_wait_type_scan_held", f_dbg_wait_type_scan_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_type_immortal_fail_alloc", f_dbg_type_immortal_fail_alloc, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    qns.addBuiltinVariant("dbg_type_ref_counts_compare", f_dbg_type_ref_counts_compare, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
     qns.addBuiltinVariant("dbg_type_scan_held_min_epoch", f_dbg_type_scan_held_min_epoch, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_release_type_scan", f_dbg_release_type_scan, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

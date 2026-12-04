@@ -722,6 +722,13 @@ DLLLOCAL void qore_dbg_release_type_scan();
 //! Returns the minimum epoch of the threads in Qore code that the last scan held by qore_dbg_hold_type_scan() read
 //! (0: no thread was in Qore code)
 DLLLOCAL uint64_t qore_dbg_type_scan_held_min_epoch();
+//! Makes the \a n th allocation of the collection of the types that a type made immortal keeps fail with
+//! std::bad_alloc (0: off); returns the previous countdown
+DLLLOCAL int qore_dbg_fail_immortal_cascade(int n);
+//! Compares the counters of a mortal derived type as the second phase of a scan does: \a same_unchanged is set to the
+//! result for the counters themselves, \a moved_unchanged for counters with a reference moved to another shard (the
+//! same sums); returns false if the type is not a mortal derived type
+DLLLOCAL bool qore_dbg_type_ref_counts_compare(const QoreTypeInfo* ti, bool& same_unchanged, bool& moved_unchanged);
 
 //! Returns the derived types that the derived type \a ti is built on directly (issue #6419; tests)
 DLLLOCAL std::vector<const QoreTypeInfo*> qore_dbg_derived_type_components(const QoreTypeInfo* ti);

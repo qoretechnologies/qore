@@ -758,14 +758,12 @@ thread):
 |Head|1 thread|8 threads|
 |---|---|---|
 |before stage 2|651|1643|
-|one shared count word (stage 2 as first delivered)|about the same as before|about 1.7 times as long|
 |8 shards per type (`QORE_TYPE_REF_SHARDS`)|638|1620|
 
 Callgrind instructions per iteration of the sharded counts against the head before stage 2 (`rows.sh`, the minimum of
-5 allocation layouts): the standard rows are within 1 instruction of the shared count word's; the rows of
-`bench-mortal.q`, which make and release values of mortal derived types, are at most 31 instructions (0.2%) above the
-shared count word's in ir and jit and about 250 below it in ast (`ml`: ast +397, ir +147, jit +209 against the head
-before stage 2); the rows of `bench-gen.q` are unchanged.
+5 allocation layouts): the standard rows are at most +167 (`mmse` in ast; `mi` and `ms`
++132 in ir), most of them within 20; the rows of `bench-mortal.q`, which make and release values of mortal derived types, are at most +397 (`ml`:
+ast +397, ir +147, jit +209); the rows of `bench-gen.q` are at most +55 (`gh` in ir).
 
 ## Costs (estimates, to be measured)
 

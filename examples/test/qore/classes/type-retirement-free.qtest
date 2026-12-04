@@ -252,7 +252,7 @@ list<auto> sub mk() { list<Foo> a = (); list<hash<HD>> b = (); list<E> c = (); r
     }
 
     #! creates a Program whose declarations derived types name, and deletes it; returns the values typed with them
-    /** The types of the values are made immortal (as a saturated reference count makes them), so that the
+    /** The types of the values are made immortal (as types cached in immortal types are), so that the
         declarations are retired with tombstones and freed while the values live (issue #6419: a mortal derived type
         keeps its declarations; see mortal-derived-types.qtest)
     */

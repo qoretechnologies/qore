@@ -2393,12 +2393,33 @@ static void qore_for_each_derived_type_component(const QoreTypeInfo* ti,
     made immortal only then, with no allocation: if the collection fails with \c std::bad_alloc, no type was made
     immortal, and an immortal type always has immortal components and cached types
 */
+#ifdef DEBUG
+//! the countdown of qore_dbg_fail_immortal_cascade(): 0 = off
+static std::atomic<int> dbg_immortal_cascade_fail{0};
+
+int qore_dbg_fail_immortal_cascade(int n) {
+    return dbg_immortal_cascade_fail.exchange(n, std::memory_order_relaxed);
+}
+
+//! an allocation of the collection of qore_make_derived_type_immortal(): fails when the countdown reaches it
+static void qore_dbg_immortal_cascade_alloc() {
+    if (dbg_immortal_cascade_fail.load(std::memory_order_relaxed) > 0
+            && dbg_immortal_cascade_fail.fetch_sub(1, std::memory_order_relaxed) == 1) {
+        throw std::bad_alloc();
+    }
+}
+#endif
+
 static void qore_make_derived_type_immortal(const QoreTypeInfo* ti) {
     std::vector<const QoreTypeInfo*> work {ti};
     std::unordered_set<const QoreTypeInfo*> seen {ti};
     std::vector<const QoreTypeInfo*> keep;
     auto add = [&work, &seen](const QoreTypeInfo* c) {
-        if (c && c->getBaseLinks() && seen.insert(c).second) {
+        if (c && c->getBaseLinks() && !seen.count(c)) {
+#ifdef DEBUG
+            qore_dbg_immortal_cascade_alloc();
+#endif
+            seen.insert(c);
             work.push_back(c);
         }
     };
@@ -2412,6 +2433,9 @@ static void qore_make_derived_type_immortal(const QoreTypeInfo* ti) {
             // already immortal, with its components and cached types
             continue;
         }
+#ifdef DEBUG
+        qore_dbg_immortal_cascade_alloc();
+#endif
         keep.push_back(t);
         qore_for_each_derived_type_component(t, add);
         add(t->getOrNothingListTypeCache());
@@ -2526,9 +2550,9 @@ void qore_dbg_release_derived_deref() {
     h.cv.notify_all();
 }
 
-//! the hold point of qore_dbg_hold_derived_deref(), after the release of a reference to the retired type \a ti;
-//! returns true if the thread was held: the caller then ends the check of reads of freed types when it is done with
-//! the type
+//! the hold point of qore_dbg_hold_derived_deref(), right after the release of a reference to the derived type \a ti
+//! by the thread that the hold is armed for; returns true if the thread was held: the caller then ends the check of
+//! reads of freed types when it is done with the type
 static bool qore_dbg_derived_deref_hold_point(const QoreTypeInfo* ti) {
     if (!dbg_derived_deref_hold_armed.load(std::memory_order_acquire)) {
         return false;
@@ -2627,19 +2651,22 @@ void qore_deref_derived_type(const QoreTypeInfo* ti) {
     // foreign thread)
     bool retired = ti->isRetiredDerived();
     ti->derefDerived();
-    if (retired) {
 #ifdef DEBUG
-        bool held = qore_dbg_derived_deref_hold_point(ti);
+    // right after the release: a read of the type after it comes after the hold, while the type can be freed
+    bool held = qore_dbg_derived_deref_hold_point(ti);
 #endif
-        // the next scan examines the groups of retired derived types again
+    // the next scan examines the groups of retired derived types again; the flag is cleared only under the type lock
+    // when no retired declaration is left, so it stays set while this type's declaration is retired: it is only
+    // written when it is not set, so that threads that release values of retired types do not all write its line
+    if (retired && !qore_type_retirement_pending.load(std::memory_order_relaxed)) {
         qore_type_retirement_pending.store(true, std::memory_order_release);
-#ifdef DEBUG
-        if (held) {
-            // the type is not read after this point
-            qore_dbg_derived_read_check.store(false, std::memory_order_release);
-        }
-#endif
     }
+#ifdef DEBUG
+    if (held) {
+        // the type is not read after this point
+        qore_dbg_derived_read_check.store(false, std::memory_order_release);
+    }
+#endif
 }
 
 #ifdef DEBUG
@@ -3468,15 +3495,42 @@ static void qore_retire_immortal_derived_types(const std::vector<const QoreTypeI
 }
 
 //! the longest time between the scan that takes the snapshot of a group of derived types and the scan that frees the
-//! group: the transition counter of a reference word cannot wrap in it (2^40 transitions take more than 3 hours at
-//! 10^8 contended atomic operations per second); an older snapshot is dropped and taken again
+//! group: an older snapshot is dropped and taken again; the counters of the shards are 64-bit and only grow, so they
+//! cannot wrap in any window: this only bounds the age of a snapshot
 static constexpr std::chrono::seconds QORE_DERIVED_GROUP_MAX_WINDOW(3600);
+
+//! Returns true if every counter of a type is as in the snapshot of its group (issue #6419)
+/** Every counter, not their sums: each counter only grows, so a counter that is unchanged was constant from its read
+    in the snapshot to its read here, and all of the first reads come before all of the second, so there was an
+    instant, which includes the bump of the epoch, at which the count was 0; sums that are equal could hide a
+    reference taken in one shard and released in another between reads of a torn snapshot
+*/
+static bool qore_type_ref_counts_unchanged(const QoreTypeRefCounts& snap, const QoreTypeRefCounts& now) {
+    return snap == now;
+}
+
+#ifdef DEBUG
+bool qore_dbg_type_ref_counts_compare(const QoreTypeInfo* ti, bool& same_unchanged, bool& moved_unchanged) {
+    if (!ti || !ti->getBaseLinks()) {
+        return false;
+    }
+    QoreTypeRefCounts counts;
+    ti->readRefCounts(counts);
+    same_unchanged = qore_type_ref_counts_unchanged(counts, counts);
+    // a reference counted in shard 0 instead of shard 1: the sums are the same (modulo 2^64)
+    QoreTypeRefCounts moved = counts;
+    ++moved[0];
+    --moved[2];
+    moved_unchanged = qore_type_ref_counts_unchanged(counts, moved);
+    return true;
+}
+#endif
 
 //! Frees the groups of mortal derived types of retired declarations that nothing references, with the declarations
 //! that only they keep; the caller holds no type lock (issue #6419)
 /** Two phases, in different scans:
     - phase 1: a scan takes a snapshot of each group that became ready, whose types all have a count of 0 (the
-      reference words of its types and the link generation of its declaration); it bumps the method dispatch epoch
+      reference counters of its types and the link generation of its declaration); it bumps the method dispatch epoch
       once in the group's lifetime and then the retire epoch, which the snapshot records, and the snapshot is kept
       with the declaration;
     - phase 2: a later scan, once every thread in Qore code has published that epoch or a later one (or this scan,
@@ -3484,7 +3538,7 @@ static constexpr std::chrono::seconds QORE_DERIVED_GROUP_MAX_WINDOW(3600);
       is older than QORE_DERIVED_GROUP_MAX_WINDOW loses it, and a later scan takes a new one.
 
     A thread that published the epoch after the snapshot was taken reaches a type of the group only through a counted
-    holder, which changes the type's reference word, or through a cache, whose hit changes the link generation; one
+    holder, which changes the type's reference counters, or through a cache, whose hit changes the link generation; one
     that has not published it can hold a type that it read before, so it holds the free back.  The scans run when a
     thread leaves Qore code or a quiescent wait (see QoreTypeQuiescentWaitHelper), so a group is freed once every
     thread in Qore code has passed one of these points after the snapshot.  The declaration is freed first, then its
@@ -3607,10 +3661,17 @@ static size_t qore_free_derived_type_groups() {
                             same = false;
                             break;
                         }
+                        // made immortal after the snapshot: never freed; the first phase of a later scan hands it to
+                        // stage 1 (no path is known to reach this without changing the counters or the link
+                        // generation; checked all the same)
+                        if (l->type->isImmortalDerived()) {
+                            same = false;
+                            break;
+                        }
                         // every counter unchanged: the count was 0 throughout, also when the epoch was bumped
                         QoreTypeRefCounts counts;
                         l->type->readRefCounts(counts);
-                        if (snap->words[n].second != counts) {
+                        if (!qore_type_ref_counts_unchanged(snap->words[n].second, counts)) {
                             same = false;
                             break;
                         }
