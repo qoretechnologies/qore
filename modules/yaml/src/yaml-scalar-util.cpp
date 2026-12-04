@@ -673,8 +673,13 @@ static QoreValue yaml_parse_int(const char* val, size_t len, ExceptionSink* xsin
 QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag, ExceptionSink* xsink) {
     if (!strcmp(tag, YAML_TIMESTAMP_TAG))
         return yaml_parse_absolute_date(val, len, xsink);
-    if (!strcmp(tag, YAML_BINARY_TAG))
-        return parseBase64(val, len, xsink);
+    if (!strcmp(tag, YAML_BINARY_TAG)) {
+        if (len > static_cast<size_t>(INT_MAX)) {
+            xsink->raiseException(QY_PARSE_ERR, "binary scalar length %zu exceeds maximum supported size", len);
+            return QoreValue();
+        }
+        return parseBase64(val, static_cast<int>(len), xsink);
+    }
     if (!strcmp(tag, YAML_STR_TAG))
         return new QoreStringNode(val, len, QCS_UTF8);
     if (!strcmp(tag, YAML_NULL_TAG))
