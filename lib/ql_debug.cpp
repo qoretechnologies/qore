@@ -47262,6 +47262,42 @@ static QoreValue f_dbg_registration_walk_busy(const QoreListNode* params, Runtim
     return QoreValue();
 }
 
+//! Makes the n-th try-lock of the next publication of the thread (SandboxManager::freezePublishedObjects() or the
+//! process-shared commit of a lazy value) report the lock as held by another thread; 0 for none (qore#6945)
+static QoreValue f_dbg_publication_busy_next(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_publication_busy_next(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+//! Runs the code with the write lock of the member storage of the object held, the lock that the walk of a publication
+//! takes only if it is free; the lock is released when the code returns, also if it raises an exception (qore#6945)
+/** The code must not use the object; a publication that must see the lock as busy runs in another thread (in the
+    thread that holds the lock, the walk refuses the value as one whose lock the thread holds itself)
+*/
+static QoreValue f_dbg_with_object_storage_locked(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    const ResolvedCallReferenceNode* code = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    qore_object_private* opriv = qore_object_private::get(*obj);
+    // the object stays referenced while its lock is held
+    obj->ref();
+    struct LockHolder {
+        QoreObject* obj;
+        qore_object_private* opriv;
+        ExceptionSink* xsink;
+        LockHolder(QoreObject* obj, qore_object_private* opriv, ExceptionSink* xsink) : obj(obj), opriv(opriv),
+                xsink(xsink) {
+            qore_var_rwlock_ops(opriv->rml).wrlock();
+        }
+        ~LockHolder() {
+            opriv->rml.unlock();
+            obj->deref(xsink);
+        }
+    } holder(obj, opriv, xsink);
+    code->execValue(nullptr, xsink).discard(xsink);
+    return QoreValue();
+}
+
 //! Makes the next marking walk of the thread that runs with a lock held take the lock of the captured variable at the
 //! given index of the first closure that it reads as held by another thread (qore#7882)
 static QoreValue f_dbg_registration_closure_busy(const QoreListNode* params, RuntimeConfig& rc,
@@ -48346,6 +48382,11 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_registration_walk_busy", f_dbg_registration_walk_busy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_publication_busy_next", f_dbg_publication_busy_next, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    qns.addBuiltinVariant("dbg_with_object_storage_locked", f_dbg_with_object_storage_locked, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "o", codeTypeInfo,
+        QORE_PARAM_NO_ARG, "c");
     qns.addBuiltinVariant("dbg_registered_write_wait_hook", f_dbg_registered_write_wait_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registration_ignore_created_detached", f_dbg_registration_ignore_created_detached,

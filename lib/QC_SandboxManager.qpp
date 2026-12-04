@@ -3067,6 +3067,159 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
     return qore_process_wide_registration_of_allowed(&value, 1);
 }
 
+//! Publishes a value to every %Program of the process: registers it process-wide and freezes the objects of the given classes that it reaches
+/** For a process-wide registry or cache that publishes a value, such as a model of objects that the code of every
+    %Program reads (see @ref sandbox_published_objects).  One walk of the value, which waits for no lock, makes both:
+    - <b>the registration</b>: the value is registered process-wide as checkProcessWideRegistrationOf() registers it,
+      with the same admission: code that no sandbox governs is admitted; code that a trusted (governed) sandbox
+      governs is admitted for a value that records no sandbox (one that it created in callDetached()); code that is
+      restricted or acts for restricted code, code that a sandbox with an isolation domain governs, and code whose
+      sandbox cannot be resolved (fails closed) are refused.  Every object of the value is marked as registered (see
+      isRegisteredObject() and @ref sandbox_registered_objects)
+    - <b>the freeze</b>: every object of a selected class that the value reaches, through lists, hashes and the members
+      of any object (of a selected class or not) at every access level, also \c private:internal members, is marked
+      as shared, as shareObject() marks it: code that is restricted or acts for restricted code then cannot change,
+      delete, copy or serialize it (see @ref sandbox_shared_objects); code that no sandbox governs changes it as
+      before.  An object of any other class (a logger, a controller, a client) is registered, but not marked as shared.
+      Code that a trusted (governed) sandbox governs freezes only the objects created in callDetached(): an object of
+      the host that its value reaches is registered, but not frozen, so that such code cannot take away the changes
+      that other code makes to an object that the host gave it.  The contents of a @ref Qore::Thread::Queue "Queue"
+      are channel data, not part of the published graph: they are neither registered nor frozen (code that a sandbox
+      governs has them checked as checkProcessWideRegistrationOf() checks them)
+
+    An object is of a selected class if its class or one of its base classes (at any access level) is a class that
+    \a class_paths names: the
+    paths are resolved once, in the calling code's %Program, and the classes are compared by their class ID, never by
+    name or signature, so that a class of another %Program with the same name and the same declaration is not selected,
+    while a class of a module is selected in every %Program that imports it.
+
+    Before anything is marked, every object that the walk reaches, of a selected class or not, is checked: an object
+    that records the provenance of a sandbox (also an object of a library class that restricted code created, see
+    @ref sandbox_provenance), an object of a class that sandboxed code declared (also a subclass of a selected class
+    that a sandboxed %Program declared), and code or a callback with origin restrictions are refused.  References, and
+    weak references to lists and hashes, are not followed (for code that a sandbox governs they are refused, as by
+    checkProcessWideRegistrationOf()); the private data of a builtin class is read only through its registered
+    visitor.
+
+    The publication waits for no lock that other code can hold: the lock of each object (and of each variable that a
+    closure captured) is taken only if it is free, and an object whose members another thread holds locked (or a
+    closure's captured variable, or the private data of a builtin class whose lock is held) refuses it with
+    \c SANDBOX-REGISTRATION-BUSY, which the caller can retry (the reader of the private data of some builtin classes,
+    such as a @ref Qore::Thread::Queue "Queue", takes their internal lock, which is held only briefly and never while
+    Qore code runs); no lock is held while Qore code runs, and no method,
+    gate (\c memberGate()) or iterator of the value is called.  The limits of the calling code's sandbox and the
+    cancellation and interrupts of the thread are checked every 4096 values; a stop refuses the publication.  The
+    shared marks are set last, once the whole walk and all checks succeeded: a refused publication marks nothing as
+    shared (the objects that its walk marked as registered stay registered: they are the publisher's objects, which
+    code that no sandbox governs still changes freely).  The marks are never cleared, and are not copied with an
+    object: a copy of a frozen object (with its class's \c copy() method) is a private object, which is not marked.
+
+    @note trusted code that attaches a child object to an object that it published (a lazily built part of a published
+    model, for example) must publish the child first, with the same classes, and attach it only once that call
+    succeeded: the freeze is not applied automatically to what is attached later.  An object that code which no
+    sandbox governs attaches to a registered object is marked as registered, but not as shared
+
+    @param value the value to publish
+    @param class_paths the classes whose objects are frozen, as class names or namespace paths (ex:
+    \c "DataProvider::AbstractDataField") resolved in the calling code's %Program; with an empty list the value is
+    registered and no object is frozen
+
+    @throw UNKNOWN-CLASS a class path cannot be resolved
+    @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
+    isolation domain governs it, or the value holds an object or callback that records a sandbox or runs the code of a
+    sandboxed %Program, or one that cannot be checked, or the check was stopped by a limit or a cancellation
+    @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the publication, which can be made
+    again
+
+    @par Example:
+    @code{.py}
+static publish(string name, AbstractDataType type) {
+    # validated first, then published outside of the registry's lock, then stored
+    SandboxManager::freezePublishedObjects(type, ("DataProvider::AbstractDataProviderType",
+        "DataProvider::AbstractDataField"));
+    AutoLock al(lck);
+    types{name} = type;
+}
+    @endcode
+
+    @see
+    - checkPublication()
+    - checkProcessWideRegistrationOf()
+    - shareObject()
+    - Qore::Thread::LazySharedValue::setPublicationClasses()
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::freezePublishedObjects(auto value, list<string> class_paths) {
+    std::vector<qore_classid_t> cids;
+    if (qore_resolve_publication_classes(class_paths, cids, xsink)) {
+        return QoreValue();
+    }
+    qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, false, xsink);
+    return QoreValue();
+}
+
+//! Checks a value as freezePublishedObjects() checks it before it marks anything, and marks nothing
+/** For a process-wide registry that validates a value before it publishes it (see @ref sandbox_published_objects),
+    when the validation calls the objects of the value (their methods, gates or callbacks): this method refuses a
+    value that freezePublishedObjects() would refuse before its first mark, without changing anything, so that the
+    registry does not run the code of a value that it would not publish.  It makes the same admission of the calling
+    code and the same walk of the value, with the same rules and limits:
+    - code that no sandbox governs is admitted; code that a trusted (governed) sandbox governs is admitted for a value
+      that records no sandbox (one that it created in callDetached()); code that is restricted or acts for restricted
+      code, code that a sandbox with an isolation domain governs, and code whose sandbox cannot be resolved (fails
+      closed) are refused
+    - an object that records the provenance of a sandbox, an object of a class that sandboxed code declared, and code
+      or a callback with origin restrictions are refused, through lists, hashes, the members of objects at every
+      access level, what closures captured and the private data that the visitors of builtin classes read, as by the
+      publication; references, and weak references to lists and hashes, are not followed (for code that a sandbox
+      governs they are refused, as by the publication)
+    - it waits for no lock that other code can hold: a lock that another thread holds refuses the value with
+      \c SANDBOX-REGISTRATION-BUSY, and the check can be made again (the reader of the private data of some builtin
+      classes, such as a @ref Qore::Thread::Queue "Queue", takes their internal lock, which is held only briefly, as in
+      the publication); no method, gate (\c memberGate()) or iterator of the value is called
+    - the limits of the calling code's sandbox and the cancellation and interrupts of the thread are checked every
+      4096 values; a stop refuses the value
+
+    Nothing is marked: no object of the value is marked as registered or shared, whether the check passes or fails,
+    the marks that the objects have are kept, and nothing is kept after the call returns.  The check gives no
+    authority: it is not a snapshot of the value, nor a reservation, and other code can change the value, or publish
+    it, while and after it runs; freezePublishedObjects() makes all its checks again on the value that it publishes,
+    which is the call that decides.  Since no class is selected, a class of the value is never resolved by name.
+
+    @param value the value to check; a list or hash for several values; @ref nothing passes for code that may
+    publish
+
+    @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
+    isolation domain governs it, or the value holds an object or callback that records a sandbox or runs the code of a
+    sandboxed %Program, or one that cannot be checked, or the check was stopped by a limit or a cancellation
+    @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the check, which can be made again
+
+    @par Example:
+    @code{.py}
+static publish(string name, AbstractDataType type) {
+    # refused before the validation calls the type's methods; the publication checks it again
+    SandboxManager::checkPublication(type);
+    validate(type);
+    SandboxManager::freezePublishedObjects(type, ("DataProvider::AbstractDataProviderType",
+        "DataProvider::AbstractDataField"));
+    AutoLock al(lck);
+    types{name} = type;
+}
+    @endcode
+
+    @see
+    - freezePublishedObjects()
+    - checkProcessWideRegistrationOf()
+    - isProcessWideRegistrationAllowedFor()
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::checkPublication(auto value) {
+    qore_check_publication_intern(value, xsink);
+    return QoreValue();
+}
+
 //! Calls code whose objects and call references do not record the trusted (governed) sandbox that governs the caller
 /** Code that a trusted (governed) sandbox governs (one that allows uncontrolled APIs, see
     @ref sandbox_manager_classes) uses this method to create the objects and callbacks of library code that it

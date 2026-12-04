@@ -3788,7 +3788,7 @@ int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsink) {
 
 namespace {
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
-    std::vector<QoreObject*>* collect = nullptr, bool* governed = nullptr);
+    std::vector<QoreObject*>* collect = nullptr, bool* governed = nullptr, bool publication = false);
 }
 
 int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor) {
@@ -3876,7 +3876,25 @@ namespace {
     holds too many values, when the members of an object cannot be read now, and for a value whose target it cannot
     judge (a reference, a weak reference to a hash or list)
 */
+//! set by qore_private_data_values_busy() (qore#7882)
+thread_local bool qore_private_data_visit_busy = false;
+
 #ifdef DEBUG
+//! the try-lock of the next publication walk of the thread that reports busy (1 for the first), 0 for none (tests,
+//! qore#6945)
+thread_local int qore_dbg_publication_busy_n = 0;
+//! true while the thread publishes a value (qore_freeze_published_objects()), so that only its try-locks count
+//! (qore#6945)
+thread_local bool qore_dbg_publication_active = false;
+
+//! returns true for the try-lock of the publication walk that a test makes report busy (qore#6945)
+bool qore_dbg_publication_busy_take() {
+    if (!qore_dbg_publication_active || qore_dbg_publication_busy_n <= 0) {
+        return false;
+    }
+    return !--qore_dbg_publication_busy_n;
+}
+
 //! the code that the registration check of the thread runs with each object whose members it has read, before it
 //! checks them, until it is cleared (tests, qore#7882)
 thread_local ResolvedCallReferenceNode* qore_dbg_registration_check_hook = nullptr;
@@ -3921,6 +3939,34 @@ public:
         return stopped_by_limit;
     }
 
+    //! Makes the check the check of a publication (qore_freeze_published_objects(); qore#6945)
+    /** It then waits for no lock: an object whose members, or a closure whose captured variable, another thread holds
+        locked, or private data whose visitor reports a lock held, fails the check as busy (see busy()); the limits
+        of the calling code's sandbox (\a governed; for code that no sandbox governs only the cancellation and the
+        interrupts of the thread) are checked every 4096 values.
+
+        @param governed true if a sandbox governs the calling code
+        @param host true for a publication of code that no sandbox governs (or the trusted build of a lazy value):
+        then a reference, or a weak reference to a list or a hash, is not followed (as in the marking walk of a host
+        registration), and the private data of a builtin class with no rule is not read, rather than refused
+    */
+    void setPublication(bool governed, bool host) {
+        no_wait = true;
+        publication = true;
+        pub_governed = governed;
+        pub_host = host;
+    }
+
+    //! true if a walk of code that no sandbox governs skips the object \a obj that the call reference \a ref is bound
+    //! to (the host's own state, which a registration of the callback does not make the registered graph's): the
+    //! rule of QoreRegisteredGraphMarker::skipsBoundObject() (qore#7882)
+    static bool hostSkipsBoundObject(const QoreValue v, const ResolvedCallReferenceNode* ref, const QoreObject* obj);
+
+    //! true if the check failed because a lock was held (see setPublication())
+    bool busy() const {
+        return busy_found;
+    }
+
     //! returns true if the value passes; may throw std::bad_alloc
     bool check(const QoreValue v, size_t depth) {
         size_t& n = shared_count ? *shared_count : count;
@@ -3930,6 +3976,23 @@ public:
         if (shared_count && !(n % 4096) && qore_check_cancel(nullptr, "registered object check")) {
             stopped_by_limit = true;
             return fail("a value whose check the limits of the sandbox of the calling code stopped");
+        }
+        // a publication checks the limits of its caller, and the cancellation of the thread (qore#6945)
+        if (publication && !shared_count && !(n % 4096)) {
+#ifdef DEBUG
+            // a test stops the check here, as a limit of the sandbox would
+            if (qore_dbg_registered_change_check_stop) {
+                qore_dbg_registered_change_check_stop = false;
+                stopped_by_limit = true;
+                return fail("a value whose check was stopped at a checkpoint (debug test)");
+            }
+#endif
+            if (pub_governed ? qore_check_cancel(nullptr, "publication check")
+                    : qore_check_cancel_no_limits("publication check")) {
+                stopped_by_limit = true;
+                return fail("a value whose check the cancellation or an interrupt of the thread, or a limit of the "
+                    "sandbox of the calling code, stopped");
+            }
         }
         switch (v.getType()) {
             case NT_LIST: {
@@ -3967,6 +4030,11 @@ public:
             case NT_REFERENCE:
             case NT_WEAKREF_HASH:
             case NT_WEAKREF_LIST:
+                // not followed by a publication of host code, as by the marking walk of a host registration
+                // (qore#6945)
+                if (pub_host) {
+                    return true;
+                }
                 return fail("a reference");
             case NT_FUNCREF:
             case NT_RUNTIME_CLOSURE:
@@ -4054,6 +4122,22 @@ private:
     std::vector<QoreObject*>* collect = nullptr;
     //! more than 0 while the values that are visited are not collected (the contents of a Queue)
     int no_collect = 0;
+    //! true for the check of a publication: no lock is waited for (see setPublication())
+    bool no_wait = false;
+    //! true for the check of a publication (see setPublication())
+    bool publication = false;
+    //! for a publication: true if a sandbox governs the calling code
+    bool pub_governed = false;
+    //! for a publication: true for code that no sandbox governs, or the trusted build of a lazy value
+    bool pub_host = false;
+    //! see busy()
+    bool busy_found = false;
+
+    //! a lock that another thread holds: the check fails as busy (a publication, qore#6945)
+    bool failBusy(const char* what) {
+        busy_found = true;
+        return fail(what);
+    }
 
     //! returns true if the node was visited already in the way that the walk visits it now
     /** The contents of a Queue are checked but not collected: a node that a collecting walk reaches first there is
@@ -4134,7 +4218,19 @@ private:
         // data of its builtin classes
         ValueList members;
         PrivateDataList pdl;
-        if (qore_object_private::get(*obj)->getMemberValuesForCheck(members.values, &pdl.data, false)) {
+        // a publication waits for no lock (qore#6945)
+        int mrc = qore_object_private::get(*obj)->getMemberValuesForCheck(members.values, &pdl.data, no_wait);
+#ifdef DEBUG
+        // a test takes the lock of an object as held by another thread (qore#6945)
+        if (!mrc && no_wait && qore_dbg_publication_busy_take()) {
+            mrc = QRMV_BUSY;
+        }
+#endif
+        if (mrc) {
+            if (mrc == QRMV_BUSY) {
+                busy_found = true;
+                return failObject(obj, " whose members another thread holds locked");
+            }
             return failObject(obj, " whose members cannot be read now");
         }
 #ifdef DEBUG
@@ -4158,9 +4254,20 @@ private:
         // visitor gives; the private data of a class without a rule can hold anything and is refused (fails closed)
         std::vector<const AbstractPrivateData*> visited_pd;
         for (const auto& i : pdl.data) {
+            // the contents of a queue are channel data: a publication of host code does not read them, as the marking
+            // walk of a host registration does not, so the check covers exactly the graph that the walk marks
+            // (qore#6945)
+            if (pub_host && i.first == CID_QUEUE) {
+                continue;
+            }
             q_private_data_values_t visitor = nullptr;
             int rule = private_data_rule(i.first, visitor);
             if (!rule) {
+                // a publication of host code does not read it, as the marking walk of a host registration does not
+                // (qore#6945)
+                if (pub_host) {
+                    continue;
+                }
                 // the private data of a class that declares no rule cannot be walked: refused (qore#7882)
                 if (!failPrivateData(obj, i.first, true)) {
                     return false;
@@ -4178,9 +4285,15 @@ private:
             // the list is held with the other copies until the check is destroyed (see held); the entry first, so that
             // a failed allocation leaves no reference behind
             held.values.push_back(QoreValue());
+            qore_private_data_visit_busy = false;
             QoreListNode* values = visitor(i.second);
             if (!values) {
                 held.values.pop_back();
+                // a visitor that does not wait for a lock that is held: busy for a publication, which can be
+                // retried (qore#6945); refused as before for a registration
+                if (publication && qore_private_data_visit_busy) {
+                    busy_found = true;
+                }
                 return failPrivateData(obj, i.first);
             }
             held.values.back() = QoreValue(values);
@@ -4274,12 +4387,26 @@ private:
         // later caller
         if (const QoreClosureBase* closure = dynamic_cast<const QoreClosureBase*>(ref)) {
             ValueList captured;
-            if (closure->getCapturedValuesForCheck(captured.values)) {
+            // a publication waits for no lock, and one of host code follows no reference (qore#6945)
+            const ClosureVarValue* busy_var = nullptr;
+            // the bound object of a publication of host code is checked below, by the rule of its marking walk
+            int crc = closure->getCapturedValuesForCheck(captured.values, pub_host, no_wait ? &busy_var : nullptr,
+                !pub_host);
+            if (crc == -2) {
+                return failBusy("a closure whose captured variable another thread holds locked");
+            }
+            if (crc) {
                 return fail("a closure whose captured values cannot be read now");
             }
             size_t start = hold(captured.values);
             if (!checkHeld(start, held.values.size(), depth + 1)) {
                 return false;
+            }
+            if (pub_host) {
+                const QoreObject* bound_obj = closure->getBoundObjectForCheck();
+                if (bound_obj && !hostSkipsBoundObject(v, ref, bound_obj) && !checkObject(bound_obj, depth + 1)) {
+                    return false;
+                }
             }
         }
         // the callback that a capability or bound callback calls
@@ -4302,12 +4429,14 @@ private:
                 = dynamic_cast<const RunTimePseudoMethodReferenceNode*>(ref)) {
             return check(pmr->getValue(), depth + 1);
         }
-        return !obj || checkObject(obj, depth + 1);
+        // a publication of host code checks what its marking walk marks: the host's own object that the reference is
+        // bound to is skipped by both (qore#6945)
+        if (!obj || (pub_host && hostSkipsBoundObject(v, ref, obj))) {
+            return true;
+        }
+        return checkObject(obj, depth + 1);
     }
 };
-
-//! set by qore_private_data_values_busy() (qore#7882)
-thread_local bool qore_private_data_visit_busy = false;
 
 #ifdef DEBUG
 //! the code that the marking walk of the thread runs with each object that it marked, before it reads what the object
@@ -4412,6 +4541,49 @@ void qore_dbg_set_ignore_object_test(bool ignore) {
 
 namespace {
 #endif
+
+//! the rule of a walk of code that no sandbox governs for the object that a call reference is bound to; see
+//! QoreRegisteredGraphMarker::skipsBoundObject() (qore#7882); a publication of host code skips the same objects
+//! (qore#6945)
+bool QoreDetachedValueCheck::hostSkipsBoundObject(const QoreValue v, const ResolvedCallReferenceNode* ref,
+        const QoreObject* obj) {
+    if (QoreSandboxContext* creation = qore_get_call_reference_provenance(ref)) {
+        creation->deref();
+        return false;
+    }
+    // a reference created in a detached call is not the host's own either
+    if (qore_call_reference_created_detached(ref)) {
+        return false;
+    }
+    if (!qore_callable_origin_restrictions_po(v).empty()) {
+        return false;
+    }
+    const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
+    if (code_pgm && qore_program_is_sandboxed(code_pgm)) {
+        return false;
+    }
+    const qore_object_private* opriv = qore_object_private::get(*obj);
+    bool created_detached = opriv->createdDetached();
+#ifdef DEBUG
+    if (qore_dbg_ignore_created_detached) {
+        created_detached = false;
+    }
+#endif
+    // (an object that a sandbox owns records the provenance of its creation too, or was created in a detached
+    // call: the owner is set only for a creation that recorded either, and an object is transferred to a
+    // sandboxed caller only if it was created while that caller was served; the test is kept as it is cheap and
+    // fails safe)
+    if (opriv->getSandboxOwner() || created_detached) {
+        return false;
+    }
+#ifdef DEBUG
+    if (qore_dbg_ignore_object_test) {
+        return true;
+    }
+#endif
+    QoreDetachedValueCheck check(nullptr, false);
+    return check.check(QoreValue(const_cast<QoreObject*>(obj)), 0);
+}
 
 //! The walk that marks the whole graph of a value before host code stores it in a registered object, or registers it
 //! (qore#7882)
@@ -5070,42 +5242,7 @@ private:
                 ) {
             return false;
         }
-        if (QoreSandboxContext* creation = qore_get_call_reference_provenance(ref)) {
-            creation->deref();
-            return false;
-        }
-        // a reference created in a detached call is not the host's own either
-        if (qore_call_reference_created_detached(ref)) {
-            return false;
-        }
-        if (!qore_callable_origin_restrictions_po(v).empty()) {
-            return false;
-        }
-        const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
-        if (code_pgm && qore_program_is_sandboxed(code_pgm)) {
-            return false;
-        }
-        const qore_object_private* opriv = qore_object_private::get(*obj);
-        bool created_detached = opriv->createdDetached();
-#ifdef DEBUG
-        if (qore_dbg_ignore_created_detached) {
-            created_detached = false;
-        }
-#endif
-        // (an object that a sandbox owns records the provenance of its creation too, or was created in a detached
-        // call: the owner is set only for a creation that recorded either, and an object is transferred to a
-        // sandboxed caller only if it was created while that caller was served; the test is kept as it is cheap and
-        // fails safe)
-        if (opriv->getSandboxOwner() || created_detached) {
-            return false;
-        }
-#ifdef DEBUG
-        if (qore_dbg_ignore_object_test) {
-            return true;
-        }
-#endif
-        QoreDetachedValueCheck check(nullptr, false);
-        return check.check(QoreValue(const_cast<QoreObject*>(obj)), 0);
+        return QoreDetachedValueCheck::hostSkipsBoundObject(v, ref, obj);
     }
 
     //! adds what a call reference holds to \a work; returns -1 if part of it cannot be read, 1 if a captured
@@ -5257,7 +5394,7 @@ private:
             qore_registered_mark_trace ? &names : nullptr);
 #ifdef DEBUG
         // a test takes the lock of the first object read with a lock held as held by another thread, once
-        if (!rc && no_wait && qore_dbg_registration_walk_busy_once()) {
+        if (!rc && no_wait && (qore_dbg_registration_walk_busy_once() || qore_dbg_publication_busy_take())) {
             rc = QRMV_BUSY;
         }
 #endif
@@ -5426,9 +5563,10 @@ bool qore_caller_under_isolation_domain() {
 //! The decision of the process-wide registration checks (qore#7745): 0 allowed, 1 refused to restricted code, 2
 //! refused under an isolation domain, 3 a value refused (\a desc set), 4 the sandboxes cannot be resolved, 5 a value
 //! refused for the private data of a builtin class that declares no rule, which cannot be walked (\a desc set;
-//! qore#7882)
+//! qore#7882); with \a publication (qore_freeze_published_objects(), qore#6945) the check of the values waits for no
+//! lock: 7 a lock held by another thread (\a desc set), 8 the check was stopped (\a desc set)
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
-        std::vector<QoreObject*>* collect, bool* governed) {
+        std::vector<QoreObject*>* collect, bool* governed, bool publication) {
     assert(values || !count);
     // restricted code, or code that acts for it, is refused whatever it registers; fails closed
     if (qore_caller_is_restricted()) {
@@ -5454,8 +5592,17 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
         // the mark covers exactly what the check walked
         std::unique_ptr<QoreDetachedValueCheck> check(collect ? new QoreDetachedValueCheck(*collect, desc)
             : new QoreDetachedValueCheck(desc));
+        if (publication) {
+            check->setPublication(true, false);
+        }
         for (size_t i = 0; i < count; ++i) {
             if (!check->check(values[i], 0)) {
+                if (check->busy()) {
+                    return 7;
+                }
+                if (check->stopped()) {
+                    return 8;
+                }
                 return check->privateDataNotWalked() ? 5 : 3;
             }
         }
@@ -6030,22 +6177,237 @@ int qore_registered_mark_before_store(const QoreValue* values, size_t count, boo
 //! before it refuses it (qore#7882)
 static constexpr int QoreRegistrationMaxRounds = 8;
 
-int qore_check_process_wide_registration_of(const char* what, const QoreValue* values, size_t count,
+namespace {
+//! A publication (qore_freeze_published_objects(); qore#6945)
+/** The registration of the value (as qore_check_process_wide_registration_of() makes it, waiting for no lock) and the
+    shared mark of every object of a selected class that the value reaches, set last
+*/
+struct QorePublication {
+    //! the IDs of the classes selected
+    const qore_classid_t* cids;
+    //! the number of classes selected
+    size_t cid_count;
+    //! true for the process-shared commit of a lazy value: the build is trusted, so the calling code's admission does
+    //! not apply (the get() of any caller commits it)
+    bool trusted_build;
+    //! true if code that a sandbox governs publishes the value (or created the lazy value that is committed): only
+    //! the objects created in SandboxManager::callDetached() (or in the detached build) are frozen (see select())
+    bool governed_creator;
+    //! the objects of the selected classes, referenced; shared-marked once everything else has succeeded
+    QoreRegisteredObjectList selected;
+
+    QorePublication(const qore_classid_t* cids, size_t cid_count, bool trusted_build, bool governed_creator)
+            : cids(cids), cid_count(cid_count), trusted_build(trusted_build), governed_creator(governed_creator) {
+    }
+
+    //! true if the object is of a selected class: its class, or a base class, has the ID of a selected class (never
+    //! the equality of the classes, which a look-alike class of another Program could satisfy); a base class at
+    //! every access level, also one inherited through a private:internal base class (the flattened list of base
+    //! classes, which the access-checking form of QoreClass::getClass() does not search past such a base)
+    bool selects(const QoreObject* obj) const {
+        const QoreClass* cls = obj->getClass();
+        for (size_t i = 0; i < cid_count; ++i) {
+            if (cls->getClass(cids[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! adds the objects of the selected classes among \a objs to selected; may throw std::bad_alloc
+    /** @param governed true for the publication of code that a sandbox governs (or of a lazy value that such code
+        created), which freezes only the objects created detached (in SandboxManager::callDetached() or in the
+        detached build): an object of the host that such code can reach is registered, but not frozen, so that such
+        code cannot take the changes of every other user of the object away
+    */
+    void select(const std::vector<QoreObject*>& objs, bool governed) {
+        for (QoreObject* o : objs) {
+            if (selects(o) && (!governed || qore_object_private::get(*o)->createdDetached())) {
+                // the entry first, so that a failed allocation leaves no reference behind
+                selected.objects.push_back(nullptr);
+                o->ref();
+                selected.objects.back() = o;
+            }
+        }
+    }
+
+    //! sets the shared mark of the objects selected (an atomic bit each, no lock)
+    void share() {
+        for (QoreObject* o : selected.objects) {
+            qore_object_private::get(*o)->setShared();
+        }
+    }
+};
+
+//! The check of a publication (qore#6945): returns 0 if \a values pass, else a code of
+//! qore_process_wide_registration_decision() (3, 5, 7, 8 or 4), with \a desc set; collects the objects that it visits
+//! in \a collect if not nullptr
+int qore_publication_check(const QoreValue* values, size_t count, bool governed, std::vector<QoreObject*>* collect,
+        std::string& desc) {
+    try {
+        std::unique_ptr<QoreDetachedValueCheck> check(collect ? new QoreDetachedValueCheck(*collect, &desc)
+            : new QoreDetachedValueCheck(&desc));
+        check->setPublication(governed, !governed);
+        for (size_t i = 0; i < count; ++i) {
+            if (!check->check(values[i], 0)) {
+                if (check->busy()) {
+                    return 7;
+                }
+                if (check->stopped()) {
+                    return 8;
+                }
+                return check->privateDataNotWalked() ? 5 : 3;
+            }
+        }
+    } catch (std::bad_alloc&) {
+        return 4;
+    }
+    return 0;
+}
+
+//! Raises the exception of a refused registration or publication: \a rc is a code of
+//! qore_process_wide_registration_decision(), or 6 for a value that kept changing
+void qore_registration_raise(int rc, const char* what, const std::string& desc, bool publication,
         ExceptionSink* xsink) {
+    switch (rc) {
+        case 1:
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code "
+                "cannot %s: a process-wide registry or setting is shared by the code of every Program in the process",
+                what);
+            return;
+        case 2:
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox with an isolation domain governs "
+                "cannot %s: a process-wide registry or setting is shared by the code of every Program in the process",
+                what);
+            return;
+        case 3:
+            if (publication) {
+                xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s that records the provenance "
+                    "of a sandbox, is of a class that sandboxed code declared, or runs the code of a sandboxed "
+                    "Program, or that cannot be checked: a published value is shared by the code of every Program in "
+                    "the process; nothing was marked as shared", what, desc.c_str());
+                return;
+            }
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s that "
+                "records the provenance of a sandbox or runs the code of a sandboxed Program, or that cannot be "
+                "checked: a process-wide registry is shared by the code of every Program in the process; create the "
+                "value in SandboxManager::callDetached()", what, desc.c_str());
+            return;
+        case 6:
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s: the value "
+                "kept changing while it was checked (objects were attached to it between %d checks); the objects "
+                "checked stay registered with their contents still to be read (pending), and the registration can be "
+                "made again once the value no longer changes", what,
+                QoreRegistrationMaxRounds + 1);
+            return;
+        case 5:
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s: its "
+                "private data cannot be walked, so the registration check cannot see what it holds; a process-wide "
+                "registry is shared by the code of every Program in the process", what, desc.c_str());
+            return;
+        case 7:
+            // a lock that another thread holds: the publication waits for none (qore#6945)
+            xsink->raiseException("SANDBOX-REGISTRATION-BUSY", "cannot %s: busy: %s; the publication waits for no "
+                "lock, nothing was marked as shared, and it can be made again once the lock is released", what,
+                desc.c_str());
+            return;
+        case 8:
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s: the check of the value was stopped: %s; "
+                "nothing was marked as shared", what, desc.c_str());
+            return;
+        default:
+            xsink->outOfMemory();
+            return;
+    }
+}
+
+//! The publication of code that no sandbox governs, or the trusted build of a lazy value (qore#6945)
+/** The value is checked first, before any mark (an object or callback that records the provenance of a sandbox, of a
+    class that sandboxed code declared, or with origin restrictions is refused), then its graph is marked as
+    registered (mark-first), then the registered graph is checked again, which collects the objects of the selected
+    classes: an object that was attached between the first check and the marks is checked too.  Waits for no lock.
+*/
+int qore_publication_host(const char* what, const QoreValue* values, size_t count, QorePublication& pub,
+        ExceptionSink* xsink) {
+    std::string desc;
+    int rc = qore_publication_check(values, count, false, nullptr, desc);
+    if (rc) {
+        qore_registration_raise(rc, what, desc, true, xsink);
+        return -1;
+    }
+#ifdef DEBUG
+    // a test changes the value here, between the check and the marks (qore#7882 hook)
+    qore_dbg_run_registration_mark_hook(xsink);
+    if (*xsink) {
+        return -1;
+    }
+#endif
+    QoreRegisteredMarkFailure fail;
+    if (qore_sandbox_mark_registered_values(values, count, false, fail, xsink, true, false, what, nullptr)) {
+        if (*xsink) {
+            return -1;
+        }
+        switch (fail.reason) {
+            case QRMR_BUSY:
+            case QRMR_PRIVATE_DATA_BUSY:
+            case QRMR_CONCURRENT:
+                try {
+                    qore_registration_raise(7, what, qore_registered_mark_failure_desc(fail), true, xsink);
+                } catch (...) {
+                    xsink->outOfMemory();
+                }
+                break;
+            default:
+                qore_registered_raise_mark_error(fail, what, nullptr, xsink);
+                break;
+        }
+        return -1;
+    }
+    // the graph is registered: what a sandbox governs can add only data and registered objects from now on, so this
+    // check sees the graph that is published; it collects its objects for the selection
+    QoreRegisteredObjectList walked;
+    rc = qore_publication_check(values, count, false, &walked.objects, desc);
+    if (!rc) {
+        try {
+            pub.select(walked.objects, pub.governed_creator);
+        } catch (std::bad_alloc&) {
+            rc = 4;
+        }
+    }
+    walked.release(xsink);
+    if (rc) {
+        qore_registration_raise(rc, what, desc, true, xsink);
+        return -1;
+    }
+    return *xsink ? -1 : 0;
+}
+
+//! The registration of values (qore_check_process_wide_registration_of()), or with \a pub a publication
+//! (qore_freeze_published_objects(); qore#6945), which waits for no lock and collects the objects of the selected
+//! classes in \a pub
+int qore_process_wide_registration_of_intern(const char* what, const QoreValue* values, size_t count,
+        ExceptionSink* xsink, QorePublication* pub) {
     assert(what);
     assert(xsink);
     std::string desc;
     // the objects of the values that the check walked (qore#7882)
     QoreRegisteredObjectList walked;
     bool governed = false;
-    int rc = qore_process_wide_registration_decision(values, count, &desc, &walked.objects, &governed);
+    // the process-shared commit of a lazy value is the trusted build's, whoever called get(): no admission of the
+    // calling code (qore#6945)
+    int rc = pub && pub->trusted_build ? 0
+        : qore_process_wide_registration_decision(values, count, &desc, &walked.objects, &governed, (bool)pub);
     if (!rc) {
         if (!governed) {
+            walked.release(xsink);
+            // a publication of host code: checked, marked and checked again, waiting for no lock (qore#6945)
+            if (pub) {
+                return qore_publication_host(what, values, count, *pub, xsink);
+            }
             // a registration of code that no sandbox governs marks the graph of its values too: what governed code
             // created and kept a reference to is checked as for a registration of its own.  Each object is marked
             // as it is found, before what it holds is read, so that a change made meanwhile is checked; fails closed
             // if the graph cannot be marked in full (the objects marked stay marked)
-            walked.release(xsink);
             return qore_registered_mark_before_store(values, count, false, what, nullptr, xsink);
         }
 #ifdef DEBUG
@@ -6080,7 +6442,8 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
             }
             for (int round = 0; ; ++round) {
                 again.release(xsink);
-                rc = qore_process_wide_registration_decision(values, count, &desc, &again.objects);
+                rc = qore_process_wide_registration_decision(values, count, &desc, &again.objects, nullptr,
+                    (bool)pub);
                 if (rc) {
                     break;
                 }
@@ -6111,7 +6474,11 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
                     }
                 }
                 if (!new_objects) {
-                    // every object of the value was marked before this walk read it: the walk is final
+                    // every object of the value was marked before this walk read it: the walk is final; a
+                    // publication selects the objects of its classes in the final graph (qore#6945)
+                    if (pub) {
+                        pub->select(again.objects, true);
+                    }
                     again.markDone();
                     break;
                 }
@@ -6136,40 +6503,144 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
     } else {
         walked.release(xsink);
     }
-    switch (rc) {
-        case 1:
-            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code "
-                "cannot %s: a process-wide registry or setting is shared by the code of every Program in the process",
-                what);
-            return -1;
-        case 2:
-            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox with an isolation domain governs "
-                "cannot %s: a process-wide registry or setting is shared by the code of every Program in the process",
-                what);
-            return -1;
-        case 3:
-            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s that "
-                "records the provenance of a sandbox or runs the code of a sandboxed Program, or that cannot be "
-                "checked: a process-wide registry is shared by the code of every Program in the process; create the "
-                "value in SandboxManager::callDetached()", what, desc.c_str());
-            return -1;
-        case 6:
-            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s: the value "
-                "kept changing while it was checked (objects were attached to it between %d checks); the objects "
-                "checked stay registered with their contents still to be read (pending), and the registration can be "
-                "made again once the value no longer changes", what,
-                QoreRegistrationMaxRounds + 1);
-            return -1;
-        case 5:
-            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s: its "
-                "private data cannot be walked, so the registration check cannot see what it holds; a process-wide "
-                "registry is shared by the code of every Program in the process", what, desc.c_str());
-            return -1;
-        default:
-            xsink->outOfMemory();
-            return -1;
-    }
+    qore_registration_raise(rc, what, desc, (bool)pub, xsink);
+    return -1;
 }
+}
+
+int qore_check_process_wide_registration_of(const char* what, const QoreValue* values, size_t count,
+        ExceptionSink* xsink) {
+    return qore_process_wide_registration_of_intern(what, values, count, xsink, nullptr);
+}
+
+#ifdef DEBUG
+namespace {
+//! The debug hooks of a publication, or of the check of one, apply to this call only (tests); the state of an
+//! enclosing publication (a hook that runs Qore code that publishes) is restored (qore#6945)
+struct DbgPublicationScope {
+    bool active = qore_dbg_publication_active;
+    int busy_n = qore_dbg_publication_busy_n;
+    bool stop = qore_dbg_registered_change_check_stop;
+
+    DbgPublicationScope() {
+        qore_dbg_publication_active = true;
+    }
+
+    ~DbgPublicationScope() {
+        qore_dbg_publication_active = active;
+        qore_dbg_publication_busy_n = active ? busy_n : 0;
+        qore_dbg_registered_change_check_stop = active ? stop : false;
+    }
+};
+}
+#endif
+
+int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
+        bool trusted_build, bool governed_creator, ExceptionSink* xsink) {
+    assert(xsink);
+    assert(cids || !count);
+#ifdef DEBUG
+    DbgPublicationScope dbg_scope;
+#endif
+    // code that a sandbox governs, unless this is the trusted commit of a lazy value, whose creator decides
+    QorePublication pub(cids, count, trusted_build, trusted_build ? governed_creator : qore_caller_is_sandboxed());
+    if (qore_process_wide_registration_of_intern("publish a value", &value, 1, xsink, &pub)) {
+        return -1;
+    }
+    // everything succeeded: the shared marks are set last, so that a refused publication marks nothing as shared
+    pub.share();
+    // the objects were shared: the publication succeeded, also if releasing the last reference to an object that
+    // another thread dropped meanwhile runs a destructor that raises (its exception is not the caller's)
+    pub.selected.release(nullptr);
+    return 0;
+}
+
+int qore_check_publication_intern(const QoreValue value, ExceptionSink* xsink) {
+    assert(xsink);
+#ifdef DEBUG
+    DbgPublicationScope dbg_scope;
+#endif
+    // the walks of qore_process_wide_registration_of_intern() for a publication before its first mark, and nothing
+    // after them: the admission of the calling code and, for code that a sandbox governs, its check of the value, which
+    // collects the objects that it visits as there (the objects are only referenced, and released below); for code
+    // that no sandbox governs, the first check of qore_publication_host()
+    std::string desc;
+    QoreRegisteredObjectList walked;
+    bool governed = false;
+    int rc = qore_process_wide_registration_decision(&value, 1, &desc, &walked.objects, &governed, true);
+    walked.release(xsink);
+    if (!rc && !governed) {
+        rc = qore_publication_check(&value, 1, false, nullptr, desc);
+    }
+    if (rc) {
+        qore_registration_raise(rc, "publish a value", desc, true, xsink);
+        return -1;
+    }
+    return *xsink ? -1 : 0;
+}
+
+int qore_freeze_published_objects(const QoreValue value, const QoreClass** classes, size_t count,
+        ExceptionSink* xsink) {
+    assert(xsink);
+    assert(classes || !count);
+    std::vector<qore_classid_t> cids;
+    try {
+        cids.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            assert(classes[i]);
+            if (classes[i]) {
+                cids.push_back(classes[i]->getID());
+            }
+        }
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
+    return qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, false, xsink);
+}
+
+int qore_resolve_publication_classes(const QoreListNode* paths, std::vector<qore_classid_t>& cids,
+        ExceptionSink* xsink) {
+    assert(xsink);
+    // resolved once, in the calling code's Program
+    QoreProgram* pgm = getProgram();
+    try {
+        ConstListIterator i(paths);
+        while (i.next()) {
+            const QoreValue v = i.getValue();
+            if (v.getType() != NT_STRING) {
+                xsink->raiseException("UNKNOWN-CLASS", "a class path to select the objects to freeze must be a "
+                    "string; got type '%s'", v.getFullTypeName());
+                return -1;
+            }
+            // a short string is held inline, with no node
+            QoreStringValueHelper path(v, QCS_DEFAULT, xsink);
+            if (*xsink) {
+                return -1;
+            }
+            const QoreClass* cls = pgm ? pgm->findClass(path->c_str(), xsink) : nullptr;
+            if (*xsink) {
+                return -1;
+            }
+            if (!cls) {
+                xsink->raiseException("UNKNOWN-CLASS", "cannot resolve class '%s' to select the objects to freeze",
+                    path->c_str());
+                return -1;
+            }
+            cids.push_back(cls->getID());
+        }
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
+    return 0;
+}
+
+#ifdef DEBUG
+void qore_dbg_publication_busy_next(int n) {
+    qore_dbg_publication_busy_n = n > 0 ? n : 0;
+}
+#endif
 
 #ifdef DEBUG
 void qore_dbg_registered_change_check_stop_next() {

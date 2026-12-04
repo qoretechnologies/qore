@@ -707,6 +707,13 @@ manager), with a comment at each, and so cache nothing for code that any sandbox
 uncached): the `SqlUtil` table cache, the schema files that `Hl7v2SchemaRegistry::loadFile()` caches and the schemes
 that a caller's loader gives `ConnectionSchemeCache::getSchemeImpl()`.
 
+A registry that publishes a model of objects to every Program (types, fields, schemas) calls
+`SandboxManager::freezePublishedObjects(value, class_paths)` (C++ `qore_freeze_published_objects()`) after it has
+validated the value, outside of its lock and before it stores it, instead of `checkProcessWideRegistrationOf()`: it
+registers the value with the same admission, without waiting for any lock (`SANDBOX-REGISTRATION-BUSY` is
+retryable), and sets the shared mark on every object of the selected classes that the value reaches; a child that it
+attaches later to a published object is published first (see `design/sandbox-published-objects.md`).
+
 #### Objects that a registration accepted
 
 A value-aware registration check (`qore_check_process_wide_registration_of()`, and so

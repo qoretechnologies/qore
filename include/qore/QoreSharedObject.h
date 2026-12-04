@@ -397,4 +397,48 @@ DLLEXPORT void qore_mark_process_constant_object(QoreObject* obj);
 //! available
 #define QORE_HAVE_REGISTERED_OBJECT_CHECK 1
 
+//! Publishes a value to every Program of the process: registers it process-wide and freezes the objects of the given
+//! classes that it reaches (qore#6945, qore#6947)
+/** The C++ form of \c SandboxManager::freezePublishedObjects(); one walk of the value, which waits for no lock:
+    - the registration: the value is registered process-wide as qore_check_process_wide_registration_of() registers
+      it, with the same admission: code that no sandbox governs is admitted; code that a trusted (governed) sandbox
+      governs is admitted for a value that records no sandbox (one created in \c SandboxManager::callDetached());
+      restricted code, code that acts for it, and code under an isolation domain are refused, and so is code whose
+      sandbox cannot be resolved (fails closed)
+    - the freeze: every object of a selected class (its class or a base class, at any access level, has the class ID
+      of one of \a classes)
+      that the value reaches, through lists, hashes and the members of any object at every access level (also
+      \c private:internal members), gets the shared mark (qore_share_object()): restricted code then cannot change,
+      delete, copy or serialize it.  An object of any other class is registered, but not marked as shared.
+      References, and weak references to lists and hashes, are not followed
+
+    Before anything is marked, every object that the walk reaches is checked: an object that records the provenance of
+    a sandbox (also an object of a library class that restricted code created), an object of a class that sandboxed
+    code declared (or with such a base class), and code or a callback with origin restrictions are refused.  The walk
+    takes the lock of an object only if it is free: a lock held refuses the publication with \c SANDBOX-REGISTRATION-BUSY
+    (it can be made again); no Qore code, method, gate or iterator of the value is called.  The limits of the calling
+    code's sandbox and the cancellation of the thread are checked every 4096 values.  The shared marks are set last,
+    once everything succeeded: a refused publication marks nothing as shared (objects that its walk marked as
+    registered stay registered; see \c SandboxManager::isRegisteredObject()).
+
+    Trusted code that attaches a child to an object that it published must publish the child first, with the same
+    classes, before it attaches it: the freeze is not applied to it automatically.
+
+    @param value the value to publish
+    @param classes the classes whose objects are frozen; identity is by class ID, so that a class of another Program
+    with the same name and signature is not selected
+    @param count the number of classes
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the publication is refused, \c SANDBOX-REGISTRATION-BUSY
+    if a lock that another thread holds stopped it
+
+    @return 0 if the value was published, -1 if an exception was raised (nothing was marked as shared)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_freeze_published_objects(const QoreValue value, const QoreClass** classes, size_t count,
+        ExceptionSink* xsink);
+
+//! defined if qore_freeze_published_objects() is available
+#define QORE_HAVE_FREEZE_PUBLISHED_OBJECTS 1
+
 #endif

@@ -208,7 +208,14 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
         // so that what the builder creates (an object or a callback of library code) records none of them and can be
         // published (qore#7745); not for a sandbox with an isolation domain, whose domain would be lost: what its
         // builder creates keeps its provenance and is not published; fails closed (nothing is detached)
-        if (qore_caller_is_sandboxed()) {
+        if (!qore_caller_is_sandboxed()) {
+            created_by_host = true;
+        } else {
+            // only the creator's own code sets the publication classes (qore#6945); with no Program, no code may
+            created_by_sandboxed = true;
+            if (QoreProgram* pgm = getProgram()) {
+                creator_pgm_id = pgm->getProgramId();
+            }
             // checked in depth when it is published, whether or not the build is detached (fails closed: also if
             // the sandbox cannot be resolved)
             deep_publish = true;
@@ -348,6 +355,13 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         // a value that code which a sandbox governs created: also what the value holds, as for a process-wide
         // registration of such code (qore#7745)
         lazy_shared_check_value(*value, what, deep_publish, xsink);
+        // the process-shared commit publishes the value: it is registered and the objects of the classes selected
+        // are frozen before it is stored; a refusal stores nothing (qore#6945).  The classes are read without the
+        // lock: they are set only while no build runs (see setPublicationClasses())
+        if (!*xsink && !publication_cids.empty()) {
+            qore_freeze_published_objects_intern(*value, publication_cids.data(), publication_cids.size(), true,
+                deep_publish, xsink);
+        }
     }
     // a value that is not published is released before the lock is taken again: no value is released, and so no
     // destructor runs, with the lock held, which the visitor of the registration walks takes (qore#7882)
@@ -368,6 +382,42 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
     cond.broadcast();
     rv = entry->value.refSelf();
     return 1;
+}
+
+int QoreLazySharedValue::setPublicationClasses(std::vector<qore_classid_t>& cids, ExceptionSink* xsink) {
+    // the classes of a value that host code created are host code's choice: code that a sandbox governs could
+    // otherwise turn the freeze of its objects off (qore#6945)
+    if (created_by_host && qore_caller_is_sandboxed()) {
+        xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot set the publication "
+            "classes of a lazy shared value that code which no sandbox governs created");
+        return -1;
+    }
+    // the classes of a value that code which a sandbox governs created are the choice of that code: the code of
+    // another Program could otherwise set them first, which the creator's own call could then not change
+    if (created_by_sandboxed) {
+        QoreProgram* pgm = getProgram();
+        if (!creator_pgm_id || !pgm || pgm->getProgramId() != creator_pgm_id) {
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "only the code of the Program that created a lazy "
+                "shared value in a sandbox can set its publication classes");
+            return -1;
+        }
+    }
+    AutoLocker al(&l);
+    // set once: a later call cannot change the classes that the creator chose (qore#6945)
+    if (publication_set) {
+        xsink->raiseException("LAZYSHAREDVALUE-PUBLICATION-ERROR", "the publication classes of a lazy shared value "
+            "are already set; they are set only once");
+        return -1;
+    }
+    // a build reads the classes without the lock
+    if (entry->built || entry->builder_tid.load(std::memory_order_relaxed)) {
+        xsink->raiseException("LAZYSHAREDVALUE-PUBLICATION-ERROR", "the publication classes of a lazy shared value "
+            "must be set before its value is built");
+        return -1;
+    }
+    publication_cids.swap(cids);
+    publication_set = true;
+    return 0;
 }
 
 QoreValue QoreLazySharedValue::getSlow(int64 timeout_ms, ExceptionSink* xsink) {
