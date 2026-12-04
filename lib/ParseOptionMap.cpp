@@ -29,10 +29,10 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include <qore/ParseOptionMap.h>
 #include <qore/Restrictions.h>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 opt_map_t ParseOptionMap::map;
 rev_opt_map_t ParseOptionMap::rmap;

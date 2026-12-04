@@ -35,6 +35,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreURL.h>
 #include <qore/QoreHttpClientObject.h>
 #include <qore/HttpClientConnectionManager.h>
@@ -106,7 +107,6 @@
 #include <netdb.h>
 #include <unistd.h>
 #include <cinttypes>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // issue #3564: set the I/O timeout for reading an incoming HTTP header after an aborted outbound chunked transfer
 static const int ABORTED_TIMEOUT_MS = 5000;

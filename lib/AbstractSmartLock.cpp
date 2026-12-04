@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/AbstractSmartLock.h>
 #ifdef DEBUG
 #include "qore/intern/qore_thread_intern.h"
@@ -44,7 +45,6 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 //! debug builds only: where the Qore code that holds a smart lock exclusively took it

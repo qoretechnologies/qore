@@ -30,6 +30,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreSerializable.h"
 #include "qore/intern/QC_Serializable.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -54,7 +55,6 @@
 #include <vector>
 #include <algorithm>
 #include <memory>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // a type, class, enum or module name in serialized data is resolved as a C string, which would be cut at a NUL
 // character and name another type, class, enum or module than the data does

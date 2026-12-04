@@ -32,6 +32,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreRuntimeDiagnostic.h"
@@ -63,7 +64,6 @@
 #include <cstring>
 #include <string>
 #include <vector>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // Monotonic counter for globally unique object hashes.  Pointer addresses
 // alone are not unique because malloc reuses freed addresses; the counter

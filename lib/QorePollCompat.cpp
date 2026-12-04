@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QorePollCompat.h"
 
 #ifdef HAVE_POLL
@@ -89,7 +90,6 @@ bool qore_poll_needs_select(const struct pollfd* fds, nfds_t nfds) {
 
 #ifdef DARWIN
 #include "qore/intern/QoreForkHandlers.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 //! a named pipe whose end a read of its File has returned (see qore_fifo_end_read_set())

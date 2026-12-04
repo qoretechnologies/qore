@@ -29,12 +29,12 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/unicode-case-data.h"
 #include "qore/intern/qore_encoding_private.h"
 
 #include <cctype>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 //! the number of elements in a statically-sized array
 #define QORE_ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))

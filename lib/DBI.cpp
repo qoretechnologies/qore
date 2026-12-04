@@ -31,6 +31,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/qore_dbi_private.h"
 #include "qore/intern/QoreException.h"
@@ -43,7 +44,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 typedef std::map<std::string, std::string> strstrmap_t;
 // never destroyed: code run at exit can use it (qore#8458)

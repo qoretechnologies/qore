@@ -31,6 +31,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreUtf8.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
@@ -76,7 +77,6 @@
 static QORE_INTERN_NOINLINE QoreString* qore_own_source_copy(const QoreString* str);
 #include <set>
 #include <string>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // to be used for trim
 // never destroyed: code run at exit can use it (qore#8458)
