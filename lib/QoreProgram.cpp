@@ -3179,6 +3179,11 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
             // no foreign thread can enter the Program from now on (see canEnterIntern()): the decision above is
             // final, and is made before any of the Program's data is destroyed
             foreign_teardown_tid = foreignThreadsLeftIntern() || foreign_wait_deadline_us ? q_gettid() : 0;
+            if (foreign_teardown_tid) {
+                // the lookup now refuses the other foreign threads: the checks of method calls cached for classes of
+                // this Program are not found from now on (runtimeMethodCheckCacheable(), qore#8451)
+                qore_bump_method_dispatch_epoch();
+            }
             need_cleanup = true;
         }
     }

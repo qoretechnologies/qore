@@ -11052,8 +11052,11 @@ QoreValue qore_class_private::evalMemberGate(QoreObject* self, const char* nme, 
 }
 
 bool qore_class_private::runtimeMethodCheckCacheableSlow() const {
-    // a class with a source Program (not one that it has released, nor a builtin class), in a thread whose trusted
-    // build, if any, has no isolation, whose refusal of the Program the lookup raises (qore#6536)
+    // a class with a source Program, in a thread whose trusted build, if any, has no isolation, whose refusal of the
+    // Program the lookup raises (qore#6536); the source Program is tested as defence in depth: it is released only in
+    // the teardown of the Program (deleteClassData()), after the method dispatch epoch has changed, which makes the
+    // entries of the class stale, and a builtin class, which has none, is never in another Program's teardown
+    // (qore#8451)
     return spgm.load(std::memory_order_acquire) && !qore_sandbox_isolation_active();
 }
 

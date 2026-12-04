@@ -46,8 +46,11 @@ DLLLOCAL uint64_t qore_get_method_dispatch_epoch();
     by name was found and accessible (qore_class_private::checkMethodForEval()), so that the next call on an object of
     the same class from the same class context needs no lookup (issue #5824).  The method found depends only on the
     class and the class context while the class's source Program is stable
-    (qore_class_private::runtimeMethodLookupIsStable()); the caller tests that and that the object has not been
-    deleted on every call.  An entry also records the method dispatch epoch (qore_get_method_dispatch_epoch()), which
+    (qore_class_private::runtimeMethodLookupIsStable()), or while the source Program of a class of another Program is
+    alive and no isolation of a trusted build is active on the thread
+    (qore_class_private::runtimeMethodCheckCacheable(), qore#8451); the caller tests that and that the object has not been deleted on every
+    call.  An entry for a class of another Program is marked foreign (set()): the inline test of JIT code, which tests
+    none of these conditions, takes it for a miss.  An entry also records the method dispatch epoch (qore_get_method_dispatch_epoch()), which
     changes when a method table changes and when a class is destroyed: a class allocated later at the address of a
     destroyed one does not match its entry.
 

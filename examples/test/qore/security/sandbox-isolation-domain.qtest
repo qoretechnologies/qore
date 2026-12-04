@@ -708,7 +708,6 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
         return p;
     }
 
-    #! creates the Program of a tenant's interface
     #! runs sandbox-isolation-domain/dot-arg-call.q in a child process in each execution mode (qore#8451)
     /** the inline cache test of a native call site is made only in native code, which runs from the first call when
         the native compilation is synchronous
@@ -736,6 +735,7 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
         }
     }
 
+    #! creates the Program of a tenant's interface
     private Program tenant(*string domain, string name) {
         SandboxManager m();
         m.setUncontrolledApiPolicy(True);
