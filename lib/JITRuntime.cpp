@@ -2530,7 +2530,7 @@ bool qore_call_target_cache_hit(const QoreCallTargetCheckCache* cache, const Qor
     QoreProgram* pgm;
     runtime_get_program_and_class(pgm, ctx);
     const QoreClass* cls = obj->getClass();
-    return qore_class_private::get(*cls)->runtimeMethodLookupIsStable(pgm) && cache->hit(cls, ctx);
+    return qore_class_private::get(*cls)->runtimeMethodCheckCacheable(pgm) && cache->hit(cls, ctx);
 }
 
 bool qore_call_target_cache_hit_static(const QoreCallTargetCheckCache* cache, const QoreValue& target,
@@ -2545,7 +2545,7 @@ bool qore_call_target_cache_hit_static(const QoreCallTargetCheckCache* cache, co
     const QoreObject* obj = static_cast<const QoreObject*>(n);
     const QoreClass* cls = obj->getClass();
     return qore_object_private::isValidOfClass(obj, nullptr, nullptr, true)
-        && qore_class_private::get(*cls)->runtimeMethodLookupIsStable(pgm) && cache->hit(cls, ctx);
+        && qore_class_private::get(*cls)->runtimeMethodCheckCacheable(pgm) && cache->hit(cls, ctx);
 }
 
 extern "C" DLLEXPORT bool qore_rt_call_target_cache_hit(const QoreCallTargetCheckCache* cache,

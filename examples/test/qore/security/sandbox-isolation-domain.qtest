@@ -15,6 +15,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Mime
+%requires ../../TestInterpreter.qm
 %exec-class SandboxIsolationDomainTest
 
 #! the code of a tenant
@@ -125,6 +126,14 @@ nothing sub build_call_loop(code c, int n) {
     for (int i = 0; i < n; ++i) {
         c();
     }
+}
+
+#! the number of times that dot_arg_call() evaluated its argument
+our int dot_arg_evaluated;
+
+#! host code (a function, compiled in the compiled modes): calls a method by name with an argument that runs code
+list<string> sub dot_arg_call(object o) {
+    return o.make(++dot_arg_evaluated);
 }
 
 #! trusted code that a build runs: parses code in a Program that the caller gives it
@@ -482,6 +491,8 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
             \boundDebuggerOps());
         addTestCase("a worker started in a tenant's build runs other work under its submitter's isolation",
             \sharedWorker());
+        addTestCase("a call site's cached check of another tenant's class is not used in a build, in each execution "
+            "mode", \cachedCheckModes());
         set_return_value(main());
     }
 
@@ -697,6 +708,33 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
         return p;
     }
 
+    #! runs sandbox-isolation-domain/dot-arg-call.q in a child process in each execution mode (qore#8451)
+    /** the inline cache test of a native call site is made only in native code, which runs from the first call when
+        the native compilation is synchronous
+    */
+    cachedCheckModes() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string script = get_script_dir() + "sandbox-isolation-domain/dot-arg-call.q";
+        string expected = "host ok 1\nhost ok 2\nhost ok 3\n"
+            + strmul("build SANDBOX-ISOLATION-ERROR\n", 3)
+            + "evaluated 3\n";
+        foreach hash<auto> run in ((
+                {"mode": "ast"},
+                {"mode": "ir"},
+                {"mode": "jit"},
+                {"mode": "tiered", "env": "QORE_IR_THRESHOLD=1 "},
+                {"mode": "jit", "env": "QORE_JIT_SYNC_COMPILE=1 "},
+                {"mode": "tiered", "env": "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "},
+            )) {
+            string label = sprintf("%s%s", run.env ?? "", run.mode);
+            int rc;
+            string out = backquote(sprintf("%s%s -b --enable-debug --exec-mode=%s %s 2>&1", run.env ?? "",
+                qore_bin, run.mode, script), \rc);
+            assertEq(0, rc, label + ": exit status (output: " + out + ")");
+            assertEq(expected, out, label);
+        }
+    }
+
     #! creates the Program of a tenant's interface
     private Program tenant(*string domain, string name) {
         SandboxManager m();
@@ -767,6 +805,18 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
             assertThrows("SANDBOX-ISOLATION-ERROR", "isolation domain 'b'.*isolation domain 'a'", \a.callFunction(),
                 ("call", BuildCallArgs, (dot_call, (b_obj,))), "call by name " + i);
         }
+        # a call by name whose argument can run code, whose call site found the method outside a build, is refused in
+        # the build before its argument is evaluated: the site's cached check of a class of another Program is not used
+        # while an isolation is active (qore#8451)
+        dot_arg_evaluated = 0;
+        for (int i = 0; i < 3; ++i) {
+            assertEq(i + 1, dot_arg_call(b_obj).size(), "call by name with an argument outside the build " + i);
+        }
+        for (int i = 0; i < 3; ++i) {
+            assertThrows("SANDBOX-ISOLATION-ERROR", "isolation domain 'b'.*isolation domain 'a'", \a.callFunction(),
+                ("call", BuildCallArgs, (\dot_arg_call(), (b_obj,))), "call by name with an argument " + i);
+        }
+        assertEq(3, dot_arg_evaluated, "the argument of a refused call is not evaluated");
         assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("call", BuildCallFirst, ((b_ref,), 10)));
         assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("call", BuildCallReturned, (a_returning, 10)));
         assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("call", BuildThreadCall, (b_ref, 10)));

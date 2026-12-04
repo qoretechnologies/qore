@@ -103,20 +103,22 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
 
         #! the return value of each call, its Program entries (and exits) and context switches, the same for each call
         /** A call whose arguments can run code (an expression, a new object, a call reference) looks its method up
-            before it evaluates them, to check the call target, and again for the call, in each execution mode (see
-            qore_check_call_target(); an AST call releases the Program entry of its lookup before it evaluates them:
-            qore_eval_call_args(), qore#8207); the overloaded method is called twice by each call, and the recursive
-            call enters the target three times
+            before it evaluates them, to check the call target, and again for the call (see qore_check_call_target();
+            an AST call releases the Program entry of its lookup before it evaluates them: qore_eval_call_args(),
+            qore#8207); in the compiled modes, the call site caches a check that found the method, so that only its
+            first call enters the Program for it (\c compiled: the entries of each call there, qore#8451); the
+            overloaded method is called twice by each call, and the recursive call enters the target three times (its
+            nested calls find the check of its first call)
         */
         const Expected = {
             "get": {"rv": 1, "entries": 1, "switches": 1},
             "args": {"rv": 5, "entries": 1, "switches": 1},
-            "given": {"rv": "sx!", "entries": 2, "switches": 1},
+            "given": {"rv": "sx!", "entries": 2, "switches": 1, "compiled": (2, 1, 1)},
             "static": {"rv": 7, "entries": 1, "switches": 1},
             "overloaded": {"rv": 3, "entries": 2, "switches": 2},
             "throws": {"rv": "BOOM", "entries": 1, "switches": 1},
-            "temp-object": {"rv": 1, "entries": 2, "switches": 1},
-            "recursive": {"rv": 2, "entries": 6, "switches": 3},
+            "temp-object": {"rv": 1, "entries": 2, "switches": 1, "compiled": (2, 1, 1)},
+            "recursive": {"rv": 2, "entries": 6, "switches": 3, "compiled": (4, 3, 3)},
         };
 
         const TargetModes = (EM_AST, EM_IR, EM_JIT);
@@ -252,7 +254,12 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
                         }
                     }
                 } else {
-                    assertEq(ref, actual, label);
+                    # the call site caches the check of a call whose argument can run code, which found the method,
+                    # so that only its first call enters the Program for it (qore#8451)
+                    hash<string, list<string>> exp = ref;
+                    exp."temp-object"[1] = exp."temp-object"[2] = replace(exp."temp-object"[0], "entries=2 exits=2",
+                        "entries=1 exits=1");
+                    assertEq(exp, actual, label);
                 }
             }
         }
@@ -467,8 +474,11 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
         hash<string, list<string>> expected;
         foreach hash<auto> i in (Expected.pairIterator()) {
             hash<auto> exp = i.value;
-            expected{i.key} = map sprintf("rv=%y entries=%d exits=%d switches=%d", exp.rv, exp.entries, exp.entries,
-                exp.switches), xrange(3);
+            list<int> entries = (exp.compiled && caller_mode != EM_AST)
+                ? exp.compiled
+                : (map exp.entries, xrange(3));
+            expected{i.key} = map sprintf("rv=%y entries=%d exits=%d switches=%d", exp.rv, $1, $1, exp.switches),
+                entries;
             actual{i.key} = map sprintf("rv=%y entries=%d exits=%d switches=%d", $1.rv, $1.entries, $1.exits,
                 $1.switches), results{i.key};
         }
