@@ -41,8 +41,9 @@ module TestInterpreter {
     (a test compiled for a batch run started more than 13,000 processes that way).
 
     qore_interpreter() and qcc_compiler() take the interpreter and qcc from the environment that the test runner sets
-    (\c QORE_BINARY, which run_tests.sh exports, or \c QORE_BIN, \c QORE_EXECUTABLE; \c QCC, \c QORE_QCC), then, in
-    an interpreted test only, from the running interpreter, and never return the running executable of a compiled test.
+    (\c QORE_BINARY, which run_tests.sh exports, or \c QORE_BIN, \c QORE_EXECUTABLE for the interpreter; \c QCC,
+    \c QORE_QCC, \c QORE_QCC_EXECUTABLE or \c QCC_BIN for the compiler), then, in an interpreted test only, from
+    the running interpreter, and never return the running executable of a compiled test.
 
     A compiled test that loads this module or calls qore_interpreter() or qcc_compiler() records its executable in
     the environment, which its child processes inherit; if one of them is the same executable, the module's
@@ -228,7 +229,8 @@ public namespace TestInterpreter {
     }
 
     #! returns qcc: the one configured in the environment, the one next to the interpreter, or the one in the PATH
-    /** An interpreter in a build directory (one with \c CMakeCache.txt) takes only the qcc of its build: a qcc found
+    /** The first nonempty override wins in this order: \c QCC, \c QORE_QCC, \c QORE_QCC_EXECUTABLE, \c QCC_BIN.
+        An interpreter in a build directory (one with \c CMakeCache.txt) takes only the qcc of its build: a qcc found
         in the \c PATH (an installed one) links the programs that it compiles to its own libqore, which they then load
         instead of the build's (on macOS, where the dynamic loader finds libqore through the path that qcc records in
         the program, issue #7029).
@@ -237,7 +239,7 @@ public namespace TestInterpreter {
     */
     public *string sub qcc_compiler() {
         guard_recursion();
-        foreach *string candidate in ((ENV.QCC, ENV.QORE_QCC, ENV.QORE_QCC_EXECUTABLE)) {
+        foreach *string candidate in ((ENV.QCC, ENV.QORE_QCC, ENV.QORE_QCC_EXECUTABLE, ENV.QCC_BIN)) {
             if (candidate && !is_own_executable(candidate)) {
                 return absolute_command_path(candidate);
             }
@@ -255,6 +257,17 @@ public namespace TestInterpreter {
         }
         *string found = trim(`command -v qcc 2>/dev/null`);
         return found && !is_own_executable(found) ? found : NOTHING;
+    }
+
+    #! Returns qcc for a test case that needs to compile native code
+    /** @throw TEST-SKIPPED-EXCEPTION no compiler is available for the selected interpreter
+    */
+    public string sub require_qcc_compiler() {
+        *string compiler = qcc_compiler();
+        if (!compiler) {
+            throw "TEST-SKIPPED-EXCEPTION", "qcc is unavailable for the selected interpreter " + qore_interpreter();
+        }
+        return compiler;
     }
 
     #! fails if a compiled test runs itself in a child process, and records the executable for child processes
