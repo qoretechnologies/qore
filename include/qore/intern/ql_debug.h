@@ -619,6 +619,14 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! creating the connection for its origin and is about to wait for it, with the manager's create_lock_ held (armed
     //! only with a release Counter of 0, the point only reports it; qore#8307)
     CreateWait,
+    //! Socket::waitForQuicClientStreamDrain() is about to wait for the send buffer of a client stream to drain, as
+    //! the send loops of HttpClientIo's Http3ClientConnection and of the native HTTP/3 client connection do (the
+    //! waiting thread; qore#8432)
+    QuicClientDrainWait,
+    //! a streamed response of SocketQuicSendStreamingResponsePollOperation found the stream's send buffer full and
+    //! is about to wait for the client's acknowledgements (the I/O thread; armed with a release Counter of 0, the point
+    //! only reports it; qore#8432)
+    QuicStreamingResponseFull,
     //! the number of hold points
     Count,
 };
