@@ -214,9 +214,12 @@ The model predicts about 2.9 s, so it is conservative for a module of several sm
 The passes that make the quadratic term are register allocation (`RegAllocBase::allocatePhysRegs`, 22% to 40% of
 the compile of 800 to 1600 straight-line statements, growing 6x to 11x per doubling) and, for functions with many
 promotable locals, `SROA`, `PromoteMemToReg` and `IDFCalculator` (about 4x per doubling together). The slot
-simplification (qore#8317) and the cleanup slots in the cleanup frame (qore#8350) removed most of the second part. A
-change that shortens the live ranges of the values that
-cross the calls of long straight-line code would lower `b` for the rest and could raise the caps: qore#8380.
+simplification (qore#8317) and the cleanup slots in the cleanup frame (qore#8350) removed most of the second part,
+and the late lowering of the cleanup frame (qore#8380, below) the walks of SROA over its users. Code generation
+(`llc`) is most of the rest for large functions (28 s against 10 s for the optimization of an 800-statement function
+with locals on the runtime stack): qore#8382. A change that shortens the live ranges of the values that cross the
+calls of long straight-line code, or reuses the slots of the frame (qore#8381), would lower `b` for the rest and could
+raise the caps.
 
 ## The cleanup frame
 
@@ -227,7 +230,60 @@ linearly with the function. `QORE_IR_OPT_STATS` prints a `cleanup-frame` line fo
 users of the frame and the uses of the slot addresses as lowered (before the slot simplification);
 `ir/JITCleanupFrameCost.qtest` checks that they grow linearly and that the frame has a few users besides the slot
 addresses for each statement (the calls that release the temporaries of a statement with a table of their own,
-qore#8350). Hiding the frame from the optimizer with
-`llvm.launder.invariant.group` saved 3% to 5% of the whole compile of functions with thousands of slots, but changed
-the code (the escape of the frame at the entry removes the tail markers that let dead stores be removed), so it was
-not adopted; qore#8380 lowers opaque frame intrinsics late instead.
+qore#8350).
+
+The optimizer does not see the frame as an alloca (qore#8380): `finalizeCleanupFrame()` makes it with a call of
+`qore.frame.new`, which `QoreIRToLLVM::lowerCleanupFrames()` makes an alloca after the optimization passes, before
+the code generation of the JIT and of qcc (see the cleanup frame in
+[`qore-jit-aot-current-state.md`](qore-jit-aot-current-state.md)). The users of the frame are the same, but SROA, which
+walks every use of an alloca on each of its runs (it has no limit, see below), and the passes that look for allocas no
+longer walk them. The `cleanup-frame` line ends with `frame=intrinsic` (or `frame=alloca` with
+`QORE_JIT_DISABLE_FRAME_INTRINSIC`, for diagnosis only), and a `cleanup-frame-lowered` line follows for each lowered
+frame. Measured with callgrind of `opt -passes='default<O3>'` on the lowered modules of the 400-statement functions
+of #8317 (LLVM 21):
+
+|!function|!alloca|!qore.frame.new|!change|!launder (not adopted)
+|rtstack-400 (2826 slots)|26.02e9|22.71e9|-12.7%|22.73e9
+|calls-400 (2004 slots)|16.67e9|15.10e9|-9.4%|15.19e9
+
+The machine code of these functions and of their 800-statement forms is identical with either frame (llc -O2) when
+lowered in the lab, as is the optimized IR apart from the form of the alloca. In the JIT and in qcc, a function whose
+locals stay on the runtime stack keeps some accesses to the frame that the alloca loses, as dead-store elimination, GVN
+and EarlyCSE use rules that hold only for allocas (see the cleanup frame in
+[`qore-jit-aot-current-state.md`](qore-jit-aot-current-state.md)): dead stores of zero to slots before the exits, the
+release of slots that still hold the zeros of the memset on the stack-overflow path, and the whole memset. `noalias` on
+the result of the call gave the same code at a slightly higher cost (22.72e9 for rtstack-400), so it is not used. Hiding
+the frame with `llvm.launder.invariant.group` saved about as much but changed the code: the launder is an escape of the
+frame at the entry, so TailCallElim marked no call after it. The lowering instead clears the `tail` markers that
+TailCallElim gave because it did not see an alloca (the memset of the frame, at least), so the markers are those of the
+alloca.
+
+## LLVM's per-pass limits
+
+The budget bounds the compile cost of a module as a whole because LLVM bounds only some of the walks of its passes.
+These are the limits that the walks of the passes have in LLVM 21 (`release/21.x`), the release the measurements
+above used. A pass with a limit gives up (or answers conservatively) past it, so its cost per query is bounded, but
+the number of queries still grows with the function; a pass without one walks everything:
+
+|!option|!default|!what it bounds
+|`capture-tracking-max-uses-to-explore`|100 (150 on `main`)|the uses that capture tracking walks before it assumes a capture (CaptureTracking.cpp)
+|`memssa-check-limit`|100|the clobber walk of MemorySSA (MemorySSA.cpp)
+|`dse-memoryssa-scanlimit`|150|the accesses that DSE scans for each store (DeadStoreElimination.cpp)
+|`dse-memoryssa-walklimit`|90|the MemorySSA steps of DSE for each store
+|`dse-memoryssa-partial-store-limit`|5|the partial stores that DSE merges
+|`dse-memoryssa-defs-per-block-limit`|5000|the definitions of a block that DSE considers
+|`dse-memoryssa-path-check-limit`|50|the blocks of the path checks of DSE
+|`memdep-block-scan-limit`|100|the instructions that MemoryDependenceAnalysis scans in a block
+|`memdep-block-number-limit`|200|the blocks that MemoryDependenceAnalysis scans
+|`gvn-max-num-deps`|100|the dependences of a load that GVN looks at
+|`gvn-max-block-speculations`|600|the blocks that GVN speculates through
+|`gvn-max-num-visited-insts`|100|the instructions that GVN visits for a load
+|`gvn-max-num-insns`|100|the instructions of a block that GVN looks back through
+|`earlycse-mssa-optimization-cap`|500|the MemorySSA queries of EarlyCSE
+|`instcombine-max-sink-users`|32|the users that InstCombine considers for a sink
+|`instcombine-maxarray-size`|1024|the arrays that InstCombine looks into
+|`dom-conditions-max-uses`|20|the uses of a value that the dominating-condition queries look at (ValueTracking.cpp, `main`)
+|SROA|none|every use of each alloca, on each run (`AllocaSlices`; a call given the address only marks it escaped, and the walk goes on); the only option is `sroa-skip-mem2reg`
+
+SROA was what the users of the cleanup frame cost (above). The caps of the budget (above) are measured on whole
+compiles, so they include what these limits leave.
