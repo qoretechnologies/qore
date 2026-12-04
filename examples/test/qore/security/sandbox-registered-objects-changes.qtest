@@ -1895,10 +1895,7 @@ string sub weak_swap(string key) {
     compiledTest() {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        *string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE;
-        if (!qcc_bin && is_file(dirname(qore_bin) + DirSep + "qcc")) {
-            qcc_bin = dirname(qore_bin) + DirSep + "qcc";
-        }
+        *string qcc_bin = TestInterpreter::qcc_compiler();
         if (!qcc_bin) {
             testSkip("the in-tree qcc executable is not available; set QCC to test compiled code");
         }
