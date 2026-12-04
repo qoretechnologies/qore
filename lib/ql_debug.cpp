@@ -30319,6 +30319,9 @@ static QoreValue f_dbg_release_detached_async_io_sockets(const QoreListNode* par
     The arming is stored on the shared mutation context, so arming a DatasourcePool covers whichever
     pooled connection the calling thread is allocated.
 
+    A statement that a mutation observer callback issues in the thread (re-entrantly, under the same declaration)
+    never takes the arming, so the abort reaches the declared operation's own statement at the armed boundary.
+
     @param ds the Datasource or DatasourcePool to arm
     @param op_id the exact declared operation identity to abort on; an empty string disarms
     @param when the boundary; see @ref sql_mutation_debug_fault_codes

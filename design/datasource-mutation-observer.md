@@ -466,7 +466,11 @@ It arms a one-shot connection abort for an exact declared `op_id`, at either
 `SQL_MUTATION_FAULT_AFTER_EXEC` (after the statement has been executed and before any commit, giving
 `LOST_CONNECTION` with `replay_safe` `True`) or `SQL_MUTATION_FAULT_ON_COMMIT` (with the
 `commit_in_progress` flag set, giving `COMMIT_AMBIGUOUS`).  An arming that does not match the
-current operation's `op_id` is left untouched, and a match consumes it.
+current operation's `op_id` is left untouched, and a match consumes it.  A statement that an observer
+callback issues itself (a write fence that reads a row at `PRE_EXEC`, for example) runs under the
+same declaration but is not the declared operation: it never takes the arming, as its events are not
+dispatched either, so the abort reaches the application statement at the boundary it was armed for
+(#8358).
 
 Three properties make this a real outcome rather than a simulated one:
 

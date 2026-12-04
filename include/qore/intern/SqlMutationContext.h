@@ -307,7 +307,8 @@ public:
     /** The arming is one-shot, so a test can never see a second abort it did not ask for, and it is
         consumed only by the exact boundary it names: an operation passes several boundaries, so
         matching on the operation alone would let an earlier boundary swallow an arming meant for a
-        later one.
+        later one.  A statement that an observer callback issues in the calling thread never takes
+        it: it runs under the declaration of the operation but is not that operation.
 
         @param op_id the declared operation identity at the boundary being passed
         @param when the boundary being passed; see @ref sql_mutation_debug_fault_codes

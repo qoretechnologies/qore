@@ -313,6 +313,12 @@ bool SqlMutationContext::dbgTakeArmedFault(const char* op_id, int when) {
         return false;
     }
     AutoLocker al(m);
+    // a statement that an observer callback issues in this thread is not the declared operation, though it runs under
+    // its declaration: it is not offered the arming, as its events are not dispatched (issue #8358)
+    tmap_t::const_iterator i = tmap.find(q_gettid());
+    if (i != tmap.end() && i->second.depth) {
+        return false;
+    }
     // the arming is consumed only when the operation and the boundary both match: an operation
     // passes several boundaries, so consuming it on the operation alone would let an earlier
     // boundary silently swallow an arming meant for a later one
