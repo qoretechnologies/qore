@@ -110,16 +110,19 @@ DLLLOCAL void qore_fifo_end_read_clear(int fd);
     A File that takes an end records its descriptor only (qore_fifo_end_read_set()), so that the end keeps the numbers
     of the read that returned it.
 
-    The end keeps two sequence numbers.  The number noted before the read started (@p start): only a descriptor set
-    before then takes the end (see qore_fifo_seq_set()), as a writer can open the pipe between the read's return and
-    the recording, and a reader opened after that writer must wait for it (qore#8473).  And a new number taken when
-    the end is recorded: a read that started before then does not forget the end (see
-    qore_fifo_pipe_end_read_clear()).
+    The end keeps two sequence numbers.  The number noted right after the read returned (@p returned): only a
+    descriptor set before then takes the end (see qore_fifo_seq_set()), as it was open while the last writer was
+    connected; a writer can open the pipe between the read's return and the recording, and a reader opened after that
+    writer must wait for it (qore#8473).  The number noted before the read started cannot be used, as a blocking read
+    can wait in the kernel while a whole writer connects and closes, and a File opened meanwhile must take the end.
+    The window that remains is the time between the read's return and the load of the number: a File set then takes
+    the end although it was opened after it.  And a new number taken when the end is recorded: a read that started
+    before then does not forget the end (see qore_fifo_pipe_end_read_clear()).
 
     @param fd the descriptor
-    @param start the value of qore_fifo_seq_now() before the read
+    @param returned the value of qore_fifo_seq_now() right after the read returned the end
 */
-DLLLOCAL void qore_fifo_pipe_end_read_record(int fd, uint64_t start);
+DLLLOCAL void qore_fifo_pipe_end_read_record(int fd, uint64_t returned);
 
 //! Returns true if a read of a File in this process has returned the end of the descriptor's named pipe, and no
 //! read has returned data from the pipe since (Darwin only)
@@ -135,10 +138,12 @@ DLLLOCAL void qore_fifo_pipe_end_read_record(int fd, uint64_t start);
     closes the pipe during that read is lost for every reader.  So the end that a reader in another process has read
     is not seen.
 
-    Only an end whose read started after the descriptor was set is taken (see qore_fifo_seq_set()): a descriptor
-    opened after the end, while a new writer may be connected, waits for that writer.  A descriptor that was open at
-    the end, but whose File did not read it, takes it also after a new writer has opened the pipe, as long as the pipe
-    has no data: the same trade-off that the File whose read returned the end makes for its own descriptor (qore#8008).
+    Only an end whose read returned after the descriptor was set is taken (see qore_fifo_seq_set()): a descriptor
+    opened after the read returned the end, while a new writer may be connected, waits for that writer (qore#8473); the
+    time between the read's return and the load of the end's number is the exception (see
+    qore_fifo_pipe_end_read_record()).  A descriptor set before the read returned the end, but whose File did not read
+    it, takes it, also after a new writer has opened the pipe, as long as the pipe has no data: the same trade-off that
+    the File whose read returned the end makes for its own descriptor (qore#8008).
 
     The pipes are recorded until a read returns data from the pipe (qore_fifo_pipe_end_read_clear()), or until no
     descriptor of the process refers to the pipe any more (qore_fifo_descriptor_closing()).  A record can outlive the
@@ -162,16 +167,16 @@ DLLLOCAL bool qore_fifo_pipe_end_read(int fd, uint64_t since);
 DLLLOCAL void qore_fifo_pipe_end_read_clear(int fd, uint64_t seq);
 
 //! Returns the current sequence number of the ends of named pipes and of the descriptors set (Darwin only)
-/** A read notes it before it starts (one atomic load): an end that its read returns is recorded with it (see
-    qore_fifo_pipe_end_read_record()), and an end recorded later is not forgotten by the read (see
-    qore_fifo_pipe_end_read_clear())
+/** A read notes it before it starts (one atomic load), so that an end recorded later is not forgotten by the read (see
+    qore_fifo_pipe_end_read_clear()); a read that returns the end notes it again right after it returned, and the end
+    is recorded with that number (see qore_fifo_pipe_end_read_record())
 */
 DLLLOCAL uint64_t qore_fifo_seq_now();
 
 //! Takes a new sequence number for a descriptor that a File sets (Darwin only)
-/** The number is higher than that noted before any read that started before, and not higher than that noted before
-    any read that starts later (see qore_fifo_seq_now()): the File takes an end that a read that started after the
-    descriptor was set returned (qore#8473), but not an end whose read started before
+/** The number is higher than that noted after any read that returned before, and not higher than that noted after
+    any read that returns later (see qore_fifo_seq_now()): the File takes an end that a read returned after the
+    descriptor was set, but not one that a read returned before (qore#8473)
 */
 DLLLOCAL uint64_t qore_fifo_seq_set();
 
