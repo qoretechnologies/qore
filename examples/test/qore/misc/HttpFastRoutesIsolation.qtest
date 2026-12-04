@@ -33,6 +33,8 @@ class HttpFastRoutesIsolationTest inherits QUnit::Test {
         #! the headers that these files may include besides the standard library
         const AllowedQoreIncludes = (
             "qore/common.h",
+            # includes only qore/common.h and the standard library (qore#8450)
+            "qore/intern/QoreNeverDestroyed.h",
             "qore/intern/HttpFastRoutes.h",
             "qore/intern/HttpFastPublished.h",
             "qore/intern/HttpFastRequest.h",
