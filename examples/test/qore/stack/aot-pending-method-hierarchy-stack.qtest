@@ -93,7 +93,6 @@ printf(\"%dK: %s\\n\", kb, result);
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string timeout_cmd;
         TmpDir tmp("qore-aot-pending-method-hierarchy-");
@@ -105,10 +104,6 @@ printf(\"%dK: %s\\n\", kb, result);
     constructor() : QUnit::Test("AotPendingMethodHierarchyStackTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QORE_QCC_EXECUTABLE ?? libqore_dir + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
             "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
         trim timeout_cmd;
@@ -208,10 +203,8 @@ printf(\"%dK: %s\\n\", kb, result);
     }
 
     private testAot() {
-        if (!is_file(qcc_bin) && !strlen(backquote("command -v qcc 2>/dev/null || true"))) {
-            testSkip("qcc is not available");
-        }
         string exe = tmp.path + DirSep + "load-module-aot";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf("env LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O3 -o %s %s 2>&1; "
             "echo EXIT=$?", libqore_dir, libqore_dir, qcc_bin, exe, child));
         assertRegex("EXIT=0", compile_out, "AOT compile: " + compile_out);

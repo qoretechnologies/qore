@@ -16,7 +16,6 @@ class GenericNoNarrowTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? libdir + DirSep + "qcc";
         string prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
             + " QORE_LIBDIR=" + quote(libdir) + " ";
     }
@@ -64,6 +63,7 @@ class GenericNoNarrowTest inherits QUnit::Test {
         string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/" + name + ".expected");
         TmpDir tmp("generic-no-narrow-");
         string exe = tmp.path + "/values";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         checked(prefix + quote(qcc_bin) + sprintf(" -O%d -o ", opt) + quote(exe) + " " + quote(worker));
         assertTrue(is_file(exe), "qcc produced the executable");
         foreach bool debug in (False, True) {
