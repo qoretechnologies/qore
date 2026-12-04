@@ -722,7 +722,7 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
                 {"mode": "ast"},
                 {"mode": "ir"},
                 {"mode": "jit"},
-                {"mode": "tiered"},
+                {"mode": "tiered", "env": "QORE_IR_THRESHOLD=1 "},
                 {"mode": "jit", "env": "QORE_JIT_SYNC_COMPILE=1 "},
                 {"mode": "tiered", "env": "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "},
             )) {

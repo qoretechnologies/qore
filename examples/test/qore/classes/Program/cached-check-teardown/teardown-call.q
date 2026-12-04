@@ -25,7 +25,8 @@ object sub mk() {
 # keeps the calling thread in the Program until it is released
 int sub block(Queue qin, Queue qout) {
     qout.push(True);
-    qin.get();
+    # bounded, so that the child ends also when a step of the host fails before it releases the thread
+    qin.get(60s);
     return 1;
 }
 ";
