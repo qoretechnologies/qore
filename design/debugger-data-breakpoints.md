@@ -8,7 +8,10 @@ variables and objects, the reporting of writers that cannot be stopped, and the 
 ## Principle: detect at the debugger events, not in the stores
 
 A watched value is compared with a snapshot at the debugger events of a thread:
-`ThreadLocalProgramData::dbgStep()`, `dbgFunctionExit()` and `dbgException()` (lib/QoreProgram.cpp).  These events
+`ThreadLocalProgramData::dbgStep()`, `dbgSyntheticBlockStep()` (the entry of a block in debug IR and native code, such
+as the body of a loop), `dbgFunctionExit()` and `dbgException()` (lib/QoreProgram.cpp).  Every event that can call
+the debugger compares first: the debugger's callback ends with the resynchronization of the snapshots (see "Stop
+delivery"), which would take a change that was not compared as the new snapshot without reporting it.  These events
 run in every execution mode while a debugger is attached and never without one: a call that starts while a debugger
 is attached runs in the AST interpreter or as debug IR, and native frames that were already running give step events
 through `qore_rt_dbg_step()`.  No store path of any mode (the AST lvalue operators, the IR store opcodes and slot
