@@ -652,6 +652,14 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! released its lock, and is about to abort them, which waits for the I/O thread of the socket (the aborting
     //! thread; armed for the server operation's object; qore#8496)
     ServerAbortInner,
+    //! an abort() of an HTTP/2 or HTTP/3 server poll operation found the inner operations taken by another abort
+    //! that aborts them, and is about to wait for it (the waiting thread, without the operation's lock; armed for
+    //! the server operation's object; qore#8496)
+    ServerAbortWait,
+    //! Http3ServerPollOperation::shutdown() submitted the shutdown notice of a session and is about to record its
+    //! outcome (the shutting-down thread, without the operation's lock; armed for the server operation's object;
+    //! qore#8496)
+    ServerShutdownNotice,
     //! the number of hold points
     Count,
 };

@@ -45631,13 +45631,18 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     is about to check that they are quiet (both on the advancing thread; qore#8472); \c "server-abort-inner": an
     HTTP/2 or HTTP/3 server poll operation's abort() closed the operation and released its lock, and is about to abort
     its inner operations, which waits for the I/O thread of the socket (the aborting thread, armed for the server
-    operation; qore#8496)
+    operation; qore#8496); \c "server-abort-wait": another abort() of such an operation found its inner operations
+    taken by the first and is about to wait until they are aborted (the waiting thread, without the operation's lock,
+    armed for the server operation; qore#8496); \c "server-shutdown-notice": Http3ServerPollOperation::shutdown()
+    submitted the shutdown notice of a session and is about to record its outcome (the shutting-down thread, without
+    the operation's lock, armed for the server operation; qore#8496)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read" and
     \c "stream-end-dispatched", \c "stream-end-close" and \c "continue-poll" points, and the server poll operation
-    of the \c "server-abort-inner" point (the object is compared, not referenced)
+    of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice" points (the object is
+    compared, not referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, or the point is already armed
 */
@@ -45712,6 +45717,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClockParked);
     } else if (!strcmp(name->c_str(), "server-abort-inner")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ServerAbortInner);
+    } else if (!strcmp(name->c_str(), "server-abort-wait")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ServerAbortWait);
+    } else if (!strcmp(name->c_str(), "server-shutdown-notice")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ServerShutdownNotice);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();

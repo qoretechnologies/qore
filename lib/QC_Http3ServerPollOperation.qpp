@@ -606,6 +606,7 @@ void Http3ServerPollOperationPriv::abort(ExceptionSink* xsink) {
     // takes op_lock (see takeInnerOpsToAbortLocked())
     ReferenceHolder<SocketQuicServerPollOperation> r(xsink);
     ReferenceHolder<SocketPollOperationBase> s(xsink);
+    bool wait_inner;
     {
         AutoLocker al(op_lock);
         h3_state.store(H3State::CLOSED, std::memory_order_release);
@@ -617,16 +618,16 @@ void Http3ServerPollOperationPriv::abort(ExceptionSink* xsink) {
         // rationale: deferring release to QoreObject destruction can run the deref
         // after the owning program's data has been torn down.
         persistent_session_queues_.clear();
-        takeInnerOpsToAbortLocked(r, s);
+        wait_inner = takeInnerOpsToAbortLocked(r, s);
     }
-    abortInnerOps(r, s, xsink);
+    abortInnerOps(r, s, wait_inner, xsink);
 }
 
-void Http3ServerPollOperationPriv::takeInnerOpsToAbortLocked(ReferenceHolder<SocketQuicServerPollOperation>& r,
+bool Http3ServerPollOperationPriv::takeInnerOpsToAbortLocked(ReferenceHolder<SocketQuicServerPollOperation>& r,
         ReferenceHolder<SocketPollOperationBase>& s) {
     assert(h3_state.load(std::memory_order_acquire) == H3State::CLOSED);
     if (inner_ops_taken) {
-        return;
+        return inner_abort_gate.runningLocked();
     }
     inner_ops_taken = true;
     if (read_op) {
@@ -637,22 +638,32 @@ void Http3ServerPollOperationPriv::takeInnerOpsToAbortLocked(ReferenceHolder<Soc
         send_op->ref();
         s = send_op;
     }
+    if (*r || *s) {
+        inner_abort_gate.startLocked();
+    }
+    return false;
 }
 
 void Http3ServerPollOperationPriv::abortInnerOps(ReferenceHolder<SocketQuicServerPollOperation>& r,
-        ReferenceHolder<SocketPollOperationBase>& s, ExceptionSink* xsink) {
+        ReferenceHolder<SocketPollOperationBase>& s, bool wait, ExceptionSink* xsink) {
+    if (!*r && !*s) {
+        if (wait) {
+            inner_abort_gate.wait(op_lock, *self);
+        }
+        return;
+    }
+    ServerInnerAbortGate::End end(inner_abort_gate, op_lock);
 #ifdef DEBUG
     // a test holds the thread here, with the inner operations taken and op_lock released, while the I/O thread
     // continues the operation (qore#8496)
-    if (*r || *s) {
-        qore_dbg_http_hold(QoreDbgHttpHoldPoint::ServerAbortInner, *self);
-    }
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::ServerAbortInner, *self);
 #endif
+    // the shared abort entry, which does not overlap a step of the operation by another caller (qore#8311)
     if (*r) {
-        r->abort(xsink);
+        qore_socket_poll_op_abort(*r, xsink);
     }
     if (*s) {
-        s->abort(xsink);
+        qore_socket_poll_op_abort(*s, xsink);
     }
 }
 
@@ -810,6 +821,7 @@ void Http3ServerPollOperationPriv::shutdown(int64_t session_id, ExceptionSink* x
     // continues the operation: they are made without op_lock (qore#8496)
     ReferenceHolder<SocketQuicServerPollOperation> r(xsink);
     ReferenceHolder<SocketPollOperationBase> s(xsink);
+    bool wait_inner = false;
     {
         AutoLocker al(op_lock);
         H3State state = h3_state.load(std::memory_order_acquire);
@@ -826,26 +838,35 @@ void Http3ServerPollOperationPriv::shutdown(int64_t session_id, ExceptionSink* x
         } else {
             // No session to shut down — close immediately
             h3_state.store(H3State::CLOSED, std::memory_order_release);
-            takeInnerOpsToAbortLocked(r, s);
+            wait_inner = takeInnerOpsToAbortLocked(r, s);
         }
     }
     if (!session_id) {
-        abortInnerOps(r, s, xsink);
+        abortInnerOps(r, s, wait_inner, xsink);
         return;
     }
 
     ExceptionSink notice_xsink;
     sock_obj->submitQuicShutdownNotice(session_id, &notice_xsink);
+#ifdef DEBUG
+    // a test holds the thread here, after the notice and before its outcome is recorded, while it aborts the
+    // operation (qore#8496)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::ServerShutdownNotice, *self);
+#endif
     {
         AutoLocker al(op_lock);
         shutdown_notice_pending = false;
         if (notice_xsink) {
-            QoreStringValueHelper desc_str(notice_xsink.getExceptionDesc());
-            // closes the operation
-            setError("HTTP3-SHUTDOWN-ERROR",
-                *desc_str ? desc_str->c_str() : "GOAWAY shutdown notice failed", xsink);
+            // an operation that was closed meanwhile (abort()) keeps its outcome: the failure of the notice is not
+            // recorded as its error
+            if (h3_state.load(std::memory_order_acquire) != H3State::CLOSED) {
+                QoreStringValueHelper desc_str(notice_xsink.getExceptionDesc());
+                // closes the operation
+                setError("HTTP3-SHUTDOWN-ERROR",
+                    *desc_str ? desc_str->c_str() : "GOAWAY shutdown notice failed", xsink);
+            }
             notice_xsink.clear();
-            takeInnerOpsToAbortLocked(r, s);
+            wait_inner = takeInnerOpsToAbortLocked(r, s);
         } else if (h3_state.load(std::memory_order_acquire) != H3State::CLOSED) {
             // an operation that was closed meanwhile (abort(), an error) stays closed
             drain_start = std::chrono::steady_clock::now();
@@ -853,7 +874,7 @@ void Http3ServerPollOperationPriv::shutdown(int64_t session_id, ExceptionSink* x
             h3_state.store(H3State::DRAINING, std::memory_order_release);
         }
     }
-    abortInnerOps(r, s, xsink);
+    abortInnerOps(r, s, wait_inner, xsink);
 }
 
 void Http3ServerPollOperationPriv::startReadRequest(ExceptionSink* xsink) {
