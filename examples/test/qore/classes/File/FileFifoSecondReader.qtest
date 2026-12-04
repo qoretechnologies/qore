@@ -79,6 +79,8 @@ class FileFifoSecondReaderTest inherits QUnit::Test {
             \nonblockingNoDataAtEndTest());
         addTestCase("a read that found no data does not forget an end read after it",
             \noDataKeepsLaterEndTest());
+        addTestCase("a later end read by a reader at an earlier end", \laterEndTest());
+        addTestCase("a waiting reader when a reader at an earlier end reads a later end", \waitingLaterEndTest());
         set_return_value(main());
     }
 
@@ -597,6 +599,75 @@ class FileFifoSecondReaderTest inherits QUnit::Test {
             assertEq(NOTHING, rv.hang, i.key + ": the third reader did not hang");
             assertEq(NOTHING, rv.value, i.key + ": the third reader reads the end");
         }
+    }
+
+    #! makes the state of the later-end tests: B has read the end of a first writer, and A has read the data of a
+    #! second writer, which is still connected; returns the FIFO with the second writer
+    private hash<auto> laterEndFifo() {
+        hash<auto> fifo = openFifo();
+        File a = fifo.readers[0];
+        File b = fifo.readers[1];
+        File w1 = fifo.writer;
+        w1.close();
+        assertEq(NOTHING, b.readBinary(-1, ReadTimeout), "B reads the end of the first writer");
+        # the readers are open, so a nonblocking open for writing does not fail
+        File w2();
+        w2.open2(fifo.path, O_WRONLY | O_NONBLOCK);
+        w2.write("y");
+        assertEq(binary("y"), a.readBinary(1, ReadTimeout), "A reads the data of the second writer");
+        return fifo + {"w2": w2};
+    }
+
+    #! a reader whose read returned an earlier end records the end of a later writer for the other readers
+    /** B has read the end of a first writer, and A the data of a second one; when the second writer closes, B's read
+        of the end must be recorded for A, which no wait tells on macOS, although B's own end was set before
+    */
+    laterEndTest() {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("no FIFOs on this platform");
+        }
+        hash<auto> fifo = laterEndFifo();
+        File w2 = fifo.w2;
+        w2.close();
+        File b = fifo.readers[1];
+        assertEq(NOTHING, b.readBinary(-1, ReadTimeout), "B reads the end of the second writer");
+        hash<auto> rv = waitRead(fifo.path, startRead(fifo.path, fifo.readers[0],
+            auto sub (File f) { return f.readBinary(-1, ReadTimeout); }));
+        assertEq(NOTHING, rv.err, "A raised no exception");
+        assertEq(NOTHING, rv.hang, "A did not hang");
+        assertEq(NOTHING, rv.value, "A reads the end of the second writer");
+    }
+
+    #! a reader that waits when a reader at an earlier end reads the end of a later writer returns that end
+    /** A's wait is held by dbg_hold_fd_wait() (a debug build of the library) right before it waits; the second writer
+        closes and B, whose read returned the end of the first writer, reads the end, and only then is A released
+    */
+    waitingLaterEndTest() {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("no FIFOs on this platform");
+        }
+        if (!exists_function("dbg_hold_fd_wait")) {
+            testSkip("the wait is held with dbg_hold_fd_wait(), which only a debug build of the library has");
+        }
+        hash<auto> fifo = laterEndFifo();
+        File a = fifo.readers[0];
+        Counter held(1);
+        Counter release(1);
+        call_function("dbg_hold_fd_wait", a.getPollableDescriptor(), held, release);
+        hash<auto> state = startRead(fifo.path, a, auto sub (File f) { return f.readBinary(-1); });
+        # A is held right before its wait; if it is not held in time, the test goes on, so that the read ends and no
+        # thread is left, and fails below
+        bool was_held = !held.waitForZero(ReadTimeoutMs);
+        File w2 = fifo.w2;
+        w2.close();
+        File b = fifo.readers[1];
+        assertEq(NOTHING, b.readBinary(-1, ReadTimeout), "B reads the end of the second writer");
+        release.dec();
+        hash<auto> rv = waitRead(fifo.path, state);
+        assertTrue(was_held, "A was held before its wait");
+        assertEq(NOTHING, rv.err, "A raised no exception");
+        assertEq(NOTHING, rv.hang, "A did not hang");
+        assertEq(NOTHING, rv.value, "A returns the end of the second writer");
     }
 
     #! makes a FIFO and opens it with two blocking readers and a writer; returns them with the path
