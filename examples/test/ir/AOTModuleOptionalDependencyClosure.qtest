@@ -102,12 +102,6 @@ printf(\"%d\\n\", ModA6157::a());
             shellQuote(libqore_dir), shellQuote(libqore_dir));
     }
 
-    #! The path of this build's qcc, or NOTHING if it has none
-    private *string qccBin() {
-        string qcc_bin = dirname(qore_bin) + "/qcc";
-        return is_executable(qcc_bin) ? qcc_bin : NOTHING;
-    }
-
     private static writeFile(string path, string data) {
         File f();
         f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
@@ -118,10 +112,7 @@ printf(\"%d\\n\", ModA6157::a());
     #! Compiles the module \a name in \a module_dir, where the modules that it requires are found, with its depfile
     #! and the fingerprints of its sources, as the build compiles it
     private compileModule(string module_dir, string name) {
-        *string qcc_bin = qccBin();
-        if (!qcc_bin) {
-            testSkip("this build has no qcc");
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string qmod = module_dir + "/" + name + ".qmod";
         string out = backquote(sprintf("{ %s QORE_MODULE_DIR=%s %s%s -m -o %s --depfile=%s %s; echo EXIT=$?; } 2>&1",
             env(), shellQuote(module_dir), timeoutPrefix(300), shellQuote(qcc_bin), shellQuote(qmod),
@@ -135,7 +126,7 @@ printf(\"%d\\n\", ModA6157::a());
 
         # the build's check of the qmods, which runs in the environment of the compile, finds ModA out of date
         string out = backquote(sprintf("{ %s QORE_MODULE_DIR=%s %s%s --check-module-sources %s; echo EXIT=$?; } 2>&1",
-            env(), shellQuote(module_dir), timeoutPrefix(60), shellQuote(qccBin()),
+            env(), shellQuote(module_dir), timeoutPrefix(60), shellQuote(TestInterpreter::require_qcc_compiler()),
             shellQuote(module_dir + "/ModA6157.qmod")));
         assertRegex("EXIT=0", out, label + ": the check runs: " + out);
         assertRegex("ModA6157\\.qmod' is out of date: .*optional module 'OptDep6157'", out,
