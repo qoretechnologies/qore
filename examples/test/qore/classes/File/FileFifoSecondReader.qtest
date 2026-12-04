@@ -68,6 +68,8 @@ class FileFifoSecondReaderTest inherits QUnit::Test {
         addTestCase("a new writer's data", \newWriterTest());
         addTestCase("a timeout with a writer", \writerTimeoutTest());
         addTestCase("isDataAvailable()", \isDataAvailableTest());
+        addTestCase("a reader opened after the end", \readerAfterEndTest());
+        addTestCase("a reader waiting when the other one reads the end", \waitingAtEndTest());
         set_return_value(main());
     }
 
@@ -212,6 +214,83 @@ class FileFifoSecondReaderTest inherits QUnit::Test {
             # the wait reports the end at once; the timeout only bounds a wait that misses it
             assertTrue(b.isDataAvailable(ReadTimeout), label + ": the second reader is readable at the end");
             assertEq(NOTHING, b.read(-1, ReadTimeout), label + ": the second reader reads the end");
+        }
+    }
+
+    #! a reader opened after the end, while a new writer is connected, waits for that writer's data
+    readerAfterEndTest() {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("no FIFOs on this platform");
+        }
+        string path = sprintf("%s%sf-%d", dir, DirSep, ++count);
+        if (mkfifo(path)) {
+            throw "MKFIFO-ERROR", sprintf("%s: %s", path, strerror(errno()));
+        }
+        # A's nonblocking open does not wait for a writer
+        File a();
+        a.open2(path, O_RDONLY | O_NONBLOCK);
+        File w1();
+        w1.open2(path, O_WRONLY);
+        w1.write("x");
+        w1.close();
+        assertEq(binary("x"), a.readBinary(-1, ReadTimeout), "the first reader reads the data and the end");
+        # a new writer, which stays connected; A is open, so a nonblocking open for writing does not fail
+        File w2();
+        w2.open2(path, O_WRONLY | O_NONBLOCK);
+        # C's open returns at once, as the pipe has a writer
+        File c();
+        c.open2(path, O_RDONLY);
+        assertThrows("FILE-READ-TIMEOUT", \c.read(), (-1, 500ms), "a reader opened after the end waits for the "
+            "new writer");
+        assertThrows("FILE-READ-TIMEOUT", \c.readBinary(), (-1, 0), "a read with a zero timeout does not return the "
+            "end either");
+        w2.write("y");
+        w2.close();
+        assertEq("y", c.read(-1, ReadTimeout), "the reader reads the new writer's data and the end");
+    }
+
+    #! a second reader that is already waiting when the first one reads the end returns the end
+    /** The wait of the second reader is reported by dbg_fd_wait_notify() (a debug build of the library) before the
+        writer closes, so the first reader's read of the end comes while the second one waits
+    */
+    waitingAtEndTest() {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("no FIFOs on this platform");
+        }
+        if (!exists_function("dbg_fd_wait_notify")) {
+            testSkip("the wait is reported with dbg_fd_wait_notify(), which only a debug build of the library has");
+        }
+        on_exit {
+            call_function("dbg_fd_wait_notify_clear");
+        }
+        hash<string, code> reads = {
+            "readBinary()": auto sub (File f) { return f.readBinary(-1); },
+            "read() with a timeout": auto sub (File f) { return f.read(-1, ReadTimeout); },
+            "readLine()": auto sub (File f) { return f.readLine(); },
+        };
+        foreach hash<auto> i in (reads.pairIterator()) {
+            hash<auto> fifo = openFifo();
+            File a = fifo.readers[0];
+            File b = fifo.readers[1];
+            Queue waiting();
+            call_function("dbg_fd_wait_notify", b.getPollableDescriptor(), waiting, True);
+            hash<auto> state = startRead(fifo.path, b, i.value);
+            # B waits for the pipe; if the report does not come, the test goes on, so that the read ends and no thread is
+            # left, and fails below
+            bool waited;
+            try {
+                waited = exists waiting.get(ReadTimeoutMs);
+            } catch (hash<ExceptionInfo> ex) {
+                waited = False;
+            }
+            File w = fifo.writer;
+            w.close();
+            assertEq(NOTHING, a.readBinary(-1, ReadTimeout), i.key + ": the first reader reads the end");
+            hash<auto> rv = waitRead(fifo.path, state);
+            assertEq(NOTHING, rv.err, i.key + ": the waiting reader raised no exception");
+            assertEq(NOTHING, rv.hang, i.key + ": the waiting reader did not hang");
+            assertEq(NOTHING, rv.value, i.key + ": the waiting reader returns the end");
+            assertTrue(waited, i.key + ": the second reader waited before the end was read");
         }
     }
 
