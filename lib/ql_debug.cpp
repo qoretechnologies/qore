@@ -46864,6 +46864,32 @@ static QoreValue f_dbg_background_start_failures(const QoreListNode* params, Run
     return h.release();
 }
 
+//! Makes the n-th instantiation of a local variable in the current thread fail with std::bad_alloc (qore#8447)
+/** n: the instantiation that fails from now on, 1 for the next one; 0 disarms the hook.  The instantiations of local
+    and closure-bound variables are counted (LocalVar::instantiate()), as when the thread's stack of local or closure
+    variables cannot allocate a new block
+*/
+static QoreValue f_dbg_fail_local_var_instantiation(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_local_var_instantiation(get_param_value(params, 0).getAsBigInt());
+    return QoreValue();
+}
+
+//! Returns the instantiations of local variables that dbg_fail_local_var_instantiation() failed in the current thread
+//! since the last call, and resets the counts (qore#8447)
+/** @return a hash: \c local: the instantiations on the local variable stack, \c closure: the instantiations of
+    closure-bound variables
+*/
+static QoreValue f_dbg_local_var_instantiation_failures(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 local, closure;
+    qore_dbg_take_local_var_instantiation_failures(local, closure);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("local", local, xsink);
+    h->setKeyValue("closure", closure, xsink);
+    return h.release();
+}
+
 //! Returns the number of bytes that the character offset functions of UTF-8 strings have walked or scanned in the
 //! current thread
 /** Tests that a character offset in the ASCII text at the start of a UTF-8 string is O(1) (issue #6138)
@@ -47937,6 +47963,10 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site", bigIntTypeInfo, QoreValue((int64)1), "n");
     qns.addBuiltinVariant("dbg_background_start_failures", f_dbg_background_start_failures, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_fail_local_var_instantiation", f_dbg_fail_local_var_instantiation,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    qns.addBuiltinVariant("dbg_local_var_instantiation_failures", f_dbg_local_var_instantiation_failures,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_trusted_build_from_flag_only_program", f_dbg_trusted_build_from_flag_only_program,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, codeTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_make_program_flag_only", f_dbg_make_program_flag_only, QCF_NO_FLAGS,
