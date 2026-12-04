@@ -1,0 +1,311 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - select(2) on one descriptor of a named pipe missing the end that a read of another one returned
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Every descriptor of a named pipe (FIFO) whose writers have all closed is at the end of the pipe: a File read of a
+# second descriptor returns the end (NOTHING) also once a read of the first one has returned it, as on Linux.  On
+# macOS, the kernel's end of a named pipe is the pipe's: once a read of any of its descriptors has returned it,
+# select(2) reports it on none of them (and poll(2) and kqueue never do), while read(2) of each descriptor returns 0 at
+# once as long as the pipe has no writer.  The reads of the second descriptor, which wait with select(2) before they
+# read, waited forever, or raised FILE-READ-TIMEOUT when given a timeout, and ReadOnlyFile::isDataAvailable() reported
+# no data (issue #8413).
+#
+# Each test opens a FIFO with two blocking readers, A and B: their opens wait for the writer's, which waits for a
+# reader.  A read of B that has not returned some seconds after the end has hung: the test fails, and the read is
+# cancelled (a File wait ends at once when its thread is cancelled), so that no thread is left.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires Util
+
+%exec-class FileFifoSecondReaderTest
+
+class FileFifoSecondReaderTest inherits QUnit::Test {
+    public {
+        #! the time in which a read of the end must return; a read that has not returned then has hung
+        const ReadTimeout = 10s;
+
+        #! the same timeout in milliseconds
+        const ReadTimeoutMs = 10000;
+
+        #! the data written to the pipes
+        const Data = <64617461>;
+
+    }
+
+    private {
+        #! the directory with the FIFOs
+        string dir;
+
+        #! the number of FIFOs made, for their names
+        int count = 0;
+    }
+
+    constructor() : QUnit::Test("FileFifoSecondReader", "1.0") {
+        # the reads of the second reader, by name; each one returns what the read returned
+        hash<string, code> reads = {
+            "read() without a timeout": auto sub (File f) { return f.read(-1); },
+            "read() with a timeout": auto sub (File f) { return f.read(-1, ReadTimeout); },
+            "read() with a zero timeout": auto sub (File f) { return f.read(-1, 0); },
+            "readBinary() without a timeout": auto sub (File f) { return f.readBinary(-1); },
+            "readBinary() with a timeout": auto sub (File f) { return f.readBinary(-1, ReadTimeout); },
+            "readShortBinary() with a timeout": auto sub (File f) { return f.readShortBinary(1024, ReadTimeout); },
+            "readLine()": auto sub (File f) { return f.readLine(); },
+            "getchar()": auto sub (File f) { return f.getchar(); },
+            "readi4()": auto sub (File f) { return f.readi4(); },
+        };
+        foreach hash<auto> i in (reads.pairIterator()) {
+            string name = i.key;
+            code read = i.value;
+            addTestCase(name, sub () { secondReaderTest(name, read); });
+        }
+        addTestCase("a waiting reader's data and end", \waitingReaderTest());
+        addTestCase("a new writer's data", \newWriterTest());
+        addTestCase("a timeout with a writer", \writerTimeoutTest());
+        addTestCase("isDataAvailable()", \isDataAvailableTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir("file-fifo-second-reader");
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! reads the end with the second reader, while the first one is open and once it has been closed
+    secondReaderTest(string name, code read) {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("no FIFOs on this platform");
+        }
+        # both variants run at once, so that a failure waits for one timeout only
+        hash<auto> fifos;
+        foreach bool close_first in ((False, True)) {
+            string variant = name + (close_first ? " after the first reader closed" : " with the first reader open");
+            fifos{variant} = openFifo();
+            File w = fifos{variant}.writer;
+            w.write(Data);
+            w.close();
+            File a = fifos{variant}.readers[0];
+            assertEq(Data, a.readBinary(-1), variant + ": the first reader reads the data and the end");
+            if (close_first) {
+                a.close();
+            } else {
+                assertEq(NOTHING, a.readBinary(-1, ReadTimeout), variant + ": the first reader reads the end again");
+            }
+            fifos{variant}.result = startRead(fifos{variant}.path, fifos{variant}.readers[1], read, True);
+        }
+        # every read is waited for before the results are checked, as a failed assertion ends the test case
+        date deadline = now_us() + ReadTimeout;
+        hash<auto> results = map {$1.key: waitRead($1.value.path, $1.value.result, deadline)},
+            fifos.pairIterator();
+        foreach hash<auto> i in (results.pairIterator()) {
+            hash<auto> rv = i.value;
+            assertEq(NOTHING, rv.err, i.key + ": the read raised no exception");
+            assertEq(NOTHING, rv.hang, i.key + ": the read did not hang");
+            assertEq(NOTHING, rv.value, i.key + ": the second reader reads the end");
+            assertEq(NOTHING, rv.again, i.key + ": the second reader reads the end again");
+        }
+    }
+
+    #! a reader that waits for the writer gets its data and the end; then the other reader reads the end
+    waitingReaderTest() {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("no FIFOs on this platform");
+        }
+        hash<auto> fifo = openFifo();
+        # B waits for the data, or reads it if it has been written by then: the result is the same
+        hash<auto> b_result = startRead(fifo.path, fifo.readers[1], auto sub (File f) { return f.readBinary(-1); });
+        File w = fifo.writer;
+        w.write(Data);
+        w.close();
+        hash<auto> rv = waitRead(fifo.path, b_result);
+        assertEq(NOTHING, rv.err, "the waiting reader raised no exception");
+        assertEq(NOTHING, rv.hang, "the waiting reader did not hang");
+        assertEq(Data, rv.value, "the waiting reader reads the data and the end");
+
+        rv = waitRead(fifo.path, startRead(fifo.path, fifo.readers[0],
+            auto sub (File f) { return f.readBinary(-1); }));
+        assertEq(NOTHING, rv.err, "the other reader raised no exception");
+        assertEq(NOTHING, rv.hang, "the other reader did not hang");
+        assertEq(NOTHING, rv.value, "the other reader reads the end");
+    }
+
+    #! once both readers have read the end, a new writer's data is read, and then the end again
+    newWriterTest() {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("no FIFOs on this platform");
+        }
+        hash<auto> fifo = openFifo();
+        File w = fifo.writer;
+        w.close();
+        list<File> readers = fifo.readers;
+        foreach File f in (readers) {
+            hash<auto> rv = waitRead(fifo.path, startRead(fifo.path, f,
+                auto sub (File f) { return f.readBinary(-1); }));
+            assertEq(NOTHING, rv.err, sprintf("reader %d raised no exception", $#));
+            assertEq(NOTHING, rv.hang, sprintf("reader %d did not hang", $#));
+            assertEq(NOTHING, rv.value, sprintf("reader %d reads the end", $#));
+        }
+        # the readers are open, so a nonblocking open for writing does not fail
+        w = new File();
+        w.open2(fifo.path, O_WRONLY | O_NONBLOCK);
+        w.write(Data);
+        w.close();
+        # B reads the new writer's data and the end; A then reads the end
+        foreach File f in ((readers[1], readers[0])) {
+            hash<auto> rv = waitRead(fifo.path, startRead(fifo.path, f,
+                auto sub (File f) { return f.readBinary(-1); }));
+            assertEq(NOTHING, rv.err, sprintf("read %d raised no exception", $#));
+            assertEq(NOTHING, rv.hang, sprintf("read %d did not hang", $#));
+            assertEq($# ? NOTHING : Data, rv.value, sprintf("read %d returns %s", $#,
+                $# ? "the end" : "the new writer's data and the end"));
+        }
+    }
+
+    #! a read of a pipe whose writer does not write still times out, for both readers
+    writerTimeoutTest() {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("no FIFOs on this platform");
+        }
+        hash<auto> fifo = openFifo();
+        foreach File f in (fifo.readers) {
+            assertThrows("FILE-READ-TIMEOUT", \f.read(), (-1, 100ms));
+            assertThrows("FILE-READ-TIMEOUT", \f.readBinary(), (-1, 0));
+        }
+        # the end is then read by both readers
+        File w = fifo.writer;
+        w.close();
+        foreach File f in (fifo.readers) {
+            hash<auto> rv = waitRead(fifo.path, startRead(fifo.path, f,
+                auto sub (File f) { return f.read(-1, ReadTimeout); }));
+            assertEq(NOTHING, rv.err, sprintf("reader %d raised no exception", $#));
+            assertEq(NOTHING, rv.hang, sprintf("reader %d did not hang", $#));
+            assertEq(NOTHING, rv.value, sprintf("reader %d reads the end", $#));
+        }
+    }
+
+    #! ReadOnlyFile::isDataAvailable() of the second reader reports the end that the first one has read
+    isDataAvailableTest() {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("no FIFOs on this platform");
+        }
+        foreach bool close_first in ((False, True)) {
+            string label = close_first ? "after the first reader closed" : "with the first reader open";
+            hash<auto> fifo = openFifo();
+            File w = fifo.writer;
+            w.close();
+            File a = fifo.readers[0];
+            assertEq(NOTHING, a.readBinary(-1, ReadTimeout), label + ": the first reader reads the end");
+            if (close_first) {
+                a.close();
+            }
+            File b = fifo.readers[1];
+            # the wait reports the end at once; the timeout only bounds a wait that misses it
+            assertTrue(b.isDataAvailable(ReadTimeout), label + ": the second reader is readable at the end");
+            assertEq(NOTHING, b.read(-1, ReadTimeout), label + ": the second reader reads the end");
+        }
+    }
+
+    #! makes a FIFO and opens it with two blocking readers and a writer; returns them with the path
+    private hash<auto> openFifo() {
+        string path = sprintf("%s%sf-%d", dir, DirSep, ++count);
+        if (mkfifo(path)) {
+            throw "MKFIFO-ERROR", sprintf("%s: %s", path, strerror(errno()));
+        }
+        # the readers' blocking opens wait for the writer's, which waits for a reader
+        list<*File> readers = (NOTHING, NOTHING);
+        list<string> errs();
+        Mutex m();
+        Counter opened(2);
+        for (int i = 0; i < 2; ++i) {
+            background sub (int n) {
+                on_exit opened.dec();
+                try {
+                    File f();
+                    f.open2(path, O_RDONLY);
+                    m.lock();
+                    on_exit m.unlock();
+                    readers[n] = f;
+                } catch (hash<ExceptionInfo> ex) {
+                    m.lock();
+                    on_exit m.unlock();
+                    push errs, get_exception_string(ex);
+                }
+            }(i);
+        }
+        File w();
+        w.open2(path, O_WRONLY);
+        # the readers' opens return once the writer's has
+        opened.waitForZero();
+        if (errs) {
+            throw "OPEN-ERROR", errs.join("; ");
+        }
+        return {
+            "path": path,
+            "readers": cast<list<File>>(readers),
+            "writer": w,
+        };
+    }
+
+    #! starts a read in a background thread; returns its state for waitRead()
+    /** @param path the path of the FIFO
+        @param f the reader
+        @param read the read
+        @param again if True, the reader reads again with a timeout once the read has returned
+    */
+    private hash<auto> startRead(string path, File f, code read, *bool again) {
+        hash<auto> state = {
+            "done": new Counter(1),
+            "result": new Queue(),
+            # the TID of the thread of the read, set below
+            "tid": 0,
+        };
+        Counter done = state.done;
+        Queue result = state.result;
+        state.tid = background sub () {
+            on_exit done.dec();
+            hash<auto> rv;
+            try {
+                rv.value = read(f);
+                if (again) {
+                    rv.again = f.read(-1, ReadTimeoutMs);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # no call that checks for cancellation is made here, as the thread can have been cancelled
+                rv.err = ex.err + ": " + ex.desc;
+            }
+            result.push(rv);
+        }();
+        return state;
+    }
+
+    #! waits for a read started with startRead(); a read that has not returned in the timeout is cancelled
+    /** @param path the path of the FIFO
+        @param state the state returned by startRead()
+        @param deadline the time by which the read must have returned; if not given, ReadTimeout from now
+    */
+    private hash<auto> waitRead(string path, hash<auto> state, *date deadline) {
+        Counter done = state.done;
+        # a timeout of 0 would wait without a limit
+        timeout wait = deadline ? max(1, (deadline - now_us()).durationMilliseconds()) : ReadTimeoutMs;
+        if (done.waitForZero(wait)) {
+            # the read is cancelled, which ends its wait at once, so that no thread is left
+            cancel_thread(state.tid, "the read of the end of a named pipe hung");
+            done.waitForZero();
+            Queue result = state.result;
+            hash<auto> rv = result.size() ? result.get() : {"err": "the read's thread ended without a result"};
+            rv.hang = sprintf("the read of %s did not return the end in %y", path, ReadTimeout);
+            return rv;
+        }
+        return state.result.get();
+    }
+}
