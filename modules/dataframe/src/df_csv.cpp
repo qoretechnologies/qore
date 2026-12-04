@@ -585,16 +585,25 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
         return;
     }
 
+    // a field after the sample that is not a value of the type of its column is null, with the value of a null cell
+    // of the type, as an empty field is (qore#8505): an integer out of the range of an int64 and a float out of the
+    // range of a double are not values of their type, as strtoll() and strtod() set ERANGE for them
     switch (cd.type) {
         case ColumnType::INT64: {
-            int64_t val = 0;
-            tryParseInt(field, val);
+            int64_t val;
+            if (!tryParseInt(field, val)) {
+                cd.null_mask[idx] = 1;
+                val = 0;
+            }
             cd.int_data.push_back(val);
             break;
         }
         case ColumnType::FLOAT64: {
-            double val = 0.0;
-            tryParseFloat(field, val);
+            double val;
+            if (!tryParseFloat(field, val)) {
+                cd.null_mask[idx] = 1;
+                val = std::numeric_limits<double>::quiet_NaN();
+            }
             ensureFloatCapacity(cd.float_data, cd.n_rows);
             cd.float_data(idx) = val;
             break;
@@ -602,12 +611,12 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
         case ColumnType::STRING:
             cd.str_data.push_back(field);
             break;
+        // readCSV() infers no boolean column (see inferCsvColumnType())
         case ColumnType::BOOL:
             cd.bool_data.push_back(
                 (field == "true" || field == "True" || field == "1") ? 1 : 0);
             break;
         case ColumnType::DATE: {
-            // a field after the sample that is not a date (or duration) of the column is null
             int64_t val = 0;
             if (!(cd.isDuration() ? tryParseCsvDuration(field, val) : tryParseCsvDate(field, val))) {
                 cd.null_mask[idx] = 1;
