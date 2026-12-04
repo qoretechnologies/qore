@@ -185,9 +185,9 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   as a loaded module is not checked again for the next Program (#5803, #6438)
         # - qlib-restricted-callers: each case loads the modules in a restricted Program in a child process of its own
         #   (#6337)
-        # - module-domains-process-info and UtilDomains-<n> (#6954): each case loads a library module first in a
-        #   restricted Program in a child process of its own, whose Programs set their own execution modes, as a
-        #   loaded module is not loaded again for the next Program
+        # - module-domains-process-info, UtilDomains-<n> and ConnectionProviderDomains-<n> (#6954): each case loads a
+        #   library module first in a restricted Program in a child process of its own, whose Programs set their own
+        #   execution modes, as a loaded module is not loaded again for the next Program
         # - module-own-options (#6874): each case loads library modules in both orders in restricted and unrestricted
         #   Programs in a child process of its own, whose Programs set their own execution modes
         # - nested-module-parse: the module is loaded in a child process whose module path holds it (#5803, #5938)
@@ -401,6 +401,8 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/library-aot-dependency-choice.qtest",
                                  "examples/test/qore/functions/user-functional-domains/UtilDomains-1.qtest",
                                  "examples/test/qore/functions/user-functional-domains/UtilDomains-2.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/ConnectionProviderDomains-1.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/ConnectionProviderDomains-2.qtest",
                                  "examples/test/qlib/DataProvider/TabularProfilerEncoding.qtest",
                                  "examples/test/qlib/DataProvider/QdpNoTty.qtest",
                                  "examples/test/qlib/DataProvider/QdpAppActionOptions.qtest",
