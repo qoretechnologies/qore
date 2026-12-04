@@ -28974,6 +28974,8 @@ static QoreValue f_dbg_async_io_wait_wait_registration_close(const QoreListNode*
 }
 
 //! Debug-only: advances the QUIC test clock of the process; see qore_quic_test_advance_clock()
+/** The process must not fork while an advance runs (see qore_quic_test_advance_clock())
+*/
 static QoreValue f_dbg_quic_advance_clock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64_t total = qore_quic_test_advance_clock(get_param_value(params, 0).getAsBigInt(), xsink);
     return *xsink ? QoreValue() : QoreValue(total);
@@ -28990,7 +28992,7 @@ static QoreValue f_dbg_quic_clock_advance_ms(const QoreListNode* params, Runtime
 /** A test that holds a step of an operation on an I/O thread reads with it that the advance waits for the step
 */
 static QoreValue f_dbg_quic_wait_clock_parking(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    int timeout_ms = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
     ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
     if (*xsink || !ctl_obj) {
         return QoreValue();
