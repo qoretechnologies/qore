@@ -24,7 +24,8 @@ class AOTRuntimeLocalReloadTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        # the build's qcc (TestInterpreter: the environment's, the one next to the interpreter, or the PATH's)
+        *string qcc = TestInterpreter::qcc_compiler();
         string source = get_script_dir() + "/AOTRuntimeLocalReload.qr";
         const Expected = "runtime-local-reload: ok\n";
     }
@@ -62,6 +63,10 @@ class AOTRuntimeLocalReloadTest inherits QUnit::Test {
     }
 
     private checkQcc() {
+        if (!qcc) {
+            testSkip("no qcc: none in the environment, next to the interpreter or in the PATH");
+        }
+        string compiler = qcc;
         TmpDir dir("qore-runtime-local-reload-");
         foreach string prefix in (("", "QORE_AOT_EH=1 ", "QORE_AOT_NO_DEBUG_INFO=1 ",
                 "QORE_DISABLE_AOT_INLINE_RELOAD_GUARD=1 ",
@@ -69,7 +74,7 @@ class AOTRuntimeLocalReloadTest inherits QUnit::Test {
                 "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {
             foreach string level in (("-O0", "-O3")) {
                 string executable = dir.path + "/fixture";
-                string ir = run((qcc, level, "--strip-source", "-o", executable, source),
+                string ir = run((compiler, level, "--strip-source", "-o", executable, source),
                     prefix + "QORE_DUMP_LLVM_IR=1 ");
                 # the top-level code reloads its locals lazily, with the helper behind the inline epoch compare
                 string top = toplevel(ir);
