@@ -28948,6 +28948,70 @@ void qore_ir_delete_method_dispatch_cache(QoreAOTMethodDispatchCache* cache) {
     delete cache;
 }
 
+//! the class context with which a call by name of \a o is looked up and keyed in its site's dispatch cache: the
+//! thread's, if it can access \a o's class privately (qore#8163)
+static QORE_INTERN_ALWAYS_INLINE const qore_class_private* qore_rt_object_site_class_ctx(QoreObject* o,
+        const QoreAOTDispatchThreadContext& thread_ctx) {
+    const qore_class_private* class_ctx = thread_ctx.class_ctx;
+    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*o->getClass(), class_ctx)) {
+        return nullptr;
+    }
+    return class_ctx;
+}
+
+//! returns true if a call by name of \a o can use its site's dispatch cache; then acquires the thread's record in
+//! \a thread_ctx if it has none yet
+/** A deleted object raises its error in evalMethod(), before any lookup; a call of a class or an object of another
+    Program is made by evalMethod(), whose lookup gives its entry into the Program to the call, which then enters it
+    once (qore#8207): the context check of a cached call (evalFoundMethod()) would enter it, and the call again
+    (qore#8163)
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_rt_object_site_cacheable(QoreObject* o,
+        QoreAOTDispatchThreadContext& thread_ctx) {
+    if (!o->isValid()
+            || qore_class_private::get(*o->getClass())->mayNeedCrossProgramDispatchEntryFrom(thread_ctx.pgm,
+                o->getProgram())) {
+        return false;
+    }
+    if (!thread_ctx.reader) {
+        thread_ctx.reader = qore_acquire_aot_dispatch_thread_reader();
+    }
+    return true;
+}
+
+//! a call by name of an object is keyed without its arguments: the choice depends on the class, the class context
+//! and the Programs, not on the arguments
+static constexpr std::array<const QoreTypeInfo*, QoreAOTMethodDispatchCacheEntry::MAX_ARGS>
+    qore_rt_object_site_no_arg_types{};
+static constexpr std::array<uint8_t, QoreAOTMethodDispatchCacheEntry::MAX_ARGS>
+    qore_rt_object_site_no_arg_states{};
+
+// documented in QoreJITIncludes.h
+void qore_rt_object_pseudo_site_record_found(std::atomic<QoreAOTMethodDispatchCache*>& site, QoreObject* o,
+        const char* method_name, const QoreMethod* method, uint64_t dispatch_epoch) {
+    assert(method);
+    // the calls that qore_rt_dot_eval_object_pseudo_site() makes without its cache are not recorded
+    if (!strcmp(method_name, "copy")) {
+        return;
+    }
+    QoreAOTMethodDispatchCache* cache = qore_rt_get_method_dispatch_cache(site);
+    if (!cache) {
+        return;
+    }
+    QoreAOTDispatchThreadContext thread_ctx;
+    qore_get_aot_dispatch_thread_context(thread_ctx);
+    const qore_class_private* class_ctx = qore_rt_object_site_class_ctx(o, thread_ctx);
+    if (!qore_rt_object_site_cacheable(o, thread_ctx)) {
+        return;
+    }
+    // the entry that the site records for the method that its own lookup finds (qore#8162); a change of the dispatch
+    // epoch since the lookup leaves the cache as it is
+    qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, o->getClass(), nullptr, class_ctx,
+        qore_rt_aot_dispatch_program_id(thread_ctx.pgm), qore_rt_aot_dispatch_program_id(o->getProgram()),
+        thread_ctx.parse_options, dispatch_epoch, qore_rt_object_site_no_arg_types,
+        qore_rt_object_site_no_arg_states, 0, method, nullptr, false, false, true);
+}
+
 //! the code of qore_rt_dot_eval_object_pseudo_site(); \a OBJECT: \a base is known to be an object (the copy that
 //! qore_rt_ir_dot_eval_by_name() calls)
 template <bool OBJECT>
@@ -28976,23 +29040,12 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_dot_eval_object_pseudo_site_im
     QoreObject* o = base.get<QoreObject>();
     QoreAOTDispatchThreadContext thread_ctx;
     qore_get_aot_dispatch_thread_context(thread_ctx);
-    const qore_class_private* class_ctx = thread_ctx.class_ctx;
-    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*o->getClass(), class_ctx)) {
-        class_ctx = nullptr;
-    }
+    const qore_class_private* class_ctx = qore_rt_object_site_class_ctx(o, thread_ctx);
     RuntimeConfig& rc = rc_get_current_ref();
     const qore_class_private* priv = qore_class_private::get(*o->getClass());
-    // a deleted object raises its error in evalMethod(), before any lookup; a call of a class or an object of another
-    // Program is made by evalMethod(), whose lookup gives its entry into the Program to the call, which then enters
-    // it once (qore#8207): the context check of a cached call (evalFoundMethod()) would enter it, and the call again
-    // (qore#8163)
-    if (o->isValid() && !priv->mayNeedCrossProgramDispatchEntryFrom(thread_ctx.pgm, o->getProgram())) {
-        if (!thread_ctx.reader) {
-            thread_ctx.reader = qore_acquire_aot_dispatch_thread_reader();
-        }
-        // the choice depends on the class, the class context and the Programs, not on the arguments
-        static constexpr std::array<const QoreTypeInfo*, QoreAOTMethodDispatchCacheEntry::MAX_ARGS> no_arg_types{};
-        static constexpr std::array<uint8_t, QoreAOTMethodDispatchCacheEntry::MAX_ARGS> no_arg_states{};
+    if (qore_rt_object_site_cacheable(o, thread_ctx)) {
+        const auto& no_arg_types = qore_rt_object_site_no_arg_types;
+        const auto& no_arg_states = qore_rt_object_site_no_arg_states;
         qore_program_id_t caller_program_id = qore_rt_aot_dispatch_program_id(thread_ctx.pgm);
         qore_program_id_t object_program_id = qore_rt_aot_dispatch_program_id(o->getProgram());
         uint64_t dispatch_epoch = qore_get_method_dispatch_epoch();
