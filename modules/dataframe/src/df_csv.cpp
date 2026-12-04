@@ -594,8 +594,10 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
     }
 
     // a field after the sample that is not a value of the type of its column is null, with the value of a null cell
-    // of the type, as an empty field is (qore#8505): an integer out of the range of an int64 and a float out of the
-    // range of a double are not values of their type, as strtoll() and strtod() set ERANGE for them
+    // of the type, as an empty field is (qore#8505): an integer out of the range of an int64 and a float whose
+    // magnitude is too large for a double are not values of their type, as strtoll() and strtod() set ERANGE for
+    // them; strtod() also sets ERANGE for a float too small for a normal double, which tryParseFloat() accepts as the
+    // subnormal value or the zero that strtod() returns for it
     switch (cd.type) {
         case ColumnType::INT64: {
             int64_t val;

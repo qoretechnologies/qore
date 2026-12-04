@@ -1378,9 +1378,11 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
 
     A field after the sample that is not a value of the type of its column is read as a null cell, with no error:
     in an int64 column, a field that is not an integer (ex: \c abc, \c 1.5) or that is out of the range of an int64
-    (ex: \c 9223372036854775808); in a float64 column, a field that is not a number or that is out of the range of a
-    double (ex: \c 1e999); in a date column, a field that is not a timestamp as above, or that is not a duration as
-    above in a date column of durations.  Every field of a string column is read as its text.
+    (ex: \c 9223372036854775808); in a float64 column, a field that is not a number or whose magnitude is too large
+    for a double (ex: \c 1e999); in a date column, a field that is not a timestamp as above, or that is not a duration
+    as above in a date column of durations.  A float whose magnitude is too small for a double is not null: it is
+    read as the nearest double, a subnormal value or 0 (ex: \c 5e-324, \c 1e-400).  Every other field of a string
+    column (not empty, and not a null string) is read as its text.
 
     @par Example:
     @code{.py}
