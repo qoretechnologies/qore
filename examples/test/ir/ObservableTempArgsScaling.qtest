@@ -32,7 +32,6 @@ class ObservableTempArgsScalingTest inherits QUnit::Test {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
     }
 
     constructor() : Test("observable temporary call arguments scaling", "1.0", \ARGV) {
@@ -51,6 +50,7 @@ class ObservableTempArgsScalingTest inherits QUnit::Test {
             "-b", "--exec-mode=tiered", script)), "tiered");
         string qcc_script = writeScript(dir.path + "/qcc-reads.q", QccReads);
         string exe = dir.path + "/qcc-reads";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         run((qcc_bin, "-O0", "-o", exe, qcc_script));
         assertEq(sprintf("%d\n", QccReads), run((exe, "-b")), "qcc -O0");
     }

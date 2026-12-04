@@ -23,7 +23,6 @@ class AOTReflectionMethodOrderTest inherits QUnit::Test {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
         string dir = get_script_dir() + "/AOTReflectionMethodOrder";
         string probe = dir + "/probe.q";
 
@@ -79,6 +78,7 @@ call: sz
         foreach string level in ("-O0", "-O3") {
             TmpDir tmp("qore-aot-reflection-method-order-");
             string exe = tmp.path + "/probe";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             run((qcc_bin, level, "-o", exe, probe));
             assertEq(Expected, run((exe, "-b", "--enable-debug")), "qcc " + level);
         }
@@ -93,6 +93,7 @@ call: sz
         # the class of the AOT module
         TmpDir images("qore-aot-reflection-method-order-qmod-");
         string modpath = "QORE_MODULE_DIR=" + modulePath(images.path);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         run((modpath, qcc_bin, "-O3", "-m", "-o", images.path + "/MethodOrderMod.qmod", dir
             + "/qmod/MethodOrderMod.qm"));
         foreach string mode in ("ast", "ir", "jit", "tiered") {

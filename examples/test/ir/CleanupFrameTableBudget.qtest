@@ -58,7 +58,6 @@ class CleanupFrameTableBudgetTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
         TmpDir dir("qore-cleanup-frame-table-budget-");
         #! the number of temporaries of a function without filler statements, and of each filler statement
         *hash<auto> shape;
@@ -533,10 +532,14 @@ printf(\"no-debug\\n\");
             {"label": "aot -O0", "cmd": (executable,), "level": "-O0"},
             {"label": "aot -O3", "cmd": (executable,), "level": "-O3"},
         );
+        *string qcc = TestInterpreter::qcc_compiler();
         foreach string prefix in (("", InlineEnv)) {
             foreach hash<auto> r in (runs) {
                 string label = prefix + r.label;
                 if (r.level) {
+                    if (!qcc) {
+                        continue;
+                    }
                     run((qcc, r.level, "-o", executable, src), prefix);
                 }
                 string out = trim(runFixture(r.cmd, prefix));
@@ -632,9 +635,13 @@ printf(\"no-debug\\n\");
         assertTrue(stats.reload.gated, "gated");
         assertGt(0, stats.reload.frame_writes, "frame-writes");
         string executable = dir.path + "/frame-helpers";
+        *string qcc = TestInterpreter::qcc_compiler();
         foreach string prefix in (("", FrameHelperEnv)) {
             foreach string mode in (("jit", "tiered")) {
                 assertEq(ast, runFixture((qore, "--exec-mode=" + mode, src), prefix), prefix + mode);
+            }
+            if (!qcc) {
+                continue;
             }
             run((qcc, "-O3", "-o", executable, src), prefix);
             assertEq(ast, runFixture((executable,)), prefix + "aot");
@@ -664,6 +671,7 @@ printf(\"no-debug\\n\");
                 string label = i.key + " " + control.name;
                 string out_dir = dir.path + "/" + i.key + "-" + control.name;
                 mkdir(out_dir);
+                string qcc = TestInterpreter::require_qcc_compiler();
                 run((qcc, "-O3") + control.args + ("-c", "--output-dir=" + out_dir, src), control.env);
                 string object = out_dir + "/object-" + i.key + ".qo";
                 assertTrue(is_file(object), label);
@@ -681,6 +689,7 @@ printf(\"no-debug\\n\");
         foreach string prefix in (("", TableEnv, InlineEnv)) {
             foreach string level in (("-O0", "-O3")) {
                 string label = prefix + level;
+                string qcc = TestInterpreter::require_qcc_compiler();
                 string out = run((qcc, level, "-o", executable, getFixture()), prefix);
                 # negative: the compile does not refuse any function
                 assertNRegex("cannot serialize function|slot map walk did not assign", out, label);

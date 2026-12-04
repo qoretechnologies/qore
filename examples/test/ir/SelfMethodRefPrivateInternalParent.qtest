@@ -27,7 +27,6 @@ class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string fixture = get_script_dir() + "/SelfMethodRefPrivateInternalParent.qr";
         #! the prefix that bounds the runs of the interpreter, the qcc compiles and the runs of the executables
         string timeout_prefix;
@@ -207,6 +206,7 @@ class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
                 string label = opt + (control ? " " + trim(control) : "");
                 string executable = dir.path + "/aot" + opt + (control ? "-control" : "");
                 int status;
+                string qcc = TestInterpreter::require_qcc_compiler();
                 string out = backquote(control + env() + timeout_prefix + quote(qcc) + " " + opt + " -o "
                     + quote(executable) + " " + quote(fixture) + " 2>&1", \status);
                 assertEq(0, status, out);
