@@ -396,10 +396,12 @@ class ExitCleanupPhiInputsTest inherits QUnit::Test {
         list<string> lines = r.stderr.split("\n");
         foreach string prefix in (("IR-OPT-LLVM", "IR-OPT-LLVM-REFERENCE")) {
             bool ref = prefix == "IR-OPT-LLVM-REFERENCE";
-            list<list<*string>> phi = map $1.regexExtract("^" + prefix + ": temp-exit-phi function=method_args@"
-                "[0-9]+_[0-9]+ .*phi-budget=([0-9]+) cut=([0-9]+) phi-inputs=([0-9]+)$"), lines,
-                $1.equalPartial(prefix + ": temp-exit-phi function=method_args@");
-            int frames = (select lines, $1.equalPartial(prefix + ": cleanup-frame function=method_args@")).size();
+            # the standard entry of the function, not a fast entry (_fast)
+            string fn = "function=method_args@[0-9]+_[0-9]+ ";
+            list<list<*string>> phi = map $1.regexExtract("^" + prefix + ": temp-exit-phi " + fn
+                + ".*phi-budget=([0-9]+) cut=([0-9]+) phi-inputs=([0-9]+)$"), lines,
+                $1.regex("^" + prefix + ": temp-exit-phi " + fn);
+            int frames = (select lines, $1.regex("^" + prefix + ": cleanup-frame " + fn)).size();
             assertGt(0, phi.size(), prefix + " temp-exit-phi lines");
             # each lowering prints one line of each
             assertEq(phi.size(), frames, prefix + " cleanup-frame lines");
