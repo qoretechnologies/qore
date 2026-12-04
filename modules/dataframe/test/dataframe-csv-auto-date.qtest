@@ -1,0 +1,303 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires dataframe
+
+%exec-class DataFrameCsvAutoDateTest
+
+#! DataFrame::writeCSV() writes the values of a column that holds any value (qore#8501) and dates as ISO-8601 text
+#! (qore#8502), and DataFrame::readCSV() reads the dates back as dates
+class DataFrameCsvAutoDateTest inherits QUnit::Test {
+    public {
+        #! UTC dates (as epoch microseconds) and the text that writeCSV() writes for them
+        const Dates = (
+            (0, "1970-01-01T00:00:00Z"),
+            (-1, "1969-12-31T23:59:59.999999Z"),
+            (1796398200000000, "2026-12-04T15:30:00Z"),
+            (1796398200250000, "2026-12-04T15:30:00.250000Z"),
+            (951782400000000, "2000-02-29T00:00:00Z"),
+            (-62135596800000000, "0001-01-01T00:00:00Z"),
+            (-62167219200000000, "0000-01-01T00:00:00Z"),
+            (-62167219200000001, "-0001-12-31T23:59:59.999999Z"),
+            (253402300799999999, "9999-12-31T23:59:59.999999Z"),
+            (253402300800000000, "+10000-01-01T00:00:00Z"),
+            # the range of a date cell, an int64 of microseconds
+            (9223372036854775807, "+294247-01-10T04:00:54.775807Z"),
+            (-9223372036854775807 - 1, "-290308-12-21T19:59:05.224192Z"),
+        );
+
+        #! durations (as microseconds) and the text that writeCSV() writes for them
+        const Durations = (
+            (0, "PT0S"),
+            (90000000, "PT90S"),
+            (1500000, "PT1.5S"),
+            (1, "PT0.000001S"),
+            (-1, "-PT0.000001S"),
+            (-86400000000, "-PT86400S"),
+            # nearly the longest duration of a relative date, 2147483647 hours
+            (7730941132799999999, "PT7730941132799.999999S"),
+            (-7730941132799999999, "-PT7730941132799.999999S"),
+        );
+    }
+
+    private {
+        #! the directory for the CSV files
+        TmpDir tmp("qore-dataframe-csv-auto-date-");
+        #! the number of the last file written
+        int n;
+    }
+
+    constructor() : QUnit::Test("DataFrame CSV AUTO and DATE columns", "1.0") {
+        addTestCase("date column", \dateTest());
+        addTestCase("date text of Qore", \dateFormatTest());
+        addTestCase("duration column", \durationTest());
+        addTestCase("readCSV() of ISO-8601 dates", \readDateTest());
+        addTestCase("column that holds any value", \autoTest());
+        addTestCase("values that cannot be written", \autoErrorTest());
+        set_return_value(main());
+    }
+
+    #! writes the DataFrame to a CSV file and returns its path
+    private string write(DataFrame::DataFrame df, *hash<DataFrame::CsvOptions> opts) {
+        string path = tmp.path + DirSep + sprintf("frame-%d.csv", ++n);
+        df.writeCSV(path, opts);
+        return path;
+    }
+
+    #! writes a CSV file and returns its path
+    private string writeFile(string body) {
+        string path = tmp.path + DirSep + sprintf("file-%d.csv", ++n);
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(body);
+        f.close();
+        return path;
+    }
+
+    #! returns the lines of the file after the header
+    private list<string> lines(string path) {
+        string text = ReadOnlyFile::readTextFile(path);
+        assertEq("\n", text.substr(-1), "the last line ends with a line feed");
+        list<string> l = text.substr(0, text.length() - 1).split("\n");
+        return l[1..];
+    }
+
+    #! returns a UTC date of the microseconds since the epoch
+    private static date utc(int us) {
+        int secs = us / 1000000;
+        int frac = us % 1000000;
+        if (frac < 0) {
+            --secs;
+            frac += 1000000;
+        }
+        return gmtime(secs, frac);
+    }
+
+    #! returns the microseconds since the epoch of each date
+    private static list<int> micros(list<auto> l) {
+        return map $1.getEpochMicroseconds(), l;
+    }
+
+    dateTest() {
+        list<date> dates = map utc($1[0]), Dates;
+        DataFrame::DataFrame df({"d": dates, "i": (map $#, dates)});
+        assertEq(("date", "int64"), df.dtypes());
+        string path = write(df);
+        assertEq((map sprintf("%s,%d", $1[1], $#), Dates), lines(path));
+
+        DataFrame::DataFrame df2 = DataFrame::DataFrame::readCSV(path);
+        assertEq(("date", "int64"), df2.dtypes());
+        assertEq((map $1[0], Dates), micros(df2.getColumn("d")));
+        # the dates are read back as absolute dates
+        assertEq((map False, Dates), (map $1.relative(), df2.getColumn("d")));
+        # written again as they were
+        assertEq(lines(path), lines(write(df2)), "written again");
+
+        # null values, and a date column that is the only column
+        df = new DataFrame::DataFrame({"d": (utc(0), NOTHING, utc(1))});
+        path = write(df);
+        assertEq(("1970-01-01T00:00:00Z", "\"\"", "1970-01-01T00:00:00.000001Z"), lines(path));
+        df2 = DataFrame::DataFrame::readCSV(path);
+        assertEq(("date",), df2.dtypes());
+        list<auto> l = df2.getColumn("d");
+        assertEq((0, 1), micros((l[0], l[2])));
+        assertEq(NOTHING, l[1]);
+    }
+
+    dateFormatTest() {
+        # the text of a date is the text that Qore formats in UTC: dates of the years 1 to 9999
+        srand(8502);
+        list<int> us_list = ();
+        for (int i = 0; i < 2000; ++i) {
+            int us = (rand() % 315537897599) * 1000000 + (rand() % 1000000) - 62135596800000000;
+            # every 10th date at a whole second
+            if (!(i % 10)) {
+                us -= us % 1000000;
+                if (us < -62135596800000000) {
+                    us += 1000000;
+                }
+            }
+            push us_list, us;
+        }
+        # and dates of the whole range of a date cell: a year after 9999 has a "+" sign, which Qore does not write
+        for (int i = 0; i < 2000; ++i) {
+            int secs = (rand() % 18446744) * 1000000 + (rand() % 1000000) - 9223372000000;
+            push us_list, secs * 1000000 + (i % 3 ? rand() % 1000000 : 0);
+        }
+        list<date> dates = map utc($1), us_list;
+        string path = write(new DataFrame::DataFrame({"d": dates}));
+        list<string> expected = map ($1.format("YYYY").toInt() > 9999 ? "+" : "") + $1.format("YYYY-MM-DDTHH:mm:SS")
+            + ($1.microseconds() ? "." + $1.format("us") : "") + "Z", dates;
+        assertEq(expected, lines(path));
+        assertEq(us_list, micros(DataFrame::DataFrame::readCSV(path).getColumn("d")));
+    }
+
+    durationTest() {
+        list<date> durations = map microseconds($1[0]), Durations;
+        DataFrame::DataFrame df({"d": durations});
+        assertEq(("date",), df.dtypes());
+        string path = write(df);
+        assertEq((map $1[1], Durations), lines(path));
+
+        DataFrame::DataFrame df2 = DataFrame::DataFrame::readCSV(path);
+        assertEq(("date",), df2.dtypes());
+        list<auto> l = df2.getColumn("d");
+        # the durations are read back as durations
+        assertEq((map True, Durations), (map $1.relative(), l));
+        assertEq(df.getColumn("d"), l);
+        assertEq(lines(path), lines(write(df2)), "written again");
+
+        # a duration of days is written in seconds
+        path = write(new DataFrame::DataFrame({"d": (1D, 2h, NOTHING)}));
+        assertEq(("PT86400S", "PT7200S", "\"\""), lines(path));
+        l = DataFrame::DataFrame::readCSV(path).getColumn("d");
+        assertEq((86400, 7200), (l[0].durationSeconds(), l[1].durationSeconds()));
+        assertEq(NOTHING, l[2]);
+    }
+
+    readDateTest() {
+        # a time zone offset is applied
+        string path = writeFile("d\n2026-12-04T16:30:00+01:00\n2026-12-04T10:00:00.5-05:30\n2026-12-04T15:30:00Z\n");
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(path);
+        assertEq(("date",), df.dtypes());
+        assertEq((1796398200000000, 1796398200500000, 1796398200000000), micros(df.getColumn("d")));
+
+        # text that is not a date of the form that writeCSV() writes is a string
+        foreach string text in (
+                "2026-12-04",
+                "2026-12-04T15:30:00",
+                "2026-12-04 15:30:00Z",
+                "2026-02-29T00:00:00Z",
+                "2026-04-31T00:00:00Z",
+                "2026-13-01T00:00:00Z",
+                "2026-12-04T24:00:00Z",
+                "2026-12-04T15:60:00Z",
+                "2026-12-04T15:30:60Z",
+                "2026-12-04T15:30:00.Z",
+                "2026-12-04T15:30:00.1234567Z",
+                "2026-12-04T15:30:00+1:00",
+                "2026-12-04T15:30:00+24:00",
+                "26-12-04T15:30:00Z",
+                "+1234567-01-01T00:00:00Z",
+                "+300000-01-01T00:00:00Z",
+                "PT",
+                "PTS",
+                "P1DT2H",
+                "PT1.S",
+                "PT99999999999999999999S",
+                "PT9223372036855S",
+                "--PT1S",
+            ) {
+            path = writeFile(sprintf("d\n%s\n", text));
+            df = DataFrame::DataFrame::readCSV(path);
+            assertEq(("string",), df.dtypes(), text);
+            assertEq((text,), df.getColumn("d"), text);
+        }
+
+        # a leap day is a date
+        df = DataFrame::DataFrame::readCSV(writeFile("d\n2024-02-29T00:00:00Z\n"));
+        assertEq(("date",), df.dtypes());
+
+        # dates and other values make a string column; dates and durations too
+        df = DataFrame::DataFrame::readCSV(writeFile("a,b\n2026-12-04T15:30:00Z,PT1S\nx,2026-12-04T15:30:00Z\n"));
+        assertEq(("string", "string"), df.dtypes());
+
+        # a field after the 100 rows that infer the type of the column that is not a date is null
+        string body = "d\n";
+        for (int i = 0; i < 150; ++i) {
+            body += i == 120 ? "x\n" : "1970-01-01T00:00:00Z\n";
+        }
+        list<auto> l = DataFrame::DataFrame::readCSV(writeFile(body)).getColumn("d");
+        assertEq(150, l.size());
+        assertEq(NOTHING, l[120]);
+        assertEq(0, l[119].getEpochMicroseconds());
+        assertEq(0, l[121].getEpochMicroseconds());
+    }
+
+    autoTest() {
+        # a character as the first value makes a column that holds any value
+        list<auto> values = (c'z', 1, "x", 2.5, True, NOTHING, utc(1796398200250000), seconds(90), 1.25n, "a,b", "",
+            "say \"hi\"", -7, 1e300, False, 123456789012345678901234567890.5n);
+        DataFrame::DataFrame df({"a": values, "i": (map $#, values)});
+        assertEq(("auto", "int64"), df.dtypes());
+        string path = write(df);
+        list<string> text = ("z", "1", "x", "2.5", "true", "", "2026-12-04T15:30:00.250000Z", "PT90S", "1.25",
+            "\"a,b\"", "", "\"say \"\"hi\"\"\"", "-7", "1e+300", "false", "123456789012345678901234567890.5");
+        assertEq((map sprintf("%s,%d", $1, $#), text), lines(path));
+
+        # a column of values of different types is read back as a string column of their text; an empty field is null
+        DataFrame::DataFrame df2 = DataFrame::DataFrame::readCSV(path);
+        assertEq(("string", "int64"), df2.dtypes());
+        assertEq(("z", "1", "x", "2.5", "true", NOTHING, "2026-12-04T15:30:00.250000Z", "PT90S", "1.25", "a,b",
+            NOTHING, "say \"hi\"", "-7", "1e+300", "false", "123456789012345678901234567890.5"), df2.getColumn("a"));
+
+        # a single column: an empty field is quoted
+        df = new DataFrame::DataFrame({"a": (c'z', 1, NOTHING, "")});
+        assertEq(("auto",), df.dtypes());
+        path = write(df);
+        assertEq(("z", "1", "\"\"", "\"\""), lines(path));
+        assertEq(4, DataFrame::DataFrame::readCSV(path).numRows());
+
+        # values of one type are read back as a column of that type
+        list<hash<auto>> cases = (
+            {"values": (1, 2, -3), "type": "int64", "read": (1, 2, -3)},
+            {"values": (1, 2.5n, 3.25), "type": "float64", "read": (1.0, 2.5, 3.25)},
+            {"values": (utc(0), utc(1)), "type": "date", "read": (0, 1)},
+            {"values": (seconds(1), microseconds(1500000)), "type": "date", "read": (1000000, 1500000)},
+        );
+        foreach hash<auto> h in (cases) {
+            # the character before the values makes a column that holds any value; its line is left out
+            DataFrame::DataFrame frame({"a": (c'z',) + h.values});
+            assertEq(("auto",), frame.dtypes(), h.type);
+            list<string> l = lines(write(frame));
+            assertEq("z", shift l, h.type);
+            string body = "a\n" + (foldl $1 + "\n" + $2, l) + "\n";
+            DataFrame::DataFrame read = DataFrame::DataFrame::readCSV(writeFile(body));
+            assertEq((h.type,), read.dtypes(), h.type);
+            list<auto> got = read.getColumn("a");
+            if (h.type == "date") {
+                got = map $1.relative() ? $1.durationMicroseconds() : $1.getEpochMicroseconds(), got;
+            }
+            assertEq(h.read, got, h.type);
+        }
+    }
+
+    autoErrorTest() {
+        foreach auto v in ((1, 2), {"a": 1}, <0102>, new Mutex()) {
+            DataFrame::DataFrame df({"a": (c'z', 1, v, "x")});
+            string path = tmp.path + DirSep + sprintf("error-%d.csv", ++n);
+            assertThrows("DATAFRAME-IO-ERROR", "column 'a' has a value of type", \df.writeCSV(), (path,),
+                v.type());
+            # no partial file is left
+            assertFalse(is_file(path), v.type());
+        }
+    }
+}
