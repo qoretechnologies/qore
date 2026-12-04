@@ -3937,6 +3937,15 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePoll(Excepti
 }
 
 QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(ExceptionSink* xsink) {
+    // a send that fails because the connection closed (also after a check of the connection, as another operation
+    // of the session can close it) ends the response as in FLUSH: the client is gone (qore#8432)
+    auto end_if_closed = [this, xsink]() {
+        if (quic_session->isClosed()) {
+            xsink->clear();
+            ss_state = QCS_SS::DONE;
+            qore_socket_poll_claim::releaseLocked(this);
+        }
+    };
     // Reassign the input stream to the current (worker) thread on first call
     if (need_reassign) {
         need_reassign = false;
@@ -3992,6 +4001,7 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                     // Send end-of-stream marker
                     int rv = quic_session->sendStreamData(stream_id, nullptr, 0, true, xsink);
                     if (*xsink) {
+                        end_if_closed();
                         return nullptr;
                     }
                     if (rv == 1) {
@@ -4086,9 +4096,17 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
             }
 
             case QCS_SS::SEND_CHUNK: {
+                // a closed connection ends the response as in FLUSH: the client is gone, and the stream's send buffer
+                // may be full, which sendStreamData() reports as an error on a closed connection (qore#8432)
+                if (quic_session->isClosed()) {
+                    ss_state = QCS_SS::DONE;
+                    qore_socket_poll_claim::releaseLocked(this);
+                    return nullptr;
+                }
                 int rv = quic_session->sendStreamData(stream_id, current_chunk->getPtr(),
                     current_chunk->size(), false, xsink);
                 if (*xsink) {
+                    end_if_closed();
                     return nullptr;
                 }
                 if (rv == 1) {
@@ -4173,11 +4191,19 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                     }
                 }
 
+                // a connection closed while the response waited for the client ends it as in FLUSH (qore#8432)
+                if (quic_session->isClosed()) {
+                    ss_state = QCS_SS::DONE;
+                    qore_socket_poll_claim::releaseLocked(this);
+                    return nullptr;
+                }
+
                 // Retry the previous send/EOF operation
                 if (eof && !current_chunk) {
                     // Was trying to send EOF marker
                     int rv = quic_session->sendStreamData(stream_id, nullptr, 0, true, xsink);
                     if (*xsink) {
+                        end_if_closed();
                         return nullptr;
                     }
                     if (rv != 1) {
@@ -4191,6 +4217,7 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                     int rv = quic_session->sendStreamData(stream_id,
                         current_chunk->getPtr(), current_chunk->size(), false, xsink);
                     if (*xsink) {
+                        end_if_closed();
                         return nullptr;
                     }
                     if (rv != 1) {
@@ -4207,6 +4234,10 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                 }
 
                 // Buffer still full — yield to event loop and wait for ACKs, which the client sends (qore#7280)
+#ifdef DEBUG
+                // tests close the connection while the response waits here (qore#8432)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicStreamingResponseFull);
+#endif
                 {
                     QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN);
                     if (poll_info) {
