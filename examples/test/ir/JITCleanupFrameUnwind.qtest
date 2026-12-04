@@ -36,14 +36,15 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
         string qore_bin;
         string qore;
         string libdir;
-        string qcc;
+        #! qcc for the selected interpreter, if there is one
+        *string qcc;
     }
 
     constructor() : QUnit::Test("JIT cleanup frame unwind", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         qore = realpath(qore_bin);
         libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        qcc = TestInterpreter::qcc_compiler();
         addTestCase("every execution mode gives the output of the AST", \testModes());
         addTestCase("the JIT at each optimization level gives the output of the AST", \testJitLevels());
         addTestCase("qcc gives the output of the AST", \testAot());
@@ -101,8 +102,8 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
             string exe = dir.path + "/unwind" + level;
             int status;
             string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_JIT_EXIT_CLEANUP_INLINE_CAP=0 "
-                "QORE_IR_OPT_STATS=1 %s -O%d --strip-source -o %s %s 2>&1", quote(libdir), quote(libdir), quote(qcc),
-                level, quote(exe), quote(source)), \status);
+                "QORE_IR_OPT_STATS=1 %s -O%d --strip-source -o %s %s 2>&1", quote(libdir), quote(libdir),
+                quote(requireQcc()), level, quote(exe), quote(source)), \status);
             assertEq(0, status, out.substr(-2000));
             # the function and its fast entry each have a frame
             checkFrame(out, "rec_int_int__h[0-9a-f]+", "qcc -O" + level);
@@ -140,7 +141,7 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
             string exe = dir.path + "/unwind" + level;
             int status;
             string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -O%d --strip-source -o %s %s "
-                "2>&1", quote(libdir), quote(libdir), quote(qcc), level, quote(exe), quote(source)), \status);
+                "2>&1", quote(libdir), quote(libdir), quote(requireQcc()), level, quote(exe), quote(source)), \status);
             assertEq(0, status, out.substr(-2000));
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
                 "DYLD_LIBRARY_PATH=%s %s", quote(libdir), quote(libdir), quote(exe)), NOTHING, "QORE_JIT_TIMING=1");
@@ -186,6 +187,14 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
         # nothing but the statistics of QORE_IR_OPT_STATS
         assertEq((), (select r.stderr.split("\n"), $1 && $1 !~ /^IR-OPT/), command);
         return r;
+    }
+
+    #! returns qcc for the selected interpreter (TestInterpreter::qcc_compiler()); skips the test case without one
+    private string requireQcc() {
+        if (!qcc) {
+            testSkip("qcc is unavailable for the selected interpreter " + qore_bin);
+        }
+        return qcc ?? "";
     }
 
     private static string quote(string value) {
