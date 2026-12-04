@@ -1,2 +1,2 @@
 %__qore_requires %{_rpmconfigdir}/qore/qore-requires.py
-%__qore_path ^%{_libdir}/qore-modules/.*\\.qmod$
+%__qore_path ^(%{_libdir}|%{_datadir})/qore-modules/.*\\.qmod$

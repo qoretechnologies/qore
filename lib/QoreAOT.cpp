@@ -26718,6 +26718,15 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
     module.setTargetTriple(triple);
 #endif
 
+    // The target is resolved here, after descriptor generation. Expose the
+    // exact referenced loader identity to package generators only for ELF.
+    if (llvm::Triple(triple).isOSBinFormatELF()) {
+        if (auto* identity = module.getNamedGlobal("qore_aot_desc_runtime_identity")) {
+            identity->setSection(".qore.aot.module.v1");
+            identity->setAlignment(llvm::Align(1));
+        }
+    }
+
     std::string target_error;
     llvm::Triple t(triple);
 #if LLVM_VERSION_MAJOR >= 21

@@ -1486,6 +1486,15 @@ qcc of this Qore installation
     generated code keeps the identity, so existing compiled modules keep loading.  Ordinary binary modules written
     in C/C++ are not affected.
 
+    On RPM-based systems the package of the %Qore library provides the capability
+    <tt>qore-aot-runtime(</tt><em>identity</em><tt>)</tt> (with the architecture suffix of the package, for example
+    <tt>qore-aot-runtime(3f4c...e19a)(x86-64)</tt>), and every package of AOT modules built with the %Qore RPM macros
+    (package \c qore-rpm-macros) requires the identity that its modules were compiled for, so the package manager
+    refuses to install it with a %Qore library of another identity.  The build of a package whose spec uses
+    \c %qore_enable_aot_post fails if an AOT module has no identity or a damaged one; without it, such a module
+    gets no requirement, as RPM ignores the errors of its dependency generators.  \c qcc writes the identity in an ELF section of its own in each module
+    (\c .qore.aot.module.v1), and the library in \c .qore.aot.runtime.v1; both survive stripping.
+
     Executables compiled with \c qcc, and the script objects (\c "*.qo") linked into them, record the identity as
     well and are refused the same way when they are run with a %Qore library of another identity, before any of
     their code runs; an executable then exits with status 2, for example:
