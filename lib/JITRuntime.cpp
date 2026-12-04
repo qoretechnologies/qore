@@ -350,6 +350,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_list_index_int_compare",
         reinterpret_cast<void*>(&qore_rt_list_index_int_compare) },
     { "qore_rt_unary_op", reinterpret_cast<void*>(&qore_rt_unary_op) },
+    { "qore_rt_pin_member_call_target", reinterpret_cast<void*>(&qore_rt_pin_member_call_target) },
     { "qore_rt_plugin_unary", reinterpret_cast<void*>(&qore_rt_plugin_unary) },
     { "qore_rt_plugin_binary", reinterpret_cast<void*>(&qore_rt_plugin_binary) },
     { "qore_rt_plugin_call", reinterpret_cast<void*>(&qore_rt_plugin_call) },
@@ -5103,6 +5104,17 @@ extern "C" DLLEXPORT uint64_t qore_rt_unary_op(int opcode, uint64_t operand, Exc
     QoreValue result = QoreIRInterpreter::evalUnary(static_cast<QoreIROpcode>(opcode), val, xsink);
     return toBits(result);
 }
+
+extern "C" DLLEXPORT uint64_t qore_rt_pin_member_call_target(uint64_t receiver, const char* name,
+        ExceptionSink* xsink) try {
+    // the same as qore_rt_binary_op() for PinMemberCallTarget, with the method name as a constant that the call site
+    // holds, so that no string is made at each call (qore#8419)
+    QoreIROperandHolder rv(fromBits(receiver), xsink);
+    if (xsink && *xsink) {
+        return toBits(QoreValue());
+    }
+    return toBits(qore_pin_member_call_target(*rv, name, xsink));
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_expr_op(int opcode, uint64_t expr_bits, ExceptionSink* xsink) {
     return qore_rt_raise_ir_ast_fallback(expr_bits, xsink, "qore_rt_expr_op", opcode);

@@ -552,6 +552,9 @@ private:
     // Value mapping: QoreIR value IDs → LLVM values
     std::unordered_map<uint32_t, llvm::Value*> values;
     std::unordered_map<uint32_t, const QoreIRInstruction*> value_definitions;
+    // the string constants whose only use is the method name of a PinMemberCallTarget: the call passes the name as a
+    // constant C string (qore_rt_pin_member_call_target()), and the string is not made (qore#8419)
+    std::unordered_set<uint32_t> pin_name_constants;
 
     struct AOTHashStringExtractionCacheEntry {
         const QoreIRBasicBlock* block = nullptr;

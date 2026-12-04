@@ -1821,11 +1821,17 @@ QoreValue qore_pin_call_target(const QoreValue& callee, ExceptionSink* xsink) {
 }
 
 QoreValue qore_pin_member_call_target(const QoreValue& receiver, const QoreValue& name, ExceptionSink* xsink) {
-    if (receiver.getType() != NT_OBJECT || name.getType() != NT_STRING) {
+    if (name.getType() != NT_STRING) {
+        return receiver.refSelf();
+    }
+    return qore_pin_member_call_target(receiver, name.get<const QoreStringNode>()->c_str(), xsink);
+}
+
+QoreValue qore_pin_member_call_target(const QoreValue& receiver, const char* nme, ExceptionSink* xsink) {
+    if (receiver.getType() != NT_OBJECT) {
         return receiver.refSelf();
     }
     QoreObject* o = const_cast<QoreObject*>(receiver.get<const QoreObject>());
-    const char* nme = name.get<const QoreStringNode>()->c_str();
     // the class context of the call, as the call makes it (MethodCallNode::exec())
     const qore_class_private* class_ctx = runtime_get_class();
     if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*o->getClass(), class_ctx)) {

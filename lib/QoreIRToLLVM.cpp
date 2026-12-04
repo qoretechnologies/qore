@@ -19680,6 +19680,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     // Clear value and local maps
     values.clear();
     value_definitions.clear();
+    pin_name_constants.clear();
     aot_hash_string_extraction_cache.clear();
     aot_hash_string_extraction_instruction = nullptr;
     current_self_bits = nullptr;
@@ -20619,6 +20620,31 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
                 for (const auto& op : inst_ptr->operands) {
                     non_dot_eval_uses.insert(op.id);
                 }
+            }
+        }
+    }
+    // a string constant that only names the method of a PinMemberCallTarget is not made: the pin gets the name as a
+    // constant C string (qore#8419)
+    for (const auto& block : func.blocks) {
+        for (const auto& inst_ptr : block->instructions) {
+            if (!inst_ptr || inst_ptr->opcode != QoreIROpcode::PinMemberCallTarget || inst_ptr->operands.size() != 2) {
+                continue;
+            }
+            uint32_t name_id = inst_ptr->operands[1].id;
+            auto def = value_definitions.find(name_id);
+            if (def == value_definitions.end() || !def->second || def->second->opcode != QoreIROpcode::ConstString) {
+                continue;
+            }
+            bool only_pins = true;
+            for (QoreIROpcode user : value_operand_users[name_id]) {
+                if (user != QoreIROpcode::PinMemberCallTarget) {
+                    only_pins = false;
+                    break;
+                }
+            }
+            // the receiver of a pin is never the name of another
+            if (only_pins && inst_ptr->operands[0].id != name_id) {
+                pin_name_constants.insert(name_id);
             }
         }
     }
@@ -27663,6 +27689,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         // === String constants ===
         case QoreIROpcode::ConstString: {
             const auto* cinst = static_cast<const QoreIRConstInstruction*>(inst);
+            // the name of a pinned call is passed as a constant C string and is not made (qore#8419)
+            if (pin_name_constants.find(inst->result.id) != pin_name_constants.end()) {
+                return true;
+            }
             // Create a global constant string and pass an explicit byte length so embedded NULs are preserved.
             llvm::Constant* str_const = builder->CreateGlobalString(cinst->constant.string_value);
             // a literal that is ASCII text is made with its ASCII prefix known, so that the operations on it do
@@ -42981,8 +43011,24 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return false;
             }
             auto* receiver = getVal(inst->operands[0].id, error);
+            if (!receiver) { return false; }
+            if (pin_name_constants.find(inst->operands[1].id) != pin_name_constants.end()) {
+                // the method name is a constant of the call site: no string is made for each call
+                const auto* name_inst = static_cast<const QoreIRConstInstruction*>(
+                    value_definitions.at(inst->operands[1].id));
+                llvm::Value* name_const = builder->CreateGlobalString(name_inst->constant.string_value);
+                auto pin_helper = module.getOrInsertFunction("qore_rt_pin_member_call_target",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false));
+                llvm::Value* pinned = builder->CreateCall(pin_helper,
+                    {boxValue(receiver, inst->operands[0].id), name_const, xsink_arg});
+                values[inst->result.id] = pinned;
+                nanboxed_values.insert(inst->result.id);
+                trackResultForCleanup(pinned, inst->result.id, llvm_func);
+                emitExceptionCheck(module, llvm_func, inst);
+                return true;
+            }
             auto* name = getVal(inst->operands[1].id, error);
-            if (!receiver || !name) { return false; }
+            if (!name) { return false; }
             llvm::Value* opcode_val = llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx),
                 static_cast<int>(inst->opcode));
             auto helper = module.getOrInsertFunction("qore_rt_binary_op",
