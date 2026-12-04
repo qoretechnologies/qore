@@ -25222,13 +25222,21 @@ load_local_done:
                     // the exception is raised in the throw statement's location (its runtime location, which the
                     // dispatch has stored already unless the frame keeps the statement's location of a debugger)
                     QoreProgramOptionalLocationHelper loc_helper(inst->stmt_loc ? inst->stmt_loc : inst->loc);
-                    // throw args are always a list: (err, desc[, arg])
-                    // use the same raiseException(list) API as the AST path
-                    if (arg.getType() == NT_LIST) {
-                        qore_exception_sink_ops(xsink).raiseException(arg.get<const QoreListNode>());
-                    } else {
-                        QoreValue owned_arg = arg.needsRef() ? arg.refSelf() : arg;
-                        xsink->raiseExceptionArg("IR-EXEC-THROW", owned_arg, "throw");
+                    try {
+                        // throw args are always a list: (err, desc[, arg])
+                        // use the same raiseException(list) API as the AST path
+                        if (arg.getType() == NT_LIST) {
+                            qore_exception_sink_ops(xsink).raiseException(arg.get<const QoreListNode>());
+                        } else {
+                            QoreValue owned_arg = arg.needsRef() ? arg.refSelf() : arg;
+                            xsink->raiseExceptionArg("IR-EXEC-THROW", owned_arg, "throw");
+                        }
+                    } catch (const std::bad_alloc&) {
+                        // the exception cannot be created for lack of memory (its call stack, for example):
+                        // MEMORY-ALLOCATION-ERROR is raised in its place and takes the exception path of the throw
+                        // below, to a try block of the function, as the AST interpreter raises it at the statement
+                        // (qore#8481); the frame's handler of a std::bad_alloc would leave the function
+                        qore_raise_allocation_failure(xsink, "compiled code");
                     }
                 }
                 if (debug_active && xsink && *xsink) {
@@ -25282,27 +25290,34 @@ load_local_done:
                 // (e.g. foreach reference cleanup) just propagate the exception
                 // already on xsink without touching td->catchException.
                 if (!rethrow_inst->synthetic) {
-                    QoreException* ex = catch_get_exception();
-                    if (!ex) {
-                        xsink->raiseException("IR-EXEC-ERROR", "rethrow without exception");
-                    } else {
-                        if (!inst->operands.empty()) {
-                            // Rethrow with args: modify the exception's err/desc/arg
-                            // before rethrowing (matches AST RethrowStatement::execImpl)
-                            QoreValue arg = getIRValue(values, inst->operands[0]);
-                            // The args may contain unevaluated AST nodes (e.g., $1.err + "-NEW"
-                            // wrapped in a QoreListNode by RethrowStatement::parseInitImpl).
-                            // Evaluate like the AST path does via ValueEvalOptimizedRefHolder.
-                            if (arg.needsEval()) {
-                                ValueEvalOptimizedRefHolder v(arg, xsink);
-                                if (!*xsink && v->getType() == NT_LIST) {
-                                    ex = ex->replaceTop(*v->get<const QoreListNode>(), *xsink);
+                    try {
+                        QoreException* ex = catch_get_exception();
+                        if (!ex) {
+                            xsink->raiseException("IR-EXEC-ERROR", "rethrow without exception");
+                        } else {
+                            if (!inst->operands.empty()) {
+                                // Rethrow with args: modify the exception's err/desc/arg
+                                // before rethrowing (matches AST RethrowStatement::execImpl)
+                                QoreValue arg = getIRValue(values, inst->operands[0]);
+                                // The args may contain unevaluated AST nodes (e.g., $1.err + "-NEW"
+                                // wrapped in a QoreListNode by RethrowStatement::parseInitImpl).
+                                // Evaluate like the AST path does via ValueEvalOptimizedRefHolder.
+                                if (arg.needsEval()) {
+                                    ValueEvalOptimizedRefHolder v(arg, xsink);
+                                    if (!*xsink && v->getType() == NT_LIST) {
+                                        ex = ex->replaceTop(*v->get<const QoreListNode>(), *xsink);
+                                    }
+                                } else if (arg.getType() == NT_LIST) {
+                                    ex = ex->replaceTop(*arg.get<const QoreListNode>(), *xsink);
                                 }
-                            } else if (arg.getType() == NT_LIST) {
-                                ex = ex->replaceTop(*arg.get<const QoreListNode>(), *xsink);
                             }
+                            qore_es_private::get(*xsink)->rethrow(ex);
                         }
-                        qore_es_private::get(*xsink)->rethrow(ex);
+                    } catch (const std::bad_alloc&) {
+                        // the rethrown exception cannot be copied for lack of memory (its call stack gets the
+                        // rethrow): MEMORY-ALLOCATION-ERROR is raised in its place and takes the exception path of the
+                        // rethrow, as for a throw (qore#8481)
+                        qore_raise_allocation_failure(xsink, "compiled code");
                     }
                 }
                 if (debug_active && *xsink && rethrow_inst->synthetic) {

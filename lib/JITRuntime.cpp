@@ -1820,7 +1820,10 @@ extern "C" DLLEXPORT void qore_rt_throw(ExceptionSink* xsink, const char* err, c
     }
 }
 
-extern "C" DLLEXPORT void qore_rt_throw_value(ExceptionSink* xsink, uint64_t val) {
+// the exception of a throw statement that cannot be created for lack of memory (its call stack, for example) is
+// raised as MEMORY-ALLOCATION-ERROR in its place, which the try blocks of the function catch, as in the AST interpreter
+// (qore#8481)
+extern "C" DLLEXPORT void qore_rt_throw_value(ExceptionSink* xsink, uint64_t val) try {
     if (!xsink) {
         return;
     }
@@ -1831,7 +1834,7 @@ extern "C" DLLEXPORT void qore_rt_throw_value(ExceptionSink* xsink, uint64_t val
         QoreValue owned_arg = arg.needsRef() ? arg.refSelf() : arg;
         xsink->raiseExceptionArg("THROW-ERROR", owned_arg, "throw");
     }
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 extern "C" DLLEXPORT __attribute__((pure)) int64_t qore_rt_has_exception(ExceptionSink* xsink) {
     return (xsink && *xsink) ? 1 : 0;
@@ -2271,14 +2274,17 @@ extern "C" DLLEXPORT void qore_rt_catch_unwind(uint64_t depth, ExceptionSink* xs
 // rethrow in an on_error handler is in no catch scope of the frame: its exception is the handler's
 // (CatchExceptionHelper, set by the code that runs the handler), and popping a scope there would pop one that belongs
 // to a caller and delete the exception that a later rethrow in that caller reads.
-extern "C" DLLEXPORT void qore_rt_rethrow(ExceptionSink* xsink) {
+//
+// A rethrown exception that cannot be copied for lack of memory (its call stack gets the rethrow) is raised as
+// MEMORY-ALLOCATION-ERROR in its place, as the exception of a throw statement is (qore#8481).
+extern "C" DLLEXPORT void qore_rt_rethrow(ExceptionSink* xsink) try {
     QoreException* ex = catch_get_exception();
     if (ex) {
         qore_es_private::get(*xsink)->rethrow(ex);
     }
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
-extern "C" DLLEXPORT void qore_rt_rethrow_with_args(uint64_t args_bits, ExceptionSink* xsink) {
+extern "C" DLLEXPORT void qore_rt_rethrow_with_args(uint64_t args_bits, ExceptionSink* xsink) try {
     QoreException* ex = catch_get_exception();
     if (ex) {
         QoreValue args = fromBits(args_bits);
@@ -2295,7 +2301,7 @@ extern "C" DLLEXPORT void qore_rt_rethrow_with_args(uint64_t args_bits, Exceptio
         }
         qore_es_private::get(*xsink)->rethrow(ex);
     }
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 // --- Deopt helpers ---
 
