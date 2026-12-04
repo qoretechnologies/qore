@@ -114,7 +114,6 @@ class TimeoutDateUntypedOperandTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         TmpDir tmp("qore-timeout-date-untyped-");
         string src;
@@ -123,8 +122,6 @@ class TimeoutDateUntypedOperandTest inherits QUnit::Test {
     constructor() : QUnit::Test("TimeoutDateUntypedOperandTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         src = tmp.path + "/program.qr";
         File f();
         f.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
@@ -151,7 +148,7 @@ class TimeoutDateUntypedOperandTest inherits QUnit::Test {
     private string compile(string opt, reference<string> out) {
         string exe = sprintf("%s/program.O%s", tmp.path, opt);
         out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O%s -o %s %s 2>&1",
-            libqore_dir, libqore_dir, libqore_dir, qcc_bin, opt, exe, src));
+            libqore_dir, libqore_dir, libqore_dir, TestInterpreter::require_qcc_compiler(), opt, exe, src));
         return exe;
     }
 

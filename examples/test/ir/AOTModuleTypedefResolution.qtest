@@ -61,15 +61,12 @@ public typedef T = NoSuchType;
 class AOTModuleTypedefResolutionTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
     }
 
     constructor() : QUnit::Test("AOTModuleTypedefResolutionTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("an AOT module exports a public typedef that it does not use", \exportTest());
@@ -97,6 +94,7 @@ class AOTModuleTypedefResolutionTest inherits QUnit::Test {
     #! compiles a module of the source directory into the given directory; returns the output of qcc
     private string compile(string name, string src_dir, string out_dir, list<string> dirs) {
         mkdir(out_dir, 0755, True);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return run(sprintf("%s QORE_MODULE_DIR=%s %s -m -o %s/%s.qmod %s/%s.qm", env, modulePath(dirs), qcc_bin,
             out_dir, name, src_dir, name));
     }

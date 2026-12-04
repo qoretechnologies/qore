@@ -26,7 +26,6 @@
 class IRLoopInvariantSlotLifetimeTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
 
         #! every execution tier must agree with the AST interpreter
@@ -39,8 +38,6 @@ class IRLoopInvariantSlotLifetimeTest inherits QUnit::Test {
     constructor() : QUnit::Test("IRLoopInvariantSlotLifetimeTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("hoisted value survives a block-scoped local in every tier", \testTiers());
         addTestCase("hoisted value survives a block-scoped local under AOT", \testAot());
@@ -220,6 +217,7 @@ printf(\"%d:%y:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d\\n\",
     }
 
     testAot() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin) && !backquote("command -v " + qcc_bin + " 2>/dev/null")) {
             testSkip("qcc not available");
         }

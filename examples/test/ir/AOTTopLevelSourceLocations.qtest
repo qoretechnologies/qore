@@ -27,7 +27,6 @@ class AOTTopLevelSourceLocationsTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
     }
@@ -35,8 +34,6 @@ class AOTTopLevelSourceLocationsTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTTopLevelSourceLocationsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("top-level exception location", \testTopLevelLocation());
@@ -71,6 +68,7 @@ class AOTTopLevelSourceLocationsTest inherits QUnit::Test {
 
     private string compile(string source, string dir, string extra_opts) {
         string exe = dir + "/aot-out";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -O3 %s -o %s %s", env, qcc_bin, extra_opts, exe, source));
         assertTrue(is_file(exe), "AOT compile produced an executable: " + out);
         return exe;
@@ -174,6 +172,7 @@ public string sub moduleLocProbe() {
 
         string qmod = tmp.path + "/ModuleLoc.qmod";
         foreach string mode in (AotModes) {
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile_out = run(sprintf("%s %s -O3 %s -m -o %s %s", env, qcc_bin, mode, qmod, source));
             assertTrue(is_file(qmod), "module compiled: " + compile_out);
             string loaded = run(sprintf("%s %s -l ModuleLoc -X 'get_module_hash().ModuleLoc.filename'", module_env,

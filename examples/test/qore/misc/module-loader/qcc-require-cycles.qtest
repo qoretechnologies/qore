@@ -394,7 +394,6 @@ printf(\"no debug\\n\");
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         #! the directory of the fixtures, the children and the qmods
         TmpDir tmp("qore-qcc-require-cycles-");
         string src_dir;
@@ -406,20 +405,12 @@ printf(\"no debug\\n\");
     constructor() : QUnit::Test("QccRequireCyclesTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         src_dir = tmp.path + DirSep + "src";
         aot_dir = tmp.path + DirSep + "aot";
         mkdir(src_dir);
         mkdir(aot_dir);
         foreach hash<auto> i in (Modules.pairIterator()) {
             writeFile(src_dir + DirSep + i.key + ".qm", i.value);
-        }
-        # each qmod is compiled against the sources of the modules that it requires
-        foreach string mod in (keys Modules) {
-            qcc_out{mod} = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR_ONLY=1 "
-                "QORE_MODULE_DIR=%s %s --module -o %s %s 2>&1", libqore_dir, libqore_dir, src_dir, qcc_bin,
-                aot_dir + DirSep + mod + ".qmod", src_dir + DirSep + mod + ".qm"));
         }
         writeFile(tmp.path + DirSep + "cycles.q", CycleChildSource);
         writeFile(tmp.path + DirSep + "load-cycle.q", LoadCycleChildSource);
@@ -434,7 +425,21 @@ printf(\"no debug\\n\");
         set_return_value(main());
     }
 
+    private prepareAotModules() {
+        if (qcc_out.size()) {
+            return;
+        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        # each qmod is compiled against the sources of the modules that it requires
+        foreach string mod in (keys Modules) {
+            qcc_out{mod} = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR_ONLY=1 "
+                "QORE_MODULE_DIR=%s %s --module -o %s %s 2>&1", libqore_dir, libqore_dir, src_dir, qcc_bin,
+                aot_dir + DirSep + mod + ".qmod", src_dir + DirSep + mod + ".qm"));
+        }
+    }
+
     compileTest() {
+        prepareAotModules();
         foreach string mod in (keys Modules) {
             assertTrue(is_file(aot_dir + DirSep + mod + ".qmod"), "qcc compiled " + mod + ": " + qcc_out{mod});
         }
@@ -449,6 +454,7 @@ printf(\"no debug\\n\");
     #! the qmods of a cycle: each one was compiled on its own, when its request for the other module of its cycle
     #! loaded that module, so each one requires the other; the modules behave as the sources do
     aotTest() {
+        prepareAotModules();
         checkCycleModes("qmod", aot_dir, {"RcB": "[\"RcA\"]", "RcD": "[\"RcC\"]"});
     }
 
@@ -459,6 +465,9 @@ printf(\"no debug\\n\");
                 {"m": "qmod", "x": "qmod"}) {
             string dir = tmp.path + DirSep + "load-" + combo.m + "-" + combo.x;
             mkdir(dir);
+            if (combo.m == "qmod" || combo.x == "qmod") {
+                prepareAotModules();
+            }
             copyModule("RcM", combo.m, dir);
             copyModule("RcX", combo.x, dir);
             string expected = sprintf("loaded:x:m\nm\n%s %s\n", combo.m, combo.x);

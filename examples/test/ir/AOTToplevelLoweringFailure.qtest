@@ -42,7 +42,6 @@ printf(\"%d\\n\", aot_hook_target(40, 2));
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
         TmpDir tmp("qore-aot-toplevel-lowering-failure-");
@@ -52,8 +51,6 @@ printf(\"%d\\n\", aot_hook_target(40, 2));
     constructor() : QUnit::Test("AOTToplevelLoweringFailureTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
             libqore_dir);
 
@@ -84,6 +81,7 @@ printf(\"%d\\n\", aot_hook_target(40, 2));
     #! compiles the program with qcc, with the hook set to \a hook if not empty
     private string compile(string exe, string opt, string hook, reference<int> rc) {
         string hook_env = hook ? sprintf("QORE_AOT_TEST_FAIL_LOWERING=%s ", hook) : "";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return run(sprintf("%s %s%s -O%s -o %s %s", env, hook_env, qcc_bin, opt, exe, src), \rc);
     }
 

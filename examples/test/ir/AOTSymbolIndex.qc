@@ -11,7 +11,6 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         int part;
 
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
         string tmp_dir;
@@ -22,8 +21,6 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addPartCase(1, "definitions and native symbols", \testDefinitionsAndNativeSymbols());
         addPartCase(1, "symbol hash behavior", \testHashBehavior());
@@ -183,6 +180,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         string out = tmp_dir + "/" + name + ".qo";
         write(src, "%new-style\n" + body);
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s %s -c --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, out, src));
         assertTrue(is_file(out), "compiled " + name + ": " + compile_out);
@@ -301,6 +299,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "    int f() { return C; }\n"
             "}\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string json = run(sprintf("%s %s --dump-index-json %s", env, qcc_bin, last_out));
         assertTrue(json.find("\"format\": 1") != -1,
             "JSON dump includes format version: " + json);
@@ -335,6 +334,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "    int f() { return 1; }\n"
             "}\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string json = run(sprintf("%s %s --dump-index-json %s", env, qcc_bin, last_out));
         assertTrue(json.find("\"source_parse_defines\"") != -1,
             "JSON dump includes source parse defines: " + json);
@@ -481,6 +481,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
 
         # The group's own parse: no shells, nothing deferred.  This is the
         # baseline the subset parse has to reproduce.
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string group_out = run(sprintf(
             "%s %s -c --output-dir=%s --source-symbol-manifest=%s --parse-option=PO_MODERN %s %s %s %s",
             env, qcc_bin, group_dir, manifest, field_src, user_src, other_src, outside_src));
@@ -616,6 +617,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "class\tModeNs::ModeUser\t" + consumer_src + "\n"
             "class\tModeOther\t" + other_src + "\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string group_out = run(sprintf(
             "%s %s -c --output-dir=%s --depfile-dir=%s --batch-build-sidecars "
             "--source-symbol-manifest=%s --parse-option=PO_MODERN %s %s %s",
@@ -667,6 +669,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "    int run() { return LinkQoLib::add(1, 2); }\n"
             "}\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s %s -c --output-dir=%s %s %s",
             env, qcc_bin, qo_dir, lib_src, main_src));
         assertTrue(compile_out.find("script-context .qo") != -1,
@@ -796,6 +799,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN"
             " --parse-option=PO_REQUIRE_OUR -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
@@ -845,6 +849,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "    return {\"env\": ENV, \"argv\": ARGV, \"qore_argv\": QORE_ARGV};\n"
             "}\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s %s -c --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo, src));
         assertTrue(is_file(qo), "source referencing runtime builtins compiles: " + compile_out);
@@ -901,6 +906,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN"
             " --parse-option=PO_REQUIRE_OUR -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
@@ -977,6 +983,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string a_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, a_qo, a_src));
         assertTrue(is_file(a_qo), "class A compiles standalone before class B exists: " + a_out);
@@ -1060,6 +1067,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "format=1\n"
             "class\tAOTManifestShadowLogger\t" + provider_src + "\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string bad_out = run(sprintf("%s %s -c -L %s --stub=%s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, stub_src, bad_consumer_qo, consumer_src));
         assertTrue(!is_file(bad_consumer_qo),
@@ -1175,11 +1183,11 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         foreach hash<string, string> source in (sources) {
             string compile_out = run(sprintf(
                 "%s %s -c -L %s --source-symbol-manifest=%s --parse-option=PO_MODERN -o %s %s",
-                env, qcc_bin, qo_dir, manifest, source.qo, source.src));
+                env, TestInterpreter::require_qcc_compiler(), qo_dir, manifest, source.qo, source.src));
             assertTrue(is_file(source.qo), "source-provider fixture compiles: " + compile_out);
         }
 
-        string consumer_index = run(sprintf("%s %s --dump-index-json %s", env, qcc_bin, consumer_qo));
+        string consumer_index = run(sprintf("%s %s --dump-index-json %s", env, TestInterpreter::require_qcc_compiler(), consumer_qo));
         assertTrue(consumer_index.find("\"qore_path\": \"AOTExactProviderBase::inheritedLabel\"") != -1,
             "consumer records the declaring base method instead of the derived receiver: " + consumer_index);
         assertTrue(consumer_index.find("\"qore_path\": \"aot_exact_provider_call\"") != -1,
@@ -1190,7 +1198,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "consumer records the unique function provider source: " + consumer_index);
 
         string link_out = run(sprintf("%s %s -o %s %s %s %s %s %s %s",
-            env, qcc_bin, app, base_qo, derived_qo, function_qo, decoy_qo, consumer_qo, main_qo));
+            env, TestInterpreter::require_qcc_compiler(), app, base_qo, derived_qo, function_qo, decoy_qo, consumer_qo, main_qo));
         assertTrue(is_file(app),
             "closed-world link uses provider provenance to reject same-name decoys: " + link_out);
         string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
@@ -1314,6 +1322,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         assertTrue(manifest_text.find("class\tOMQ::UserApi\t") == -1,
             "source-symbol scanner must not emit a namespace path as the UserApi class:\n" + manifest_text);
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf(
             "%s %s -c -L %s --source-symbol-manifest=%s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, manifest, consumer_qo, consumer_src));
@@ -1457,6 +1466,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         assertTrue(child_order.find(provider_qo) != -1 && child_order.find(base_qo) != -1,
             "derived source inherits the provider-before-base ordering: " + child_order);
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string body_out = run(sprintf(
             "%s %s -c -L %s --source-symbol-manifest=%s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, manifest, body_qo, body_src));
@@ -1516,6 +1526,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             assertEq(-1, symbols.find("class\tEntryNs\t"),
                 "a qualified execution directive declares no class named for its namespace: " + symbols);
 
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compiled = run(sprintf("%s %s -c --batch-build-sidecars --output-dir=%s"
                 " --depfile-dir=%s %s %s", env, qcc_bin, whole_dir, whole_dir, app_src, global_src));
             *string app_qo = batchObject(whole_dir, "entry-app");
@@ -1580,6 +1591,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string parent_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, parent_qo, parent_src));
         assertTrue(is_file(parent_qo),
@@ -1642,6 +1654,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             getSourceOrderCommand(), manifest, context_file));
         assertTrue(is_file(manifest), "the source manifest is generated: " + scanned);
         string source_args = (map sprintf("%y", $1), sources).join(" ");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compiled = run(sprintf("%s %y -c --batch-build-sidecars --output-dir=%y"
             " --depfile-dir=%y %s", env, qcc_bin, whole_dir, whole_dir, source_args));
         list<string> objects;
@@ -1711,6 +1724,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
                 string scanned = run(sprintf("%s --source-symbol-manifest %s %s",
                     getSourceOrderCommand(), manifest, context_file));
                 assertTrue(is_file(manifest), "the source manifest is generated: " + scanned);
+                string qcc_bin = TestInterpreter::require_qcc_compiler();
                 string compiled = run(sprintf("%s %s -c -o %s %s", env, qcc_bin, provider_qo, provider));
                 assertTrue(is_file(provider_qo), "the abstract provider compiles: " + compiled);
                 compiled = run(sprintf("%s %s -c -L %s --source-symbol-manifest=%s -o %s %s",
@@ -1773,6 +1787,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "    }\n"
             "}\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string holder_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, holder_qo, holder_src));
         assertTrue(is_file(holder_qo), "holder compiles before namespaced service exists: " + holder_out);
@@ -1824,6 +1839,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "%new-style\n"
             "class AOTDeferredOverloadB {}\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo),
@@ -1880,6 +1896,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string process_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, process_qo, process_src));
         assertTrue(is_file(process_qo),
@@ -1949,6 +1966,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string target_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, target_qo, target_src));
         assertTrue(is_file(target_qo), "object-default target compiles: " + target_out);
@@ -2006,6 +2024,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "class AOTResolvedDefaultTrigger {\n"
             "    int run() { return 1; }\n"
             "}\n");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf(
             "%s %s -c --output-dir=%s --parse-option=PO_MODERN %s %s",
             env, qcc_bin, qo_dir, target_src, holder_src));
@@ -2069,6 +2088,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "hashdecl consumer compiles standalone before provider exists: "
@@ -2137,6 +2157,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo),
@@ -2208,6 +2229,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "static-method consumer compiles before provider exists: "
@@ -2275,6 +2297,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo),
@@ -2355,6 +2378,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "static-member consumer compiles before provider exists: "
@@ -2460,6 +2484,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "inherited-alias consumer compiles before provider exists: "
@@ -2571,6 +2596,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "switch-constant consumer compiles before provider exists: "
@@ -2649,6 +2675,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string base_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, base_qo, base_src));
         assertTrue(is_file(base_qo), "static constant initializer compiles before provider exists: "
@@ -2741,6 +2768,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string base_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, base_qo, base_src));
         assertTrue(is_file(base_qo), "base compiles before pending constant provider exists: " + base_out);
@@ -2811,6 +2839,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "static-var initializer consumer compiles before provider exists: "
@@ -2881,6 +2910,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "static-object initializer consumer compiles before provider exists: "
@@ -2956,6 +2986,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "reflection class initializer consumer compiles before provider exists: "
@@ -3026,6 +3057,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "constructor consumer compiles before provider exists: "
@@ -3075,11 +3107,11 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         mkdir(obj);
         foreach string stem in ("first", "later", "main") {
             string path = obj + "/" + stem + ".qo";
-            string out = run(sprintf("%s %s -c -L %s -o %s %s/%s.q", env, qcc_bin, obj, path, tmp_dir, stem));
+            string out = run(sprintf("%s %s -c -L %s -o %s %s/%s.q", env, TestInterpreter::require_qcc_compiler(), obj, path, tmp_dir, stem));
             assertTrue(is_file(path), stem + " compiles: " + out);
         }
         string app = tmp_dir + "/linked";
-        string out = run(sprintf("%s %s -o %s %s/first.qo %s/later.qo %s/main.qo", env, qcc_bin, app,
+        string out = run(sprintf("%s %s -o %s %s/first.qo %s/later.qo %s/main.qo", env, TestInterpreter::require_qcc_compiler(), app,
             obj, obj, obj));
         assertTrue(is_file(app), "objects link: " + out);
         assertEq("accepted\n", runProgram(env + " " + app + " -b", "the linked executable"));
@@ -3120,6 +3152,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "cast consumer compiles before provider exists: " + consumer_out);
@@ -3189,6 +3222,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "implied constructor consumer compiles before provider exists: "
@@ -3260,6 +3294,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "namespaced suffix consumer compiles before provider exists: "
@@ -3343,6 +3378,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string consumer_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, consumer_qo, consumer_src));
         assertTrue(is_file(consumer_qo), "function consumer compiles standalone before provider exists: "
@@ -3446,6 +3482,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "main();\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string provider_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, qo_dir, provider_qo, provider_src));
         assertTrue(is_file(provider_qo), "function provider compiles for constructor metadata: " + provider_out);
@@ -3487,7 +3524,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             "}\n"
             "printf(\"%d\\n\", PrelinkDisableSmoke::add(2, 5));\n");
 
-        string compile_out = run(sprintf("%s %s -o %s %s", env, qcc_bin, exe, src));
+        string compile_out = run(sprintf("%s %s -o %s %s", env, TestInterpreter::require_qcc_compiler(), exe, src));
         assertTrue(is_file(exe), "compiled prelink smoke executable: " + compile_out);
 
         string out = run(sprintf("%s QORE_AOT_DISABLE_PRELINKED_CALLS=1 QORE_AOT_TRACE_LINK_RELOCS=1 %s",

@@ -15,7 +15,6 @@
 class AOTLazyFunctionContextTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
     }
@@ -23,8 +22,6 @@ class AOTLazyFunctionContextTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTLazyFunctionContextTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("lazy AOT function contexts", \testLazyContexts());
@@ -103,6 +100,7 @@ public string sub lazyThrow() {
 }
 ");
         string qmod = tmp.path + "/AOTLazyFunctionContext.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s %s -O3 -m -o %s %s", env, qcc_bin, qmod, source));
         assertTrue(is_file(qmod), "v16 test module compiled: " + compile_out);
 

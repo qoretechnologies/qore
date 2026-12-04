@@ -16,15 +16,12 @@
 class AOTStoredCapturedClosureTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTStoredCapturedClosureTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("AOT stored closures serialize captured parameter locals",
             \testStoredCapturedParameter());
@@ -141,6 +138,7 @@ int sub main() {
         assertEq(expected, runProgram(sprintf("%s %s --exec-mode=jit %s",
             env, qore_bin, runner), "JIT baseline"), "JIT baseline");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string provider_compile_out = run(sprintf(
             "%s %s -O3 -c --parse-option=PO_ALLOW_DEBUGGER "
                 "--source-symbol-manifest=%s --output-dir=%s %s",

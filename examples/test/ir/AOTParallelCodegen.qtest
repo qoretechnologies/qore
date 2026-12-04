@@ -19,7 +19,6 @@
 class AOTParallelCodegenTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string tmp_dir;
     }
@@ -27,8 +26,6 @@ class AOTParallelCodegenTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTParallelCodegenTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("parallel codegen is load-equivalent to single-object", \testLoadEquivalence());
         addTestCase("parallel codegen is deterministic (same binary)", \testDeterminism());
@@ -130,6 +127,7 @@ class AOTParallelCodegenTest inherits QUnit::Test {
         string sp = tmp_dir + "/sp";
         mkdir(sg);
         mkdir(sp);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string single_out = run(sprintf(
             "QCC_JOBS=1 %s -c %s -o %s/x.qo", qcc_bin, src, sg));
         string split_out = run(sprintf(
@@ -156,6 +154,7 @@ class AOTParallelCodegenTest inherits QUnit::Test {
         mkdir(single_dir);
         mkdir(par_dir);
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string s_out = run(sprintf("QCC_JOBS=1 %s -m %s -o %s/ParallelCgMod.qmod", qcc_bin, src, single_dir));
         assertTrue(is_file(single_dir + "/ParallelCgMod.qmod"),
             "single-object module compiles: " + s_out);
@@ -177,6 +176,7 @@ class AOTParallelCodegenTest inherits QUnit::Test {
 
         string a = tmp_dir + "/a.qmod";
         string b = tmp_dir + "/b.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         run(sprintf("QCC_SPLIT_THRESHOLD=1 %s --jobs 4 -m %s -o %s", qcc_bin, src, a));
         run(sprintf("QCC_SPLIT_THRESHOLD=1 %s --jobs 4 -m %s -o %s", qcc_bin, src, b));
         assertTrue(is_file(a) && is_file(b), "both parallel builds produced output");

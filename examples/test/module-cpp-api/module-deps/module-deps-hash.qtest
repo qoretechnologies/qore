@@ -73,15 +73,12 @@ foreach string m in (\"moddepuser\", \"moddepbase\") {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string module_dir;
     }
 
     constructor() : QUnit::Test("ModuleDepsHashTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         module_dir = ENV.QORE_MODULE_DIR ?? "";
         addTestCase("declared dependencies of a binary module", \binaryTest());
         # the source and the AOT cases are separate so that a failure of one does not hide the other
@@ -114,6 +111,7 @@ foreach string m in (\"moddepuser\", \"moddepbase\") {
         string aot_dir = tmp.path + DirSep + "aot";
         mkdir(aot_dir);
         string qmod = aot_dir + DirSep + "ModDepSrc.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s "
             "%s --module -o %s %s 2>&1", libqore_dir, libqore_dir, src_dir + ":" + module_dir, qcc_bin, qmod,
             src_dir + DirSep + "ModDepSrc.qm"));
