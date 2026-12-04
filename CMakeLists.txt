@@ -1675,6 +1675,10 @@ cmake_pop_check_state()
 include(CheckIncludeFiles)
 check_include_files("sys/types.h;sys/socket.h;net/if_dl.h" HAVE_NET_IF_DL_H)
 
+# optional Valgrind client-request header for automatic PCRE2 JIT disabling under Valgrind (qore#8475)
+include(CheckIncludeFile)
+check_include_file(valgrind/valgrind.h HAVE_VALGRIND_VALGRIND_H)
+
 # the debug hook dbg_reset_socket() reads the receive window that the peer of a TCP socket last advertised: the
 # tcpi_snd_wnd member of struct tcp_info (Linux) or of struct tcp_connection_info (macOS)
 include(CheckStructHasMember)
