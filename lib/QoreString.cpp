@@ -2187,6 +2187,22 @@ static char* qore_string_ctor_alloc(qore_string_private*& priv, size_t size) {
     }
 }
 
+//! runs the part of a string's constructor that follows the allocation of its data
+/** A constructor that fails does not run the destructor, so memory that cannot be allocated while the text is set
+    (std::bad_alloc) deletes the string's data, with its buffer, before the constructor passes the failure on
+    (qore#8452)
+*/
+template <typename F>
+static void qore_string_ctor_init(qore_string_private*& priv, F&& init) {
+    try {
+        init();
+    } catch (...) {
+        delete priv;
+        priv = nullptr;
+        throw;
+    }
+}
+
 QoreString::QoreString() : priv(new qore_string_private) {
     priv->len = 0;
     priv->allocated = STR_CLASS_BLOCK;
@@ -2202,17 +2218,19 @@ QoreString::QoreString(const char* str) : priv(new qore_string_private) {
     priv->allocated = STR_CLASS_BLOCK;
     priv->ownedBuffer() = qore_string_ctor_alloc(priv, priv->allocated * sizeof(char));
     priv->sb.sync(priv->allocated);
-    if (str) {
-        while (str[priv->len]) {
+    qore_string_ctor_init(priv, [this, str]() {
+        if (str) {
+            while (str[priv->len]) {
+                priv->check_char(priv->len);
+                priv->ownedBuffer()[priv->len] = str[priv->len];
+                priv->len++;
+            }
             priv->check_char(priv->len);
-            priv->ownedBuffer()[priv->len] = str[priv->len];
-            priv->len++;
+            priv->ownedBuffer()[priv->len] = '\0';
+        } else {
+            priv->ownedBuffer()[0] = '\0';
         }
-        priv->check_char(priv->len);
-        priv->ownedBuffer()[priv->len] = '\0';
-    }
-    else
-        priv->ownedBuffer()[0] = '\0';
+    });
     priv->encoding = QCS_DEFAULT;
 }
 
@@ -2222,17 +2240,19 @@ QoreString::QoreString(const char* str, const QoreEncoding* new_qore_encoding) :
     priv->allocated = STR_CLASS_BLOCK;
     priv->ownedBuffer() = qore_string_ctor_alloc(priv, priv->allocated * sizeof(char));
     priv->sb.sync(priv->allocated);
-    if (str) {
-        while (str[priv->len]) {
+    qore_string_ctor_init(priv, [this, str]() {
+        if (str) {
+            while (str[priv->len]) {
+                priv->check_char(priv->len);
+                priv->ownedBuffer()[priv->len] = str[priv->len];
+                priv->len++;
+            }
             priv->check_char(priv->len);
-            priv->ownedBuffer()[priv->len] = str[priv->len];
-            priv->len++;
+            priv->ownedBuffer()[priv->len] = '\0';
+        } else {
+            priv->ownedBuffer()[0] = '\0';
         }
-        priv->check_char(priv->len);
-        priv->ownedBuffer()[priv->len] = '\0';
-    } else {
-        priv->ownedBuffer()[0] = '\0';
-    }
+    });
     priv->encoding = new_qore_encoding;
 }
 
@@ -2328,7 +2348,9 @@ QoreString::QoreString(double f) : priv(new qore_string_private) {
     priv->encoding = QCS_DEFAULT;
     // issue 1556: external modules that call setlocale() can change
     // the decimal point character used here from '.' to ','
-    q_fix_decimal(this, 0);
+    qore_string_ctor_init(priv, [this]() {
+        q_fix_decimal(this, 0);
+    });
 }
 
 QoreString::QoreString(const DateTime *d) : QoreString() {
@@ -2342,7 +2364,9 @@ QoreString::QoreString(const BinaryNode *b) : priv(new qore_string_private) {
     priv->ownedBuffer()[0] = '\0';
     priv->len = 0;
     priv->encoding = QCS_DEFAULT;
-    concatBase64(b, -1);
+    qore_string_ctor_init(priv, [this, b]() {
+        concatBase64(b, -1);
+    });
 }
 
 QoreString::QoreString(const BinaryNode *b, size_t maxlinelen) : priv(new qore_string_private) {
@@ -2352,7 +2376,9 @@ QoreString::QoreString(const BinaryNode *b, size_t maxlinelen) : priv(new qore_s
     priv->ownedBuffer()[0] = '\0';
     priv->len = 0;
     priv->encoding = QCS_DEFAULT;
-    concatBase64(b, maxlinelen);
+    qore_string_ctor_init(priv, [this, b, maxlinelen]() {
+        concatBase64(b, maxlinelen);
+    });
 }
 
 QoreString::QoreString(char* nbuf, size_t nlen, size_t nallocated, const QoreEncoding* enc) : priv(new qore_string_private) {
@@ -2362,8 +2388,11 @@ QoreString::QoreString(char* nbuf, size_t nlen, size_t nallocated, const QoreEnc
     priv->allocated = nallocated;
     priv->sb.sync(priv->allocated);
     if (nallocated == nlen) {
-        priv->check_char(nlen);
-        priv->ownedBuffer()[nlen] = '\0';
+        // the string owns the buffer, which it frees if the buffer cannot be grown for the terminator
+        qore_string_ctor_init(priv, [this, nlen]() {
+            priv->check_char(nlen);
+            priv->ownedBuffer()[nlen] = '\0';
+        });
     }
     priv->encoding = enc;
 }
