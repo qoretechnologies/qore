@@ -12,14 +12,22 @@
 
 #include <qore/QoreSandboxManager.h>
 
+#include <cassert>
 #include <cerrno>
+#include <clocale>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <locale>
 #include <string>
 #include <vector>
+
+#if defined(QORE_DF_HAVE_USELOCALE) && defined(__APPLE__)
+// newlocale() and uselocale() are declared here on Darwin
+#include <xlocale.h>
+#endif
 
 namespace QoreDataFrameNS {
 
@@ -75,15 +83,73 @@ static bool tryParseInt(const std::string& s, int64_t& out) {
     return true;
 }
 
+#ifdef QORE_DF_HAVE_USELOCALE
+//! Returns the C locale, or (locale_t)0 if it cannot be created
+/** Created once and deliberately never freed, as in the Qore library (q_strtod()): using a freed locale_t is
+    undefined behavior, and no point after the last CSV file was read is known.  The operating system reclaims it at
+    process exit.
+*/
+static locale_t getClassicLocale() {
+    static locale_t classic = newlocale(LC_ALL_MASK, "C", (locale_t)0);
+    return classic;
+}
+#endif
+
+//! Installs the C locale in the current thread while it exists
+/** The C library functions that parse numbers with the decimal point of the locale use \c '.' while it is installed,
+    whatever locale an embedding application or a module has set with \c setlocale() (qore#8471), as
+    QoreClassicLocaleHelper does in the Qore library (qore#8421).
+*/
+class DataFrameClassicLocaleHelper {
+public:
+    DLLLOCAL DataFrameClassicLocaleHelper() {
+#ifdef QORE_DF_HAVE_USELOCALE
+        locale_t classic = getClassicLocale();
+        if (classic != (locale_t)0) {
+            prev = uselocale(classic);
+            assert(prev != (locale_t)0);
+        }
+#endif
+    }
+
+    DLLLOCAL ~DataFrameClassicLocaleHelper() {
+#ifdef QORE_DF_HAVE_USELOCALE
+        if (prev != (locale_t)0) {
+            uselocale(prev);
+        }
+#endif
+    }
+
+    DLLLOCAL DataFrameClassicLocaleHelper(const DataFrameClassicLocaleHelper&) = delete;
+    DLLLOCAL DataFrameClassicLocaleHelper& operator=(const DataFrameClassicLocaleHelper&) = delete;
+
+private:
+#ifdef QORE_DF_HAVE_USELOCALE
+    //! the locale of the thread before, or (locale_t)0 if none was installed
+    locale_t prev = (locale_t)0;
+#endif
+};
+
 //! Try to parse a string as double; returns true on success
+/** The text is parsed as \c strtod() parses it in the C locale: the decimal point is always \c '.', whatever the
+    numeric locale of the process (qore#8471); q_strtod() is not used, as it does not return the end of the number,
+    and a field is a float only if all of it is one.
+*/
 static bool tryParseFloat(const std::string& s, double& out) {
     if (s.empty()) {
         return false;
     }
     char* end = nullptr;
-    errno = 0;
-    double val = strtod(s.c_str(), &end);
-    if (errno != 0 || end != s.c_str() + s.size() || end == s.c_str()) {
+    double val;
+    int err;
+    {
+        DataFrameClassicLocaleHelper classic;
+        errno = 0;
+        val = strtod(s.c_str(), &end);
+        // read before the locale is restored, which may set errno
+        err = errno;
+    }
+    if (err != 0 || end != s.c_str() + s.size() || end == s.c_str()) {
         return false;
     }
     out = val;
@@ -472,6 +538,9 @@ void QoreDataFrame::writeCSV(const std::string& path,
     }
 
     std::ofstream file(path);
+    // numbers are written in the classic locale: a global C++ locale that an embedding application or a module has
+    // set with std::locale::global() must not change their decimal point or group their digits (qore#8471)
+    file.imbue(std::locale::classic());
     if (!file.is_open()) {
         xsink->raiseException("DATAFRAME-IO-ERROR",
             "cannot open file '%s' for writing: %s", path.c_str(), strerror(errno));
