@@ -39,6 +39,11 @@ public class ScAccess {
         return prv(v);
     }
 
+    #! an argument with a visible effect: the call target is checked before it, by name on an object of a subclass
+    string accPrvArg(int v) {
+        return prv(rotation_arg(v));
+    }
+
     string accPinDeleted() {
         delete self;
         return pin(1);
@@ -108,6 +113,7 @@ class ScPrivate inherits private ScAccess {
             case "pin": return accPin(v);
             case "pfin": return accPfin(v);
             case "prv": return accPrv(v);
+            case "prv arg": return accPrvArg(v);
             case "pin deleted": return accPinDeleted();
             case "pin args": return accPinArgs();
             case "pfin args": return accPfinArgs();
@@ -129,6 +135,7 @@ public class ScInternal inherits private:internal ScAccess {
             case "pin": return accPin(v);
             case "pfin": return accPfin(v);
             case "prv": return accPrv(v);
+            case "prv arg": return accPrvArg(v);
             case "pin deleted": return accPinDeleted();
             case "pin args": return accPinArgs();
             case "pfin args": return accPfinArgs();
@@ -171,6 +178,12 @@ class ScMixedChild inherits private ScInternalChildPin {
     string call(string name, int v) {
         return ScInternal::call(name, v);
     }
+}
+
+#! prints the argument of the call that it is the argument of
+int sub rotation_arg(int v) {
+    printf("rotation arg %d\n", v);
+    return v;
 }
 
 sub show_error(string label, code c) {
@@ -217,24 +230,30 @@ for (int i = 0; i < 50; ++i) {
 }
 printf("repeated program child: %d\n", n);
 
-# one call site (ScAccess::accPin(), ScAccess::accPrv()) on objects of several classes in rotation, so that its cache
-# is set for one class and then tested with another, in every order of the classes; the private method is found for
-# some of the classes and not for the others
+# one call site on objects of several classes in rotation:
+# - ScAccess::accPin(): the private:internal method, which the check finds by name for every class (also beside a
+#   public and a private:internal method of the same name of subclasses);
+# - ScAccess::accPrvArg(): the private method with an argument that prints, so that the target is checked before the
+#   argument: the check finds the method for the classes that inherit ScAccess privately, and its cache keeps that,
+#   and raises METHOD-DOES-NOT-EXIST before the argument for the others, also right after a call that set the cache
+#   for another class
 list<object> rotation = (new ScPrivate(), new ScPrivateChild(), new ScInternal(), new ScInternalChild(),
     new ScInternalChildPin(), new ScMixedChild(), child_pgm.callFunction("get_child"));
-foreach string name in (("pin", "prv")) {
-    hash<string, list<string>> rotated;
-    for (int i = 0; i < 3 * rotation.size(); ++i) {
-        object o = rotation[i % rotation.size()];
-        string result;
-        try {
-            result = o.call(name, i);
-        } catch (hash<ExceptionInfo> ex) {
-            result = ex.err;
-        }
-        rotated{o.className()} += result;
+hash<string, list<string>> rotated;
+for (int i = 0; i < 3 * rotation.size(); ++i) {
+    object o = rotation[i % rotation.size()];
+    rotated{o.className()} += o.call("pin", i);
+}
+foreach object o in (rotation) {
+    printf("rotation pin %s: %y\n", o.className(), rotated{o.className()});
+}
+for (int i = 0; i < 3 * rotation.size(); ++i) {
+    object o = rotation[i % rotation.size()];
+    string result;
+    try {
+        result = sprintf("%y", o.call("prv arg", i));
+    } catch (hash<ExceptionInfo> ex) {
+        result = ex.err;
     }
-    foreach object o in (rotation) {
-        printf("rotation %s %s: %y\n", name, o.className(), rotated{o.className()});
-    }
+    printf("rotation prv arg %s %d: %s\n", o.className(), i, result);
 }
