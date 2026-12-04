@@ -1248,7 +1248,7 @@
           "message": "Показувати лише репозиторії, оновлені до вказаного часу. Це мітка часу у форматі [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601): `YYYY-MM-DDTHH:MM:SSZ`."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItYXV0aGVudGljYXRlZC11c2Vy.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItYXV0aGVudGljYXRlZC11c2Vy.option.cGVyX3BhZ2U.short_desc": {
@@ -1368,7 +1368,7 @@
           "message": "За спаданням"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItdXNlcg.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItdXNlcg.option.cGVyX3BhZ2U.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "За спаданням"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.cGVyX3BhZ2U.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "Встановіть `1` або `true`, щоб включити анонімних контриб'юторів у результати."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb250cmlidXRvcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb250cmlidXRvcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -2388,7 +2388,7 @@
           "message": "admin"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVyX3BhZ2U.short_desc": {
@@ -2968,7 +2968,7 @@
           "message": "За спаданням"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.cGVyX3BhZ2U.short_desc": {
@@ -3172,7 +3172,7 @@
           "message": "Pull-запити"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.option.cGVyX3BhZ2U.short_desc": {
@@ -4080,7 +4080,7 @@
           "message": "Лише назва репозиторію, **не** `owner/name`.\n\nДля `qoretechnologies/qorus` це `qorus`."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtbGFiZWxzLWZvci1yZXBv.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtbGFiZWxzLWZvci1yZXBv.option.cGVyX3BhZ2U.short_desc": {
@@ -4236,7 +4236,7 @@
           "message": "За спаданням"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.cGVyX3BhZ2U.short_desc": {
@@ -4796,7 +4796,7 @@
           "message": "Якщо встановлено значення `true`, повертаються лише гілки, захищені правилами захисту гілок або наборами правил. Якщо встановлено `false`, повертаються лише незахищені гілки. Якщо цей параметр пропущено, повертаються всі гілки."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1icmFuY2hlcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1icmFuY2hlcw.option.cGVyX3BhZ2U.short_desc": {
@@ -5036,7 +5036,7 @@
           "message": "Буде повернуто лише коміти до цієї дати. Це мітка часу у форматі [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601): `YYYY-MM-DDTHH:MM:SSZ`. Через обмеження Git мітки часу мають бути в діапазоні від 1970-01-01 до 2099-12-31 (включно), інакше результати можуть бути неочікуваними."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.cGVyX3BhZ2U.short_desc": {
@@ -5096,7 +5096,7 @@
           "message": "Лише назва репозиторію, **не** `owner/name`.\n\nДля `qoretechnologies/qorus` це `qorus`."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1yZWxlYXNlcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1yZWxlYXNlcw.option.cGVyX3BhZ2U.short_desc": {
@@ -5288,7 +5288,7 @@
           "message": "Повертає список організацій, учасником яких є автентифікований користувач.\n\nЦе заповнює випадний список **Organization**; програма, яку замінює цей модуль, пропонувала цей випадний список без експорту кінцевої точки, яка його заповнює.\n\nОблікові дані OAuth бачать лише організації, які схвалили застосунок OAuth, а класичний токен потребує області видимості `read:org`, щоб бачити їх усі."
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.cGVyX3BhZ2U.short_desc": {
@@ -5384,7 +5384,7 @@
           "message": "member"
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LW1lbWJlcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LW1lbWJlcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -5480,7 +5480,7 @@
           "message": "За зростанням"
         },
         "app.R2l0aHVi.action.c2VhcmNoLXJlcG9z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.c2VhcmNoLXJlcG9z.option.cGVyX3BhZ2U.short_desc": {
@@ -5616,7 +5616,7 @@
           "message": "За зростанням"
         },
         "app.R2l0aHVi.action.c2VhcmNoLWlzc3Vlcy1hbmQtcHVsbC1yZXF1ZXN0cw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.c2VhcmNoLWlzc3Vlcy1hbmQtcHVsbC1yZXF1ZXN0cw.option.cGVyX3BhZ2U.short_desc": {
@@ -5696,7 +5696,7 @@
           "message": "Лише назва репозиторію, **не** `owner/name`.\n\nДля `qoretechnologies/qorus` це `qorus`."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1saXN0LXJlcG8td29ya2Zsb3dz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1saXN0LXJlcG8td29ya2Zsb3dz.option.cGVyX3BhZ2U.short_desc": {

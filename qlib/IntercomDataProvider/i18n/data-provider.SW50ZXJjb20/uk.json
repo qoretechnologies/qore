@@ -556,7 +556,7 @@
           "message": "Значення, за яким потрібно шукати."
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cGVyX3BhZ2U.short_desc": {
@@ -648,7 +648,7 @@
           "message": "Перелічує контакти, спочатку найновіші.\n\nЦю дію експортовано, щоб списки контактів мали дію для виклику; дія **Пошук контактів** (Search Contacts) використовується тоді, коли потрібна підмножина контактів.\n\nОпис Intercom не містить аргументів розбиття на сторінки для цієї операції, хоча вона повертає сторінковий конверт; `per_page` та `starting_after` додаються під час імпорту схеми. Див. `IntercomSchema`."
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.cGVyX3BhZ2U.short_desc": {
@@ -948,7 +948,7 @@
           "message": "Хеш пар ключ/значення з будь-якими іншими даними про компанію, які Intercom має зберегти."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlT3JVcGRhdGVDb21wYW55.option.cmVtb3RlX2NyZWF0ZWRfYXQ.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "Час створення"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlT3JVcGRhdGVDb21wYW55.option.cmVtb3RlX2NyZWF0ZWRfYXQ.short_desc": {
@@ -996,7 +996,7 @@
           "message": "Сторінка результатів для отримання. За замовчуванням перша сторінка"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbXBhbmllcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbXBhbmllcw.option.cGVyX3BhZ2U.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "Ідентифікатор контакту, який надається Intercom."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.display_name": {
-          "source": "Contact Type",
+          "source": "Contact type",
           "message": "Тип контакту"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Значення, за яким потрібно шукати."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cGVyX3BhZ2U.short_desc": {
@@ -1756,7 +1756,7 @@
           "message": "Реєструє подію даних для контакту: реєстрацію, покупку, використання функції.\n\nКонтакт вказується одним із трьох способів: `id` — це ідентифікатор Intercom для нього, `user_id` — це зовнішній ідентифікатор із вашої системи, а `email` — його адреса. Вкажіть один із них.\n\n`metadata` містить до п'яти значень, що описують саму подію."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.ZXZlbnRfbmFtZQ.display_name": {
-          "source": "Event Name",
+          "source": "Event name",
           "message": "Назва події"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.ZXZlbnRfbmFtZQ.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "Повертає список статей довідкового центру робочої області.\n\nОпис Intercom не містить аргументів пагінації для цієї операції, хоча вона повертає розбиту на сторінки відповідь; `per_page` та `starting_after` додаються під час імпорту схеми. Див. `IntercomSchema`."
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.cGVyX3BhZ2U.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "Повертає список колекцій довідкового центру, до яких можна відносити статті.\n\nЦю дію експортовано для того, щоб випадаючий список батьківських елементів у **Create Article** мав дію для виклику.\n\nКолекції можуть бути вкладеними: колекція з `parent_id` знаходиться всередині іншої. Те, що в попередніх версіях API називалося *розділом* (section), повертається тут як вкладена колекція — Intercom вилучив розділи у версії 2.10."
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.cGVyX3BhZ2U.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "draft"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.cGFyZW50X3R5cGU.display_name": {
-          "source": "Parent Type",
+          "source": "Parent type",
           "message": "Тип батьківського елемента"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.cGFyZW50X3R5cGU.short_desc": {
@@ -4440,7 +4440,7 @@
           "message": "Розмова, на яку потрібно відповісти"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.bWVzc2FnZV90eXBl.display_name": {
-          "source": "Message Type",
+          "source": "Message type",
           "message": "Тип повідомлення"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.bWVzc2FnZV90eXBl.short_desc": {
@@ -4500,7 +4500,7 @@
           "message": "URL-адреси файлів для прикріплення до відповіді; Intercom приймає до п'яти файлів"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.Y3JlYXRlZF9hdA.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "Час створення"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.Y3JlYXRlZF9hdA.short_desc": {

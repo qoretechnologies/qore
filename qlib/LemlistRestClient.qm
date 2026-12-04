@@ -226,7 +226,7 @@ public class LemlistRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("LemlistRestClient",
             "LemlistRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Lemlist REST Connection",
+            "display_name": "Lemlist REST connection",
             "short_desc": "A connection to the Lemlist REST API",
             "desc": "A connection to the Lemlist REST API for sales outreach and email campaign management.\n\n"
                 "Lemlist is a sales engagement platform enabling personalized outreach campaigns, lead "

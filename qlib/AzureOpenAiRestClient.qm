@@ -337,7 +337,7 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
     public {
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("AzureOpenAiRestClient",
             "AzureOpenAiRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Azure OpenAI Connection",
+            "display_name": "Azure OpenAI connection",
             "short_desc": "A connection to an Azure OpenAI Service resource",
             "desc": "Connect to an Azure OpenAI resource for model inference, files, batches, and retrieval. "
                 "Authenticate with a resource API key or Microsoft Entra ID. Connection pings verify "

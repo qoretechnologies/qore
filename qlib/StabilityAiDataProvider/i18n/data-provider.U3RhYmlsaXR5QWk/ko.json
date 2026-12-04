@@ -484,7 +484,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtdWx0cmE.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtdWx0cmE.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -992,7 +992,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtc2Qz.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtc2Qz.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.dXBzY2FsZS1mYXN0.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.dXBzY2FsZS1mYXN0.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.dXBzY2FsZS1jb25zZXJ2YXRpdmU.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.dXBzY2FsZS1jb25zZXJ2YXRpdmU.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -1808,7 +1808,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.c3RhcnQtY3JlYXRpdmUtdXBzY2FsZQ.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.c3RhcnQtY3JlYXRpdmUtdXBzY2FsZQ.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -2148,7 +2148,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.ZXJhc2Utb2JqZWN0.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.ZXJhc2Utb2JqZWN0.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -2280,7 +2280,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.ZXJhc2Utb2JqZWN0.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.ZXJhc2Utb2JqZWN0.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.aW5wYWludC1pbWFnZQ.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.aW5wYWludC1pbWFnZQ.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -2648,7 +2648,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.aW5wYWludC1pbWFnZQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.aW5wYWludC1pbWFnZQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -2940,7 +2940,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.b3V0cGFpbnQtaW1hZ2U.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.b3V0cGFpbnQtaW1hZ2U.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -3292,7 +3292,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.c2VhcmNoLWFuZC1yZXBsYWNl.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.c2VhcmNoLWFuZC1yZXBsYWNl.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -3620,7 +3620,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.c2VhcmNoLWFuZC1yZWNvbG9y.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.c2VhcmNoLWFuZC1yZWNvbG9y.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -3948,7 +3948,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.cmVtb3ZlLWJhY2tncm91bmQ.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.cmVtb3ZlLWJhY2tncm91bmQ.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -4132,7 +4132,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.c3RhcnQtYmFja2dyb3VuZC1yZWxpZ2h0.option.c3ViamVjdF9pbWFnZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.c3RhcnQtYmFja2dyb3VuZC1yZWxpZ2h0.option.c3ViamVjdF9pbWFnZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -4264,7 +4264,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.c3RhcnQtYmFja2dyb3VuZC1yZWxpZ2h0.option.YmFja2dyb3VuZF9yZWZlcmVuY2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.c3RhcnQtYmFja2dyb3VuZC1yZWxpZ2h0.option.YmFja2dyb3VuZF9yZWZlcmVuY2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -4504,7 +4504,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.c3RhcnQtYmFja2dyb3VuZC1yZWxpZ2h0.option.bGlnaHRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.c3RhcnQtYmFja2dyb3VuZC1yZWxpZ2h0.option.bGlnaHRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -4752,7 +4752,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.Y29udHJvbC1za2V0Y2g.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.Y29udHJvbC1za2V0Y2g.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -5068,7 +5068,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.Y29udHJvbC1zdHJ1Y3R1cmU.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.Y29udHJvbC1zdHJ1Y3R1cmU.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -5384,7 +5384,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.Y29udHJvbC1zdHlsZQ.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.Y29udHJvbC1zdHlsZQ.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -5736,7 +5736,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.dHJhbnNmZXItc3R5bGU.option.aW5pdF9pbWFnZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.dHJhbnNmZXItc3R5bGU.option.aW5pdF9pbWFnZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -5868,7 +5868,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.dHJhbnNmZXItc3R5bGU.option.c3R5bGVfaW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.dHJhbnNmZXItc3R5bGU.option.c3R5bGVfaW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -6128,7 +6128,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtZmFzdC0zZA.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtZmFzdC0zZA.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -6344,7 +6344,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtcG9pbnQtYXdhcmUtM2Q.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtcG9pbnQtYXdhcmUtM2Q.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -6840,7 +6840,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.dHJhbnNmb3JtLWF1ZGlvLTI.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.dHJhbnNmb3JtLWF1ZGlvLTI.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -7084,7 +7084,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.aW5wYWludC1hdWRpby0y.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.aW5wYWludC1hdWRpby0y.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -7508,7 +7508,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.c3RhcnQtYXVkaW8tMy10cmFuc2Zvcm0.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.c3RhcnQtYXVkaW8tMy10cmFuc2Zvcm0.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -7792,7 +7792,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.c3RhcnQtYXVkaW8tMy1pbnBhaW50.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.c3RhcnQtYXVkaW8tMy1pbnBhaW50.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -9112,7 +9112,7 @@
           "message": "상태 요청을 포함한 총 대기 시간입니다."
         },
         "app.U3RhYmlsaXR5QWk.action.d2FpdC1mb3ItaW1hZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.U3RhYmlsaXR5QWk.action.d2FpdC1mb3ItaW1hZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -9160,7 +9160,7 @@
           "message": "상태 요청을 포함한 총 대기 시간입니다."
         },
         "app.U3RhYmlsaXR5QWk.action.d2FpdC1mb3ItdXBzY2FsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.U3RhYmlsaXR5QWk.action.d2FpdC1mb3ItdXBzY2FsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -9208,7 +9208,7 @@
           "message": "상태 요청을 포함한 총 대기 시간입니다."
         },
         "app.U3RhYmlsaXR5QWk.action.d2FpdC1mb3ItYXVkaW8.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.U3RhYmlsaXR5QWk.action.d2FpdC1mb3ItYXVkaW8.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -9268,7 +9268,7 @@
           "message": "Core (더 빠르고 저렴함)"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "출력 형식"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -9548,7 +9548,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtaW1hZ2U.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtaW1hZ2U.option.aW1hZ2U.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {

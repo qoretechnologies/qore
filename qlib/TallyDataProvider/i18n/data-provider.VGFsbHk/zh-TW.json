@@ -400,7 +400,7 @@
           "message": "定義表單結構（問題、文字、圖片等）的表單內容區塊清單；系統會自動從 `title` 欄位前置新增一個 `FORM_TITLE` 區塊"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.display_name": {
-          "source": "Group Type",
+          "source": "Group type",
           "message": "群組類型"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "更新後的表單內容區塊清單"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.display_name": {
-          "source": "Group Type",
+          "source": "Group type",
           "message": "群組類型"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.short_desc": {
@@ -1980,7 +1980,7 @@
           "message": "部分"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.c3RhcnREYXRl.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "開始日期"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.c3RhcnREYXRl.short_desc": {
@@ -1992,7 +1992,7 @@
           "message": "篩選在此日期或之後提交的提交"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.ZW5kRGF0ZQ.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "結束日期"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.ZW5kRGF0ZQ.short_desc": {
@@ -2576,7 +2576,7 @@
           "message": "要監視新提交的表單 ID"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.short_desc": {

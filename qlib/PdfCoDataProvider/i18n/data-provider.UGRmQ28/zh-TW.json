@@ -376,7 +376,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -484,7 +484,7 @@
           "message": "檔案名"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "輸出格式"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -740,7 +740,7 @@
           "message": "進階行分組"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.display_name": {
-          "source": "Output Data Format",
+          "source": "Output data format",
           "message": "輸出資料格式"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.short_desc": {
@@ -844,7 +844,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -952,7 +952,7 @@
           "message": "檔案名"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "輸出格式"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1244,7 +1244,7 @@
           "message": "檔案名"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "來源類型"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c291cmNlX3R5cGU.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "設為 `True` 以強制使用較舊的 Chromium 版本進行算圖，以解決特定版本的問題"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.display_name": {
-          "source": "Output Data Format",
+          "source": "Output data format",
           "message": "輸出資料格式"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.short_desc": {
@@ -1676,7 +1676,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1916,7 +1916,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -2156,7 +2156,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -2432,7 +2432,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -2696,7 +2696,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -2900,7 +2900,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.b3V0cHV0RGF0YUZvcm1hdA.display_name": {
-          "source": "Output Data Format",
+          "source": "Output data format",
           "message": "輸出資料格式"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.b3V0cHV0RGF0YUZvcm1hdA.short_desc": {
@@ -3004,7 +3004,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -3656,7 +3656,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "字型大小（點）（預設：`12`）"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGV4dA.display_name": {
-          "source": "Default Value",
+          "source": "Default value",
           "message": "預設值"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGV4dA.short_desc": {
@@ -4264,7 +4264,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -4384,7 +4384,7 @@
           "message": "要填入 PDF 表單的表單欄位名稱/值組合"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRz.field.ZmllbGROYW1l.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRz.field.ZmllbGROYW1l.short_desc": {
@@ -4576,7 +4576,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -4804,7 +4804,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -4912,7 +4912,7 @@
           "message": "檔案名"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.c2VhcmNoU3RyaW5n.display_name": {
-          "source": "Search String",
+          "source": "Search string",
           "message": "搜尋字串"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.c2VhcmNoU3RyaW5n.short_desc": {
@@ -5140,7 +5140,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -5464,7 +5464,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -5788,7 +5788,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -5896,7 +5896,7 @@
           "message": "檔案名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.c2VhcmNoU3RyaW5n.display_name": {
-          "source": "Search String",
+          "source": "Search string",
           "message": "搜尋字串"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.c2VhcmNoU3RyaW5n.short_desc": {
@@ -6112,7 +6112,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -6352,7 +6352,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -6484,7 +6484,7 @@
           "message": "要使用的文件解析器範本 ID"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.b3V0cHV0Rm9ybWF0.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "輸出格式"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.b3V0cHV0Rm9ybWF0.short_desc": {
@@ -6688,7 +6688,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -7420,7 +7420,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -7984,7 +7984,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -8404,7 +8404,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -8848,7 +8848,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {

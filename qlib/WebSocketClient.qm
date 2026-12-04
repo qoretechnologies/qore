@@ -6920,7 +6920,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("WebSocketClient",
             "WebSocketConnectionObject", "en", <ConnectionSchemeInfo>{
-            "display_name": "WebSocket Connection",
+            "display_name": "WebSocket connection",
             "short_desc": "A connection to a WebSocket server service",
             "desc": "A connection to a WebSocket server service",
             "cls": Class::forName("WebSocketConnectionObject"),
@@ -7275,13 +7275,13 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 ),
             },
             "headers": <DataProviderOptionInfo>{
-                "display_name": "Request Headers",
+                "display_name": "Request headers",
                 "short_desc": "HTTP headers to send in the request",
                 "type": AbstractDataProviderTypeMap."hash",
                 "desc": "HTTP headers to add in the initial connection request",
             },
             "http_version": <DataProviderOptionInfo>{
-                "display_name": "HTTP Version",
+                "display_name": "HTTP version",
                 "short_desc": "HTTP version to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The HTTP version to use: `auto` (HTTP/3-first happy eyeballs for HTTPS, default), "

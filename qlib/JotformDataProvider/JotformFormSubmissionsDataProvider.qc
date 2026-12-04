@@ -77,7 +77,7 @@ public class JotformFormSubmissionsDataProvider inherits JotformDataProviderBase
                 "desc": "Filter submissions using JotForm filter syntax (e.g., {\"status\": \"ACTIVE\"})",
             },
             "orderby": <DataProviderOptionInfo>{
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "Sort order",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Field to sort by (e.g., `created_at`, `updated_at`)",

@@ -400,7 +400,7 @@
           "message": "每頁傳回的項目數量上限（預設 `200`，最大值 `1000`）"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "排序依據"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.b3JkZXJieQ.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -700,7 +700,7 @@
           "message": "建立可續傳的上傳工作階段以分塊上傳大檔案（>4 MB）。傳回接受帶有位元組範圍之 PUT 要求的上傳 URL"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZmlsZW5hbWU.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "檔案名稱"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZmlsZW5hbWU.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "共用連結的密碼（選填）"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZXhwaXJhdGlvbkRhdGVUaW1l.display_name": {
-          "source": "Expiration Date",
+          "source": "Expiration date",
           "message": "到期日"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZXhwaXJhdGlvbkRhdGVUaW1l.short_desc": {

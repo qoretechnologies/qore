@@ -524,7 +524,7 @@
           "message": "Indica si se debe habilitar la opción de «me gusta» en la publicación. Predeterminado: `True`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
+          "source": "Published at",
           "message": "Fecha de publicación"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.cHVibGlzaGVkX2F0.short_desc": {
@@ -668,7 +668,7 @@
           "message": "Indica si se deben habilitar las reacciones de Me gusta en la publicación"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
+          "source": "Published at",
           "message": "Fecha de publicación"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.cHVibGlzaGVkX2F0.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Obtener un espacio específico"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.c29ydA.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "Orden de clasificación"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.c29ydA.short_desc": {

@@ -45,7 +45,7 @@ public class ShippoLabelReferenceFieldDataType inherits HashDataType {
             },
             "ref_sort": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Sort Order",
+                "display_name": "Sort order",
                 "short_desc": "UPS reference sort order",
                 "desc": "Order UPS reference fields are printed on ZPL labels. If set for one reference, "
                     "must be set for all other supported UPS references using unique integers",
@@ -137,7 +137,7 @@ public class ShippoCodDataType inherits HashDataType {
             },
             "payment_method": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Payment Method",
+                "display_name": "Payment method",
                 "short_desc": "Payment method for COD",
                 "desc": "Payment method for collection on delivery. Defaults to `ANY` if not specified",
                 "allowed_values": (
@@ -188,7 +188,7 @@ public class ShippoBillingDataType inherits HashDataType {
             },
             "type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Billing Type",
+                "display_name": "Billing type",
                 "short_desc": "Party to be billed",
                 "desc": "Party to be billed. Leave blank for DHL Germany",
                 "allowed_values": (
@@ -258,7 +258,7 @@ public class ShippoAlcoholDataType inherits HashDataType {
             },
             "recipient_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Recipient Type",
+                "display_name": "Recipient type",
                 "short_desc": "Alcohol recipient type",
                 "desc": "License type of the recipient (mandatory for FedEx only)",
                 "allowed_values": (
@@ -316,13 +316,13 @@ public class ShippoShipmentExtraDataType inherits HashDataType {
             },
             "saturday_delivery": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Saturday Delivery",
+                "display_name": "Saturday delivery",
                 "short_desc": "Saturday delivery requested",
                 "desc": "Marks shipment as to be delivered on a Saturday",
             },
             "is_return": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Return",
+                "display_name": "Is return",
                 "short_desc": "Return shipment flag",
                 "desc": "Specifies if this is a scan-based return shipment",
             },
@@ -387,7 +387,7 @@ public class ShippoShipmentExtraDataType inherits HashDataType {
             },
             "container_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Container Type",
+                "display_name": "Container type",
                 "short_desc": "Specify container type",
                 "desc": "Specify the container type for the shipment",
             },
@@ -407,7 +407,7 @@ public class ShippoShipmentExtraDataType inherits HashDataType {
             },
             "customer_reference": {
                 "type": new ShippoLabelReferenceFieldDataType(AutoHashOrNothingType),
-                "display_name": "Customer Reference",
+                "display_name": "Customer reference",
                 "short_desc": "Customer reference field",
                 "desc": "Customer reference field on the label (FedEx and UPS only). Contains "
                     "`prefix`, `value`, and `ref_sort` keys",
@@ -421,14 +421,14 @@ public class ShippoShipmentExtraDataType inherits HashDataType {
             },
             "invoice_number": {
                 "type": new ShippoLabelReferenceFieldDataType(AutoHashOrNothingType),
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "Invoice number field",
                 "desc": "Invoice number field on the label (FedEx and UPS only). Contains "
                     "`prefix`, `value`, and `ref_sort` keys",
             },
             "po_number": {
                 "type": new ShippoLabelReferenceFieldDataType(AutoHashOrNothingType),
-                "display_name": "PO Number",
+                "display_name": "PO number",
                 "short_desc": "Purchase order number",
                 "desc": "Purchase order number field on the label (FedEx and UPS only). Contains "
                     "`prefix`, `value`, and `ref_sort` keys",

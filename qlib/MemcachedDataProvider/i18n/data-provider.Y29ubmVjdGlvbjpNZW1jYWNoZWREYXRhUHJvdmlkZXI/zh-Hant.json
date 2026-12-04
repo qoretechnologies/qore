@@ -8,7 +8,7 @@
           "message": "使用 memcached 二進位協定連接到 memcached 伺服器以進行資料快取"
         },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.display_name": {
-          "source": "Memcached Connection",
+          "source": "Memcached connection",
           "message": "Memcached 連接"
         },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.Y29ubmVjdF90aW1lb3V0.desc": {

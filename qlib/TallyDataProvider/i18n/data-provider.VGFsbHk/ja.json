@@ -400,7 +400,7 @@
           "message": "フォーム構造（質問、テキスト、画像など）を定義するフォームコンテンツブロックのリスト。`title` フィールドから `FORM_TITLE` ブロックが自動的に先頭に追加されます"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.display_name": {
-          "source": "Group Type",
+          "source": "Group type",
           "message": "グループタイプ"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "フォームコンテンツブロックの更新されたリスト"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.display_name": {
-          "source": "Group Type",
+          "source": "Group type",
           "message": "グループタイプ"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.short_desc": {
@@ -1980,7 +1980,7 @@
           "message": "一部"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.c3RhcnREYXRl.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "開始日"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.c3RhcnREYXRl.short_desc": {
@@ -1992,7 +1992,7 @@
           "message": "この日付以降に送信された送信データをフィルタリング"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.ZW5kRGF0ZQ.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "終了日"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.ZW5kRGF0ZQ.short_desc": {
@@ -2576,7 +2576,7 @@
           "message": "新しい送信を監視するフォームのID"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.short_desc": {

@@ -8,7 +8,7 @@
           "message": "[Cohere](https://cohere.com)のREST APIへの接続（チャット、埋め込み、再順序付け、分類用）。\n\nBearer認証のためのAPIキーが必要です。[Cohereダッシュボード](https://dashboard.cohere.com/api-keys)からAPIキーを取得してください。\n\nこの接続がチャット、埋め込み、再順序付けに選択された際の使用モデルは、`chat-model`、`embedding-model`、`rerank-model` オプションで個別に設定されます。\n\nピングはコンテンツ生成を行わずにAPIキーの有効性を検証します。ピング成功は、トライアルキーに残りの推論クォータがあることを意味しません。"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
+          "source": "Cohere REST connection",
           "message": "Cohere REST接続"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

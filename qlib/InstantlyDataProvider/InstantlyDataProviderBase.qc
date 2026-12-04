@@ -44,7 +44,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
                     "directly",
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Instantly API key",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Instantly API key for Bearer token authentication",

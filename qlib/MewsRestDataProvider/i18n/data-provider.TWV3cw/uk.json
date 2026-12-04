@@ -508,7 +508,7 @@
           "message": "Ідентифікатор(и) підприємства для пошуку"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.T3JkZXJJdGVtSWQ.display_name": {
-          "source": "Order Item ID",
+          "source": "Order item ID",
           "message": "ID позиції замовлення"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.T3JkZXJJdGVtSWQ.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Пошук клієнтів за вказаною(ими) адресою(ами) електронної пошти"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.Rmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.Rmlyc3ROYW1l.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Пошук клієнтів за вказаним(и) ім'ям(-ами)"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TGFzdE5hbWU.short_desc": {

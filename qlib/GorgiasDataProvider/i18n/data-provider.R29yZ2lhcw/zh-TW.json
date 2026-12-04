@@ -1424,7 +1424,7 @@
           "message": "客戶的全名"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3RuYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3RuYW1l.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "客戶的名字"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdG5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdG5hbWU.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "客戶的全名"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3RuYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3RuYW1l.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "客戶的名字"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdG5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdG5hbWU.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "訊息的附加檔案清單。每個附加檔案都需要一個指向檔案位置的 `url`，以及可選的 `name`、`content_type`、`size` 和 `public` 欄位"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.YXR0YWNobWVudHM.field.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "內容類型"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.YXR0YWNobWVudHM.field.Y29udGVudF90eXBl.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "訊息的已更新檔案附件清單"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.YXR0YWNobWVudHM.field.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "內容類型"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.YXR0YWNobWVudHM.field.Y29udGVudF90eXBl.short_desc": {

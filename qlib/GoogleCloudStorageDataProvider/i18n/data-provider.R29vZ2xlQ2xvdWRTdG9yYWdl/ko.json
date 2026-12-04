@@ -376,7 +376,7 @@
           "message": "한 페이지에 반환할 최대 버킷 수(최대 `1000`개)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "페이지 토큰"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.cGFnZV90b2tlbg.short_desc": {
@@ -472,7 +472,7 @@
           "message": "설정하면 이름이 `delimiter`(으)로 끝나는 객체가 `prefixes`(으)로 롤업될 뿐만 아니라 `objects`에도 반환됩니다. 이를 통해 일부 도구에서 작성한 0바이트 폴더 자리표시자 객체를 볼 수 있게 됩니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfb2Zmc2V0.display_name": {
-          "source": "Start Offset",
+          "source": "Start offset",
           "message": "시작 오프셋"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfb2Zmc2V0.short_desc": {
@@ -484,7 +484,7 @@
           "message": "사전순으로 이 값보다 크거나 같은 이름을 가진 객체만 나열"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.ZW5kX29mZnNldA.display_name": {
-          "source": "End Offset",
+          "source": "End offset",
           "message": "종료 오프셋"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.ZW5kX29mZnNldA.short_desc": {
@@ -520,7 +520,7 @@
           "message": "한 페이지에 반환할 최대 객체 수(최대 `1000`개)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "페이지 토큰"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.cGFnZV90b2tlbg.short_desc": {
@@ -616,7 +616,7 @@
           "message": "있는 그대로 사용되는 객체의 이름"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "콘텐츠 유형"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF90eXBl.short_desc": {
@@ -688,7 +688,7 @@
           "message": "객체 콘텐츠와 함께 제공되는 `Content-Language` 헤더"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y3VzdG9tX3RpbWU.display_name": {
-          "source": "Custom Time",
+          "source": "Custom time",
           "message": "사용자 지정 시간"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y3VzdG9tX3RpbWU.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -880,7 +880,7 @@
           "message": "객체를 저장할 이름으로, 있는 그대로 사용됩니다. `/`은(는) Google Cloud Storage 객체 이름에서 일반 문자이므로 `reports/2026/q1.csv`은(는) 경로가 아니라 단일 키입니다. 생략하면 파일의 이름이 사용됩니다"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "콘텐츠 유형"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF90eXBl.short_desc": {
@@ -964,7 +964,7 @@
           "message": "객체에 키/값 쌍으로 저장할 사용자 정의 메타데이터"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y3VzdG9tX3RpbWU.display_name": {
-          "source": "Custom Time",
+          "source": "Custom time",
           "message": "사용자 지정 시간"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y3VzdG9tX3RpbWU.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "복사본이 가져야 할 스토리지 클래스: `STANDARD`, `NEARLINE`, `COLDLINE` 또는 `ARCHIVE`. 생략하면 대상 버킷의 기본값이 사용됩니다. 새 스토리지 클래스로 객체 자체를 덮어쓰는 방식으로 객체의 클래스를 변경합니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "콘텐츠 유형"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.Y29udGVudF90eXBl.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "표시될 순서대로 결합할 객체의 이름들입니다. 입력된 그대로 사용되는 1~32개의 이름입니다."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "콘텐츠 유형"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.Y29udGVudF90eXBl.short_desc": {

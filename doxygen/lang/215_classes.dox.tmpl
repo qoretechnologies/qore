@@ -755,6 +755,42 @@ class C inherits Base {
     @since %Qore 3.0 a <b><tt>final</tt></b> method holds for the whole class hierarchy, including overloads and
     multiple inheritance
 
+    @subsection override_methods Checked Method Overrides (\@override)
+
+    An instance method can be marked with the \c \@override modifier to assert at parse time that it overrides an
+    accessible inherited variant (including \c abstract \c private:internal variants, but not non-abstract
+    \c private:internal variants) with an exact matching resolved parameter signature.  If no base class defines a
+    matching variant — for example when a base method's parameters change — %Qore raises a parse error instead of
+    silently creating a separate overload:
+
+    @code{.py}
+class Base {
+    int compute(int x, *int scale) {
+        return x * (scale ?? 1);
+    }
+}
+class Derived inherits Base {
+    # OK: exact signature match with Base::compute(int, *int)
+    @override int compute(int x, *int scale) {
+        return Base::compute(x, scale) + 1;
+    }
+    # parse error: Base::compute() has no (int) variant
+    # @override int compute(int x) { return x + 1; }
+}
+    @endcode
+
+    \c \@override is valid on non-static, non-abstract, non-\c private:internal, non-special (\c constructor,
+    \c destructor, \c copy, \c methodGate, \c memberGate, \c memberNotification) instance methods and may be combined
+    with \c public, \c private / \c private:hierarchy, \c synchronized, \c deprecated, \c final, and \c const
+    modifiers.  The match is exact on parameter count, varargs (\c ...), and resolved parameter types (\c auto and
+    untyped parameters count as the same type); default argument values do not affect matching (for example,
+    \c int \c x \c = \c 0 matches \c int \c x).  For generic parent classes, the subclass's inherited type arguments
+    are substituted into the parent's parameter types before comparing; for generic methods, method-level type
+    parameters are matched by position with equal bounds.  Verification is performed at parse/compile time (an
+    AOT-compiled binary is not re-checked at load or run time).
+
+    @since %Qore 3.0
+
     @subsection class_method_param_varargs Ellipses For Variable Arguments
 
     Ellipses (\c "...") may be provided as the only or last parameter for any method, indicating the the method takes

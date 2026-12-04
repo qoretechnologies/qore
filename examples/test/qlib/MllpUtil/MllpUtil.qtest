@@ -430,7 +430,7 @@ sub run_listener(string target, Queue q, Queue stop) {
 
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("mllp");
-        assertEq("MLLP Connection", scheme.display_name);
+        assertEq("MLLP connection", scheme.display_name);
         assertTrue(scheme.schemes.mllp);
         assertTrue(scheme.schemes.mllps);
         assertEq(scheme, ConnectionSchemeCache::getScheme("mllps"));

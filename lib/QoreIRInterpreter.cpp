@@ -1719,6 +1719,17 @@ public:
         }
     }
 
+    //! As releaseAll(), releasing only the values that hold a reference (see clearSlot())
+    /** For IRCallFrame::resetInPlace(), whose slots the end of the frame's last call released (releaseReferences()):
+        a slot left NOTHING costs only its test, not a call of QoreValue::discard() (qore#8295).  releaseAll(), which
+        QoreIRInterpreter::execute() inlines, is not changed, so that the code of execute() is not changed either
+    */
+    DLLLOCAL void clearAll(ExceptionSink* xsink) {
+        for (size_t i = slots.size(); i; --i) {
+            clearSlot(i - 1, xsink);
+        }
+    }
+
     //! Returns the vector of the stored values, for the frames and the native code that share the slots
     /** The slots of object locals are never shared: their locals are not referenced by any other frame
     */
@@ -1739,7 +1750,7 @@ public:
         slots.resize(size);
     }
 
-    //! Forgets the slots of the object locals, for a frame whose slots releaseAll() has set to NOTHING and which keeps
+    //! Forgets the slots of the object locals, for a frame whose slots clearAll() has set to NOTHING and which keeps
     //! its size (IRCallFrame::resetInPlace(), qore#6627)
     DLLLOCAL void clearRealSlots() {
         real_slots.clear();
@@ -2283,7 +2294,7 @@ struct IRCallFrame {
         }
         if (local_slot_count > 0) {
             // the slots are NOTHING after the release and keep their number
-            locals_slot_cache.releaseAll(nullptr);
+            locals_slot_cache.clearAll(nullptr);
             locals_slot_cache.clearRealSlots();
             std::fill(locals_lvar_cache.begin(), locals_lvar_cache.end(), nullptr);
             std::fill(locals_ir_only.begin(), locals_ir_only.end(), false);
@@ -5679,7 +5690,22 @@ static const QoreIRFunction* getInterpreterDirectCallEffectCallee(
     return uvb ? uvb->getCachedIR() : nullptr;
 }
 
-static bool refineInterpreterEffectSummary(const QoreIRFunction& root, ExceptionSink* xsink) {
+static QORE_INTERN_NOINLINE bool refineInterpreterEffectSummaryIntern(const QoreIRFunction& root,
+        ExceptionSink* xsink);
+
+//! Refines the effect summary of \a root and its callees, once (see refineInterpreterEffectSummaryIntern())
+/** The summary is ready on every call but the first ones, and the test is made here, out of line as the refinement
+    was (so that QoreIRInterpreter::execute(), which calls it on every call, is not changed), without the frame of the
+    refinement, which costs a call about 20 Ir (qore#8295)
+*/
+static QORE_INTERN_NOINLINE bool refineInterpreterEffectSummary(const QoreIRFunction& root, ExceptionSink* xsink) {
+    if (root.interpreter_effect_summary_ready.load(std::memory_order_acquire)) {
+        return true;
+    }
+    return refineInterpreterEffectSummaryIntern(root, xsink);
+}
+
+static bool refineInterpreterEffectSummaryIntern(const QoreIRFunction& root, ExceptionSink* xsink) {
     if (root.interpreter_effect_summary_ready.load(std::memory_order_acquire)) {
         return true;
     }
@@ -6196,7 +6222,16 @@ static int instantiateInterpreterFastCallParams(const UserSignature* sig, unsign
         if (param_type_info && !exactPrimitiveTypeAcceptsValue(param_type_info, val)
                 && (QoreTypeInfo::hasType(param_type_info)
                 || QoreTypeInfo::mayRequireFilter(param_type_info, val))) {
-            QoreTypeInfo::acceptInputParam(param_type_info, i, sig->getName(i), val, xsink);
+            // memory that the conversion cannot allocate (the copy of a container without its complex types) raises
+            // MEMORY-ALLOCATION-ERROR as any other error of the binding; the conversion leaves the value with its
+            // reference, which is released with the arguments bound before it (qore#8015)
+            bool alloc_failed = false;
+            try {
+                QoreTypeInfo::acceptInputParam(param_type_info, i, sig->getName(i), val, xsink);
+            } catch (const std::bad_alloc&) {
+                qore_raise_allocation_failure(xsink, "the binding of a parameter");
+                alloc_failed = true;
+            }
             if (xsink && *xsink) {
                 // the type error is set aside while the arguments are released, so that an exception raised by a
                 // destructor then is kept
@@ -6209,7 +6244,8 @@ static int instantiateInterpreterFastCallParams(const UserSignature* sig, unsign
                 bool released_ok = !*xsink;
                 type_error.assimilate(*xsink);
                 xsink->assimilate(type_error);
-                return released_ok ? QORE_IR_FAST_CALL_PARAM_MISMATCH : -1;
+                // a failed allocation is not a mismatch of the argument, which the generic path would raise for
+                return released_ok && !alloc_failed ? QORE_IR_FAST_CALL_PARAM_MISMATCH : -1;
             }
         }
 
@@ -7404,7 +7440,25 @@ bool qore_ir_get_aot_scalar_leaf(const QoreIRFunction* ir, const UserVariantBase
     return true;
 }
 
-bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
+static QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf_intern(QoreIRCallDirectInstruction* inst,
+        uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure);
+
+//! Returns false at once for a callee whose cached state is not a native leaf (qore#8295)
+/** A negative state is final for the descriptor (-1: not a leaf; the JIT closure-leaf cache resets a descriptor that it
+    replaces before the call) or another thread is computing it (-2), and
+    ensureInterpreterNativeLeafState() returns false for both, as every other check of the probe can only add a refusal;
+    the test here spares a call of a function that is not a leaf the frame of the probe (its locals take ~1.4 KB and a
+    stack protector), which costs it about 45 Ir per call
+*/
+QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
+        uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure) {
+    if (inst->native_leaf_state.load(std::memory_order_acquire) < 0) {
+        return false;
+    }
+    return qore_ir_try_execute_native_leaf_intern(inst, args, nargs, result, closure);
+}
+
+static bool qore_ir_try_execute_native_leaf_intern(QoreIRCallDirectInstruction* inst,
         uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure) {
     // no code runs in an entry refused for the isolation of a trusted build (qore#6536)
     if (qore_sandbox_isolation_refused()) {
@@ -8734,10 +8788,10 @@ static bool interpreterInlineClosureNeedsFrame(const QoreClosureBase* cb) {
 /** Out of line: calling QoreTypeInfo::acceptAssignment() in QoreIRInterpreter::execute() instead made every execution
     mode +16 instructions per call in callgrind (the strip was inlined into the interpreter)
 */
-static __attribute__((noinline, cold)) void interpreterStripAnyReturn(QoreValue& return_value) {
+static __attribute__((noinline, cold)) void interpreterStripAnyReturn(QoreValue& return_value, ExceptionSink* xsink) {
     const qore_type_t rt = return_value.getType();
     if (rt == NT_LIST || rt == NT_HASH) {
-        return_value = fromBits(qore_rt_strip_any_param(toBits(return_value)));
+        return_value = fromBits(qore_rt_strip_any_param(toBits(return_value), xsink));
     }
 }
 
@@ -13337,11 +13391,22 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                         const QoreTypeInfo* paramTypeInfo = lv->getTypeInfo();
                         if (!exactPrimitiveTypeAcceptsValue(paramTypeInfo, val)
                                 && (val.isEnum() || QoreTypeInfo::mayRequireFilter(paramTypeInfo, val))) {
-                            QoreTypeInfo::acceptInputParam(paramTypeInfo, i, lv->getName(), val, xsink);
+                            // memory that the conversion cannot allocate raises MEMORY-ALLOCATION-ERROR; the conversion
+                            // leaves the value with its reference (qore#8015)
+                            bool alloc_failed = false;
+                            try {
+                                QoreTypeInfo::acceptInputParam(paramTypeInfo, i, lv->getName(), val, xsink);
+                            } catch (const std::bad_alloc&) {
+                                qore_raise_allocation_failure(xsink, "the binding of a parameter");
+                                alloc_failed = true;
+                            }
                             if (*xsink) {
                                 val.discard(xsink);
                                 // Error in type filtering - cleanup already-instantiated locals
                                 cleanupDirectParamSlots(i - 1);
+                                if (alloc_failed) {
+                                    return false;
+                                }
                                 // the error of the AST interpreter when no variant matches the arguments (issue
                                 // #5686)
                                 qore_ir_fast_call_param_mismatch(func.source_qf, nullptr,
@@ -25237,7 +25302,7 @@ load_local_done:
                     // The flag is set once per return by the function's analysis; the strip is out of line and the
                     // test is marked unlikely, so that the code of this function stays as it is for other returns
                     if (ret->interpreter_strips_any) [[unlikely]] {
-                        interpreterStripAnyReturn(return_value);
+                        interpreterStripAnyReturn(return_value, xsink);
                     }
                 } else {
                     return_value = QoreValue();

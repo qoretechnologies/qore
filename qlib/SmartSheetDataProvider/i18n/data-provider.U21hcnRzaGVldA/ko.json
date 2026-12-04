@@ -984,7 +984,7 @@
           "message": "사용자가 리소스 조회자여야 하는지 여부"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXVzZXI.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "이름"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXVzZXI.option.Zmlyc3ROYW1l.short_desc": {
@@ -996,7 +996,7 @@
           "message": "새 사용자의 이름"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXVzZXI.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "성"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLXVzZXI.option.bGFzdE5hbWU.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "업데이트할 사용자의 고유 식별자"
         },
         "app.U21hcnRzaGVldA.action.dXBkYXRlLXVzZXI.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "이름"
         },
         "app.U21hcnRzaGVldA.action.dXBkYXRlLXVzZXI.option.Zmlyc3ROYW1l.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "사용자의 새 이름(First Name)"
         },
         "app.U21hcnRzaGVldA.action.dXBkYXRlLXVzZXI.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "성"
         },
         "app.U21hcnRzaGVldA.action.dXBkYXRlLXVzZXI.option.bGFzdE5hbWU.short_desc": {
@@ -1128,7 +1128,7 @@
           "message": "삭제할 사용자의 고유 식별자"
         },
         "app.U21hcnRzaGVldA.action.ZGVsZXRlLXVzZXI.option.dHJhbnNmZXJUbw.display_name": {
-          "source": "Transfer To",
+          "source": "Transfer to",
           "message": "이전 대상"
         },
         "app.U21hcnRzaGVldA.action.ZGVsZXRlLXVzZXI.option.dHJhbnNmZXJUbw.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "선택적 초기 구성원과 함께 새 Smartsheet 그룹 생성"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLWdyb3Vw.option.bmFtZQ.display_name": {
-          "source": "Group Name",
+          "source": "Group name",
           "message": "그룹 이름"
         },
         "app.U21hcnRzaGVldA.action.Y3JlYXRlLWdyb3Vw.option.bmFtZQ.short_desc": {

@@ -376,7 +376,7 @@
           "message": "Максимальна кількість бакетів для повернення на одній сторінці (макс. `1000`)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.cGFnZV90b2tlbg.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Якщо встановлено, об'єкти, назва яких закінчується на `delimiter`, повертаються в `objects`, а також згортаються в `prefixes`; саме так стають видимими об'єкти-заповнювачі папок розміром 0 байтів, створені деякими інструментами"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfb2Zmc2V0.display_name": {
-          "source": "Start Offset",
+          "source": "Start offset",
           "message": "Початковий зсув"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfb2Zmc2V0.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Перелічувати лише об'єкти, назва яких лексикографічно більша або дорівнює цьому значенню"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.ZW5kX29mZnNldA.display_name": {
-          "source": "End Offset",
+          "source": "End offset",
           "message": "Кінцевий зсув"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.ZW5kX29mZnNldA.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Максимальна кількість об'єктів для повернення на одній сторінці (макс. `1000`)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.cGFnZV90b2tlbg.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Назва об'єкта, використовується дослівно"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Тип вмісту"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF90eXBl.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Заголовок `Content-Language`, що надається з вмістом об'єкта"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y3VzdG9tX3RpbWU.display_name": {
-          "source": "Custom Time",
+          "source": "Custom time",
           "message": "Користувацький час"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y3VzdG9tX3RpbWU.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Назва, під якою зберігається об'єкт, використовується дослівно: `/` є звичайним символом у назві об'єкта Google Cloud Storage, тому `reports/2026/q1.csv` є єдиним ключем, а не шляхом. Якщо пропущено, використовується назва файлу"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Тип вмісту"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF90eXBl.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Користувацькі метадані для збереження в об'єкті у вигляді пар ключ/значення"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y3VzdG9tX3RpbWU.display_name": {
-          "source": "Custom Time",
+          "source": "Custom time",
           "message": "Користувацький час"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y3VzdG9tX3RpbWU.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Клас зберігання, який повинна мати копія: `STANDARD`, `NEARLINE`, `COLDLINE` або `ARCHIVE`. Якщо опущено, використовується значення за замовчуванням цільового бакета. Перезапис об'єкта самим собою з новим класом зберігання є способом зміни класу об'єкта"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Тип вмісту"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.Y29udGVudF90eXBl.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Назви об'єктів для об'єднання в порядку їхнього розміщення; від 1 до 32 назв, використовуються дослівно"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Тип вмісту"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.Y29udGVudF90eXBl.short_desc": {

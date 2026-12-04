@@ -400,7 +400,7 @@
           "message": "Liste des blocs de contenu du formulaire définissant sa structure (questions, texte, images, etc.) ; un bloc `FORM_TITLE` est automatiquement ajouté au début à partir du champ `title`"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.display_name": {
-          "source": "Group Type",
+          "source": "Group type",
           "message": "Type de groupe"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Liste mise à jour des blocs de contenu du formulaire"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.display_name": {
-          "source": "Group Type",
+          "source": "Group type",
           "message": "Type de groupe"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.short_desc": {
@@ -1980,7 +1980,7 @@
           "message": "Partiel"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.c3RhcnREYXRl.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Date de début"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.c3RhcnREYXRl.short_desc": {
@@ -1992,7 +1992,7 @@
           "message": "Filtrer les soumissions soumises à partir de cette date"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.ZW5kRGF0ZQ.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "Date de fin"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.ZW5kRGF0ZQ.short_desc": {
@@ -2576,7 +2576,7 @@
           "message": "L'ID du formulaire à surveiller pour de nouvelles soumissions"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervalle de sondage"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.short_desc": {

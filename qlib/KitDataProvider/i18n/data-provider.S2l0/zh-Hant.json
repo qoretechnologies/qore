@@ -352,7 +352,7 @@
           "message": "在 Kit 中建立新訂閱者 (upsert 行為 — 若電子郵件已存在則更新)"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -364,7 +364,7 @@
           "message": "要建立或更新之訂閱者的電子郵件地址 (upsert 行為)"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -424,7 +424,7 @@
           "message": "要更新的訂閱者唯一識別碼"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -436,7 +436,7 @@
           "message": "訂閱者的名字"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -508,7 +508,7 @@
           "message": "要建立的訂閱者清單，每個均至少包含一個 `email_address` 欄位"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -520,7 +520,7 @@
           "message": "訂閱者的電子郵件地址"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "排序依據欄位"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "排序順序"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.c29ydF9vcmRlcg.short_desc": {
@@ -780,7 +780,7 @@
           "message": "要套用至訂閱者的標籤唯一識別碼"
         },
         "app.S2l0.action.dGFnLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.S2l0.action.dGFnLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -972,7 +972,7 @@
           "message": "在 Kit 中更新現有自訂欄位的標籤"
         },
         "app.S2l0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.S2l0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1008,7 +1008,7 @@
           "message": "從 Kit 刪除自訂欄位"
         },
         "app.S2l0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.S2l0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "供內部參考的廣播描述"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "用於發送廣播的寄件者電子郵件地址"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.display_name": {
-          "source": "Email Template ID",
+          "source": "Email template ID",
           "message": "電子郵件範本 ID"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "指出廣播是否公開可存取"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
+          "source": "Published at",
           "message": "發布時間"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.short_desc": {
@@ -1244,7 +1244,7 @@
           "message": "供內部參考的廣播描述"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "用於發送廣播的寄件者電子郵件地址"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.display_name": {
-          "source": "Email Template ID",
+          "source": "Email template ID",
           "message": "電子郵件範本 ID"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "指出廣播是否公開可存取"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
+          "source": "Published at",
           "message": "發布時間"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.short_desc": {
@@ -1460,7 +1460,7 @@
           "message": "要新增訂閱者的表單唯一識別碼"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1472,7 +1472,7 @@
           "message": "要新增至表單的訂閱者電子郵件地址"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1580,7 +1580,7 @@
           "message": "要新增訂閱者的序列唯一識別碼"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tc2VxdWVuY2U.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tc2VxdWVuY2U.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "在 Kit 中建立新的購買記錄以進行電子商務追蹤"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1704,7 +1704,7 @@
           "message": "購買項目中的產品清單，每個產品均包含產品詳細資訊，例如 `name`、`pid`、`lid`、`quantity` 和 `unit_price`"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bGlk.display_name": {
-          "source": "Line Item ID",
+          "source": "Line item ID",
           "message": "明細項目 ID"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bGlk.short_desc": {
@@ -1764,7 +1764,7 @@
           "message": "產品的庫存單位識別碼"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.dW5pdF9wcmljZQ.display_name": {
-          "source": "Unit Price",
+          "source": "Unit price",
           "message": "單價"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.dW5pdF9wcmljZQ.short_desc": {
@@ -1788,7 +1788,7 @@
           "message": "購買項目的 ISO 4217 貨幣代碼 (預設為 `USD`)"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.display_name": {
-          "source": "Transaction Time",
+          "source": "Transaction time",
           "message": "交易時間"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.short_desc": {

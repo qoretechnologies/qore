@@ -364,8 +364,8 @@
           "message": "The contact's email address"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.short_desc": {
           "source": "Contact first name",
@@ -376,8 +376,8 @@
           "message": "First name of the contact"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.ZmFtaWx5X25hbWU.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.ZmFtaWx5X25hbWU.short_desc": {
           "source": "Contact last name",
@@ -408,8 +408,8 @@
           "message": "Contact middle name"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.am9iX3RpdGxl.display_name": {
-          "source": "Job Title",
-          "message": "Job Title"
+          "source": "Job title",
+          "message": "Job title"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.am9iX3RpdGxl.short_desc": {
           "source": "Contact job title",
@@ -516,8 +516,8 @@
           "message": "Contact spouse name"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.dGltZV96b25l.display_name": {
-          "source": "Time Zone",
-          "message": "Time Zone"
+          "source": "Time zone",
+          "message": "Time zone"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.dGltZV96b25l.short_desc": {
           "source": "Contact time zone",
@@ -556,16 +556,16 @@
           "message": "The contact's email address"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.short_desc": {
           "source": "Contact first name",
           "message": "Contact first name"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.ZmFtaWx5X25hbWU.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.ZmFtaWx5X25hbWU.short_desc": {
           "source": "Contact last name",
@@ -592,8 +592,8 @@
           "message": "Contact middle name"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.am9iX3RpdGxl.display_name": {
-          "source": "Job Title",
-          "message": "Job Title"
+          "source": "Job title",
+          "message": "Job title"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.am9iX3RpdGxl.short_desc": {
           "source": "Contact job title",
@@ -656,8 +656,8 @@
           "message": "Contact spouse name"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.dGltZV96b25l.display_name": {
-          "source": "Time Zone",
-          "message": "Time Zone"
+          "source": "Time zone",
+          "message": "Time zone"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.dGltZV96b25l.short_desc": {
           "source": "Contact time zone",
@@ -740,24 +740,24 @@
           "message": "Filter by email"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.Z2l2ZW5fbmFtZQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.Z2l2ZW5fbmFtZQ.short_desc": {
           "source": "Filter by first name",
           "message": "Filter by first name"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.ZmFtaWx5X25hbWU.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.ZmFtaWx5X25hbWU.short_desc": {
           "source": "Filter by last name",
           "message": "Filter by last name"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.b3JkZXJfYnk.short_desc": {
           "source": "Sort field",
@@ -816,8 +816,8 @@
           "message": "Create a new company in Keap"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbXBhbnk.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
-          "message": "Company Name"
+          "source": "Company name",
+          "message": "Company name"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbXBhbnk.option.Y29tcGFueV9uYW1l.short_desc": {
           "source": "Name of the company",
@@ -872,8 +872,8 @@
           "message": "The company to update"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbXBhbnk.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
-          "message": "Company Name"
+          "source": "Company name",
+          "message": "Company name"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbXBhbnk.option.Y29tcGFueV9uYW1l.short_desc": {
           "source": "Name of the company",
@@ -944,16 +944,16 @@
           "message": "Filter by company ID"
         },
         "app.S2VhcA.action.bGlzdC1jb21wYW5pZXM.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
-          "message": "Company Name"
+          "source": "Company name",
+          "message": "Company name"
         },
         "app.S2VhcA.action.bGlzdC1jb21wYW5pZXM.option.Y29tcGFueV9uYW1l.short_desc": {
           "source": "Filter by company name",
           "message": "Filter by company name"
         },
         "app.S2VhcA.action.bGlzdC1jb21wYW5pZXM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.S2VhcA.action.bGlzdC1jb21wYW5pZXM.option.b3JkZXJfYnk.short_desc": {
           "source": "Sort field",
@@ -1196,8 +1196,8 @@
           "message": "Filter by stage"
         },
         "app.S2VhcA.action.bGlzdC1vcHBvcnR1bml0aWVz.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.S2VhcA.action.bGlzdC1vcHBvcnR1bml0aWVz.option.b3JkZXJfYnk.short_desc": {
           "source": "Sort field",
@@ -1272,8 +1272,8 @@
           "message": "Title of the order"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfaXRlbXM.display_name": {
-          "source": "Order Items",
-          "message": "Order Items"
+          "source": "Order items",
+          "message": "Order items"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfaXRlbXM.short_desc": {
           "source": "Items in the order",
@@ -1336,8 +1336,8 @@
           "message": "Filter by payment status"
         },
         "app.S2VhcA.action.bGlzdC1vcmRlcnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.S2VhcA.action.bGlzdC1vcmRlcnM.option.b3JkZXJfYnk.short_desc": {
           "source": "Sort field",
@@ -1924,8 +1924,8 @@
           "message": "Filter by assigned user"
         },
         "app.S2VhcA.action.bGlzdC10YXNrcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.S2VhcA.action.bGlzdC10YXNrcw.option.b3JkZXJfYnk.short_desc": {
           "source": "Sort field",
@@ -2008,8 +2008,8 @@
           "message": "Upload a file to Keap"
         },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9uYW1l.display_name": {
-          "source": "File Name",
-          "message": "File Name"
+          "source": "File name",
+          "message": "File name"
         },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9uYW1l.short_desc": {
           "source": "Name of the file",
@@ -2200,8 +2200,8 @@
           "message": "List campaigns in Keap with optional filtering"
         },
         "app.S2VhcA.action.bGlzdC1jYW1wYWlnbnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.S2VhcA.action.bGlzdC1jYW1wYWlnbnM.option.b3JkZXJfYnk.short_desc": {
           "source": "Sort field",
@@ -2240,8 +2240,8 @@
           "message": "List affiliates in Keap"
         },
         "app.S2VhcA.action.bGlzdC1hZmZpbGlhdGVz.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.S2VhcA.action.bGlzdC1hZmZpbGlhdGVz.option.b3JkZXJfYnk.short_desc": {
           "source": "Sort field",

@@ -1424,7 +1424,7 @@
           "message": "고객의 전체 이름"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3RuYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "이름"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3RuYW1l.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "고객의 이름"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdG5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "성"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdG5hbWU.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "고객의 전체 이름"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3RuYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "이름"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3RuYW1l.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "고객의 이름"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdG5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "성"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdG5hbWU.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "메시지의 첨부 파일 목록입니다. 각 첨부 파일에는 파일 위치를 가리키는 `url` 필드가 필요하며, 선택적으로 `name`, `content_type`, `size`, `public` 필드를 포함할 수 있습니다."
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.YXR0YWNobWVudHM.field.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "콘텐츠 유형"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.YXR0YWNobWVudHM.field.Y29udGVudF90eXBl.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "메시지에 대한 업데이트된 첨부 파일 목록"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.YXR0YWNobWVudHM.field.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "콘텐츠 유형"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.YXR0YWNobWVudHM.field.Y29udGVudF90eXBl.short_desc": {

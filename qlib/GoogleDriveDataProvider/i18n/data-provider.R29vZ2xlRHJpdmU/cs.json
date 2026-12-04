@@ -376,7 +376,7 @@
           "message": "Vyhledat soubory, jejichž název obsahuje tento text"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME typ"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.bWltZV90eXBl.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Zahrnout soubory v koši; ve výchozím nastavení vyloučeno"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.display_name": {
-          "source": "Custom Query",
+          "source": "Custom query",
           "message": "Vlastní dotaz"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Nezpracovaný dotazovací výraz pro Disk, použitý místo ostatních možností shody, pokud je nastaven; syntaxi naleznete v dokumentaci API Disku `files.list`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Seřadit podle"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Zahrnout do výsledků soubory na sdílených discích (dříve „Týmové disky“).\n\nBez této volby výpis pokrývá pouze uživatelův vlastní `My Drive`, takže obsah sdíleného disku je neviditelný i pro účet, který k němu má přístup"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Maximální počet souborů k vrácení na stránku; API Disku omezuje maximum na `1000`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Base64 kódovaná data souboru nebo surová data k zakódování pomocí base64"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME typ"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Identifikátor složky na Disku; pokud není nastaven, použije se kořenový adresář `My Drive` uživatele"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME typ"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bWltZV90eXBl.short_desc": {
@@ -976,7 +976,7 @@
           "message": "Base64 kódovaná data souboru nebo surová data k zakódování pomocí base64"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME typ"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Kdokoli s odkazem bez přihlášení; **tím se soubor stane veřejně přístupným**"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-mailová adresa"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Vypíše sdílené disky (dříve „Týmové disky“), kterých je účet členem.\n\nFiremní účet uchovává většinu svého obsahu na sdílených discích namísto v `My Drive` konkrétní osoby, takže tímto způsobem se zjistí disk, na kterém se má pracovat. Předejte `id` disku jako `drive_id` do `list-files`, abyste v něm mohli pracovat."
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV9zaXpl.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Maximální počet sdílených disků k vrácení na stránku; API Disku omezuje maximum na `100`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV90b2tlbg.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "Vyhledat soubory, jejichž název obsahuje tento text"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME typ"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.bWltZV90eXBl.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Zahrnout soubory v koši; ve výchozím nastavení vyloučeno"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.display_name": {
-          "source": "Custom Query",
+          "source": "Custom query",
           "message": "Vlastní dotaz"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Nezpracovaný dotazovací výraz pro Disk, použitý místo ostatních možností shody, pokud je nastaven; syntaxi naleznete v dokumentaci API Disku `files.list`"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Seřadit podle"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Zahrnout do výsledků soubory na sdílených discích"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Spustí se při vytvoření souboru na sledovaném disku.\n\nPoužívá vlastní kanál změn Disku, takže náročnost dotazování neroste s velikostí disku.\n\nSoubor, který již existoval a byl pouze upraven, **není** hlášen, a totéž platí pro složku; pro tyto účely použijte `new-folder`. Nastavte `folder_id`, chcete-li hlásit pouze soubory vytvořené přímo v jedné složce, nebo `drive_id`, chcete-li místo `My Drive` sledovat sdílený disk."
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledování"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Spustí se při vytvoření složky na sledovaném disku.\n\nPoužívá vlastní kanál změn Disku, takže náročnost dotazování neroste s velikostí disku.\n\nSložka, která již existovala a byla pouze přejmenována nebo přesunuta, **není** hlášena. Nastavte `folder_id`, chcete-li hlásit pouze složky vytvořené přímo v jedné složce, nebo `drive_id`, chcete-li místo `My Drive` sledovat sdílený disk."
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledování"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.short_desc": {

@@ -492,7 +492,7 @@
           "message": "Ak je `True`, zvyšuje sa podobnosť s pôvodným hlasom. Zvyšuje sa oneskorenie o niečo"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Výstupný formát"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -852,7 +852,7 @@
           "message": "Ak je `True`, zvyšuje sa podobnosť s pôvodným hlasom. Zvyšuje sa oneskorenie o niečo"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Výstupný formát"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -968,7 +968,7 @@
           "message": "Ak je zadané, systém sa pokúsi o deterministické vzorkovanie, takže opakované požiadavky s rovnakým seed a parametrami by mali vrátiť rovnaký výsledok. Determinizmus nie je zaručený"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.ZmlsZV9mb3JtYXQ.display_name": {
-          "source": "File Format",
+          "source": "File format",
           "message": "Formát súboru"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.ZmlsZV9mb3JtYXQ.short_desc": {
@@ -1208,7 +1208,7 @@
           "message": "Maximálny očakávaný počet hovoriacich v zvuku. Maximum: `32`. Používa sa iba vtedy, keď je `diarize` `True`"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.ZmlsZV9mb3JtYXQ.display_name": {
-          "source": "File Format",
+          "source": "File format",
           "message": "Formát súboru"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.ZmlsZV9mb3JtYXQ.short_desc": {
@@ -1340,7 +1340,7 @@
           "message": "Hlasy pracovného priestoru"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC12b2ljZXM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC12b2ljZXM.option.cGFnZV9zaXpl.short_desc": {
@@ -1424,7 +1424,7 @@
           "message": "Zoradiť podľa názvu hlasu"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC12b2ljZXM.option.c29ydF9kaXJlY3Rpb24.display_name": {
-          "source": "Sort Direction",
+          "source": "Sort direction",
           "message": "Smer zoradenia"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC12b2ljZXM.option.c29ydF9kaXJlY3Rpb24.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "Zoznam položiek histórie predtým vygenerovaného zvuku s voliteľným stránkovaním"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1oaXN0b3J5.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1oaXN0b3J5.option.cGFnZV9zaXpl.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "Ak je `True`, odstráni zvuk na pozadí z konečného dabovaného výstupu"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.c3RhcnRfdGltZQ.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Čas začiatku"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.c3RhcnRfdGltZQ.short_desc": {
@@ -1872,7 +1872,7 @@
           "message": "Počiatočná pozícia v sekundách na orezanie zdrojového obsahu pred dabovaním"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.ZW5kX3RpbWU.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Čas ukončenia"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.ZW5kX3RpbWU.short_desc": {
@@ -2028,7 +2028,7 @@
           "message": "Spracovanie zlyhalo"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1kdWJiaW5n.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1kdWJiaW5n.option.cGFnZV9zaXpl.short_desc": {
@@ -2164,7 +2164,7 @@
           "message": "Zoznam dostupných výslovnostných slovníkov s voliteľným stránkovaním"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1wcm9udW5jaWF0aW9uLWRpY3Rpb25hcmllcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1wcm9udW5jaWF0aW9uLWRpY3Rpb25hcmllcw.option.cGFnZV9zaXpl.short_desc": {

@@ -8,7 +8,7 @@
           "message": "[Xero](https://www.xero.com)에 대한 연결: 연락처, 송장, 지불, 은행 거래, 견적, 프로젝트 및 급여 직원.\n\n**인증**은 Xero 개발자 포털에서 등록된 앱에서 `oauth2_client_id` 및 `oauth2_client_secret`을 사용한 OAuth2 인증 코드 흐름입니다. 액세스 토큰이 만료되면 연결이 중단되므로 기본적으로 `offline_access` 범위가 요청됩니다.\n\n**`tenant_id`은 조직을 식별합니다.** Xero 자격 증명은 여러 조직에 접근할 수 있으며, 모든 호출은 어떤 조직을 의미하는지 명시해야 하므로 테넌트는 각 작업이 아니라 연결에 포함되어야 합니다. 연결은 한 조직의 회계 데이터에 대한 연결입니다. 인증 시 자동으로 채워지며, `GET /connections`에서 제공되는 정보를 기반으로 하며, 이는 자격 증명이 접근할 수 있는 조직 목록이자 핑입니다.\n\n**`payroll_region`**은 급여 API를 선택합니다. 호주에서는 `payroll.xro/1.0`에서, 뉴질랜드와 영국에서는 `payroll.xro/2.0`에서 제공되며, 이는 동일한 API가 다른 주소에 있는 것이 아니라 서로 다른 API 버전입니다.\n\nXero는 Xero Limited의 상표입니다."
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Xero REST Connection",
+          "source": "Xero REST connection",
           "message": "Xero REST 연결"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.allowed_values.c3RyaW5nOm56.desc": {

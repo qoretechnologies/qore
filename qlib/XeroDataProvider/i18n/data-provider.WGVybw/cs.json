@@ -436,7 +436,7 @@
           "message": "např. page=1 – V jednom volání API bude vráceno až 100 kontaktů."
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.cGFnZVNpemU.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "např. page=1 – v jednom volání API se vrátí až 100 faktur, u každé se zobrazí položky"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.cGFnZVNpemU.short_desc": {
@@ -6764,7 +6764,7 @@
           "message": "Kraj nebo stát fyzické adresy"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.QWNjb3VudENvZGU.display_name": {
-          "source": "Account Code",
+          "source": "Account code",
           "message": "Kód účtu"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.QWNjb3VudENvZGU.short_desc": {
@@ -6860,7 +6860,7 @@
           "message": "Název položky (maximální délka = 50)"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "Kód položky"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.SXRlbUNvZGU.short_desc": {
@@ -7096,7 +7096,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "Typ daně"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.VGF4VHlwZQ.short_desc": {
@@ -8016,7 +8016,7 @@
           "message": "Bez DPH"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVJbnZvaWNlcw.option.SW52b2ljZXM.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Položky"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVJbnZvaWNlcw.option.SW52b2ljZXM.field.TGluZUl0ZW1z.short_desc": {
@@ -12140,7 +12140,7 @@
           "message": "NOTAX"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVRdW90ZXM.option.UXVvdGVz.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Položky"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVRdW90ZXM.option.UXVvdGVz.field.TGluZUl0ZW1z.short_desc": {
@@ -12252,7 +12252,7 @@
           "message": "Název položky (maximální délka = 50)"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "Kód položky"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.SXRlbUNvZGU.short_desc": {
@@ -12488,7 +12488,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "Typ daně"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.VGF4VHlwZQ.short_desc": {
@@ -16504,7 +16504,7 @@
           "message": "Bez DPH"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Položky"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.field.TGluZUl0ZW1z.short_desc": {
@@ -16516,7 +16516,7 @@
           "message": "Zobrazit řádky"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.QWNjb3VudENvZGU.display_name": {
-          "source": "Account Code",
+          "source": "Account code",
           "message": "Kód účtu"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.QWNjb3VudENvZGU.short_desc": {
@@ -16616,7 +16616,7 @@
           "message": "Název položky (maximální délka = 50)"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "Kód položky"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.SXRlbUNvZGU.short_desc": {
@@ -16852,7 +16852,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "Typ daně"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.VGF4VHlwZQ.short_desc": {
@@ -17276,7 +17276,7 @@
           "message": "V jednom volání API se vrátí až 100 plateb"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.cGFnZVNpemU.short_desc": {
@@ -32400,7 +32400,7 @@
           "message": "např. page=1 – v jednom volání API se vrátí až 100 dobropisů, u každého se zobrazí položky"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.cGFnZVNpemU.short_desc": {
@@ -43488,7 +43488,7 @@
           "message": "V jednom volání API se vrátí až 100 bankovních transakcí včetně podrobností položek"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.cGFnZVNpemU.short_desc": {
@@ -48212,7 +48212,7 @@
           "message": "Bez DPH"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Položky"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.TGluZUl0ZW1z.short_desc": {
@@ -48224,7 +48224,7 @@
           "message": "Zobrazit řádky"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.QWNjb3VudENvZGU.display_name": {
-          "source": "Account Code",
+          "source": "Account code",
           "message": "Kód účtu"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.QWNjb3VudENvZGU.short_desc": {
@@ -48324,7 +48324,7 @@
           "message": "Název položky (maximální délka = 50)"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "Kód položky"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.SXRlbUNvZGU.short_desc": {
@@ -48560,7 +48560,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "Typ daně"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.VGF4VHlwZQ.short_desc": {
@@ -49308,7 +49308,7 @@
           "message": "ODSTRANĚNO"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZUZyb20.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "Datum od"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZUZyb20.short_desc": {
@@ -49320,7 +49320,7 @@
           "message": "Filtrovat podle data objednávky (např. GET https://.../PurchaseOrders?DateFrom=2015-12-01&DateTo=2015-12-31\n\nTato hodnota se odesílá jako kalendářní datum ve formátu \"YYYY-MM-DD\"."
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZVRv.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "Datum do"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZVRv.short_desc": {
@@ -49356,7 +49356,7 @@
           "message": "Chcete-li určit stránku, připojte k adrese URL parametr page, např. ?page=1. Pokud odpověď obsahuje 100 záznamů, je třeba ověřit, zda existují další data, načtením další stránky, např. ?page=2, a pokračovat, dokud se nevrátí žádné další výsledky."
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.cGFnZVNpemU.short_desc": {
@@ -49440,7 +49440,7 @@
           "message": "ve výchozím nastavení je 1. Požadované číslo stránky ve stránkované odpovědi – musí být číslo větší než 0."
         },
         "app.WGVybw.action.Z2V0UHJvamVjdHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.WGVybw.action.Z2V0UHJvamVjdHM.option.cGFnZVNpemU.short_desc": {
@@ -49528,7 +49528,7 @@
           "message": "ve výchozím nastavení je 1. Požadované číslo stránky ve stránkované odpovědi – musí být číslo větší než 0."
         },
         "app.WGVybw.action.Z2V0UHJvamVjdFVzZXJz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.WGVybw.action.Z2V0UHJvamVjdFVzZXJz.option.cGFnZVNpemU.short_desc": {
@@ -49612,7 +49612,7 @@
           "message": "Ve výchozím nastavení je 1. Požadované číslo stránky ve stránkované odpovědi – musí být číslo větší než 0."
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.cGFnZVNpemU.short_desc": {

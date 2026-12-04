@@ -1680,7 +1680,7 @@
           "message": "Vložené záznamy obsahujúce `custom_id` a `body.input`. Zadajte buď `input`, alebo `input_url`."
         },
         "app.SmluYUFp.action.Y3JlYXRlLWJhdGNoLWVtYmVkZGluZ3M.option.aW5wdXQ.field.Ym9keQ.display_name": {
-          "source": "Request Body",
+          "source": "Request body",
           "message": "Telo požiadavky"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWJhdGNoLWVtYmVkZGluZ3M.option.aW5wdXQ.field.Ym9keQ.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Dáta súboru zakódované v Base64 alebo nezakódované dáta, ktoré sa majú zakódovať pomocou Base64"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Typ MIME"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {

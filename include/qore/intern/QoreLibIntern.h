@@ -1548,6 +1548,19 @@ DLLLOCAL QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset);
 */
 DLLLOCAL QoreString& q_concat_float(QoreString& str, double f);
 
+//! concatenates a float formatted with a printf format that has a single floating-point conversion to the string
+/** A NaN is written as \c "nan" or \c "-nan" by its sign bit, as glibc writes it: the C library of macOS writes a
+    negative NaN without its sign.  The format must have no flags or width; the decimal point is not fixed (see
+    q_fix_decimal())
+
+    @param str the string to concatenate the value to
+    @param fmt the printf format with a single floating-point conversion, ex: \c "%f"
+    @param f the value to render
+
+    @return \a str
+*/
+DLLLOCAL QoreString& q_concat_float_printf(QoreString& str, const char* fmt, double f);
+
 //! returns a new string with the string representation of a float as written by q_concat_float()
 DLLLOCAL QoreStringNode* q_float_to_string_node(double f);
 
@@ -3090,6 +3103,10 @@ DLLLOCAL extern QoreString YamlNullString;
 
 DLLLOCAL extern bool q_disable_gc;
 
+//! Returns the value of an option of the library for this process: an option that also depends on how the library
+//! was initialized (garbage collection, signal handling) is false when it is disabled (qore#8357)
+DLLLOCAL bool qore_option_runtime_value(const qore_option_s& o);
+
 DLLLOCAL QoreValue qore_parse_get_define_value(const QoreProgramLocation* loc, const char* str, QoreString& arg,
     bool& ok);
 
@@ -3376,7 +3393,7 @@ DLLLOCAL void qore_thread_local_storage_destroy();
 /** Set with InheritAllUserCodeHelper; the namespace copy constructors, which copy only public user code otherwise,
     check it when a Program is created
 */
-DLLLOCAL extern thread_local bool q_inherit_all_user_code;
+DLLLOCAL extern thread_local constinit bool q_inherit_all_user_code;
 
 //! Makes a Program created in its scope inherit all user code of its parent, also the non-public code
 class InheritAllUserCodeHelper {

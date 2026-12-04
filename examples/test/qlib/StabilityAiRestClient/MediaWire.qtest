@@ -96,6 +96,8 @@ class StabilityMediaWireTest inherits QUnit::Test {
         assertTrue(wireBody().find("--" + boundary + "--") >= 0);
     }
     private generationTest() {
+        assertEq("Finish reason",
+            StabilityAiRestClient::StabilityAiArtifact.getFields(){"finish_reason"}.getDisplayName());
         foreach AbstractRestClient client in ((new StabilityAiRestClient::StabilityAiRestClient(options, True),
                 new StabilityAiRestClientIo(options))) {
             StabilityAiOperation operation("generate-core", client);

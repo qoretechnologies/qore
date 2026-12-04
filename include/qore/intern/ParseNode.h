@@ -50,7 +50,7 @@ struct QoreParseContext;
     functions: parse_init_value() counts the levels of nesting of expressions, so that their evaluation checks the
     stack at regular intervals of nesting (see QORE_EVAL_STACK_CHECK_INTERVAL)
 */
-DLLLOCAL extern thread_local const AbstractQoreNode* qore_parse_init_entry;
+DLLLOCAL extern thread_local constinit const AbstractQoreNode* qore_parse_init_entry;
 #endif
 
 class ParseNode : public SimpleQoreNode {

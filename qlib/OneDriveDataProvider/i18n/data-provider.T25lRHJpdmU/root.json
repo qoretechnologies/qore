@@ -400,8 +400,8 @@
           "message": "Maximum number of items to return per page (default `200`, max `1000`)"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.b3JkZXJieQ.short_desc": {
           "source": "Sort field and direction",
@@ -568,8 +568,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -700,8 +700,8 @@
           "message": "Create a resumable upload session for uploading large files (>4 MB) in chunks. Returns an upload URL that accepts PUT requests with byte ranges"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZmlsZW5hbWU.display_name": {
-          "source": "File Name",
-          "message": "File Name"
+          "source": "File name",
+          "message": "File name"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZmlsZW5hbWU.short_desc": {
           "source": "The name of the file to upload",
@@ -1064,8 +1064,8 @@
           "message": "The password for the sharing link (optional)"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZXhwaXJhdGlvbkRhdGVUaW1l.display_name": {
-          "source": "Expiration Date",
-          "message": "Expiration Date"
+          "source": "Expiration date",
+          "message": "Expiration date"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZXhwaXJhdGlvbkRhdGVUaW1l.short_desc": {
           "source": "When the link expires",

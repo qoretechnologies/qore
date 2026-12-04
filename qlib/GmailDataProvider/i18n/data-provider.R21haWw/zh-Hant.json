@@ -400,7 +400,7 @@
           "message": "僅傳回包含符合所有指定標籤 ID 之標籤的郵件。會話群組中的某些郵件可能帶有同一會話群組中其他郵件所沒有的標籤"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "頁面標記"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.short_desc": {
@@ -508,7 +508,7 @@
           "message": "在觸發事件後永久刪除每封相符的郵件？\n\n**無論事件取用者後續如何處理，郵件在觸發其事件後就會立即被刪除。**如果取用者在處理中途失敗、逾時或重新啟動，郵件唯一的複本就已經遺失，且 Gmail 的刪除操作無法還原。\n\n對於任何絕不能遺失來源郵件的工作負載，請不要設定此選項，並在處理成功後使用取用者的 `delete-message` 或 `trash-message` 動作，並配合事件攜帶的 `message_id`"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "是否自動擷取附件資料？"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "開始日期"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -692,7 +692,7 @@
           "message": "忽略 glob 中的大小寫；若未設定 `attachment_glob` 則會予以忽略"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -704,7 +704,7 @@
           "message": "檢查相符電子郵件的頻率（以秒為單位）；下限為 30；較小的數值將設定為最小輪詢週期"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "開始日期"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -960,7 +960,7 @@
           "message": "Base64 編碼的檔案資料或原始資料，將以 Base64 編碼"
         },
         "app.R21haWw.type.YWN0aW9uOmMyVnVaQzF0WlhOellXZGw6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.R21haWw.type.YWN0aW9uOmMyVnVaQzF0WlhOellXZGw6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "僅傳回包含符合所有指定標籤 ID 之標籤的郵件。會話群組中的某些郵件可能帶有同一會話群組中其他郵件所沒有的標籤"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "頁面標記"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "Base64 編碼的檔案資料或原始資料，將以 Base64 編碼"
         },
         "app.R21haWw.type.YWN0aW9uOlkzSmxZWFJsTFdSeVlXWjA6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.R21haWw.type.YWN0aW9uOlkzSmxZWFJsTFdSeVlXWjA6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "是否在搜尋中包含垃圾郵件和垃圾桶資料夾？"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "頁面標記"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.short_desc": {

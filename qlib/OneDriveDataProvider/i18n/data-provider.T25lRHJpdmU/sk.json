@@ -400,7 +400,7 @@
           "message": "Maximálny počet položiek, ktoré sa majú vrátiť na stránku (predvolené `200`, max. `1000`)"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Zoradiť podľa"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.b3JkZXJieQ.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Dáta súboru zakódované v Base64 alebo nezakódované dáta, ktoré sa majú zakódovať pomocou Base64"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Typ MIME"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Vytvoriť obnoviteľnú reláciu nahrávania na nahrávanie veľkých súborov (>4 MB) po častiach. Vracia URL adresu nahrávania, ktorá prijíma požiadavky PUT s rozsahmi bajtov"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZmlsZW5hbWU.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Názov súboru"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZmlsZW5hbWU.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "Heslo pre odkaz na zdieľanie (voliteľné)"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZXhwaXJhdGlvbkRhdGVUaW1l.display_name": {
-          "source": "Expiration Date",
+          "source": "Expiration date",
           "message": "Dátum vypršania platnosti"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZXhwaXJhdGlvbkRhdGVUaW1l.short_desc": {

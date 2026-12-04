@@ -412,7 +412,7 @@
           "message": "Flags, die für die gespeicherte Nachricht gesetzt werden sollen (z. B. `\\Seen`)"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.display_name": {
-          "source": "Internal Date",
+          "source": "Internal date",
           "message": "Internes Datum"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Die IMAP-Suchkriterien, die bestimmen, welche neuen Nachrichten gemeldet werden.\n\nDer Abgleich findet auf dem Server statt, sodass nicht übereinstimmende Nachrichten gar nicht erst übertragen werden; beispielsweise reagiert `UNSEEN FROM \"orders@example.com\"` nur auf ungelesene E-Mails von einem bestimmten Absender"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Die IMAP-Suchkriterien, die bestimmen, welche neuen Nachrichten gemeldet werden.\n\nDer Abgleich findet auf dem Server statt, sodass nicht übereinstimmende Nachrichten gar nicht erst übertragen werden; beispielsweise reagiert `UNSEEN FROM \"orders@example.com\"` nur auf ungelesene E-Mails von einem bestimmten Absender"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

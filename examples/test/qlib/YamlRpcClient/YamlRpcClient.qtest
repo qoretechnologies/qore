@@ -13,6 +13,7 @@
 %requires yaml
 %requires Mime
 %requires Logger
+%requires ConnectionProvider
 %requires QUnit
 
 %exec-class YamlRpcClientTest
@@ -92,7 +93,11 @@ class YamlRpcClientTest inherits QUnit::Test {
 
         # Test connection scheme info
         hash<ConnectionSchemeInfo> info = conn.getConnectionSchemeInfo();
-        assertEq("YAML-RPC Connection", info.display_name);
+        assertEq("YAML-RPC connection", info.display_name);
+        foreach string registered_scheme in ("yamlrpc", "yamlrpcs") {
+            assertEq(info.display_name,
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(registered_scheme).display_name);
+        }
         assertTrue(info.schemes.hasKey("yamlrpc"));
         assertTrue(info.schemes.hasKey("yamlrpcs"));
     }

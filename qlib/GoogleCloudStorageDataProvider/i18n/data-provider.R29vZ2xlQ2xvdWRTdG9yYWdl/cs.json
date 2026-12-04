@@ -376,7 +376,7 @@
           "message": "Maximální počet bucketů k vrácení na jedné stránce (max `1000`)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.cGFnZV90b2tlbg.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Pokud je nastaveno, objekty, jejichž název končí na `delimiter`, se vrátí v `objects` a zároveň se shrnou do `prefixes`; tímto způsobem se zviditelní nulové zástupné objekty složek vytvářené některými nástroji"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfb2Zmc2V0.display_name": {
-          "source": "Start Offset",
+          "source": "Start offset",
           "message": "Počáteční posun"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfb2Zmc2V0.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Vypsat pouze objekty, jejichž název je lexikograficky větší nebo roven této hodnotě"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.ZW5kX29mZnNldA.display_name": {
-          "source": "End Offset",
+          "source": "End offset",
           "message": "Koncový posun"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.ZW5kX29mZnNldA.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Maximální počet objektů k vrácení na jedné stránce (max `1000`)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.cGFnZV90b2tlbg.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Název objektu, použitý doslovně"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Typ obsahu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF90eXBl.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Hlavička `Content-Language` odesílaná s obsahem objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y3VzdG9tX3RpbWU.display_name": {
-          "source": "Custom Time",
+          "source": "Custom time",
           "message": "Vlastní čas"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y3VzdG9tX3RpbWU.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Base64 kódovaná data souboru nebo surová data k zakódování pomocí base64"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME typ"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Název, pod kterým se má objekt uložit, použitý doslovně: `/` je v názvu objektu Google Cloud Storage běžný znak, takže `reports/2026/q1.csv` je jediný klíč, nikoli cesta. Při vynechání se použije název souboru"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Typ obsahu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF90eXBl.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Uživatelsky definovaná metadata k uložení u objektu jako páry klíč/hodnota"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y3VzdG9tX3RpbWU.display_name": {
-          "source": "Custom Time",
+          "source": "Custom time",
           "message": "Vlastní čas"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y3VzdG9tX3RpbWU.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Třída úložiště, kterou má kopie mít: `STANDARD`, `NEARLINE`, `COLDLINE` nebo `ARCHIVE`. Při vynechání se použije výchozí nastavení cílového bucketu. Přepsáním objektu na sebe sama s novou třídou úložiště se mění třída objektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Typ obsahu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.Y29udGVudF90eXBl.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Názvy objektů ke sloučení v pořadí, v jakém se mají objevit; 1 až 32 názvů, použité doslovně"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Typ obsahu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.Y29udGVudF90eXBl.short_desc": {

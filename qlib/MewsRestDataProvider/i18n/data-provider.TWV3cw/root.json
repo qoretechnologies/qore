@@ -508,8 +508,8 @@
           "message": "The enterprise ID(s) for the search"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.T3JkZXJJdGVtSWQ.display_name": {
-          "source": "Order Item ID",
-          "message": "Order Item ID"
+          "source": "Order item ID",
+          "message": "Order item ID"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.T3JkZXJJdGVtSWQ.short_desc": {
           "source": "The order item ID(s) for the search",
@@ -880,8 +880,8 @@
           "message": "Search for customers with the given email address(es)"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.Rmlyc3ROYW1l.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.Rmlyc3ROYW1l.short_desc": {
           "source": "Search for customers with the given first name(s)",
@@ -892,8 +892,8 @@
           "message": "Search for customers with the given first name(s)"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TGFzdE5hbWU.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TGFzdE5hbWU.short_desc": {
           "source": "Search for customers with the given last name(s)",

@@ -8,7 +8,7 @@
           "message": "Pripojenie k REST API Tableau pre analýzu a správu dát"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Tableau REST Connection",
+          "source": "Tableau REST connection",
           "message": "Pripojenie k REST API Tableau"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

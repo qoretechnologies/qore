@@ -492,7 +492,7 @@
           "message": "Se `True`, aumenta la somiglianza con il parlante originale. Aumenta leggermente la latenza"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Formato di output"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -852,7 +852,7 @@
           "message": "Se `True`, aumenta la somiglianza con il parlante originale. Aumenta leggermente la latenza"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Formato di output"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -968,7 +968,7 @@
           "message": "Se specificato, il sistema farà del suo meglio per campionare in modo deterministico, così che richieste ripetute con lo stesso seed e parametri dovrebbero restituire lo stesso risultato. Il determinismo non è garantito"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.ZmlsZV9mb3JtYXQ.display_name": {
-          "source": "File Format",
+          "source": "File format",
           "message": "Formato file"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.ZmlsZV9mb3JtYXQ.short_desc": {
@@ -1208,7 +1208,7 @@
           "message": "Il numero massimo di parlanti attesi nell'audio. Massimo: `32`. Utilizzato solo quando `diarize` è `True`"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.ZmlsZV9mb3JtYXQ.display_name": {
-          "source": "File Format",
+          "source": "File format",
           "message": "Formato file"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.ZmlsZV9mb3JtYXQ.short_desc": {
@@ -1340,7 +1340,7 @@
           "message": "Voci dell'area di lavoro"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC12b2ljZXM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC12b2ljZXM.option.cGFnZV9zaXpl.short_desc": {
@@ -1424,7 +1424,7 @@
           "message": "Ordina per nome della voce"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC12b2ljZXM.option.c29ydF9kaXJlY3Rpb24.display_name": {
-          "source": "Sort Direction",
+          "source": "Sort direction",
           "message": "Direzione di ordinamento"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC12b2ljZXM.option.c29ydF9kaXJlY3Rpb24.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "Elenca gli elementi della cronologia audio generati in precedenza con paginazione facoltativa"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1oaXN0b3J5.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1oaXN0b3J5.option.cGFnZV9zaXpl.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "Se `True`, rimuove l'audio di sottofondo dall'output doppiato finale"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.c3RhcnRfdGltZQ.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Ora di inizio"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.c3RhcnRfdGltZQ.short_desc": {
@@ -1872,7 +1872,7 @@
           "message": "La posizione iniziale in secondi in cui tagliare il contenuto di origine prima del doppiaggio"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.ZW5kX3RpbWU.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Ora di fine"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.ZW5kX3RpbWU.short_desc": {
@@ -2028,7 +2028,7 @@
           "message": "Elaborazione non riuscita"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1kdWJiaW5n.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1kdWJiaW5n.option.cGFnZV9zaXpl.short_desc": {
@@ -2164,7 +2164,7 @@
           "message": "Elenca i dizionari di pronuncia disponibili con paginazione facoltativa"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1wcm9udW5jaWF0aW9uLWRpY3Rpb25hcmllcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1wcm9udW5jaWF0aW9uLWRpY3Rpb25hcmllcw.option.cGFnZV9zaXpl.short_desc": {

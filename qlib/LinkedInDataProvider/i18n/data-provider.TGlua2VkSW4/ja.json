@@ -664,7 +664,7 @@
           "message": "Base64でエンコードされたファイルデータまたは、Base64エンコードでエンコードされるべき生データ"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME タイプ"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.bWltZV90eXBl.short_desc": {
@@ -772,7 +772,7 @@
           "message": "ファイル名"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.YWx0X3RleHQ.display_name": {
-          "source": "Alt Text",
+          "source": "Alt text",
           "message": "代替テキスト"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.YWx0X3RleHQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Base64でエンコードされたファイルデータまたは、Base64エンコードでエンコードされるべき生データ"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME タイプ"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.bWltZV90eXBl.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Base64でエンコードされたファイルデータまたは、Base64エンコードでエンコードされるべき生データ"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME タイプ"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.bWltZV90eXBl.short_desc": {
@@ -1660,7 +1660,7 @@
           "message": "Base64でエンコードされたファイルデータまたは、Base64エンコードでエンコードされるべき生データ"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME タイプ"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.bWltZV90eXBl.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "Base64でエンコードされたファイルデータまたは、Base64エンコードでエンコードされるべき生データ"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME タイプ"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.bWltZV90eXBl.short_desc": {

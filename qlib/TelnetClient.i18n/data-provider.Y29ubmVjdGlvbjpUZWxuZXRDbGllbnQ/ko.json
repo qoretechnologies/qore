@@ -8,7 +8,7 @@
           "message": "Telnet 서버에 대한 연결"
         },
         "connection.VGVsbmV0Q2xpZW50.scheme.VGVsbmV0Q29ubmVjdGlvbg.display_name": {
-          "source": "Telnet Connection",
+          "source": "Telnet connection",
           "message": "Telnet 연결"
         },
         "connection.VGVsbmV0Q2xpZW50.scheme.VGVsbmV0Q29ubmVjdGlvbg.short_desc": {

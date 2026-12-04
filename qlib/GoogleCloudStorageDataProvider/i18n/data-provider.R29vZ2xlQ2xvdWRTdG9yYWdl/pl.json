@@ -376,7 +376,7 @@
           "message": "Maksymalna liczba zasobników do zwrócenia na jednej stronie (maks. `1000`)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.cGFnZV90b2tlbg.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Gdy ta opcja jest ustawiona, obiekty, których nazwa kończy się na `delimiter`, są zwracane w `objects`, a także zwijane do `prefixes`; w ten sposób widoczne stają się zerobajtowe obiekty zastępcze folderów tworzone przez niektóre narzędzia"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfb2Zmc2V0.display_name": {
-          "source": "Start Offset",
+          "source": "Start offset",
           "message": "Przesunięcie początkowe"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfb2Zmc2V0.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Wyświetl tylko obiekty, których nazwa jest leksykograficznie większa lub równa tej wartości"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.ZW5kX29mZnNldA.display_name": {
-          "source": "End Offset",
+          "source": "End offset",
           "message": "Przesunięcie końcowe"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.ZW5kX29mZnNldA.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Maksymalna liczba obiektów do zwrócenia na jednej stronie (maks. `1000`)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.cGFnZV90b2tlbg.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Nazwa obiektu, używana dosłownie"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Typ zawartości"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF90eXBl.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Nagłówek `Content-Language` serwowany wraz z zawartością obiektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y3VzdG9tX3RpbWU.display_name": {
-          "source": "Custom Time",
+          "source": "Custom time",
           "message": "Niestandardowy czas"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y3VzdG9tX3RpbWU.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Dane pliku zakodowane w formacie Base64 lub dane surowe do zakodowania w formacie Base64"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Typ MIME"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Nazwa, pod którą obiekt ma zostać zapisany, używana dosłownie: `/` jest zwykłym znakiem w nazwie obiektu Google Cloud Storage, więc `reports/2026/q1.csv` jest pojedynczym kluczem, a nie ścieżką. W przypadku pominięcia używana jest nazwa pliku"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Typ zawartości"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF90eXBl.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Metadane zdefiniowane przez użytkownika do zapisania w obiekcie jako pary klucz/wartość"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y3VzdG9tX3RpbWU.display_name": {
-          "source": "Custom Time",
+          "source": "Custom time",
           "message": "Niestandardowy czas"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y3VzdG9tX3RpbWU.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Klasa pamięci masowej, jaką powinna mieć kopia: `STANDARD`, `NEARLINE`, `COLDLINE` lub `ARCHIVE`. W przypadku pominięcia używana jest wartość domyślna zasobnika docelowego. Nadpisanie obiektu samym sobą z nową klasą pamięci masowej pozwala na zmianę klasy obiektu"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Typ zawartości"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.Y29udGVudF90eXBl.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Nazwy obiektów do połączenia w kolejności, w jakiej powinny się pojawić; od 1 do 32 nazw, używane dosłownie"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Typ zawartości"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.Y29udGVudF90eXBl.short_desc": {

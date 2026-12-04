@@ -352,8 +352,8 @@
           "message": "Create a new contact in Freshsales CRM"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.Zmlyc3RfbmFtZQ.short_desc": {
           "source": "Contact's first name",
@@ -364,8 +364,8 @@
           "message": "The first name of the contact"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.bGFzdF9uYW1l.short_desc": {
           "source": "Contact's last name",
@@ -400,8 +400,8 @@
           "message": "The mobile phone number of the contact"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.d29ya19udW1iZXI.display_name": {
-          "source": "Work Number",
-          "message": "Work Number"
+          "source": "Work number",
+          "message": "Work number"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.d29ya19udW1iZXI.short_desc": {
           "source": "Work phone number",
@@ -412,8 +412,8 @@
           "message": "The work phone number of the contact"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.am9iX3RpdGxl.display_name": {
-          "source": "Job Title",
-          "message": "Job Title"
+          "source": "Job title",
+          "message": "Job title"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.am9iX3RpdGxl.short_desc": {
           "source": "Professional title",
@@ -580,8 +580,8 @@
           "message": "The ID of the territory this contact belongs to"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9zdGF0dXNfaWQ.display_name": {
-          "source": "Contact Status ID",
-          "message": "Contact Status ID"
+          "source": "Contact status ID",
+          "message": "Contact status ID"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9zdGF0dXNfaWQ.short_desc": {
           "source": "Status identifier",
@@ -628,8 +628,8 @@
           "message": "The unique identifier of the contact to update"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.Zmlyc3RfbmFtZQ.short_desc": {
           "source": "Contact's first name",
@@ -640,8 +640,8 @@
           "message": "The first name of the contact"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.bGFzdF9uYW1l.short_desc": {
           "source": "Contact's last name",
@@ -676,8 +676,8 @@
           "message": "The mobile phone number of the contact"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.d29ya19udW1iZXI.display_name": {
-          "source": "Work Number",
-          "message": "Work Number"
+          "source": "Work number",
+          "message": "Work number"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.d29ya19udW1iZXI.short_desc": {
           "source": "Work phone number",
@@ -688,8 +688,8 @@
           "message": "The work phone number of the contact"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.am9iX3RpdGxl.display_name": {
-          "source": "Job Title",
-          "message": "Job Title"
+          "source": "Job title",
+          "message": "Job title"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.am9iX3RpdGxl.short_desc": {
           "source": "Professional title",
@@ -856,8 +856,8 @@
           "message": "The ID of the territory this contact belongs to"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9zdGF0dXNfaWQ.display_name": {
-          "source": "Contact Status ID",
-          "message": "Contact Status ID"
+          "source": "Contact status ID",
+          "message": "Contact status ID"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9zdGF0dXNfaWQ.short_desc": {
           "source": "Status identifier",
@@ -1088,8 +1088,8 @@
           "message": "The ID of the industry type for this account"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFjY291bnQ.option.YnVzaW5lc3NfdHlwZV9pZA.display_name": {
-          "source": "Business Type ID",
-          "message": "Business Type ID"
+          "source": "Business type ID",
+          "message": "Business type ID"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFjY291bnQ.option.YnVzaW5lc3NfdHlwZV9pZA.short_desc": {
           "source": "Business classification",
@@ -1328,8 +1328,8 @@
           "message": "The ID of the industry type for this account"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFjY291bnQ.option.YnVzaW5lc3NfdHlwZV9pZA.display_name": {
-          "source": "Business Type ID",
-          "message": "Business Type ID"
+          "source": "Business type ID",
+          "message": "Business type ID"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFjY291bnQ.option.YnVzaW5lc3NfdHlwZV9pZA.short_desc": {
           "source": "Business classification",
@@ -2052,8 +2052,8 @@
           "message": "A detailed description of the task"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLXRhc2s.option.ZHVlX2RhdGU.display_name": {
-          "source": "Due Date",
-          "message": "Due Date"
+          "source": "Due date",
+          "message": "Due date"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLXRhc2s.option.ZHVlX2RhdGU.short_desc": {
           "source": "Completion deadline",
@@ -2204,8 +2204,8 @@
           "message": "A detailed description of the task"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLXRhc2s.option.ZHVlX2RhdGU.display_name": {
-          "source": "Due Date",
-          "message": "Due Date"
+          "source": "Due date",
+          "message": "Due date"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLXRhc2s.option.ZHVlX2RhdGU.short_desc": {
           "source": "Completion deadline",
@@ -2444,8 +2444,8 @@
           "message": "A detailed description of the appointment"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFwcG9pbnRtZW50.option.ZnJvbV9kYXRl.display_name": {
-          "source": "Start Date",
-          "message": "Start Date"
+          "source": "Start date",
+          "message": "Start date"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFwcG9pbnRtZW50.option.ZnJvbV9kYXRl.short_desc": {
           "source": "Start date and time",
@@ -2456,8 +2456,8 @@
           "message": "The start date and time (format: `YYYY-MM-DDTHH:MM:SSZ`)"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFwcG9pbnRtZW50.option.ZW5kX2RhdGU.display_name": {
-          "source": "End Date",
-          "message": "End Date"
+          "source": "End date",
+          "message": "End date"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFwcG9pbnRtZW50.option.ZW5kX2RhdGU.short_desc": {
           "source": "End date and time",
@@ -2468,8 +2468,8 @@
           "message": "The end date and time (format: `YYYY-MM-DDTHH:MM:SSZ`)"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFwcG9pbnRtZW50.option.dGltZV96b25l.display_name": {
-          "source": "Time Zone",
-          "message": "Time Zone"
+          "source": "Time zone",
+          "message": "Time zone"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFwcG9pbnRtZW50.option.dGltZV96b25l.short_desc": {
           "source": "Time zone",
@@ -2576,8 +2576,8 @@
           "message": "A detailed description of the appointment"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFwcG9pbnRtZW50.option.ZnJvbV9kYXRl.display_name": {
-          "source": "Start Date",
-          "message": "Start Date"
+          "source": "Start date",
+          "message": "Start date"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFwcG9pbnRtZW50.option.ZnJvbV9kYXRl.short_desc": {
           "source": "Start date and time",
@@ -2588,8 +2588,8 @@
           "message": "The start date and time (format: `YYYY-MM-DDTHH:MM:SSZ`)"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFwcG9pbnRtZW50.option.ZW5kX2RhdGU.display_name": {
-          "source": "End Date",
-          "message": "End Date"
+          "source": "End date",
+          "message": "End date"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFwcG9pbnRtZW50.option.ZW5kX2RhdGU.short_desc": {
           "source": "End date and time",
@@ -2600,8 +2600,8 @@
           "message": "The end date and time (format: `YYYY-MM-DDTHH:MM:SSZ`)"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFwcG9pbnRtZW50.option.dGltZV96b25l.display_name": {
-          "source": "Time Zone",
-          "message": "Time Zone"
+          "source": "Time zone",
+          "message": "Time zone"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFwcG9pbnRtZW50.option.dGltZV96b25l.short_desc": {
           "source": "Time zone",

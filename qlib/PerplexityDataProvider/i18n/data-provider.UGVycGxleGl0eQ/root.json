@@ -604,8 +604,8 @@
           "message": "Only include sources from the last year"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
-          "message": "Max Tokens"
+          "source": "Max tokens",
+          "message": "Max tokens"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bWF4X3Rva2Vucw.short_desc": {
           "source": "The maximum number of tokens to generate",
@@ -712,8 +712,8 @@
           "message": "A list of ISO 639-1 language codes to filter search results. Maximum of 10 languages"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
-          "message": "Response Format"
+          "source": "Response format",
+          "message": "Response format"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
           "source": "Specify the output format (e.g., JSON schema)",
@@ -1312,8 +1312,8 @@
           "message": "Only include sources from the last year"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
-          "message": "Max Tokens"
+          "source": "Max tokens",
+          "message": "Max tokens"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bWF4X3Rva2Vucw.short_desc": {
           "source": "The maximum number of tokens to generate",
@@ -1420,8 +1420,8 @@
           "message": "A list of ISO 639-1 language codes to filter search results. Maximum of 10 languages"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
-          "message": "Response Format"
+          "source": "Response format",
+          "message": "Response format"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
           "source": "Specify the output format (e.g., JSON schema)",
@@ -2032,8 +2032,8 @@
           "message": "Only include sources from the last year"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
-          "message": "Max Tokens"
+          "source": "Max tokens",
+          "message": "Max tokens"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bWF4X3Rva2Vucw.short_desc": {
           "source": "The maximum number of tokens to generate",
@@ -2128,8 +2128,8 @@
           "message": "A list of ISO 639-1 language codes to filter search results. Maximum of 10 languages"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
-          "message": "Response Format"
+          "source": "Response format",
+          "message": "Response format"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
           "source": "Specify the output format (e.g., JSON schema)",
@@ -2512,8 +2512,8 @@
           "message": "Maximum number of search results to return. Range: 1-20, default: 10"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
-          "message": "Max Tokens"
+          "source": "Max tokens",
+          "message": "Max tokens"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vucw.short_desc": {
           "source": "Maximum tokens per search response",

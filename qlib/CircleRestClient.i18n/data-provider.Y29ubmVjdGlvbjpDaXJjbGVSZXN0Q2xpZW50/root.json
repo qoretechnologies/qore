@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Circle REST Connection",
-          "message": "Circle REST Connection"
+          "source": "Circle REST connection",
+          "message": "Circle REST connection"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Circle REST API",

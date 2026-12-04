@@ -157,7 +157,7 @@ public class Cin7CoreUpdateSaleRequestDataType inherits HashDataType {
             },
             "RequiredBy": {
                 "type": DateOrNothingType,
-                "display_name": "Required By",
+                "display_name": "Required by",
                 "short_desc": "Required by date",
                 "desc": "The date by which the customer requires the order",
             },
@@ -182,7 +182,7 @@ public class Cin7CoreUpdateSaleRequestDataType inherits HashDataType {
             },
             "CurrencyRate": {
                 "type": FloatOrNothingType,
-                "display_name": "Currency Rate",
+                "display_name": "Currency rate",
                 "short_desc": "Exchange rate",
                 "desc": "The currency exchange rate",
             },
@@ -212,13 +212,13 @@ public class Cin7CoreUpdateSaleRequestDataType inherits HashDataType {
             },
             "ShippingAddress": {
                 "type": new Cin7CoreAddressDataType(AutoHashOrNothingType),
-                "display_name": "Shipping Address",
+                "display_name": "Shipping address",
                 "short_desc": "Shipping address",
                 "desc": "The shipping address for this sale",
             },
             "BillingAddress": {
                 "type": new Cin7CoreAddressDataType(AutoHashOrNothingType),
-                "display_name": "Billing Address",
+                "display_name": "Billing address",
                 "short_desc": "Billing address",
                 "desc": "The billing address for this sale",
             },
@@ -230,7 +230,7 @@ public class Cin7CoreUpdateSaleRequestDataType inherits HashDataType {
             },
             "CustomerReference": {
                 "type": StringOrNothingType,
-                "display_name": "Customer Reference",
+                "display_name": "Customer reference",
                 "short_desc": "Customer reference",
                 "desc": "Customer's reference number or PO number",
             },

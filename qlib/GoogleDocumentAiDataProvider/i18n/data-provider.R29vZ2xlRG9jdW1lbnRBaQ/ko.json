@@ -7232,7 +7232,7 @@
           "message": "처리할 문서의 원시 바이트입니다. `document_path` 및 `gcs_*` 필드와 상호 배타적입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "문서 경로"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
@@ -7244,7 +7244,7 @@
           "message": "읽을 로컬 파일 경로입니다. `document_bytes` 및 `gcs_*` 필드와 상호 배타적입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.bWltZV90eXBl.short_desc": {
@@ -9900,7 +9900,7 @@
           "message": "작업을 시작할 때 반환되는 작업 ID 또는 전체 리소스 이름입니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.YXBpX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API 버전"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.YXBpX3ZlcnNpb24.short_desc": {
@@ -9932,7 +9932,7 @@
           "message": "최대 대기 시간입니다. 제한 시간이 초과되어도 오류에 작업 이름과 마지막으로 확인한 상태가 유지됩니다."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "상태 확인 간격"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.cG9sbF9pbnRlcnZhbA.short_desc": {

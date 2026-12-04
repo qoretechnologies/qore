@@ -465,6 +465,9 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Last name",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("FreshBooks", "create-client")
+                .options{"lname"}.display_name);
         checkJson();
         # Test client data type
         FreshBooksDataProvider::FreshBooksClientDataType clientType();

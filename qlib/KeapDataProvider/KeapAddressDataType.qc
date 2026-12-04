@@ -32,14 +32,14 @@ public class KeapAddressDataType inherits HashDataType {
         const Fields = {
             "line1": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 1",
+                "display_name": "Address line 1",
                 "short_desc": "The first address line",
                 "desc": "The first line of the street address",
                 "example_value": "123 Main Street",
             },
             "line2": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "The second address line",
                 "desc": "The second line of the street address (suite, unit, etc.)",
             },
@@ -66,7 +66,7 @@ public class KeapAddressDataType inherits HashDataType {
             },
             "country_code": {
                 "type": StringOrNothingType,
-                "display_name": "Country Code",
+                "display_name": "Country code",
                 "short_desc": "The country code",
                 "desc": "The ISO 3166-1 alpha-2 country code (e.g., `US`, `GB`, `DE`)",
                 "example_value": "US",

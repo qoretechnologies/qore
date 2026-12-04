@@ -364,7 +364,7 @@
           "message": "E-mailová adresa kontaktu"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Křestní jméno kontaktu"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.ZmFtaWx5X25hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.ZmFtaWx5X25hbWU.short_desc": {
@@ -408,7 +408,7 @@
           "message": "Prostřední jméno kontaktu"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.am9iX3RpdGxl.display_name": {
-          "source": "Job Title",
+          "source": "Job title",
           "message": "Pracovní pozice"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.am9iX3RpdGxl.short_desc": {
@@ -516,7 +516,7 @@
           "message": "Jméno manžela/manželky kontaktu"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.dGltZV96b25l.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Časové pásmo"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.dGltZV96b25l.short_desc": {
@@ -556,7 +556,7 @@
           "message": "E-mailová adresa kontaktu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.short_desc": {
@@ -564,7 +564,7 @@
           "message": "Křestní jméno kontaktu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.ZmFtaWx5X25hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.ZmFtaWx5X25hbWU.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Prostřední jméno kontaktu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.am9iX3RpdGxl.display_name": {
-          "source": "Job Title",
+          "source": "Job title",
           "message": "Pracovní pozice"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.am9iX3RpdGxl.short_desc": {
@@ -656,7 +656,7 @@
           "message": "Jméno manžela/manželky kontaktu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.dGltZV96b25l.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Časové pásmo"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.dGltZV96b25l.short_desc": {
@@ -740,7 +740,7 @@
           "message": "Filtrovat podle e-mailu"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.Z2l2ZW5fbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.Z2l2ZW5fbmFtZQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Filtrovat podle křestního jména"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.ZmFtaWx5X25hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.ZmFtaWx5X25hbWU.short_desc": {
@@ -756,7 +756,7 @@
           "message": "Filtrovat podle příjmení"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Seřadit podle"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.b3JkZXJfYnk.short_desc": {
@@ -816,7 +816,7 @@
           "message": "Vytvořit novou společnost v Keap"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbXBhbnk.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Název společnosti"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbXBhbnk.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -872,7 +872,7 @@
           "message": "Společnost k aktualizaci"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbXBhbnk.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Název společnosti"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbXBhbnk.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -944,7 +944,7 @@
           "message": "Filtrovat podle ID společnosti"
         },
         "app.S2VhcA.action.bGlzdC1jb21wYW5pZXM.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Název společnosti"
         },
         "app.S2VhcA.action.bGlzdC1jb21wYW5pZXM.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Filtrovat podle názvu společnosti"
         },
         "app.S2VhcA.action.bGlzdC1jb21wYW5pZXM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Seřadit podle"
         },
         "app.S2VhcA.action.bGlzdC1jb21wYW5pZXM.option.b3JkZXJfYnk.short_desc": {
@@ -1196,7 +1196,7 @@
           "message": "Filtrovat podle fáze"
         },
         "app.S2VhcA.action.bGlzdC1vcHBvcnR1bml0aWVz.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Seřadit podle"
         },
         "app.S2VhcA.action.bGlzdC1vcHBvcnR1bml0aWVz.option.b3JkZXJfYnk.short_desc": {
@@ -1272,7 +1272,7 @@
           "message": "Název objednávky"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfaXRlbXM.display_name": {
-          "source": "Order Items",
+          "source": "Order items",
           "message": "Položky objednávky"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfaXRlbXM.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "Filtrovat podle stavu platby"
         },
         "app.S2VhcA.action.bGlzdC1vcmRlcnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Seřadit podle"
         },
         "app.S2VhcA.action.bGlzdC1vcmRlcnM.option.b3JkZXJfYnk.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Filtrovat podle přiřazeného uživatele"
         },
         "app.S2VhcA.action.bGlzdC10YXNrcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Seřadit podle"
         },
         "app.S2VhcA.action.bGlzdC10YXNrcw.option.b3JkZXJfYnk.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "Nahrát soubor do Keap"
         },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9uYW1l.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Název souboru"
         },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9uYW1l.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "Zobrazit seznam kampaní v Keap s volitelným filtrováním"
         },
         "app.S2VhcA.action.bGlzdC1jYW1wYWlnbnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Seřadit podle"
         },
         "app.S2VhcA.action.bGlzdC1jYW1wYWlnbnM.option.b3JkZXJfYnk.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "Zobrazit seznam affiliate partnerů v Keap"
         },
         "app.S2VhcA.action.bGlzdC1hZmZpbGlhdGVz.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Seřadit podle"
         },
         "app.S2VhcA.action.bGlzdC1hZmZpbGlhdGVz.option.b3JkZXJfYnk.short_desc": {

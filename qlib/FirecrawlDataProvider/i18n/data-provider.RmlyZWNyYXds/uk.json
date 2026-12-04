@@ -444,7 +444,7 @@
           "message": "Якщо `True`, застосовується очищення на основі LLM для видалення навігації, реклами та шаблонного тексту. За замовчуванням `False`"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "Включити теги"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.aW5jbHVkZVRhZ3M.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Якщо `True`, до кожної сторінки застосовується очищення на основі LLM для видалення навігації, реклами та шаблонного тексту. За замовчуванням `False`"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "Включити теги"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aW5jbHVkZVRhZ3M.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "Користувацькі HTTP-заголовки для надсилання з кожним запитом на скрейпінг"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "Включити теги"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.short_desc": {
@@ -3052,7 +3052,7 @@
           "message": "Користувацькі HTTP-заголовки для надсилання з кожним запитом на скрейпінг"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "Включити теги"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.short_desc": {
@@ -3552,7 +3552,7 @@
           "message": "Користувацькі HTTP-заголовки для надсилання з кожним запитом на скрейпінг"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "Включити теги"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.short_desc": {
@@ -4020,7 +4020,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -4180,7 +4180,7 @@
           "message": "Якщо `True`, повертається лише основний вміст документа, за винятком верхніх колонтитулів, навігації, нижніх колонтитулів тощо. За замовчуванням `True`"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "Включити теги"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.aW5jbHVkZVRhZ3M.short_desc": {

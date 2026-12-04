@@ -352,7 +352,7 @@
           "message": "Vytvořit nového odběratele v Kit (chování upsert – aktualizuje se, pokud e-mail již existuje)"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-mailová adresa"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -364,7 +364,7 @@
           "message": "E-mailová adresa odběratele, kterého chcete vytvořit nebo aktualizovat (chování upsert)"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Jedinečný identifikátor odběratele k aktualizaci"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Křestní jméno odběratele"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-mailová adresa"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Seznam odběratelů k vytvoření, přičemž každý obsahuje alespoň pole `email_address`"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-mailová adresa"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -520,7 +520,7 @@
           "message": "E-mailová adresa odběratele"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Pole pro řazení"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "Pořadí řazení"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.c29ydF9vcmRlcg.short_desc": {
@@ -780,7 +780,7 @@
           "message": "Jedinečný identifikátor štítku, který se má přiřadit odběrateli"
         },
         "app.S2l0.action.dGFnLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-mailová adresa"
         },
         "app.S2l0.action.dGFnLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -972,7 +972,7 @@
           "message": "Aktualizovat popisek existujícího vlastního pole v Kit"
         },
         "app.S2l0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "ID vlastního pole"
         },
         "app.S2l0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1008,7 +1008,7 @@
           "message": "Smazat vlastní pole z Kit"
         },
         "app.S2l0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "ID vlastního pole"
         },
         "app.S2l0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "Popis broadcastu pro interní potřebu"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-mailová adresa"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "E-mailová adresa použitá jako odesílatel broadcastu"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.display_name": {
-          "source": "Email Template ID",
+          "source": "Email template ID",
           "message": "ID e-mailové šablony"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "Určuje, zda je vysílání veřejně přístupné"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
+          "source": "Published at",
           "message": "Datum publikování"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.short_desc": {
@@ -1244,7 +1244,7 @@
           "message": "Popis broadcastu pro interní potřebu"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-mailová adresa"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "E-mailová adresa použitá jako odesílatel broadcastu"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.display_name": {
-          "source": "Email Template ID",
+          "source": "Email template ID",
           "message": "ID e-mailové šablony"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "Určuje, zda je vysílání veřejně přístupné"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
+          "source": "Published at",
           "message": "Datum publikování"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.short_desc": {
@@ -1460,7 +1460,7 @@
           "message": "Jedinečný identifikátor formuláře, do kterého má být odběratel přidán"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-mailová adresa"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1472,7 +1472,7 @@
           "message": "E-mailová adresa odběratele, který má být přidán do formuláře"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1580,7 +1580,7 @@
           "message": "Jedinečný identifikátor sekvence, do které má být odběratel přidán"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tc2VxdWVuY2U.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-mailová adresa"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tc2VxdWVuY2U.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "Vytvořit nový záznam o nákupu v Kit pro sledování e-commerce"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-mailová adresa"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1704,7 +1704,7 @@
           "message": "Seznam produktů v nákupu, z nichž každý obsahuje podrobnosti o produktu, jako je `name`, `pid`, `lid`, `quantity` a `unit_price`"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bGlk.display_name": {
-          "source": "Line Item ID",
+          "source": "Line item ID",
           "message": "ID položky"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bGlk.short_desc": {
@@ -1764,7 +1764,7 @@
           "message": "Identifikátor jednotky skladového zásobování pro produkt"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.dW5pdF9wcmljZQ.display_name": {
-          "source": "Unit Price",
+          "source": "Unit price",
           "message": "Jednotková cena"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.dW5pdF9wcmljZQ.short_desc": {
@@ -1788,7 +1788,7 @@
           "message": "Kód měny ISO 4217 pro nákup (výchozí hodnota je `USD`)"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.display_name": {
-          "source": "Transaction Time",
+          "source": "Transaction time",
           "message": "Čas transakce"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.short_desc": {

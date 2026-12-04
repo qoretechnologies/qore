@@ -556,7 +556,7 @@
           "message": "Hodnota, ktorú chcete vyhľadávať."
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cGVyX3BhZ2U.short_desc": {
@@ -648,7 +648,7 @@
           "message": "Vypíše kontakty, najnovšie ako prvé.\n\nToto je exportované, aby rozbaľovacie zoznamy kontaktov mali akciu na volanie; **Search Contacts** je akcia určená na získanie podmnožiny kontaktov.\n\nPopis v Intercome nedeklaruje pre túto operáciu žiadne parametre stránkovania, hoci vracia stránkovanú obálku; `per_page` a `starting_after` sa pridávajú pri importe schémy. Pozrite si `IntercomSchema`."
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.cGVyX3BhZ2U.short_desc": {
@@ -948,7 +948,7 @@
           "message": "Hash kľúčov a hodnôt obsahujúci akékoľvek ďalšie údaje o spoločnosti, ktoré má Intercom uložiť."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlT3JVcGRhdGVDb21wYW55.option.cmVtb3RlX2NyZWF0ZWRfYXQ.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "Vytvorené"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlT3JVcGRhdGVDb21wYW55.option.cmVtb3RlX2NyZWF0ZWRfYXQ.short_desc": {
@@ -996,7 +996,7 @@
           "message": "Strana výsledkov, ktorá sa má načítať. Predvolená je prvá strana"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbXBhbmllcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbXBhbmllcw.option.cGVyX3BhZ2U.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "Identifikátor kontaktu, ktorý je poskytnutý Intercom."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.display_name": {
-          "source": "Contact Type",
+          "source": "Contact type",
           "message": "Typ kontaktu"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Hodnota, ktorú chcete vyhľadávať."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cGVyX3BhZ2U.short_desc": {
@@ -1756,7 +1756,7 @@
           "message": "Zaznamená dátovú udalosť ku kontaktu – registráciu, nákup, použitú funkciu.\n\nKontakt sa určuje presne jedným z troch spôsobov: `id` je jeho identifikátor v Intercome, `user_id` je externý identifikátor z vášho vlastného systému a `email` je jeho adresa. Zadajte jeden z nich.\n\n`metadata` nesie až päť hodnôt popisujúcich samotnú udalosť."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.ZXZlbnRfbmFtZQ.display_name": {
-          "source": "Event Name",
+          "source": "Event name",
           "message": "Názov udalosti"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.ZXZlbnRfbmFtZQ.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "Zoznam článkov centra pomoci v pracovnom priestore.\n\nPopis v Intercome pre túto operáciu nedeklaruje žiadne parametre stránkovania, aj keď vracia stránkovanú obálku; `per_page` a `starting_after` sa pridávajú pri importe schémy. Pozrite `IntercomSchema`."
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.cGVyX3BhZ2U.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "Zoznam kolekcií centra pomoci, do ktorých možno zaradiť články.\n\nTáto akcia je exportovaná, aby rozbaľovací zoznam nadradenej položky pre **Create Article** mal čo volať.\n\nKolekcie sa vnárajú: kolekcia s `parent_id` sa nachádza vo vnútri inej. To, čo staršie verzie API nazývali *sekcia*, sa tu vracia ako vnorená kolekcia – Intercom odstránil sekcie vo verzii 2.10."
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.cGVyX3BhZ2U.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "koncept"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.cGFyZW50X3R5cGU.display_name": {
-          "source": "Parent Type",
+          "source": "Parent type",
           "message": "Nadradený typ"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.cGFyZW50X3R5cGU.short_desc": {
@@ -4440,7 +4440,7 @@
           "message": "Konverzácia, na ktorú sa má odpovedať"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.bWVzc2FnZV90eXBl.display_name": {
-          "source": "Message Type",
+          "source": "Message type",
           "message": "Typ správy"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.bWVzc2FnZV90eXBl.short_desc": {
@@ -4500,7 +4500,7 @@
           "message": "URL adries súborov, ktoré sa majú priložiť k odpovedi; Intercom akceptuje maximálne päť"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.Y3JlYXRlZF9hdA.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "Vytvorené"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.Y3JlYXRlZF9hdA.short_desc": {

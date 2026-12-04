@@ -34,7 +34,7 @@ public const OneDriveListItemsSearchOptions = {
         "preselected": True,
     },
     "search_query": <DataProviderOptionInfo>{
-        "display_name": "Search Query",
+        "display_name": "Search query",
         "short_desc": "Search query string",
         "type": AbstractDataProviderTypeMap."*string",
         "desc": "A search query string to filter items by name or content. When provided, searches "
@@ -49,7 +49,7 @@ public const OneDriveListItemsSearchOptions = {
         "preselected": True,
     },
     "orderby": <DataProviderOptionInfo>{
-        "display_name": "Order By",
+        "display_name": "Order by",
         "short_desc": "Sort field and direction",
         "type": AbstractDataProviderTypeMap."*string",
         "desc": "Sort order for results (e.g., `name asc`, `size desc`, `lastModifiedDateTime desc`)",

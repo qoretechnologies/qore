@@ -496,7 +496,7 @@
           "message": "Kalendarz, z którego mają zostać wyświetlone wydarzenia"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Czas rozpoczęcia"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Dolna granica (wyłączna) czasu zakończenia wydarzenia; zwracane są tylko wydarzenia kończące się po tym czasie. Domyślnie nie filtruje się według czasu zakończenia"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Czas zakończenia"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Jeśli `True`, wydarzenia cykliczne są rozwijane na poszczególne wystąpienia i zwracane są tylko wydarzenia jednorazowe oraz wystąpienia wydarzeń cyklicznych, ale nie same bazowe wydarzenia cykliczne. Jeśli `False`, każde wydarzenie cykliczne jest zwracane raz z regułą cykliczności zamiast wystąpień. Musi mieć wartość `True`, aby posortować wynik według czasu rozpoczęcia"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.short_desc": {
@@ -576,7 +576,7 @@
           "message": "Dowolny tekst wyszukiwania do znalezienia wydarzeń pasujących do tych haseł w polach `summary`, `description` i `location`, w wyświetlanych nazwach i adresach e-mail uczestników i organizatorów oraz we właściwościach miejsca pracy"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.short_desc": {
@@ -588,7 +588,7 @@
           "message": "Token określający, którą stronę wyników zwrócić; aby pobrać następną stronę, użyj wartości `nextPageToken` z poprzedniej odpowiedzi"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
+          "source": "Show deleted",
           "message": "Pokaż usunięte"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Maksymalna liczba wpisów listy kalendarzy zwracanych na jednej stronie wyników; niepełne strony można rozpoznać po niepustym polu `nextPageToken` w odpowiedzi. Wartość domyślna to `100`; rozmiar strony nigdy nie może przekroczyć `250`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.short_desc": {

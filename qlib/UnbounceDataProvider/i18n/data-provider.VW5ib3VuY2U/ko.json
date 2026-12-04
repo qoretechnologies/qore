@@ -360,7 +360,7 @@
           "message": "계정 ID로 필터링"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1hY2NvdW50cw.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "정렬 순서"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1hY2NvdW50cw.option.c29ydF9vcmRlcg.short_desc": {
@@ -464,7 +464,7 @@
           "message": "하위 계정 ID로 필터링"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1zdWItYWNjb3VudHM.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "정렬 순서"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1zdWItYWNjb3VudHM.option.c29ydF9vcmRlcg.short_desc": {
@@ -568,7 +568,7 @@
           "message": "도메인 ID로 필터링"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1kb21haW5z.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "정렬 순서"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1kb21haW5z.option.c29ydF9vcmRlcg.short_desc": {
@@ -664,7 +664,7 @@
           "message": "페이지 그룹 목록을 조회할 하위 계정"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlLWdyb3Vwcw.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "정렬 순서"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlLWdyb3Vwcw.option.c29ydF9vcmRlcg.short_desc": {
@@ -772,7 +772,7 @@
           "message": "사용자가 작성자인 페이지"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlcw.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "정렬 순서"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlcw.option.c29ydF9vcmRlcg.short_desc": {
@@ -912,7 +912,7 @@
           "message": "리드 ID별 필터링"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1sZWFkcw.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "정렬 순서"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1sZWFkcw.option.c29ydF9vcmRlcg.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "변형 ID, 제출자 IP 및 양식 필드 값을 포함하는 양식 제출 데이터"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQ.option.Zm9ybV9zdWJtaXNzaW9u.field.Zm9ybV9kYXRh.display_name": {
-          "source": "Form Data",
+          "source": "Form data",
           "message": "폼 데이터"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQ.option.Zm9ybV9zdWJtaXNzaW9u.field.Zm9ybV9kYXRh.short_desc": {

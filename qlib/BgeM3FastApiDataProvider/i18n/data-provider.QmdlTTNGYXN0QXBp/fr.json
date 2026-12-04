@@ -388,7 +388,7 @@
           "message": "Si `True`, la réponse inclut un tableau `sparse` de correspondances terme-poids adaptées à la recherche hybride (combinant le scoring lexical de type BM25 avec la similarité sémantique dense). Valeur par défaut `True` sur le sidecar ; transmettez `False` si vous avez uniquement besoin de vecteurs denses."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "Taille du lot"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.short_desc": {

@@ -664,8 +664,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -772,8 +772,8 @@
           "message": "The filename"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.YWx0X3RleHQ.display_name": {
-          "source": "Alt Text",
-          "message": "Alt Text"
+          "source": "Alt text",
+          "message": "Alt text"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.YWx0X3RleHQ.short_desc": {
           "source": "The alternative text describing the image",
@@ -928,8 +928,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -1180,8 +1180,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -1660,8 +1660,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -1816,8 +1816,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",

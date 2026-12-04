@@ -31,7 +31,7 @@ public class KeapCreateCompanyRequestDataType inherits HashDataType {
         const Fields = {
             "company_name": {
                 "type": StringType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "The company name",
                 "desc": "The name of the company to create",
                 "required": True,
@@ -39,14 +39,14 @@ public class KeapCreateCompanyRequestDataType inherits HashDataType {
             },
             "email_address": {
                 "type": new KeapCompanyEmailDataType(AutoHashOrNothingType),
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The company's email address",
                 "desc": "The email address of the company as an object with `email` "
                     "and optionally `field` (`EMAIL1`, `EMAIL2`, `EMAIL3`)",
             },
             "phone_number": {
                 "type": new KeapPhoneNumberDataType(AutoHashOrNothingType),
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The company's phone number",
                 "desc": "The phone number of the company as an object with `number` "
                     "and optionally `field` and `type`",

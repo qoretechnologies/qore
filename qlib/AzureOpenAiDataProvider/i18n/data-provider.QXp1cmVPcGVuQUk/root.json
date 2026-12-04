@@ -448,8 +448,8 @@
           "message": "Shimmer"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -608,8 +608,8 @@
           "message": "\"The relative expiration time in seconds.\\r\\nRange: [1209600 - 2592000]."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -640,8 +640,8 @@
           "message": "List your organization's batches."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1iYXRjaGVz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1iYXRjaGVz.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -732,8 +732,8 @@
           "message": "The ID of the batch to retrieve."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -776,8 +776,8 @@
           "message": "The ID of the batch to cancel."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -2284,8 +2284,8 @@
           "message": "Captures the original client's IP address."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -2500,8 +2500,8 @@
           "message": "Prompt"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -2532,8 +2532,8 @@
           "message": "List Containers."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXJz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXJz.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -2900,8 +2900,8 @@
           "message": "allowlist"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -2944,8 +2944,8 @@
           "message": "The ID of the container to retrieve."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -2988,8 +2988,8 @@
           "message": "The ID of the container to delete."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -3032,8 +3032,8 @@
           "message": "The ID of the container to list files from."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXItZmlsZXM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXItZmlsZXM.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -3168,8 +3168,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.ZmlsZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.ZmlsZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -3276,8 +3276,8 @@
           "message": "The filename"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -3332,8 +3332,8 @@
           "message": "The ID of the file to retrieve."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -3388,8 +3388,8 @@
           "message": "The ID of the file to delete."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -3444,8 +3444,8 @@
           "message": "The ID of the file to retrieve content from."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -15628,8 +15628,8 @@
           "message": "A unique identifier representing your end-user, which can help OpenAI to monitor and detect abuse. [Learn more](/docs/guides/safety-best-practices#end-user-ids)."
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -15660,8 +15660,8 @@
           "message": "List evaluations for a project."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9ucw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9ucw.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -16644,8 +16644,8 @@
           "message": "The HTTPS URL of the endpoint to call for grading"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -16680,8 +16680,8 @@
           "message": "Eval ID"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -16732,8 +16732,8 @@
           "message": "Set of 16 key-value pairs that can be attached to an object. This can be\nuseful for storing additional information about the object in a structured\nformat, and querying for objects via API or the dashboard.\nKeys are strings with a maximum length of 64 characters. Values are strings\nwith a maximum length of 512 characters."
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -16768,8 +16768,8 @@
           "message": "Eval ID"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -16804,8 +16804,8 @@
           "message": "Eval ID"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLXJ1bnM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLXJ1bnM.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -19948,8 +19948,8 @@
           "message": "responses"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -19988,8 +19988,8 @@
           "message": "Run ID"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -20028,8 +20028,8 @@
           "message": "Run ID"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -20068,8 +20068,8 @@
           "message": "Run ID"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -20108,8 +20108,8 @@
           "message": "Run ID"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLW91dHB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLW91dHB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -20184,8 +20184,8 @@
           "message": "Output item ID"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVuLW91dHB1dC1pdGVt.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVuLW91dHB1dC1pdGVt.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -20240,8 +20240,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -20392,8 +20392,8 @@
           "message": "evals"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -20424,8 +20424,8 @@
           "message": "List Files."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcw.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -20492,8 +20492,8 @@
           "message": "The ID of the file to use for this request."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbGU.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbGU.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -20536,8 +20536,8 @@
           "message": "The ID of the file to use for this request."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbGU.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbGU.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -20580,8 +20580,8 @@
           "message": "The ID of the file to use for this request."
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtZmlsZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtZmlsZQ.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -21648,8 +21648,8 @@
           "message": "The model sample to be evaluated. This value will be used to populate\n  the `sample` namespace. See [the guide](/docs/guides/graders) for more details.\n  The `output_json` variable will be populated if the model sample is a\n  valid JSON string."
         },
         "app.QXp1cmVPcGVuQUk.action.cnVuLWdyYWRlcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.cnVuLWdyYWRlcg.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -22684,8 +22684,8 @@
           "message": "The HTTPS URL of the endpoint to call for grading"
         },
         "app.QXp1cmVPcGVuQUk.action.dmFsaWRhdGUtZ3JhZGVy.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.dmFsaWRhdGUtZ3JhZGVy.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -22728,8 +22728,8 @@
           "message": "The ID of the fine-tuned model checkpoint to get permissions for."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1jaGVja3BvaW50LXBlcm1pc3Npb25z.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1jaGVja3BvaW50LXBlcm1pc3Npb25z.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -22840,8 +22840,8 @@
           "message": "The project identifiers to grant access to."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -22896,8 +22896,8 @@
           "message": "The ID of the fine-tuned model checkpoint permission to delete."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -24008,8 +24008,8 @@
           "message": "Set of 16 key-value pairs that can be attached to an object. This can be\nuseful for storing additional information about the object in a structured\nformat, and querying for objects via API or the dashboard.\nKeys are strings with a maximum length of 64 characters. Values are strings\nwith a maximum length of 512 characters."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -24040,8 +24040,8 @@
           "message": "List your organization's fine-tuning jobs."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2Jz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2Jz.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -24108,8 +24108,8 @@
           "message": "The ID of the fine-tuning job."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -24152,8 +24152,8 @@
           "message": "The ID of the fine-tuning job to cancel."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -24196,8 +24196,8 @@
           "message": "The ID of the fine-tuning job to get checkpoints for."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2ItY2hlY2twb2ludHM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2ItY2hlY2twb2ludHM.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -24284,8 +24284,8 @@
           "message": "The region to copy the model to."
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -24340,8 +24340,8 @@
           "message": "Fine tuning checkpoint ID"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -24400,8 +24400,8 @@
           "message": "The ID of the fine-tuning job to get events for."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1ldmVudHM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1ldmVudHM.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -24468,8 +24468,8 @@
           "message": "The ID of the fine-tuning job to pause."
         },
         "app.QXp1cmVPcGVuQUk.action.cGF1c2UtZmluZS10dW5pbmctam9i.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.cGF1c2UtZmluZS10dW5pbmctam9i.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -24512,8 +24512,8 @@
           "message": "The ID of the fine-tuning job to resume."
         },
         "app.QXp1cmVPcGVuQUk.action.cmVzdW1lLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.cmVzdW1lLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -24568,8 +24568,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -24688,8 +24688,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnNvZnRiaW5hcnl8bGlzdDxhdXRvPiNmMGE0MjM4ZTlmOWI0ZTQyYTk5NGU4OWZkNDhkZTExNzI0N2U4YzRkNGFlYWQ5ZjZmN2NjZDU3YTI1OWI1Nzdh.union.TGlzdERhdGFUeXBlOmxpc3Q8YXV0bz4jMGZiZTU2YTAzMzdhM2Y4MDY2ODViM2I5ZGJlMmI4NWE0YmZlZGI3MDdiYWM3NWM1ZjYwNjU3ZGE5YjI2MzNhNA.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnNvZnRiaW5hcnl8bGlzdDxhdXRvPiNmMGE0MjM4ZTlmOWI0ZTQyYTk5NGU4OWZkNDhkZTExNzI0N2U4YzRkNGFlYWQ5ZjZmN2NjZDU3YTI1OWI1Nzdh.union.TGlzdERhdGFUeXBlOmxpc3Q8YXV0bz4jMGZiZTU2YTAzMzdhM2Y4MDY2ODViM2I5ZGJlMmI4NWE0YmZlZGI3MDdiYWM3NWM1ZjYwNjU3ZGE5YjI2MzNhNA.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -24832,8 +24832,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -25128,8 +25128,8 @@
           "message": "standard"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -25392,8 +25392,8 @@
           "message": "A unique identifier representing your end-user, which can help OpenAI to monitor and detect abuse. [Learn more](/docs/guides/safety-best-practices#end-user-ids)."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -25424,8 +25424,8 @@
           "message": "List the model catalog exposed by this resource. **These model IDs are not deployment names.** Find actual deployments in the Azure Foundry portal under Models and endpoints."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1tb2RlbHM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1tb2RlbHM.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -25468,8 +25468,8 @@
           "message": "Model ID from the resource catalog. This is not an Azure deployment name."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -25512,8 +25512,8 @@
           "message": "Model ID from the resource catalog. This is not an Azure deployment name."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -26368,8 +26368,8 @@
           "message": "realtime"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -27212,8 +27212,8 @@
           "message": "Version"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -27256,8 +27256,8 @@
           "message": "The identifier for the call."
         },
         "app.QXp1cmVPcGVuQUk.action.aGFuZ3VwLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.aGFuZ3VwLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -27312,8 +27312,8 @@
           "message": "URI that should appear in the SIP Refer-To header. Supports values like\n  `tel:+14155550123` or `sip:agent\\@example.com`."
         },
         "app.QXp1cmVPcGVuQUk.action.cmVmZXItcmVhbHRpbWUtY2FsbA.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.cmVmZXItcmVhbHRpbWUtY2FsbA.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -27368,8 +27368,8 @@
           "message": "SIP response code to send back to the caller. Defaults to `603` (Decline)\n  when omitted."
         },
         "app.QXp1cmVPcGVuQUk.action.cmVqZWN0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.cmVqZWN0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -28324,8 +28324,8 @@
           "message": "realtime"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNsaWVudC1zZWNyZXQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNsaWVudC1zZWNyZXQ.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -28652,8 +28652,8 @@
           "message": "Name of an Azure realtime model deployment. The service generates the client secret returned by this action."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -28864,8 +28864,8 @@
           "message": "The set of items to include in the transcription. Current available items are:\n  `item.input_audio_transcription.logprobs`"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXRyYW5zY3JpcHRpb24tc2Vzc2lvbg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXRyYW5zY3JpcHRpb24tc2Vzc2lvbg.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -36356,8 +36356,8 @@
           "message": "Max output tokens"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -36392,8 +36392,8 @@
           "message": "Response ID"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -36476,8 +36476,8 @@
           "message": "Response ID"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -36512,8 +36512,8 @@
           "message": "Response ID"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -36548,8 +36548,8 @@
           "message": "Response ID"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1yZXNwb25zZS1pbnB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1yZXNwb25zZS1pbnB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -36636,8 +36636,8 @@
           "message": "Returns a list of vector stores."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmVz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmVz.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -36884,8 +36884,8 @@
           "message": "Set of 16 key-value pairs that can be attached to an object. This can be\nuseful for storing additional information about the object in a structured\nformat, and querying for objects via API or the dashboard.\nKeys are strings with a maximum length of 64 characters. Values are strings\nwith a maximum length of 512 characters."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -36928,8 +36928,8 @@
           "message": "The ID of the vector store to retrieve."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -37036,8 +37036,8 @@
           "message": "Set of 16 key-value pairs that can be attached to an object. This can be\nuseful for storing additional information about the object in a structured\nformat, and querying for objects via API or the dashboard.\nKeys are strings with a maximum length of 64 characters. Values are strings\nwith a maximum length of 512 characters."
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -37080,8 +37080,8 @@
           "message": "The ID of the vector store to delete."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -37304,8 +37304,8 @@
           "message": "Set of 16 key-value pairs that can be attached to an object. This can be\nuseful for storing additional information about the object in a structured\nformat, and querying for objects via API or the dashboard. Keys are strings\nwith a maximum length of 64 characters. Values are strings with a maximum\nlength of 512 characters, booleans, or numbers."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -37360,8 +37360,8 @@
           "message": "The ID of the file batch being retrieved."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -37416,8 +37416,8 @@
           "message": "The ID of the file batch to cancel."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -37472,8 +37472,8 @@
           "message": "The ID of the file batch that the files belong to."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcy1pbi12ZWN0b3Itc3RvcmUtYmF0Y2g.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcy1pbi12ZWN0b3Itc3RvcmUtYmF0Y2g.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -37600,8 +37600,8 @@
           "message": "The ID of the vector store that the files belong to."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmUtZmlsZXM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmUtZmlsZXM.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -37824,8 +37824,8 @@
           "message": "Set of 16 key-value pairs that can be attached to an object. This can be\nuseful for storing additional information about the object in a structured\nformat, and querying for objects via API or the dashboard. Keys are strings\nwith a maximum length of 64 characters. Values are strings with a maximum\nlength of 512 characters, booleans, or numbers."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -37880,8 +37880,8 @@
           "message": "The ID of the file being retrieved."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -37932,8 +37932,8 @@
           "message": "Set of 16 key-value pairs that can be attached to an object. This can be\nuseful for storing additional information about the object in a structured\nformat, and querying for objects via API or the dashboard. Keys are strings\nwith a maximum length of 64 characters. Values are strings with a maximum\nlength of 512 characters, booleans, or numbers."
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZS1maWxlLWF0dHJpYnV0ZXM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZS1maWxlLWF0dHJpYnV0ZXM.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -37988,8 +37988,8 @@
           "message": "The ID of the file to delete."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -38044,8 +38044,8 @@
           "message": "The ID of the file to retrieve content for."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -38336,8 +38336,8 @@
           "message": "Score threshold"
         },
         "app.QXp1cmVPcGVuQUk.action.c2VhcmNoLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.c2VhcmNoLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -38440,8 +38440,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.aW5wdXRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.aW5wdXRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -38548,8 +38548,8 @@
           "message": "The filename"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -38580,8 +38580,8 @@
           "message": "Browse videos generated in this Azure resource to check their status and select a video for download or removal."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12aWRlb3M.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12aWRlb3M.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -38644,8 +38644,8 @@
           "message": "The ID of the video to use for the Azure OpenAI request."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZpZGVv.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZpZGVv.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -38688,8 +38688,8 @@
           "message": "The ID of the video to use for the Azure OpenAI request."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZpZGVv.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZpZGVv.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -38732,8 +38732,8 @@
           "message": "The ID of the video to use for the Azure OpenAI request."
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtdmlkZW8.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtdmlkZW8.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "The explicit Azure AI Foundry Models API version to use for this request",
@@ -38840,8 +38840,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -38960,8 +38960,8 @@
           "message": "An optional text to guide the model's style or continue a previous audio segment. The prompt should match the audio language."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
-          "message": "Response Format"
+          "source": "Response format",
+          "message": "Response format"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
           "source": "Defines the format of the output",
@@ -39028,8 +39028,8 @@
           "message": "The timestamp granularities to populate for this transcription. `response_format` must be set `verbose_json` to use timestamp granularities. Either or both of these options are supported: `word`, or `segment`. Note: There is no additional latency for segment timestamps, but generating word timestamps incurs additional latency."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "Azure audio API version",
@@ -39088,8 +39088,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -39208,8 +39208,8 @@
           "message": "An optional text to guide the model's style or continue a previous audio segment. The prompt should be in English."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
-          "message": "Response Format"
+          "source": "Response format",
+          "message": "Response format"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
           "source": "Defines the format of the output",
@@ -39252,8 +39252,8 @@
           "message": "The sampling temperature, between 0 and 1. Higher values like 0.8 will make the output more random, while lower values like 0.2 will make it more focused and deterministic. If set to 0, the model will use log probability to automatically increase the temperature until certain thresholds are hit."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.YXBpLXZlcnNpb24.short_desc": {
           "source": "Azure audio API version",

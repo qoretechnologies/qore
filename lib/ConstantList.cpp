@@ -55,7 +55,7 @@
 #include <vector>
 
 // parse-time thread-local depth of constant value initialization in progress (see ConstantList.h)
-thread_local unsigned qore_constant_init_depth = 0;
+thread_local constinit unsigned qore_constant_init_depth = 0;
 
 static QoreValue resolveRtConstRefDeep(const QoreValue& start, ExceptionSink* xsink, bool& changed);
 

@@ -44,13 +44,13 @@ public class InstantlyCreateWorkspaceMemberRequestDataType inherits HashDataType
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Member first name",
                 "desc": "The first name of the workspace member",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Member last name",
                 "desc": "The last name of the workspace member",
             },

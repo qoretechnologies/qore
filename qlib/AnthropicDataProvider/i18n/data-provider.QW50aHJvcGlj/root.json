@@ -412,8 +412,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -648,8 +648,8 @@
           "message": "Use only the standard tier, never prioritized capacity"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.display_name": {
-          "source": "Output Schema",
-          "message": "Output Schema"
+          "source": "Output schema",
+          "message": "Output schema"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.short_desc": {
           "source": "JSON Schema for structured output",
@@ -940,8 +940,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOmMzUnlaV0Z0TFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOmMzUnlaV0Z0TFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -1176,8 +1176,8 @@
           "message": "Use only the standard tier, never prioritized capacity"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.display_name": {
-          "source": "Output Schema",
-          "message": "Output Schema"
+          "source": "Output schema",
+          "message": "Output schema"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.short_desc": {
           "source": "JSON Schema for structured output",
@@ -1468,8 +1468,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -1912,8 +1912,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -2140,8 +2140,8 @@
           "message": "Maximum effort and thoroughness"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljT3V0cHV0Q29uZmlnRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZmVhZTlkMTRiMzllZWNmYTc4YmUyZGJkODFmZjA0Yjg0NmVkYWNjNDA4OTNkYjk1MDQ1ODEzYjBkN2NmZDk1Mw.field.Zm9ybWF0.display_name": {
-          "source": "Output Format",
-          "message": "Output Format"
+          "source": "Output format",
+          "message": "Output format"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljT3V0cHV0Q29uZmlnRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZmVhZTlkMTRiMzllZWNmYTc4YmUyZGJkODFmZjA0Yjg0NmVkYWNjNDA4OTNkYjk1MDQ1ODEzYjBkN2NmZDk1Mw.field.Zm9ybWF0.short_desc": {
           "source": "Structured output format configuration",
@@ -2264,8 +2264,8 @@
           "message": "Constrain output to match a JSON Schema"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.b3V0cHV0X3NjaGVtYQ.display_name": {
-          "source": "Output Schema",
-          "message": "Output Schema"
+          "source": "Output schema",
+          "message": "Output schema"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.b3V0cHV0X3NjaGVtYQ.short_desc": {
           "source": "JSON Schema for structured output",
@@ -2576,8 +2576,8 @@
           "message": "A detailed description of what the tool does, when it should be used, and what each parameter means"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbERlZmluaXRpb25EYXRhVHlwZTpoYXNoPGF1dG8-I2ZmMzMzODcyMGM1ZGNmMjkxZGJkZWRjM2QzOWUzMzA5NzI3N2UzN2MxNzkxMTJhZjRlNGI5YTE3ODM1ZGM0Zjg.field.aW5wdXRfc2NoZW1h.display_name": {
-          "source": "Input Schema",
-          "message": "Input Schema"
+          "source": "Input schema",
+          "message": "Input schema"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbERlZmluaXRpb25EYXRhVHlwZTpoYXNoPGF1dG8-I2ZmMzMzODcyMGM1ZGNmMjkxZGJkZWRjM2QzOWUzMzA5NzI3N2UzN2MxNzkxMTJhZjRlNGI5YTE3ODM1ZGM0Zjg.field.aW5wdXRfc2NoZW1h.short_desc": {
           "source": "JSON Schema for the tool input parameters",
@@ -2756,8 +2756,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.QW50aHJvcGlj.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.QW50aHJvcGlj.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -3096,8 +3096,8 @@
           "message": "Only Anthropic-provided skills"
         },
         "app.QW50aHJvcGlj.action.bGlzdC1za2lsbHM.option.cGFnZQ.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.QW50aHJvcGlj.action.bGlzdC1za2lsbHM.option.cGFnZQ.short_desc": {
           "source": "Pagination token from a previous response",

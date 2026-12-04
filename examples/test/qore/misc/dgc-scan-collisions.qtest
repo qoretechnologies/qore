@@ -97,6 +97,13 @@ public class DgcScanCollisionsTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! Skips the test case in a build without the debug hooks
     private checkHooks() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -126,6 +133,7 @@ public class DgcScanCollisionsTest inherits QUnit::Test {
         skips its scan, and so does B.  The second round finds the set in place, so C only confirms it.
     */
     private chainTest() {
+        requireGc();
         checkHooks();
         holdThreads();
         on_exit releaseThreads();
@@ -246,6 +254,7 @@ public class DgcScanCollisionsTest inherits QUnit::Test {
         set in place.
     */
     private lockedTest() {
+        requireGc();
         checkHooks();
         holdThreads();
         on_exit releaseThreads();
@@ -346,6 +355,7 @@ public class DgcScanCollisionsTest inherits QUnit::Test {
         if the scans complete.
     */
     private ringTest() {
+        requireGc();
         checkHooks();
         Counted::dc = 0;
         {

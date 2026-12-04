@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Cin7Core per la gestione degli inventari, le vendite e l'elaborazione degli ordini.\n\nCin7Core (ex DEAR Inventory) è una piattaforma completa di gestione degli inventari e ERP che ti permette di gestire prodotti, vendite, acquisti, clienti, fornitori e livelli di magazzino.\n\n**Funzionalità:**\n- Gestisci clienti e fornitori\n- Crea e traccia ordini di vendita\n- Elabora pagamenti e fatture\n- Monitora inventario e livelli di magazzino\n- Gestisci gli aggiustamenti di magazzino\n- Traccia spedizioni e consegne\n\n**Autenticazione:**\nCin7Core utilizza l'autenticazione con Account ID e API Key. Sono entrambi necessari."
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Cin7Core REST Connection",
+          "source": "Cin7Core REST connection",
           "message": "Connessione REST di Cin7Core"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

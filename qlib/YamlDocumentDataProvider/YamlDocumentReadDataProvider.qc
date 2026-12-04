@@ -94,7 +94,7 @@ public class YamlDocumentReadDataProvider inherits DataProvider::AbstractDataPro
         #! Constructor option metadata with full documentation
         const ConstructorOptions = {
             "path": <DataProviderOptionInfo>{
-                "display_name": "File Path",
+                "display_name": "File path",
                 "short_desc": "Path to YAML file",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The filesystem path to the YAML file containing one or more documents. "

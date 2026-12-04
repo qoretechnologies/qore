@@ -166,6 +166,21 @@ auto sub facts_closure(int n) {
     return total;
 }
 
+# locals declared without a value and assigned in a loop that only its break leaves: the assignment's block dominates
+# the read after the loop, but a debugger's break at the step event of the assignment leaves the loop before it, so the
+# read gets no value (qore#8348); the IR optimizer does not replace a hash read after such a loop today, and its
+# check of the paths of the requests (store_runs_before() in lib/QoreIRAnalysis.cpp) keeps it from doing so
+auto sub declared(int n) {
+    hash<string, int> pair;
+    string key;
+    while (True) {
+        pair = {"left": n, "right": n + 1};         ### declared_store
+        key = "right";
+        break;
+    }
+    return pair{key} ?? -1;
+}
+
 const Flows = {"return": DebugFlowReturn, "break": DebugFlowBreak, "continue": DebugFlowContinue};
 FlowDebugger dbg(Flows{ARGV[1]}, ARGV[2].toInt(), ARGV[3].toInt());
 ProgramControl pc = ProgramControl::getProgram();

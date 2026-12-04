@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.display_name": {
-          "source": "Database Connection",
-          "message": "Database Connection"
+          "source": "Database connection",
+          "message": "Database connection"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.short_desc": {
           "source": "Connection to a database server",

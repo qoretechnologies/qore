@@ -12,6 +12,7 @@
 %requires yaml
 %requires DataStreamUtil
 %requires DataStreamClient
+%requires ConnectionProvider
 %requires QUnit
 
 %exec-class DataStreamClientTest
@@ -383,6 +384,10 @@ class DataStreamClientTest inherits QUnit::Test {
     }
 
     testConnection() {
+        assertEq("DataStream REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("ds").display_name);
+        assertEq("DataStream REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("dss").display_name);
         # Test DataStreamConnection
         string url = "ds://localhost:" + port + "/";
         DataStreamConnection conn("test", "test", url, {"monitor": False});

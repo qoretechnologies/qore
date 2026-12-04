@@ -68,13 +68,13 @@ public class XeroDataProvider inherits DataProvider::AbstractDataProvider {
         #! Constructor options
         const ConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The Xero REST client to use",
                 "type": AbstractDataProviderType::get(new Type("XeroRestClient::XeroRestClientIo")),
                 "desc": "The `XeroRestClientIo` object to use for API calls",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options for the Xero REST client",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for the `XeroRestClientIo` constructor; only used when a client is "

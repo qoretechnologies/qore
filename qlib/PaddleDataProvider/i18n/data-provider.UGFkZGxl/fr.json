@@ -388,7 +388,7 @@
           "message": "Renvoie les entités correspondant au statut spécifié. Utilisez une liste séparée par des virgules pour spécifier plusieurs valeurs de statut."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Par page"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Renvoie uniquement les identifiants spécifiés. Utilisez une liste séparée par des virgules pour récupérer plusieurs entités."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Trier par"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.b3JkZXJfYnk.short_desc": {
@@ -768,7 +768,7 @@
           "message": "Identifiant Paddle de l'entité client à utiliser. : Identifiant Paddle unique pour cette entité client, préfixé par `ctm_`."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcl9jcmVkaXRfYmFsYW5jZXM.option.Y3VycmVuY3lfY29kZQ.display_name": {
-          "source": "Currency Code",
+          "source": "Currency code",
           "message": "Code devise"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcl9jcmVkaXRfYmFsYW5jZXM.option.Y3VycmVuY3lfY29kZQ.short_desc": {
@@ -816,7 +816,7 @@
           "message": "Inclure les entités associées dans la réponse. Utilisez une liste séparée par des virgules pour spécifier plusieurs entités."
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Par page"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.cGVyX3BhZ2U.short_desc": {
@@ -884,7 +884,7 @@
           "message": "standard"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Trier par"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.b3JkZXJfYnk.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "Inclure les entités associées dans la réponse."
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Par page"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.cGVyX3BhZ2U.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "standard"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Trier par"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.b3JkZXJfYnk.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "Renvoie les entités associées au prix spécifié. Utilisez une liste séparée par des virgules pour spécifier plusieurs identifiants de prix."
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Par page"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.cGVyX3BhZ2U.short_desc": {
@@ -3080,7 +3080,7 @@
           "message": "Renvoie les entités associées à l'adresse spécifiée. Utilisez une liste séparée par des virgules pour spécifier plusieurs identifiants d'adresse."
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Trier par"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.b3JkZXJfYnk.short_desc": {
@@ -3236,7 +3236,7 @@
           "message": "Inclure les entités associées dans la réponse. Utilisez une liste séparée par des virgules pour spécifier plusieurs entités."
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Par page"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.cGVyX3BhZ2U.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "manuel"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Trier par"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.b3JkZXJfYnk.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "Renvoie les entités correspondant au statut spécifié. Utilisez une liste séparée par des virgules pour spécifier plusieurs valeurs de statut."
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Par page"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.cGVyX3BhZ2U.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "Curseur de pagination : renvoie les enregistrements situés après cet identifiant Paddle.\n\nExtrayez-le du paramètre de requête `after` de l'URL `meta.pagination.next` de la réponse précédente. Paddle renvoie toujours cette URL, même sur la dernière page : basez donc la pagination sur `meta.pagination.has_more` plutôt que sur sa présence."
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Trier par"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.b3JkZXJfYnk.short_desc": {

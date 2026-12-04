@@ -448,7 +448,7 @@
           "message": "返される一致項目の最大数"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.short_desc": {
@@ -484,7 +484,7 @@
           "message": "最終更新日時が新しい順"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9zdGF0dXM.display_name": {
-          "source": "File Status",
+          "source": "File status",
           "message": "ファイルステータス"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9zdGF0dXM.short_desc": {
@@ -568,7 +568,7 @@
           "message": "ファイルまたはフォルダーのメタデータ（名前、サイズ、リビジョン、タイムスタンプ、コンテンツハッシュ）を取得します。\n\nコンテンツ自体を取得するには `download-file` を使用してください。"
         },
         "app.RHJvcGJveA.action.Z2V0LW1ldGFkYXRh.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.RHJvcGJveA.action.Z2V0LW1ldGFkYXRh.option.cGF0aA.short_desc": {
@@ -592,7 +592,7 @@
           "message": "ファイルの内容をダウンロードします。\n\n内容はファイルのメタデータとともにBase64エンコードされて返されます。"
         },
         "app.RHJvcGJveA.action.ZG93bmxvYWQtZmlsZQ.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.RHJvcGJveA.action.ZG93bmxvYWQtZmlsZQ.option.cGF0aA.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Base64でエンコードされたファイルデータまたは、Base64エンコードでエンコードされるべき生データ"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME タイプ"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -928,7 +928,7 @@
           "message": "ファイルの直接ダウンロードリンクを返します（4時間有効、サインイン不要で使用可能）。\n\nDropboxで認証できないシステムにファイルを渡す場合に使用します。永続的なリンクが必要な場合は `create-shared-link` を使用してください。"
         },
         "app.RHJvcGJveA.action.Z2V0LWZpbGUtbGluaw.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.RHJvcGJveA.action.Z2V0LWZpbGUtbGluaw.option.cGF0aA.short_desc": {
@@ -988,7 +988,7 @@
           "message": "ファイルまたはフォルダーを削除します。\n\n**フォルダーを削除すると、その中のすべての項目が削除されます。** Dropboxはアカウントに応じた期間、削除されたファイルを保持するため、通常はDropboxウェブインターフェースから削除を取り消すことができますが、このAPI経由では取り消せません。"
         },
         "app.RHJvcGJveA.action.ZGVsZXRlLWZpbGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.RHJvcGJveA.action.ZGVsZXRlLWZpbGU.option.cGF0aA.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "ファイルの以前のリビジョンを新しい順に一覧表示します。\n\nリビジョンの保持期間はアカウントによって異なります。"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.cGF0aA.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "`list-file-revisions` で一覧表示された以前のリビジョンにファイルを復元します。\n\n現在のコンテンツは順次リビジョンとなるため、復元自体を取り消すことができます。"
         },
         "app.RHJvcGJveA.action.cmVzdG9yZS1maWxlLXJldmlzaW9u.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.RHJvcGJveA.action.cmVzdG9yZS1maWxlLXJldmlzaW9u.option.cGF0aA.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "ファイルまたはフォルダへのアクセス権を付与するリンクを作成します。\n\n**`public` リンクを使用すると、サインインしなくてもリンクを知っている全員がファイルにアクセスできるようになります。** `team_only`、パスワード、有効期限には Dropbox 有料アカウントが必要です。アカウントがリクエストされた公開範囲をサポートしていない場合、Dropbox は自動的に制限を絞り込むため、Dropbox が実際に適用した公開範囲は `visibility` で返されます。"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cGF0aA.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "アカウント内の共有リンク、または1つのファイルやフォルダーへのアクセスを許可するリンクを一覧表示します。\n\n親フォルダーへのリンクもアクセス権を付与するためデフォルトで一覧に含まれます。パス自体に作成されたリンクのみを一覧表示するには、`direct_only` を設定してください。"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.cGF0aA.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "確認対象のジョブの識別子（ジョブを開始した操作から返されたもの）"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.display_name": {
-          "source": "Job Type",
+          "source": "Job type",
           "message": "ジョブの種類"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "ゴミ箱を経由せずにファイルまたはフォルダーを完全に削除します。\n\n`delete-file` ではファイルを復元可能な状態のままアカウントのストレージ使用量にカウントし続けますが、これは行いません。**この操作は取り消せません。**\n\nDropbox アプリにこの権限が付与されている必要があります。付与されていない場合、Dropbox は暗黙的に何もしないのではなくリクエストを拒否します。"
         },
         "app.RHJvcGJveA.action.cGVybWFuZW50bHktZGVsZXRl.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.RHJvcGJveA.action.cGVybWFuZW50bHktZGVsZXRl.option.cGF0aA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "ファイルのサムネイル画像を返します。\n\nDropboxがレンダリングするため、ファイル自体をダウンロードせずにプレビューを表示できます。サムネイルは画像および一般的なドキュメント形式で利用可能です。"
         },
         "app.RHJvcGJveA.action.Z2V0LXRodW1ibmFpbA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.RHJvcGJveA.action.Z2V0LXRodW1ibmFpbA.option.cGF0aA.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "ドキュメントのPDFプレビューを返します。\n\nDropboxがレンダリングするため、このシステムで読み取れない形式のドキュメント（Wordファイル、スプレッドシート、プレゼンテーションなど）でも、PDFとして表示またはアーカイブできます。"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "フォルダー自体だけでなくサブフォルダーの内容も含める"
         },
         "app.RHJvcGJveA.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RHJvcGJveA.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "このフォルダー内のみを検索します。空文字列の場合はアカウント全体を検索します"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9zdGF0dXM.display_name": {
-          "source": "File Status",
+          "source": "File status",
           "message": "ファイルステータス"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9zdGF0dXM.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "内容まで検索せず、ファイル名のみを照合"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "これらの拡張子を持つファイルのみを照合します（カンマ区切り、先頭の`.`は不要）"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.cGFnZV9zaXpl.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "監視対象のフォルダー内にファイルが作成されたときにトリガーされます。\n\nDropbox のデルタフィードを使用するため、ポーリングのコストはフォルダーの容量ではなく変更内容に依存します。\n\nすでに存在し、その後編集されたファイルは代わりに `file-modified` によって報告されます。1つのフォルダーを監視するには `path` を設定し、そのサブフォルダーを無視するには `recursive` をクリアします。"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2236,7 +2236,7 @@
           "message": "監視対象のフォルダー内にフォルダーが作成されたときにトリガーされます。\n\nすでに存在し、その後名前が変更されたり移動されたりしたフォルダーは報告**されません**。1つのフォルダーを監視するには `path` を設定し、そのサブフォルダーを無視するには `recursive` をクリアします。"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "監視対象のフォルダーに既に存在していたファイルが変更されたときにトリガーされます。\n\n初めて出現したファイルは、代わりに`new-file`によって報告されます。監視対象のフォルダーに移動されたファイルはDropboxの識別情報を保持するため、新規ファイルとしてではなくここで通知されます。"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

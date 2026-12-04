@@ -31,13 +31,13 @@ public class ZohoBooksSalesOrderDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "salesorder_id": {
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "Unique identifier for the sales order",
                 "desc": "The unique identifier for this sales order in Zoho Books",
                 "type": SoftStringType,
             },
             "salesorder_number": {
-                "display_name": "Sales Order Number",
+                "display_name": "Sales order number",
                 "short_desc": "Sales order number",
                 "desc": "The sales order number visible to customers",
                 "type": SoftStringOrNothingType,
@@ -49,7 +49,7 @@ public class ZohoBooksSalesOrderDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "customer_name": {
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "The name of the customer",
                 "type": SoftStringOrNothingType,
@@ -73,7 +73,7 @@ public class ZohoBooksSalesOrderDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "shipment_date": {
-                "display_name": "Shipment Date",
+                "display_name": "Shipment date",
                 "short_desc": "Expected shipment date",
                 "desc": "The expected date of shipment",
                 "type": SoftStringOrNothingType,
@@ -85,13 +85,13 @@ public class ZohoBooksSalesOrderDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "currency_code": {
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency code",
                 "desc": "The currency code (e.g., USD, EUR)",
                 "type": SoftStringOrNothingType,
             },
             "exchange_rate": {
-                "display_name": "Exchange Rate",
+                "display_name": "Exchange rate",
                 "short_desc": "Currency exchange rate",
                 "desc": "The exchange rate for currency conversion",
                 "type": SoftFloatOrNothingType,
@@ -103,7 +103,7 @@ public class ZohoBooksSalesOrderDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "tax_total": {
-                "display_name": "Tax Total",
+                "display_name": "Tax total",
                 "short_desc": "Total tax amount",
                 "desc": "The total tax amount on the sales order",
                 "type": SoftFloatOrNothingType,
@@ -121,13 +121,13 @@ public class ZohoBooksSalesOrderDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "reference_number": {
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "An optional reference number (e.g., PO number)",
                 "type": SoftStringOrNothingType,
             },
             "line_items": {
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Sales order line items",
                 "desc": "The line items on the sales order",
                 "type": new SoftListDataType("LineItems", new ZohoBooksLineItemDataType(), True),
@@ -145,7 +145,7 @@ public class ZohoBooksSalesOrderDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_method": {
-                "display_name": "Delivery Method",
+                "display_name": "Delivery method",
                 "short_desc": "Delivery method",
                 "desc": "The delivery method for the sales order",
                 "type": SoftStringOrNothingType,
@@ -157,13 +157,13 @@ public class ZohoBooksSalesOrderDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "created_time": {
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "When the sales order was created",
                 "desc": "The timestamp when the sales order was created",
                 "type": SoftStringOrNothingType,
             },
             "last_modified_time": {
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "When the sales order was last modified",
                 "desc": "The timestamp when the sales order was last modified",
                 "type": SoftStringOrNothingType,

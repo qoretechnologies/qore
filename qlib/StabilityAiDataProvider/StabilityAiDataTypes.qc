@@ -53,7 +53,7 @@ public class StabilityAiGenerateImageRequestDataType inherits HashDataType {
                 ),
             },
             "output_format": {
-                "display_name": "Output Format",
+                "display_name": "Output format",
                 "short_desc": "Output image format",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Output image format.",
@@ -152,13 +152,13 @@ public class StabilityAiGenerateImageResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."binary",
             },
             "content_type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "desc": "MIME type of the image (e.g. `image/png`, "
                     "`image/jpeg`, `image/webp`).",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "desc": "Stability AI finish reason — typically `SUCCESS` or "
                     "`CONTENT_FILTERED` when the safety filter blocked the request.",
                 "type": AbstractDataProviderTypeMap."*string",

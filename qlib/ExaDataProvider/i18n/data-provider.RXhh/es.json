@@ -968,7 +968,7 @@
           "message": "Variantes de consulta adicionales para las modalidades de búsqueda profunda. Solo funciona con un tipo de búsqueda profunda. Cuando se indican, estas consultas se utilizan junto con la consulta principal para obtener resultados más amplios."
         },
         "app.RXhh.action.c2VhcmNo.option.dXNlckxvY2F0aW9u.display_name": {
-          "source": "User Location",
+          "source": "User location",
           "message": "Ubicación del usuario"
         },
         "app.RXhh.action.c2VhcmNo.option.dXNlckxvY2F0aW9u.short_desc": {
@@ -996,7 +996,7 @@
           "message": "HIPAA"
         },
         "app.RXhh.action.c2VhcmNo.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Esquema de salida"
         },
         "app.RXhh.action.c2VhcmNo.option.b3V0cHV0U2NoZW1h.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Si es verdadero, devuelve el texto completo de la página con la configuración predeterminada. Si es falso, desactiva la devolución de texto."
         },
         "app.RXhh.action.YW5zd2Vy.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Esquema de salida"
         },
         "app.RXhh.action.YW5zd2Vy.option.b3V0cHV0U2NoZW1h.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Instrucciones adicionales que guían la salida generada o el comportamiento del agente. Utilícelas para indicar preferencias de fuentes, restricciones de novedad, restricciones de duplicación u otras pautas de comportamiento."
         },
         "app.RXhh.action.YW5zd2Vy.option.dXNlckxvY2F0aW9u.display_name": {
-          "source": "User Location",
+          "source": "User location",
           "message": "Ubicación del usuario"
         },
         "app.RXhh.action.YW5zd2Vy.option.dXNlckxvY2F0aW9u.short_desc": {
@@ -2300,7 +2300,7 @@
           "message": "Máximo"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Esquema de salida"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.b3V0cHV0U2NoZW1h.short_desc": {
@@ -2508,7 +2508,7 @@
           "message": "Lista las ejecuciones de investigación, las más recientes primero.\n\nLos resultados se paginan: lea `hasMore` y pase `nextCursor` como `cursor` para obtener la página siguiente."
         },
         "app.RXhh.action.bGlzdC1hZ2VudC1ydW5z.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Tamaño de página"
         },
         "app.RXhh.action.bGlzdC1hZ2VudC1ydW5z.option.bGltaXQ.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "Identificador de ejecución del agente. Los nuevos identificadores de ejecución se devuelven con el prefijo `agent_run_`."
         },
         "app.RXhh.action.bGlzdC1hZ2VudC1ydW4tZXZlbnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Tamaño de página"
         },
         "app.RXhh.action.bGlzdC1hZ2VudC1ydW4tZXZlbnRz.option.bGltaXQ.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "El `nextCursor` de la respuesta anterior.  Todas las colecciones de esta API se paginan igual: lea `hasMore` y pase aquí `nextCursor` para obtener la página siguiente."
         },
         "app.RXhh.action.bGlzdC1iYXRjaGVz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Tamaño de página"
         },
         "app.RXhh.action.bGlzdC1iYXRjaGVz.option.bGltaXQ.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "La URL HTTPS para recibir eventos de webhook. No debe apuntar a localhost ni a rangos de IP privados."
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Esquema de salida"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.b3V0cHV0U2NoZW1h.short_desc": {
@@ -3684,7 +3684,7 @@
           "message": "El `nextCursor` de la respuesta anterior.  Todas las colecciones de esta API se paginan igual: lea `hasMore` y pase aquí `nextCursor` para obtener la página siguiente."
         },
         "app.RXhh.action.bGlzdC1tb25pdG9ycw.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Tamaño de página"
         },
         "app.RXhh.action.bGlzdC1tb25pdG9ycw.option.bGltaXQ.short_desc": {
@@ -4296,7 +4296,7 @@
           "message": "intervalo"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Esquema de salida"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.b3V0cHV0U2NoZW1h.short_desc": {
@@ -4596,7 +4596,7 @@
           "message": "El `nextCursor` de la respuesta anterior.  Todas las colecciones de esta API se paginan igual: lea `hasMore` y pase aquí `nextCursor` para obtener la página siguiente."
         },
         "app.RXhh.action.bGlzdC1tb25pdG9yLXJ1bnM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Tamaño de página"
         },
         "app.RXhh.action.bGlzdC1tb25pdG9yLXJ1bnM.option.bGltaXQ.short_desc": {

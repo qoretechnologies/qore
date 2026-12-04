@@ -724,6 +724,9 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
 
     #! the actions that only read declare it, and the catalogue reports them as read-only (qore#7454)
     readOnlyActionTests() {
+        assertEq("Payment method",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("BaseLinker", "add-order")
+                .options{"payment_method"}.display_name);
         list<string> read_only = (
             "get-label",
         );

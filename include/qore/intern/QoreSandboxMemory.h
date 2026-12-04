@@ -155,7 +155,7 @@ struct QoreSandboxMemTls {
 };
 
 //! the current thread's charge (see QoreSandboxMemTls)
-DLLLOCAL extern thread_local QoreSandboxMemTls qore_sb_mem;
+DLLLOCAL extern thread_local constinit QoreSandboxMemTls qore_sb_mem;
 
 //! the most a thread keeps borrowed after releasing memory; it returns the rest
 constexpr int64_t QORE_SB_MAX_BALANCE = 512 * 1024;

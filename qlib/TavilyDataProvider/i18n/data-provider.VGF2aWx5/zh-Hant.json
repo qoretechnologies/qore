@@ -480,7 +480,7 @@
           "message": "每個來源要保留幾個各自評分的內容區塊，從 1 到 5，或設為 `auto`。僅在搜尋深度為 `advanced` 時有作用。預設值為 3。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.display_name": {
-          "source": "Time Range",
+          "source": "Time range",
           "message": "時間範圍"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "詳盡"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X3NjaGVtYQ.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "輸出結構描述"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X3NjaGVtYQ.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "以 base64 編碼的檔案內容。"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZmlsZXM.field.bmFtZQ.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "檔案名稱"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZmlsZXM.field.bmFtZQ.short_desc": {

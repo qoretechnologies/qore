@@ -337,6 +337,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_load_local_raw", reinterpret_cast<void*>(&qore_rt_load_local_raw) },
     { "qore_rt_value_is_reference", reinterpret_cast<void*>(&qore_rt_value_is_reference) },
     { "qore_rt_strip_any_param", reinterpret_cast<void*>(&qore_rt_strip_any_param) },
+    { "qore_rt_strip_plain_container_param", reinterpret_cast<void*>(&qore_rt_strip_plain_container_param) },
+    { "qore_rt_strip_plain_borrowed_param", reinterpret_cast<void*>(&qore_rt_strip_plain_borrowed_param) },
     { "qore_rt_read_access_base", reinterpret_cast<void*>(&qore_rt_read_access_base) },
     { "qore_rt_read_reference_local", reinterpret_cast<void*>(&qore_rt_read_reference_local) },
     { "qore_rt_read_element_local_held", reinterpret_cast<void*>(&qore_rt_read_element_local_held) },
@@ -652,6 +654,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_load_constant_aot", reinterpret_cast<void*>(&qore_rt_load_constant_aot) },
     { "qore_rt_list_assignment_value", reinterpret_cast<void*>(&qore_rt_list_assignment_value) },
     { "qore_rt_list_assignment_value_throwing", reinterpret_cast<void*>(&qore_rt_list_assignment_value_throwing) },
+    { "qore_rt_list_push_int_in_place_unchecked_v1",
+        reinterpret_cast<void*>(&qore_rt_list_push_int_in_place_unchecked_v1) },
     { "qore_rt_load_static_var_by_path", reinterpret_cast<void*>(&qore_rt_load_static_var_by_path) },
     { "qore_rt_load_static_var_by_path_for_call",
         reinterpret_cast<void*>(&qore_rt_load_static_var_by_path_for_call) },
@@ -2563,7 +2567,11 @@ static int qore_check_call_target_impl(const QoreValue& call, const QoreValue& t
         // a resolved call reference (as qore_rt_call_closure_fast_impl() dispatches it): an unresolved one is a parse
         // node that needs evaluation, never a value
         assert(dynamic_cast<const ResolvedCallReferenceNode*>(target_node));
-        return qore_call_reference_check_target(static_cast<const ResolvedCallReferenceNode*>(target_node), xsink);
+        // the method of a reference to a method of an object is looked up before the arguments are evaluated, as the
+        // AST interpreter looks it up (CallReferenceCallNode::evalImpl() -> invokeResolved(): dispatchValue() for
+        // positional arguments, dispatchNamed() for named arguments; qore#8371)
+        return qore_call_reference_check_target(static_cast<const ResolvedCallReferenceNode*>(target_node), xsink,
+            true, static_cast<const CallReferenceCallNode*>(node)->getRuntimeArgNames() != nullptr);
     }
     if (node && node->getType() == NT_SELF_CALL) {
         // an unqualified call to a method: its object is self (issue #5823)
@@ -3537,19 +3545,116 @@ extern "C" DLLEXPORT void qore_rt_strip_complex_type(uint64_t value) {
     }
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_strip_any_param(uint64_t value) {
+//! Returns true if a value is a hash or a list that has no complex type and no hashdecl: the binding of a parameter of a
+//! plain or `any` type gives it as it is, with no copy and no reference of its own (copy_strip_complex_types() returns
+//! the value with a new reference, which the binding then releases with the one it consumes)
+static inline bool qore_rt_has_no_complex_type(QoreValue val) {
+    if (!val.isPlainPointer()) {
+        return true;
+    }
+    // the type of the node is a field of it: QoreValue::getType() is a call out of the library's inline code, which
+    // costs more than the test of a plain container is worth (the common argument of a call of a function with a
+    // parameter of the plain type)
+    switch (val.get<const AbstractQoreNode>()->getType()) {
+        case NT_HASH: {
+            const qore_hash_private* h = qore_hash_private::get(*val.get<const QoreHashNode>());
+            const QoreTypeInfo* ti = h->getValueTypeInfo();
+            return !h->getHashDecl() && (!ti || ti == anyTypeInfo);
+        }
+        case NT_LIST: {
+            const QoreTypeInfo* ti = qore_list_private::get(*val.get<const QoreListNode>())->getValueTypeInfo();
+            return !ti || ti == anyTypeInfo;
+        }
+        default:
+            break;
+    }
+    return true;
+}
+
+//! Binds a value of a parameter as the binding on the runtime stack binds it: a container with a complex type is
+//! copied without it (see qore_rt_strip_any_param() and qore_rt_strip_plain_container_param())
+/** Memory that the copy cannot allocate raises MEMORY-ALLOCATION-ERROR in \a xsink, as the binding on the runtime
+    stack does; the value is then the one given, with its reference (the conversions release it only once they hold the
+    copy): the entry holds it with the other parameters, and the exit of the exception releases them all.  Nothing else
+    that can fail is in the conversion of a plain or `any` parameter.
+*/
+static uint64_t qore_rt_bind_stripped_param(const QoreTypeInfo* ti, uint64_t value, ExceptionSink* xsink) {
     QoreValue val = fromBits(value);
-    if (!QoreTypeInfo::mayRequireFilter(anyTypeInfo, val)) {
+    try {
+        QoreTypeInfo::acceptInputParam(ti, 0, nullptr, val, xsink);
+    } catch (const std::bad_alloc&) {
+        qore_rt_raise_allocation_failure(xsink);
         return value;
     }
-    // copies a container with a complex type with a plain one, as QoreTypeInfo::acceptInputParam() does for an `any`
-    // parameter
-    ExceptionSink xsink;
-    QoreTypeInfo::acceptInputParam(anyTypeInfo, 0, nullptr, val, &xsink);
-    // stripping a plain list or hash raises nothing
-    assert(!xsink);
-    xsink.clear();
+    assert(!xsink || !*xsink);
     return toBits(val);
+}
+
+//! the slow path of qore_rt_strip_any_param() and qore_rt_strip_plain_container_param(): a value that may need a copy
+/** Out of line, so that the common call, which gives a value that needs none, runs the test of it without the frame
+    of this path (a local whose address the type filter takes costs a stack protector and saved registers in each
+    call)
+*/
+static __attribute__((noinline)) uint64_t qore_rt_strip_param_slow(const QoreTypeInfo* ti, uint64_t value,
+        ExceptionSink* xsink) {
+    QoreValue val = fromBits(value);
+    if (!QoreTypeInfo::mayRequireFilter(ti, val)) {
+        return value;
+    }
+    return qore_rt_bind_stripped_param(ti, value, xsink);
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_strip_any_param(uint64_t value, ExceptionSink* xsink) {
+    // a hash or a list with no complex type and no hashdecl is bound as it is
+    if (qore_rt_has_no_complex_type(fromBits(value))) {
+        return value;
+    }
+    return qore_rt_strip_param_slow(anyTypeInfo, value, xsink);
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_strip_plain_container_param(uint64_t value, int32_t is_list,
+        ExceptionSink* xsink) {
+    // a hash or a list with no complex type and no hashdecl is bound as it is: no copy, no reference (the common call
+    // of a function with a parameter of the plain type is given such a value)
+    if (qore_rt_has_no_complex_type(fromBits(value))) {
+        return value;
+    }
+    return qore_rt_strip_param_slow(is_list ? listTypeInfo : hashTypeInfo, value, xsink);
+}
+
+//! the slow path of qore_rt_strip_plain_borrowed_param()
+static __attribute__((noinline)) uint64_t qore_rt_strip_borrowed_param_slow(const QoreTypeInfo* ti, uint64_t value,
+        ExceptionSink* xsink) {
+    QoreValue given = fromBits(value);
+    if (!QoreTypeInfo::mayRequireFilter(ti, given)) {
+        return toBits(QoreValue());
+    }
+    // the copy is made from a reference of its own: the argument is borrowed, and the caller holds its reference
+    QoreValue val = given.refSelf();
+    try {
+        QoreTypeInfo::acceptInputParam(ti, 0, nullptr, val, xsink);
+    } catch (const std::bad_alloc&) {
+        qore_rt_raise_allocation_failure(xsink);
+        val.discard(xsink);
+        return toBits(QoreValue());
+    }
+    assert(!xsink || !*xsink);
+    return toBits(val);
+}
+
+//! binds a borrowed argument of a parameter of the plain type hash or list as qore_rt_strip_plain_container_param()
+//! binds it, for the entry that takes no reference of its own to the argument (qore#8015)
+/** @return NOTHING if the argument is bound as it is (a hash or a list with no complex type and no hashdecl: the
+    common call), which the entry then borrows; otherwise the value that the entry owns and releases at its exit (the
+    copy without the complex type); NOTHING with MEMORY-ALLOCATION-ERROR raised in \a xsink if the copy cannot be
+    allocated
+*/
+extern "C" DLLEXPORT uint64_t qore_rt_strip_plain_borrowed_param(uint64_t value, int32_t is_list,
+        ExceptionSink* xsink) {
+    if (qore_rt_has_no_complex_type(fromBits(value))) {
+        return toBits(QoreValue());
+    }
+    return qore_rt_strip_borrowed_param_slow(is_list ? listTypeInfo : hashTypeInfo, value, xsink);
 }
 
 extern "C" DLLEXPORT void qore_rt_assign_local_no_coerce(LocalVar* var, uint64_t value, ExceptionSink* xsink) {
@@ -6454,7 +6559,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_self_method_ref_aot(const char* met
             method_name);
         return toBits(QoreValue());
     }
-    return toBits(QoreValue(new RunTimeObjectMethodReferenceNode(&loc_builtin, obj, method_name)));
+    // as ParseSelfMethodReferenceNode::evalImpl() makes the reference without the method resolved at parse time: a
+    // method that the object's class does not have (findMethod()), such as a private:internal method of a class that
+    // the object's class inherits through a private:internal parent, is looked up in the class context of the code
+    // that makes the reference (qore#8371)
+    return toBits(QoreValue(new RunTimeObjectMethodReferenceNode(&loc_builtin, obj, method_name,
+        !obj->getClass()->findMethod(method_name))));
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_object_method_ref_aot(uint64_t object_bits,
@@ -8253,6 +8363,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_push_bool_in_place_unchecked(
         uint64_t list_bits, int64_t value) {
     return qore_rt_list_push_native_in_place_unchecked(list_bits,
         QoreValue(value != 0));
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_list_push_int_in_place_unchecked_v1(
+        uint64_t list_bits, int64_t value) {
+    return qore_rt_list_push_native_in_place_unchecked(list_bits, QoreValue(value));
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_list_push_by_type_path(uint64_t list_bits, uint64_t val_bits,
@@ -16431,7 +16546,16 @@ static int instantiateFastCallParams(const UserSignature* sig, unsigned num_para
             }
             if (paramTypeInfo && (QoreTypeInfo::hasType(paramTypeInfo)
                     || QoreTypeInfo::mayRequireFilter(paramTypeInfo, val))) {
-                QoreTypeInfo::acceptInputParam(paramTypeInfo, i, sig->getName(i), val, xsink);
+                // memory that the conversion cannot allocate (the copy of a container without its complex types)
+                // raises MEMORY-ALLOCATION-ERROR as any other error of the binding: the std::bad_alloc ended the
+                // process when it left native code; the conversion leaves the value with its reference
+                bool alloc_failed = false;
+                try {
+                    QoreTypeInfo::acceptInputParam(paramTypeInfo, i, sig->getName(i), val, xsink);
+                } catch (const std::bad_alloc&) {
+                    qore_rt_raise_allocation_failure(xsink);
+                    alloc_failed = true;
+                }
                 if (*xsink) {
                     // the type error is set aside while the arguments are released, so that an exception raised by
                     // a destructor then is kept
@@ -16444,6 +16568,11 @@ static int instantiateFastCallParams(const UserSignature* sig, unsigned num_para
                     }
                     if (*xsink) {
                         type_error.assimilate(*xsink);
+                        xsink->assimilate(type_error);
+                        return -1;
+                    }
+                    if (alloc_failed) {
+                        // not a mismatch of the argument, which the generic path would raise for: the call fails
                         xsink->assimilate(type_error);
                         return -1;
                     }
@@ -26771,20 +26900,31 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     // the call Program context of the method's frame is set as a call of the method sets it (qore#7079)
     ObjectSubstitutionHelper osh(o, METHV_const(variant)->getClassPriv(), QoreSetCallProgramContext(), xsink);
 
-    // a method of one int parameter returning int (or float returning float) whose normal body published its native
-    // entry (#5578 step 5a-4) is called through that entry; the AOT test comes first, as it fails for every call of a method that is not AOT
-    // code (an AOT body never takes a specialized IR)
-    if (uvb->hasCachedAOT() && nargs == 1 && num_params == 1 && uvb->hasCachedFunction()
-            && try_call_native_unary_method_entry<CONSUME>(uvb, sig, args, arg_cleanups, exec_pgm, caller_pgm,
-                receiver_type_info, xsink, result)) {
-        return true;
-    }
-
     // Check if callee IR supports direct param passing (bypass TLS entirely)
-    bool use_direct_params = ir && ir->isDirectParamsRuntimeSafe()
-        && (!uvb->hasCachedFunction() || use_specialized_ir)
-        && nargs >= static_cast<int>(num_params)
-        && qore_rt_callee_single_variant(qore_rt_method_function(method));
+    bool use_direct_params;
+    if (!ir) [[unlikely]] {
+        // a body without IR is AOT code (an AOT body never takes a specialized IR); a method of one int parameter
+        // returning int (or float returning float) whose normal body published its native entry (#5578 step 5a-4) is
+        // called through that entry.  The test is in the branch that a body without IR takes anyway, so a call of a
+        // JIT body, which always has its IR, does not make it (#8379).  An AOT body has IR only once a debugger
+        // materialized its debug IR (a call while it is attached does not come here: qore_rt_debugger_attached()), or
+        // in a module of the legacy source-parsed AOT format (qore_aot_module_init() v1), whose variants keep their
+        // statements; such a body is called through its normal entry: the same result, without the native entry.
+        // A body without IR whose function is cached is AOT code: JIT code is compiled from its IR, which a variant
+        // never drops (UserVariantBase::setCachedIR()), so hasCachedAOT() is not tested again; a body without an AOT
+        // context has no entry, which try_call_native_unary_method_entry() tests
+        if (nargs == 1 && num_params == 1 && uvb->hasCachedFunction()
+                && try_call_native_unary_method_entry<CONSUME>(uvb, sig, args, arg_cleanups, exec_pgm, caller_pgm,
+                    receiver_type_info, xsink, result)) {
+            return true;
+        }
+        use_direct_params = false;
+    } else {
+        use_direct_params = ir->isDirectParamsRuntimeSafe()
+            && (!uvb->hasCachedFunction() || use_specialized_ir)
+            && nargs >= static_cast<int>(num_params)
+            && qore_rt_callee_single_variant(qore_rt_method_function(method));
+    }
 
     LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocal(ir);
     bool selfid_instantiated = selfid;

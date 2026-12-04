@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST Shippo pour l'expédition, la création de bons de livraison et la gestion des commandes.\n\nShippo est une API d'expédition multi-opérateurs qui vous permet de vous connecter à plusieurs transporteurs (USPS, UPS, FedEx, DHL et plus de 85 autres) via une seule intégration.\n\n**Fonctionnalités :**\n- Comparer les tarifs d'expédition entre transporteurs\n- Créer des bons de livraison\n- Suivre les colis\n- Valider les adresses\n- Gérer les commandes\n\n**Authentification :**\nVous pouvez vous authentifier à l'aide de l'un des deux méthodes :\n- **Jeton API** : recommandé pour les intégrations serveur à serveur\n- **OAuth2** : pour un accès autorisé par l'utilisateur"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Shippo REST Connection",
+          "source": "Shippo REST connection",
           "message": "Connexion REST Shippo"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

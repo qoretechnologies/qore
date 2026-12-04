@@ -38,13 +38,13 @@ public class BigCommerceUpdateCustomerRequestDataType inherits HashDataType {
                 "ref_data": "customers",
             },
             "first_name": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Customer first name",
                 "type": StringOrNothingType,
                 "desc": "The customer's first name",
             },
             "last_name": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Customer last name",
                 "type": StringOrNothingType,
                 "desc": "The customer's last name",
@@ -74,7 +74,7 @@ public class BigCommerceUpdateCustomerRequestDataType inherits HashDataType {
                 "desc": "Admin notes about the customer",
             },
             "customer_group_id": {
-                "display_name": "Customer Group ID",
+                "display_name": "Customer group ID",
                 "short_desc": "Customer group ID",
                 "type": IntOrNothingType,
                 "desc": "ID of the customer group to assign",

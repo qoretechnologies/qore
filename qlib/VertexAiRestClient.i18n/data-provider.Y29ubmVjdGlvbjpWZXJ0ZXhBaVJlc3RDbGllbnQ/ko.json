@@ -8,7 +8,7 @@
           "message": "지역별 REST 엔드포인트를 통해 생성형 모델에 접근하기 위한 Google Vertex AI 연결. 인증은 응용 프로그램 기본 자격 증명 또는 명시적인 서비스 계정 JSON 키 파일을 사용합니다."
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Google Vertex AI Connection",
+          "source": "Google Vertex AI connection",
           "message": "Google Vertex AI 연결"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {

@@ -508,7 +508,7 @@
           "message": "Die maximale Anzahl der pro Seite zurückzugebenden Schlüssel; Amazon S3 begrenzt dies auf `1000`"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfYWZ0ZXI.display_name": {
-          "source": "Start After",
+          "source": "Start after",
           "message": "Starten nach"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfYWZ0ZXI.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Der im Objekt zu speichernde Textinhalt"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Inhaltstyp"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.Y29udGVudF90eXBl.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "Eine bestimmte zu adressierende Version des Objekts; nur bei Buckets mit aktivierter Versionierung sinnvoll. Wenn nicht festgelegt, wird die aktuelle Version verwendet"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF90eXBl.display_name": {
-          "source": "Response Content Type",
+          "source": "Response content type",
           "message": "Antwort-Content-Type"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF90eXBl.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "Schlüssel gruppieren, die ein Präfix bis zum ersten Vorkommen dieses Zeichens gemeinsam haben; auf `/` zusammen mit `prefix` setzen, um eine Ebene einer Schlüsselhierarchie anstelle aller darunter liegenden Schlüssel zu lesen"
         },
         "app.QW1hem9uUzM.action.ZmluZC1vYmplY3Rz.option.c3RhcnRfYWZ0ZXI.display_name": {
-          "source": "Start After",
+          "source": "Start after",
           "message": "Starten nach"
         },
         "app.QW1hem9uUzM.action.ZmluZC1vYmplY3Rz.option.c3RhcnRfYWZ0ZXI.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "Das Lesen nach diesem Schlüssel beginnen; Amazon S3 gibt Schlüssel in lexikalischer Reihenfolge zurück, sodass hierdurch ein Durchlauf an der Stelle fortgesetzt wird, an der ein früherer angehalten wurde"
         },
         "app.QW1hem9uUzM.action.ZmluZC1vYmplY3Rz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.QW1hem9uUzM.action.ZmluZC1vYmplY3Rz.option.cGFnZV9zaXpl.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Wird ausgelöst, wenn ein Bucket im Konto erstellt wird.\n\nAmazon S3 bietet keinen Änderungsfeed, daher prüft dies die Bucket-Liste des Kontos bei jedem Abfrageintervall; ein Bucket, der zwischen zwei Abfragen erstellt und entfernt wird, wird nicht gemeldet.\n\nEine Anfrage deckt das gesamte Konto ab, daher sind die Kosten unabhängig vom Inhalt des Kontos gleich."
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Wie oft nach Änderungen gesucht werden soll, in Sekunden (Minimum `30`, Standard `60`).\n\nAmazon S3 berechnet pro Anfrage, sodass ein kurzes Intervall bei einem großen Bucket sowohl Geld als auch Zeit kostet"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "Der Bucket, der auf neue und aktualisierte Objekte überwacht werden soll"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Wie oft nach Änderungen gesucht werden soll, in Sekunden (Minimum `30`, Standard `60`).\n\nAmazon S3 berechnet pro Anfrage, sodass ein kurzes Intervall bei einem großen Bucket sowohl Geld als auch Zeit kostet"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.c3RhcnRfZGF0ZQ.short_desc": {

@@ -169,7 +169,7 @@ public class PdfCoPdfInfoDataType inherits HashDataType {
         const Fields = {
             "PageCount": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Page Count",
+                "display_name": "Page count",
                 "short_desc": "Number of pages in the document",
                 "desc": "Number of pages in the document",
             },

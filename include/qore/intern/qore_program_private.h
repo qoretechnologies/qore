@@ -2708,7 +2708,7 @@ private:
     //! the next hold of the thread
     QoreForkCountedHold* next = nullptr;
     //! the last hold of the thread
-    DLLLOCAL static thread_local QoreForkCountedHold* top;
+    DLLLOCAL static thread_local constinit QoreForkCountedHold* top;
 
     QoreForkCountedHold(const QoreForkCountedHold&) = delete;
     QoreForkCountedHold& operator=(const QoreForkCountedHold&) = delete;
@@ -3049,7 +3049,7 @@ public:
 
     //! the restrictions resolved by the innermost CallerCreationRestrictionsHelper of the thread that no Program has
     //! used yet, or nullptr
-    DLLLOCAL static thread_local const CallerCreationRestrictions* precomputed_cr;
+    DLLLOCAL static thread_local constinit const CallerCreationRestrictions* precomputed_cr;
 
     //! refuses a parse of code in the Program for calling code with restrictions that the Program does not have
     /** Code parsed in a Program while restricted code is on the call stack (by module or host code that parses code
@@ -6324,6 +6324,12 @@ public:
                 && checkReparseOptionChange("Program::setParseOptions()", xsink)) {
             return -1;
         }
+        // a change of the Program's own options, also when the calling thread parses code of the Program with
+        // scoped options (a file with %push-parse-options, a module header: code that runs in the parse, such as the
+        // initialization of a module that the code requires): the frame's code sees it, except for the options that
+        // the frame sets or disables itself, and it outlives the frame, as a change made by another thread
+        // (qore#8080)
+        SharedParseOptionsWrite spw;
         if (changeIfNotLocked(po, true)) {
             return raiseLockedOptions(po, xsink);
         }
@@ -6368,6 +6374,12 @@ public:
                 && checkReparseOptionChange("Program::disableParseOptions()", xsink)) {
             return -1;
         }
+        // a change of the Program's own options, also when the calling thread parses code of the Program with
+        // scoped options (a file with %push-parse-options, a module header: code that runs in the parse, such as the
+        // initialization of a module that the code requires): the frame's code sees it, except for the options that
+        // the frame sets or disables itself, and it outlives the frame, as a change made by another thread
+        // (qore#8080)
+        SharedParseOptionsWrite spw;
         if (changeIfNotLocked(po, false)) {
             return raiseLockedOptions(po, xsink);
         }
@@ -6430,6 +6442,9 @@ public:
                 || checkSetParseOptions(po & ~current));
             if (!refused) {
                 //printd(5, "qore_program_private::replaceParseOptions() this: %p pgm: %p replacing po: %lld with po: %lld\n", this, pgm, pwo.parse_options, po);
+                // a change of the Program's own options, also during a parse with scoped options (see
+                // setParseOptions(); qore#8080)
+                SharedParseOptionsWrite spw;
                 replaceParseOptionsIntern(po);
             }
         }

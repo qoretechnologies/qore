@@ -197,7 +197,7 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "PageSize": {
                 "type": StringOrNothingType,
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "The PDF page size",
                 "desc": "The PDF page size",
                 "allowed_values": (
@@ -238,14 +238,14 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "PageWidth": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Page Width",
+                "display_name": "Page width",
                 "short_desc": "A custom page width in millimeters",
                 "desc": "A custom page width in millimeters, from `10` to `30000`, which overrides `PageSize`",
                 "example_value": 210,
             },
             "PageHeight": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Page Height",
+                "display_name": "Page height",
                 "short_desc": "A custom page height in millimeters",
                 "desc": "A custom page height in millimeters, from `10` to `30000`, which overrides `PageSize`",
                 "example_value": 297,

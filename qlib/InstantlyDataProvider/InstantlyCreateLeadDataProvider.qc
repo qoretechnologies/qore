@@ -39,19 +39,19 @@ public class InstantlyCreateLeadRequestDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "First name",
                 "desc": "The first name of the lead",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Last name",
                 "desc": "The last name of the lead",
             },
             "company_name": {
                 "type": StringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Company name",
                 "desc": "The company name of the lead",
             },

@@ -76,7 +76,7 @@
           "message": "Ціле число, що задає мінімальний вік файлу в секундах перед його опитуванням; це призначено для обходу неатомарних операцій передачі файлів.\n\nЯкщо цей параметр необхідний, встановіть значення, більше за найдовший час, який може знадобитися для передачі файлу"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Сортувати за спаданням; якщо не вказано, припускається сортування за зростанням, якщо вказано `sort_type`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.display_name": {
-          "source": "Sort Type",
+          "source": "Sort type",
           "message": "Тип сортування"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.short_desc": {

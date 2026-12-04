@@ -400,7 +400,7 @@
           "message": "Vrátit pouze profily s těmito ID"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.ZmlsdGVy.field.cGhvbmVfbnVtYmVy.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "Telefonní číslo"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.ZmlsdGVy.field.cGhvbmVfbnVtYmVy.short_desc": {
@@ -500,7 +500,7 @@
           "message": "Vypočtené bloky, které se mají zahrnout do každého profilu a které Klaviyo ve výchozím nastavení vynechává, protože jejich generování je náročné:\n\n- `subscriptions`: stav souhlasu profilu pro jednotlivé kanály\n- `predictive_analytics`: předpovězená celoživotní hodnota a pravděpodobnost odchodu od Klaviyo"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.cGFnZVNpemU.short_desc": {
@@ -580,7 +580,7 @@
           "message": "E-mailová adresa jednotlivce"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.cGhvbmVOdW1iZXI.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "Telefonní číslo"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.cGhvbmVOdW1iZXI.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Telefonní číslo profilu ve formátu E.164, např. `+15005550006`.\n\nKlaviyo odmítne číslo v jakémkoli jiném formátu."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.Zmlyc3ROYW1l.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Křestní jméno jednotlivce"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.bGFzdE5hbWU.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Název země"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Poštovní směrovací číslo"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.emlw.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Jazykové a regionální nastavení profilu ve formátu IETF BCP 47 jako (ISO 639-1/2)-(ISO 3166 alpha-2)"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.YWRkcmVzczE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Řádek adresy 1"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.YWRkcmVzczE.short_desc": {
@@ -748,7 +748,7 @@
           "message": "První řádek adresy"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.YWRkcmVzczI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Řádek adresy 2"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.YWRkcmVzczI.short_desc": {
@@ -784,7 +784,7 @@
           "message": "Zeměpisná délka. Doporučujeme uvést přesnost na čtyři desetinná místa."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Časové pásmo"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.dGltZXpvbmU.short_desc": {
@@ -844,7 +844,7 @@
           "message": "E-mailová adresa jednotlivce"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.cGhvbmVOdW1iZXI.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "Telefonní číslo"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.cGhvbmVOdW1iZXI.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Telefonní číslo profilu ve formátu E.164, např. `+15005550006`.\n\nKlaviyo odmítne číslo v jakémkoli jiném formátu."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.Zmlyc3ROYW1l.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Křestní jméno jednotlivce"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.bGFzdE5hbWU.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Název země"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Poštovní směrovací číslo"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.emlw.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "Jazykové a regionální nastavení profilu ve formátu IETF BCP 47 jako (ISO 639-1/2)-(ISO 3166 alpha-2)"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.YWRkcmVzczE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Řádek adresy 1"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.YWRkcmVzczE.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "První řádek adresy"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.YWRkcmVzczI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Řádek adresy 2"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.YWRkcmVzczI.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "Zeměpisná délka. Doporučujeme uvést přesnost na čtyři desetinná místa."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Časové pásmo"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.dGltZXpvbmU.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "E-mailová adresa jednotlivce"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.cGhvbmVOdW1iZXI.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "Telefonní číslo"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.cGhvbmVOdW1iZXI.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "Telefonní číslo profilu ve formátu E.164, např. `+15005550006`.\n\nKlaviyo odmítne číslo v jakémkoli jiném formátu."
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.Zmlyc3ROYW1l.short_desc": {
@@ -1196,7 +1196,7 @@
           "message": "Křestní jméno jednotlivce"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.bGFzdE5hbWU.short_desc": {
@@ -1268,7 +1268,7 @@
           "message": "Název země"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Poštovní směrovací číslo"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.emlw.short_desc": {
@@ -1392,7 +1392,7 @@
           "message": "Jazykové a regionální nastavení profilu ve formátu IETF BCP 47 jako (ISO 639-1/2)-(ISO 3166 alpha-2)"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.YWRkcmVzczE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Řádek adresy 1"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.YWRkcmVzczE.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "První řádek adresy"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.YWRkcmVzczI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Řádek adresy 2"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.YWRkcmVzczI.short_desc": {
@@ -1440,7 +1440,7 @@
           "message": "Zeměpisná délka. Doporučujeme uvést přesnost na čtyři desetinná místa."
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Časové pásmo"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.dGltZXpvbmU.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "Kurzor pro další stránku: předejte hodnotu z pole `links.next` předchozí odpovědi.\n\nJe neprůhledný a nesmí se vytvářet ručně; pro načtení první stránky jej nechte nenastavený."
         },
         "app.S2xhdml5bw.action.bGlzdF9saXN0cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.S2xhdml5bw.action.bGlzdF9saXN0cw.option.cGFnZVNpemU.short_desc": {
@@ -1892,7 +1892,7 @@
           "message": "Kurzor pro další stránku: předejte hodnotu z pole `links.next` předchozí odpovědi.\n\nJe neprůhledný a nesmí se vytvářet ručně; pro načtení první stránky jej nechte nenastavený."
         },
         "app.S2xhdml5bw.action.bGlzdF9zZWdtZW50cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.S2xhdml5bw.action.bGlzdF9zZWdtZW50cw.option.cGFnZVNpemU.short_desc": {
@@ -7788,7 +7788,7 @@
           "message": "Kurzor pro další stránku: předejte hodnotu z pole `links.next` předchozí odpovědi.\n\nJe neprůhledný a nesmí se vytvářet ručně; pro načtení první stránky jej nechte nenastavený."
         },
         "app.S2xhdml5bw.action.bGlzdF90YWdz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.S2xhdml5bw.action.bGlzdF90YWdz.option.cGFnZVNpemU.short_desc": {
@@ -8064,7 +8064,7 @@
           "message": "ID"
         },
         "app.S2xhdml5bw.action.bGlzdF9jYW1wYWlnbnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.S2xhdml5bw.action.bGlzdF9jYW1wYWlnbnM.option.cGFnZVNpemU.short_desc": {
@@ -9856,7 +9856,7 @@
           "message": "Časové razítko"
         },
         "app.S2xhdml5bw.action.bGlzdF9ldmVudHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.S2xhdml5bw.action.bGlzdF9ldmVudHM.option.cGFnZVNpemU.short_desc": {
@@ -10444,7 +10444,7 @@
           "message": "E-mailová adresa udělující souhlas.\n\nPovinné pro e-mailový kanál, pokud `profileId` neurčuje profil, který ji již obsahuje."
         },
         "app.S2xhdml5bw.action.c3Vic2NyaWJlX3Byb2ZpbGU.option.cGhvbmVOdW1iZXI.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "Telefonní číslo"
         },
         "app.S2xhdml5bw.action.c3Vic2NyaWJlX3Byb2ZpbGU.option.cGhvbmVOdW1iZXI.short_desc": {
@@ -10504,7 +10504,7 @@
           "message": "E-mailová adresa k odhlášení odběru.\n\nJejím zadáním se odvolá marketingový souhlas pro e-mail."
         },
         "app.S2xhdml5bw.action.dW5zdWJzY3JpYmVfcHJvZmlsZQ.option.cGhvbmVOdW1iZXI.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "Telefonní číslo"
         },
         "app.S2xhdml5bw.action.dW5zdWJzY3JpYmVfcHJvZmlsZQ.option.cGhvbmVOdW1iZXI.short_desc": {

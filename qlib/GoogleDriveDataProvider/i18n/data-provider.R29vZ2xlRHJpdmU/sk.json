@@ -376,7 +376,7 @@
           "message": "Hľadať súbory, ktorých názov obsahuje tento text"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Typ MIME"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.bWltZV90eXBl.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Zahrnúť súbory, ktoré sú v koši; predvolene vylúčené"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.display_name": {
-          "source": "Custom Query",
+          "source": "Custom query",
           "message": "Vlastný dotaz"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Priamy dopytový výraz pre Disk, použitý namiesto iných možností zhody, ak je nastavený; syntax nájdete v dokumentácii `files.list` pre Drive API"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Zoradiť podľa"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Zahrnúť do výsledkov súbory umiestnené na zdieľaných diskoch (predtým „Tímové disky“).\n\nBez tohto výpis zahŕňa iba vlastný `My Drive` používateľa, takže obsah zdieľaného disku je neviditeľný aj pre účet, ktorý k nemu má prístup"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Maximálny počet súborov, ktoré sa majú vrátiť na stránku; Drive API to obmedzuje na `1000`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Dáta súboru zakódované v Base64 alebo nezakódované dáta, ktoré sa majú zakódovať pomocou Base64"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Typ MIME"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Identifikátor priečinka v službe Drive; ak nie je nastavený, použije sa koreňový priečinok `My Drive` používateľa"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Typ MIME"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bWltZV90eXBl.short_desc": {
@@ -976,7 +976,7 @@
           "message": "Dáta súboru zakódované v Base64 alebo nezakódované dáta, ktoré sa majú zakódovať pomocou Base64"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Typ MIME"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Ktokoľvek s odkazom bez prihlásenia; **týmto sa súbor stane verejne prístupným**"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-mailová adresa"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Vypíše zdieľané disky (predtým „Tímové disky“), ktorých je účet členom.\n\nFiremný účet uchováva väčšinu svojho obsahu na zdieľaných diskoch namiesto v `My Drive` konkrétnej osoby, takže týmto spôsobom sa zistí disk, s ktorým sa má pracovať. Ak chcete v ňom pracovať, odovzdajte `id` disku ako `drive_id` do `list-files`."
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV9zaXpl.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Maximálny počet zdieľaných diskov, ktoré sa majú vrátiť na stránku; Drive API to obmedzuje na `100`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV90b2tlbg.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "Hľadať súbory, ktorých názov obsahuje tento text"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Typ MIME"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.bWltZV90eXBl.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Zahrnúť súbory, ktoré sú v koši; predvolene vylúčené"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.display_name": {
-          "source": "Custom Query",
+          "source": "Custom query",
           "message": "Vlastný dotaz"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Priamy dopytový výraz pre Disk, použitý namiesto iných možností zhody, ak je nastavený; syntax nájdete v dokumentácii `files.list` pre Drive API"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Zoradiť podľa"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Zahrnúť do výsledkov súbory umiestnené na zdieľaných diskoch"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Spustí sa pri vytvorení súboru na sledovanom disku.\n\nPoužíva vlastný kanál zmien služby Drive, takže náročnosť dopytovania nerastie s veľkosťou disku.\n\nSúbor, ktorý už existoval a bol len upravený, sa **nehlási**, a rovnako ani priečinok; pre tie použite `new-folder`. Nastavte `folder_id`, ak chcete hlásiť iba súbory vytvorené priamo v jednom priečinku, alebo `drive_id` na sledovanie zdieľaného disku namiesto `My Drive`."
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Spustí sa pri vytvorení priečinka na sledovanom disku.\n\nPoužíva vlastný kanál zmien služby Drive, takže náročnosť dopytovania nerastie s veľkosťou disku.\n\nPriečinok, ktorý už existoval a bol len premenovaný alebo presunutý, sa **nehlási**. Nastavte `folder_id`, ak chcete hlásiť iba priečinky vytvorené priamo v jednom priečinku, alebo `drive_id` na sledovanie zdieľaného disku namiesto `My Drive`."
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.short_desc": {

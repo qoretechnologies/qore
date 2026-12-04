@@ -1536,6 +1536,9 @@ public class ChargebeeDataProviderTest inherits QUnit::Test {
 
     #! the actions that only read declare it, and the catalogue reports them as read-only (qore#7454)
     readOnlyActionTests() {
+        assertEq("Last name",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Chargebee", "find-customers")
+                .options{"last_name"}.display_name);
         list<string> read_only = (
             "get-transaction",
         );

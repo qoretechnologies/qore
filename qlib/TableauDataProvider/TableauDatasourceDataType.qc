@@ -56,13 +56,13 @@ public class TableauDatasourceDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the datasource was created",
                 "desc": "When the datasource was created",
             },
             "updatedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the datasource was last updated",
                 "desc": "When the datasource was last updated",
             },

@@ -496,7 +496,7 @@
           "message": "要列出活動的行事曆"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "開始時間"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.short_desc": {
@@ -508,7 +508,7 @@
           "message": "活動結束時間的下限（不含此值）；只會傳回在此時間之後結束的活動。預設不依結束時間篩選"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "結束時間"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.short_desc": {
@@ -544,7 +544,7 @@
           "message": "若為 `True`，週期性活動會展開為個別的活動實例，且只會傳回單次活動與週期性活動的實例，而不會傳回週期性活動本身。若為 `False`，每個週期性活動只會連同其週期規則傳回一次，而非傳回其實例。若要依開始時間排序結果，必須為 `True`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "排序依據"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.short_desc": {
@@ -576,7 +576,7 @@
           "message": "用於尋找活動的自由文字搜尋字詞，會比對 `summary`、`description` 和 `location` 欄位、邀請對象與主辦人的顯示名稱和電子郵件地址，以及工作地點屬性"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "頁面權杖"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.short_desc": {
@@ -588,7 +588,7 @@
           "message": "指定要傳回哪一頁結果的權杖；請使用上一個回應中的 `nextPageToken` 值來擷取下一頁"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
+          "source": "Show deleted",
           "message": "顯示已刪除的活動"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "單一結果頁面傳回的行事曆清單項目數上限；可透過回應中非空白的 `nextPageToken` 欄位偵測不完整的頁面。預設值為 `100`；頁面大小絕不能超過 `250`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "頁面權杖"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.short_desc": {

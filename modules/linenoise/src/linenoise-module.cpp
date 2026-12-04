@@ -25,7 +25,7 @@
 QoreNamespace LinenoiseNS("Qore::Linenoise");
 
 QoreRecursiveThreadLock lock;
-thread_local int linenoise_lock_depth = 0;
+thread_local constinit int linenoise_lock_depth = 0;
 
 //! the fork handler of the module lock (see QoreForkHandler.h)
 /** The lock is held while a thread waits for terminal input and while user callbacks run, so fork() does not wait

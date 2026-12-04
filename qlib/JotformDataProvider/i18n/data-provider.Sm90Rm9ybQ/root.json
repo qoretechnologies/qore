@@ -424,8 +424,8 @@
           "message": "Filter submissions using JotForm filter syntax (e.g., {\"status\": \"ACTIVE\"})"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm0tc3VibWlzc2lvbnM.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm0tc3VibWlzc2lvbnM.option.b3JkZXJieQ.short_desc": {
           "source": "Sort order",
@@ -556,8 +556,8 @@
           "message": "Filter forms using JotForm filter syntax (e.g., {\"status\": \"ENABLED\"})"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm1z.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm1z.option.b3JkZXJieQ.short_desc": {
           "source": "Sort order",

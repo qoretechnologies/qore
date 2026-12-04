@@ -36,13 +36,13 @@ public class UnbounceUserDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "first_name": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "User first name",
                 "desc": "The first name of the user",
                 "type": SoftStringOrNothingType,
             },
             "last_name": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "User last name",
                 "desc": "The last name of the user",
                 "type": SoftStringOrNothingType,

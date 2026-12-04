@@ -31,7 +31,7 @@ public class InstantlyReplyReceivedEventDataType inherits HashDataType {
         const Fields = {
             "event_type": {
                 "type": StringType,
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The webhook event type",
                 "desc": "The type of event: `reply_received`",
             },
@@ -85,7 +85,7 @@ public class InstantlyEmailBouncedEventDataType inherits HashDataType {
         const Fields = {
             "event_type": {
                 "type": StringType,
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The webhook event type",
                 "desc": "The type of event: `email_bounced`",
             },
@@ -151,7 +151,7 @@ public class InstantlyLeadInterestedEventDataType inherits HashDataType {
         const Fields = {
             "event_type": {
                 "type": StringType,
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The webhook event type",
                 "desc": "The type of event: `lead_interested`",
             },
@@ -181,13 +181,13 @@ public class InstantlyLeadInterestedEventDataType inherits HashDataType {
             },
             "lead_first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The lead's first name",
                 "desc": "The first name of the interested lead",
             },
             "lead_last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The lead's last name",
                 "desc": "The last name of the interested lead",
             },
@@ -205,7 +205,7 @@ public class InstantlyCampaignCompletedEventDataType inherits HashDataType {
         const Fields = {
             "event_type": {
                 "type": StringType,
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The webhook event type",
                 "desc": "The type of event: `campaign_completed`",
             },

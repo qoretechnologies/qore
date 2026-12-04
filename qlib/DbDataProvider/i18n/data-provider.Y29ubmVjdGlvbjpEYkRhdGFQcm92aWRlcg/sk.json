@@ -8,7 +8,7 @@
           "message": "Pripojenie k databázovému serveru pomocou reťazca pripojenia k zdroju dát"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.display_name": {
-          "source": "Database Connection",
+          "source": "Database connection",
           "message": "Pripojenie k databáze"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.option.bWF4.desc": {

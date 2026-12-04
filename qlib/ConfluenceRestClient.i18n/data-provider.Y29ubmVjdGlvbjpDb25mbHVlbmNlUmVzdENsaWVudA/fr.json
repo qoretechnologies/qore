@@ -8,7 +8,7 @@
           "message": "Une connexion à un site [Confluence Cloud](https://www.atlassian.com/software/confluence) pour les pages, les articles de blog, les espaces et les tâches.\n\n**Le site est la connexion.** Avec le flux de code d'autorisation OAuth2, le site est automatiquement rempli - `cloud_id` est lu à partir des identifiants une fois émis - et avec un jeton d'API, il est `site` (par exemple `example.atlassian.net`). L'URL cible est dérivée de celle qui est définie, et une URL stockée en désaccord est ignorée plutôt que d'être utilisée pour déterminer quel site est atteint.\n\n**L'authentification** est soit :\n- un **jeton d'API** dans `password` avec l'adresse e-mail du compte dans `username`, envoyé en authentification de base - créé sur **id.atlassian.com > Sécurité > Jets d'API** ; soit\n- le **flux de code d'autorisation OAuth2** avec `oauth2_client_id` et `oauth2_client_secret` provenant d'une application créée dans le console développeur Atlassian.\n\nCette connexion cible Confluence **Cloud** ; Confluence Data Center utilise une API différente.\n\nConfluence est une marque déposée d'Atlassian Pty Ltd."
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Confluence REST Connection",
+          "source": "Confluence REST connection",
           "message": "Connexion REST Confluence"
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.option.Y2xvdWRfaWQ.desc": {

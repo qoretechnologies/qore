@@ -968,8 +968,8 @@
           "message": "Additional query variations for deep-search variants. Only works with a deep-search type. When provided, these queries are used alongside the main query for broader results."
         },
         "app.RXhh.action.c2VhcmNo.option.dXNlckxvY2F0aW9u.display_name": {
-          "source": "User Location",
-          "message": "User Location"
+          "source": "User location",
+          "message": "User location"
         },
         "app.RXhh.action.c2VhcmNo.option.dXNlckxvY2F0aW9u.short_desc": {
           "source": "Two-letter country code the search is made from",
@@ -996,8 +996,8 @@
           "message": "HIPAA"
         },
         "app.RXhh.action.c2VhcmNo.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
-          "message": "Output Schema"
+          "source": "Output schema",
+          "message": "Output schema"
         },
         "app.RXhh.action.c2VhcmNo.option.b3V0cHV0U2NoZW1h.short_desc": {
           "source": "A JSON Schema describing the answer you want back",
@@ -1132,8 +1132,8 @@
           "message": "If true, returns full page text with default settings. If false, disables text return."
         },
         "app.RXhh.action.YW5zd2Vy.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
-          "message": "Output Schema"
+          "source": "Output schema",
+          "message": "Output schema"
         },
         "app.RXhh.action.YW5zd2Vy.option.b3V0cHV0U2NoZW1h.short_desc": {
           "source": "A JSON Schema describing the answer you want back",
@@ -1228,8 +1228,8 @@
           "message": "Additional instructions that guide generated output or agent behavior. Use this for source preferences, novelty constraints, duplication constraints, or other behavior guidance."
         },
         "app.RXhh.action.YW5zd2Vy.option.dXNlckxvY2F0aW9u.display_name": {
-          "source": "User Location",
-          "message": "User Location"
+          "source": "User location",
+          "message": "User location"
         },
         "app.RXhh.action.YW5zd2Vy.option.dXNlckxvY2F0aW9u.short_desc": {
           "source": "Two-letter country code the question is asked from",
@@ -2300,8 +2300,8 @@
           "message": "Maximum"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
-          "message": "Output Schema"
+          "source": "Output schema",
+          "message": "Output schema"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.b3V0cHV0U2NoZW1h.short_desc": {
           "source": "A JSON Schema describing the answer you want back",
@@ -2508,8 +2508,8 @@
           "message": "Lists research runs, newest first.\n\nResults are paged: read `hasMore` and pass `nextCursor` as `cursor` to get the following page."
         },
         "app.RXhh.action.bGlzdC1hZ2VudC1ydW5z.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RXhh.action.bGlzdC1hZ2VudC1ydW5z.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -2580,8 +2580,8 @@
           "message": "Agent run ID. New run IDs are returned with the `agent_run_` prefix."
         },
         "app.RXhh.action.bGlzdC1hZ2VudC1ydW4tZXZlbnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RXhh.action.bGlzdC1hZ2VudC1ydW4tZXZlbnRz.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -2856,8 +2856,8 @@
           "message": "The `nextCursor` of the previous response.  Every collection in this API pages the same way: read `hasMore`, and pass `nextCursor` here to get the following page."
         },
         "app.RXhh.action.bGlzdC1iYXRjaGVz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RXhh.action.bGlzdC1iYXRjaGVz.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -3576,8 +3576,8 @@
           "message": "The HTTPS URL to receive webhook events. Must not point to localhost or private IP ranges."
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
-          "message": "Output Schema"
+          "source": "Output schema",
+          "message": "Output schema"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.b3V0cHV0U2NoZW1h.short_desc": {
           "source": "A JSON Schema describing the results you want delivered",
@@ -3684,8 +3684,8 @@
           "message": "The `nextCursor` of the previous response.  Every collection in this API pages the same way: read `hasMore`, and pass `nextCursor` here to get the following page."
         },
         "app.RXhh.action.bGlzdC1tb25pdG9ycw.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RXhh.action.bGlzdC1tb25pdG9ycw.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -4296,8 +4296,8 @@
           "message": "interval"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
-          "message": "Output Schema"
+          "source": "Output schema",
+          "message": "Output schema"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.b3V0cHV0U2NoZW1h.short_desc": {
           "source": "A JSON Schema describing the results you want delivered",
@@ -4596,8 +4596,8 @@
           "message": "The `nextCursor` of the previous response.  Every collection in this API pages the same way: read `hasMore`, and pass `nextCursor` here to get the following page."
         },
         "app.RXhh.action.bGlzdC1tb25pdG9yLXJ1bnM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RXhh.action.bGlzdC1tb25pdG9yLXJ1bnM.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",

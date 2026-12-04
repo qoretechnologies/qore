@@ -40,7 +40,7 @@ public class TableauAddTagToDatasourceRequestDataType inherits HashDataType {
             },
             "tag_name": {
                 "type": StringType,
-                "display_name": "Tag Name",
+                "display_name": "Tag name",
                 "short_desc": "The tag to add",
                 "desc": "The name of the tag to add to the datasource",
                 "required": True,

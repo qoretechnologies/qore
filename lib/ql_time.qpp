@@ -2039,6 +2039,10 @@ date a = date("P0000-00-01T12:00:00"); # returns <time: 1 day 12 hours>
 
     @throw INVALID-DATE thrown if the date is invalid; invalid or missing date components, or a duration that does not
     follow ISO 8601 (ex: \c "P1", \c "P1DT", \c "P1H" (use \c "PT1H"), \c "P1D1D", \c "P00:01:00")
+    @throw THREAD-CANCELLED the thread was @ref thread_cancellation "cancelled" while a long duration string was read
+    (see @ref short_reldates)
+    @throw PROGRAM-INTERRUPTED the %Program was interrupted by its sandbox manager while a long duration string was
+    read
 
     @see date(string, string)
 

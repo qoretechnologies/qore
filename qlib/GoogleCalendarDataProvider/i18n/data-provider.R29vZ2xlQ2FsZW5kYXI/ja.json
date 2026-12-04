@@ -496,7 +496,7 @@
           "message": "予定を一覧表示するカレンダー"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "開始時刻"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.short_desc": {
@@ -508,7 +508,7 @@
           "message": "予定の終了時刻の下限（この値を含まない）。この時刻より後に終了する予定のみが返されます。デフォルトでは終了時刻によるフィルタは行われません"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "終了時刻"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.short_desc": {
@@ -544,7 +544,7 @@
           "message": "`True` の場合、繰り返しの予定は個々のインスタンスに展開され、単発の予定と繰り返しの予定のインスタンスのみが返され、元になる繰り返しの予定自体は返されません。`False` の場合、各繰り返しの予定はインスタンスの代わりに繰り返しルールとともに 1 回だけ返されます。結果を開始時刻で並べ替えるには `True` である必要があります"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え順"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.short_desc": {
@@ -576,7 +576,7 @@
           "message": "`summary`、`description`、`location` の各フィールド、参加者と主催者の表示名およびメールアドレス、勤務場所のプロパティでこれらの語に一致する予定を検索するためのフリーテキストの検索語"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.short_desc": {
@@ -588,7 +588,7 @@
           "message": "返す結果ページを指定するトークン。次のページを取得するには、前のレスポンスの `nextPageToken` の値を使用します"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
+          "source": "Show deleted",
           "message": "削除済みを表示"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "1 ページの結果として返すカレンダーリストのエントリの最大数。不完全なページは、レスポンスの `nextPageToken` フィールドが空でないことで検出できます。デフォルトは `100` で、ページサイズが `250` を超えることはありません"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.short_desc": {

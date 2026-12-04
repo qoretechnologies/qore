@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.VW5ib3VuY2VSZXN0Q2xpZW50.scheme.VW5ib3VuY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Unbounce REST Connection",
-          "message": "Unbounce REST Connection"
+          "source": "Unbounce REST connection",
+          "message": "Unbounce REST connection"
         },
         "connection.VW5ib3VuY2VSZXN0Q2xpZW50.scheme.VW5ib3VuY2VSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Unbounce REST API",

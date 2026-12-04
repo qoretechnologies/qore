@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zum Twilio Segment Public API für die Verwaltung Ihres Customer Data Platform-Workspaces.\n\nSegment hilft Ihnen, Kundendaten zu sammeln, aufzuräumen und zu kontrollieren.\n\n**Unterstützte Operationen:**\n- Quellen: Verwaltung von Datensammlungspunkten\n- Ziele: Konfiguration von Integrationszielen\n- Datenlager: Verwaltung von Datenlagerverbindungen\n- Tracking-Pläne: Definition und Durchsetzung von Ereignisschemata\n- Bezeichnungen: Organisation und Kennzeichnung von Ressourcen"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Segment REST Connection",
+          "source": "Segment REST connection",
           "message": "Segment REST-Verbindung"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

@@ -201,7 +201,7 @@ public class ElasticSearchDocumentCreateRequestDataType inherits DataProvider::H
             },
             "version_type": {
                 "type": StringOrNothingType,
-                "display_name": "Version Type",
+                "display_name": "Version type",
                 "short_desc": "Version type",
                 "desc": "Specific version type: `external`, `external_gte`",
                 "example_value": "external",
@@ -316,7 +316,7 @@ public class ElasticSearchDocumentCreateResponseDataType inherits DataProvider::
             },
             "_seq_no": {
                 "type": IntType,
-                "display_name": "Sequence Number",
+                "display_name": "Sequence number",
                 "short_desc": "Operation sequence number",
                 "desc": "The sequence number assigned to the document for the indexing operation. Sequence numbers "
                     "are used to ensure an older version of a document doesn't overwrite a newer version",

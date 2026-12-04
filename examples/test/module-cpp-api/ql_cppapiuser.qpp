@@ -3239,4 +3239,21 @@ hash<auto> cpp_api_softstring_list_push(reference r, bool fail = False) [flags=R
     return rv.release();
 }
 
+//! Changes the scoped options of the parse in progress of a Program as native code that the parse runs can
+/** For the test of the imports of the system API during a parse (qore#8080): called while the current thread parses
+    a file of \a program with \c %push-parse-options, QoreProgram::parseSetParseOptions() and
+    QoreProgram::parseDisableParseOptions() change the options of the file, not those of the Program
+
+    @param program the Program whose parse is in progress in this thread
+    @param po the options to change
+    @param set True to set the options, False to disable them
+*/
+nothing cpp_api_parse_change_options(Program[QoreProgram] program, int po, bool set) {
+    if (set) {
+        program->parseSetParseOptions(QoreParseOptions(po));
+    } else {
+        program->parseDisableParseOptions(QoreParseOptions(po));
+    }
+}
+
 ///@}

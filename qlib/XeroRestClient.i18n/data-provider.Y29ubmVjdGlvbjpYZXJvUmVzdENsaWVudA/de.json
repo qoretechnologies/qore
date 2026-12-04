@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu [Xero](https://www.xero.com) für Kontakte, Rechnungen, Zahlungen, Banktransaktionen, Angebote, Projekte und Gehaltsabrechnungen.\n\n**Authentifizierung** ist der OAuth2-Autorisierungscode-Flow mit `oauth2_client_id` und `oauth2_client_secret` aus einer in der Xero-Entwickler-Plattform registrierten Anwendung. Der `offline_access`-Bereich wird standardmäßig angefordert, ohne den die Verbindung nach Ablauf des Zugriffstokens nicht mehr funktioniert.\n\n**`tenant_id` benennt die Organisation.** Ein Xero-Zugangsdatenpaar kann mehrere Organisationen erreichen, und jeder Aufruf muss angeben, welche gemeint ist. Daher gehört der Mandant hier hin und nicht zu jeder Aktion – eine Verbindung ist eine Verbindung zu den Buchhaltungsdaten einer Organisation. Er wird automatisch beim Autorisieren der Verbindung ausgefüllt, basierend auf `GET /connections` – welches auflistet, auf welche Organisationen das Zugangsdatenpaar zugreifen kann und auch als Ping dient.\n\n**`payroll_region`** wählt die Gehaltsabrechnungs-API aus: Australien wird über `payroll.xro/1.0` und Neuseeland sowie das Vereinigte Königreich über `payroll.xro/2.0` bedient, was sich um unterschiedliche API-Versionen handelt, nicht um dieselbe API an unterschiedlichen Adressen.\n\nXero ist eine Marke von Xero Limited."
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Xero REST Connection",
+          "source": "Xero REST connection",
           "message": "Xero REST-Verbindung"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.allowed_values.c3RyaW5nOm56.desc": {

@@ -38,7 +38,7 @@ public class SquareCreateBookingRequestDataType inherits HashDataType {
             },
             "start_at": {
                 "type": DateType,
-                "display_name": "Start At",
+                "display_name": "Start at",
                 "short_desc": "Start time (required)",
                 "desc": "The start time of the booking",
                 "required": True,

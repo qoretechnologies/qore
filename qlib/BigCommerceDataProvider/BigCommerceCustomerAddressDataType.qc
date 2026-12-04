@@ -41,12 +41,12 @@ public class BigCommerceCustomerAddressDataType inherits HashDataType {
                 "desc": "ID of the customer this address belongs to",
             },
             "first_name": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "type": StringType,
                 "desc": "First name of the address recipient",
             },
             "last_name": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "type": StringType,
                 "desc": "Last name of the address recipient",
             },
@@ -56,12 +56,12 @@ public class BigCommerceCustomerAddressDataType inherits HashDataType {
                 "desc": "Company name for the address",
             },
             "address1": {
-                "display_name": "Address Line 1",
+                "display_name": "Address line 1",
                 "type": StringType,
                 "desc": "First line of the street address",
             },
             "address2": {
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "type": SoftStringOrNothingType,
                 "desc": "Second line of the street address",
             },
@@ -76,12 +76,12 @@ public class BigCommerceCustomerAddressDataType inherits HashDataType {
                 "desc": "State or province name",
             },
             "postal_code": {
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "type": StringType,
                 "desc": "Postal or ZIP code",
             },
             "country_code": {
-                "display_name": "Country Code",
+                "display_name": "Country code",
                 "type": StringType,
                 "desc": "ISO 3166-1 alpha-2 country code (e.g., US, GB, DE)",
             },
@@ -91,7 +91,7 @@ public class BigCommerceCustomerAddressDataType inherits HashDataType {
                 "desc": "Phone number for the address",
             },
             "address_type": {
-                "display_name": "Address Type",
+                "display_name": "Address type",
                 "type": SoftStringOrNothingType,
                 "desc": "Type of address",
                 "allowed_values": (

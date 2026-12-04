@@ -388,8 +388,8 @@
           "message": "If `True`, the response includes a `sparse` array of term-weight maps suitable for hybrid retrieval (combining BM25-style lexical scoring with dense semantic similarity).  Default `True` on the sidecar; pass `False` if you only need dense vectors."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
-          "message": "Batch Size"
+          "source": "Batch size",
+          "message": "Batch size"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.short_desc": {
           "source": "Sidecar internal batch size",

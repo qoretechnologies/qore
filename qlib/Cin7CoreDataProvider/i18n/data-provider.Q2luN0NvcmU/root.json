@@ -480,8 +480,8 @@
           "message": "Additional notes about the customer"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.VGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
-          "message": "Tax Number"
+          "source": "Tax number",
+          "message": "Tax number"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.VGF4TnVtYmVy.short_desc": {
           "source": "Tax ID",
@@ -492,8 +492,8 @@
           "message": "The customer's tax identification number"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.display_name": {
-          "source": "Credit Limit",
-          "message": "Credit Limit"
+          "source": "Credit limit",
+          "message": "Credit limit"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.short_desc": {
           "source": "Credit limit",
@@ -528,8 +528,8 @@
           "message": "Additional notes or comments about the contact"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.display_name": {
-          "source": "Is Default",
-          "message": "Is Default"
+          "source": "Is default",
+          "message": "Is default"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.short_desc": {
           "source": "Default contact flag",
@@ -576,8 +576,8 @@
           "message": "The unique identifier of the contact"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.display_name": {
-          "source": "Include in Email",
-          "message": "Include in Email"
+          "source": "Include in email",
+          "message": "Include in email"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.short_desc": {
           "source": "Email notification flag",
@@ -588,8 +588,8 @@
           "message": "Whether to include this contact in email notifications"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.TmFtZQ.display_name": {
-          "source": "Contact Name",
-          "message": "Contact Name"
+          "source": "Contact name",
+          "message": "Contact name"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.TmFtZQ.short_desc": {
           "source": "Full name",
@@ -660,8 +660,8 @@
           "message": "The country name"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
-          "message": "Address Line 1"
+          "source": "Address line 1",
+          "message": "Address line 1"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTE.short_desc": {
           "source": "First line of address",
@@ -672,8 +672,8 @@
           "message": "The first line of the address (street address)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
-          "message": "Address Line 2"
+          "source": "Address line 2",
+          "message": "Address line 2"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTI.short_desc": {
           "source": "Second line of address",
@@ -684,8 +684,8 @@
           "message": "The second line of the address (apt, suite, etc.)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
-          "message": "Postal Code"
+          "source": "Postal code",
+          "message": "Postal code"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.short_desc": {
           "source": "Postal/ZIP code",
@@ -884,8 +884,8 @@
           "message": "Additional notes about the customer"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.VGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
-          "message": "Tax Number"
+          "source": "Tax number",
+          "message": "Tax number"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.VGF4TnVtYmVy.short_desc": {
           "source": "Tax ID",
@@ -896,8 +896,8 @@
           "message": "The customer's tax identification number"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.display_name": {
-          "source": "Credit Limit",
-          "message": "Credit Limit"
+          "source": "Credit limit",
+          "message": "Credit limit"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.short_desc": {
           "source": "Credit limit",
@@ -932,8 +932,8 @@
           "message": "Additional notes or comments about the contact"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.display_name": {
-          "source": "Is Default",
-          "message": "Is Default"
+          "source": "Is default",
+          "message": "Is default"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.short_desc": {
           "source": "Default contact flag",
@@ -980,8 +980,8 @@
           "message": "The unique identifier of the contact"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.display_name": {
-          "source": "Include in Email",
-          "message": "Include in Email"
+          "source": "Include in email",
+          "message": "Include in email"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.short_desc": {
           "source": "Email notification flag",
@@ -992,8 +992,8 @@
           "message": "Whether to include this contact in email notifications"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.TmFtZQ.display_name": {
-          "source": "Contact Name",
-          "message": "Contact Name"
+          "source": "Contact name",
+          "message": "Contact name"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.TmFtZQ.short_desc": {
           "source": "Full name",
@@ -1064,8 +1064,8 @@
           "message": "The country name"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
-          "message": "Address Line 1"
+          "source": "Address line 1",
+          "message": "Address line 1"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTE.short_desc": {
           "source": "First line of address",
@@ -1076,8 +1076,8 @@
           "message": "The first line of the address (street address)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
-          "message": "Address Line 2"
+          "source": "Address line 2",
+          "message": "Address line 2"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTI.short_desc": {
           "source": "Second line of address",
@@ -1088,8 +1088,8 @@
           "message": "The second line of the address (apt, suite, etc.)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
-          "message": "Postal Code"
+          "source": "Postal code",
+          "message": "Postal code"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.short_desc": {
           "source": "Postal/ZIP code",
@@ -1252,8 +1252,8 @@
           "message": "Additional notes about the supplier"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.VGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
-          "message": "Tax Number"
+          "source": "Tax number",
+          "message": "Tax number"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.VGF4TnVtYmVy.short_desc": {
           "source": "Tax ID",
@@ -1288,8 +1288,8 @@
           "message": "Additional notes or comments about the contact"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.display_name": {
-          "source": "Is Default",
-          "message": "Is Default"
+          "source": "Is default",
+          "message": "Is default"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.short_desc": {
           "source": "Default contact flag",
@@ -1336,8 +1336,8 @@
           "message": "The unique identifier of the contact"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.display_name": {
-          "source": "Include in Email",
-          "message": "Include in Email"
+          "source": "Include in email",
+          "message": "Include in email"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.short_desc": {
           "source": "Email notification flag",
@@ -1348,8 +1348,8 @@
           "message": "Whether to include this contact in email notifications"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.TmFtZQ.display_name": {
-          "source": "Contact Name",
-          "message": "Contact Name"
+          "source": "Contact name",
+          "message": "Contact name"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.TmFtZQ.short_desc": {
           "source": "Full name",
@@ -1420,8 +1420,8 @@
           "message": "The country name"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
-          "message": "Address Line 1"
+          "source": "Address line 1",
+          "message": "Address line 1"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTE.short_desc": {
           "source": "First line of address",
@@ -1432,8 +1432,8 @@
           "message": "The first line of the address (street address)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
-          "message": "Address Line 2"
+          "source": "Address line 2",
+          "message": "Address line 2"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTI.short_desc": {
           "source": "Second line of address",
@@ -1444,8 +1444,8 @@
           "message": "The second line of the address (apt, suite, etc.)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
-          "message": "Postal Code"
+          "source": "Postal code",
+          "message": "Postal code"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.short_desc": {
           "source": "Postal/ZIP code",
@@ -1624,8 +1624,8 @@
           "message": "Additional comments or notes about the supplier"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.VGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
-          "message": "Tax Number"
+          "source": "Tax number",
+          "message": "Tax number"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.VGF4TnVtYmVy.short_desc": {
           "source": "Tax identification number",
@@ -1660,8 +1660,8 @@
           "message": "Additional notes or comments about the contact"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.display_name": {
-          "source": "Is Default",
-          "message": "Is Default"
+          "source": "Is default",
+          "message": "Is default"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.short_desc": {
           "source": "Default contact flag",
@@ -1708,8 +1708,8 @@
           "message": "The unique identifier of the contact"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.display_name": {
-          "source": "Include in Email",
-          "message": "Include in Email"
+          "source": "Include in email",
+          "message": "Include in email"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.short_desc": {
           "source": "Email notification flag",
@@ -1720,8 +1720,8 @@
           "message": "Whether to include this contact in email notifications"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.TmFtZQ.display_name": {
-          "source": "Contact Name",
-          "message": "Contact Name"
+          "source": "Contact name",
+          "message": "Contact name"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.TmFtZQ.short_desc": {
           "source": "Full name",
@@ -1792,8 +1792,8 @@
           "message": "The country name"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
-          "message": "Address Line 1"
+          "source": "Address line 1",
+          "message": "Address line 1"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTE.short_desc": {
           "source": "First line of address",
@@ -1804,8 +1804,8 @@
           "message": "The first line of the address (street address)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
-          "message": "Address Line 2"
+          "source": "Address line 2",
+          "message": "Address line 2"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTI.short_desc": {
           "source": "Second line of address",
@@ -1816,8 +1816,8 @@
           "message": "The second line of the address (apt, suite, etc.)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
-          "message": "Postal Code"
+          "source": "Postal code",
+          "message": "Postal code"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.short_desc": {
           "source": "Postal/ZIP code",
@@ -1972,8 +1972,8 @@
           "message": "Customer email address"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.display_name": {
-          "source": "Billing Address",
-          "message": "Billing Address"
+          "source": "Billing address",
+          "message": "Billing address"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.short_desc": {
           "source": "Billing address",
@@ -2008,8 +2008,8 @@
           "message": "The country name"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
-          "message": "Address Line 1"
+          "source": "Address line 1",
+          "message": "Address line 1"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTE.short_desc": {
           "source": "First line of address",
@@ -2020,8 +2020,8 @@
           "message": "The first line of the address (street address)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
-          "message": "Address Line 2"
+          "source": "Address line 2",
+          "message": "Address line 2"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTI.short_desc": {
           "source": "Second line of address",
@@ -2032,8 +2032,8 @@
           "message": "The second line of the address (apt, suite, etc.)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
-          "message": "Postal Code"
+          "source": "Postal code",
+          "message": "Postal code"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.UG9zdGNvZGU.short_desc": {
           "source": "Postal/ZIP code",
@@ -2056,8 +2056,8 @@
           "message": "The state, province, or region"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.display_name": {
-          "source": "Shipping Address",
-          "message": "Shipping Address"
+          "source": "Shipping address",
+          "message": "Shipping address"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.short_desc": {
           "source": "Shipping address",
@@ -2092,8 +2092,8 @@
           "message": "The country name"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
-          "message": "Address Line 1"
+          "source": "Address line 1",
+          "message": "Address line 1"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTE.short_desc": {
           "source": "First line of address",
@@ -2104,8 +2104,8 @@
           "message": "The first line of the address (street address)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
-          "message": "Address Line 2"
+          "source": "Address line 2",
+          "message": "Address line 2"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTI.short_desc": {
           "source": "Second line of address",
@@ -2116,8 +2116,8 @@
           "message": "The second line of the address (apt, suite, etc.)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
-          "message": "Postal Code"
+          "source": "Postal code",
+          "message": "Postal code"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.UG9zdGNvZGU.short_desc": {
           "source": "Postal/ZIP code",
@@ -2140,8 +2140,8 @@
           "message": "The state, province, or region"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
-          "source": "Order Date",
-          "message": "Order Date"
+          "source": "Order date",
+          "message": "Order date"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.short_desc": {
           "source": "Sale order date",
@@ -2152,8 +2152,8 @@
           "message": "Date when the sale order was created (defaults to today)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.display_name": {
-          "source": "Required By",
-          "message": "Required By"
+          "source": "Required by",
+          "message": "Required by"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.short_desc": {
           "source": "Required delivery date",
@@ -2248,8 +2248,8 @@
           "message": "The shipping carrier"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.display_name": {
-          "source": "Line Items",
-          "message": "Line Items"
+          "source": "Line items",
+          "message": "Line items"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.short_desc": {
           "source": "Order lines",
@@ -2452,8 +2452,8 @@
           "message": "The date by which the order should be shipped"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.display_name": {
-          "source": "Required By",
-          "message": "Required By"
+          "source": "Required by",
+          "message": "Required by"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.short_desc": {
           "source": "Required by date",
@@ -2500,8 +2500,8 @@
           "message": "The currency code for this sale (e.g., USD, EUR)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3lSYXRl.display_name": {
-          "source": "Currency Rate",
-          "message": "Currency Rate"
+          "source": "Currency rate",
+          "message": "Currency rate"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3lSYXRl.short_desc": {
           "source": "Exchange rate",
@@ -2560,8 +2560,8 @@
           "message": "The price tier for this sale"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.display_name": {
-          "source": "Shipping Address",
-          "message": "Shipping Address"
+          "source": "Shipping address",
+          "message": "Shipping address"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.short_desc": {
           "source": "Shipping address",
@@ -2596,8 +2596,8 @@
           "message": "The country name"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
-          "message": "Address Line 1"
+          "source": "Address line 1",
+          "message": "Address line 1"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTE.short_desc": {
           "source": "First line of address",
@@ -2608,8 +2608,8 @@
           "message": "The first line of the address (street address)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
-          "message": "Address Line 2"
+          "source": "Address line 2",
+          "message": "Address line 2"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTI.short_desc": {
           "source": "Second line of address",
@@ -2620,8 +2620,8 @@
           "message": "The second line of the address (apt, suite, etc.)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
-          "message": "Postal Code"
+          "source": "Postal code",
+          "message": "Postal code"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.UG9zdGNvZGU.short_desc": {
           "source": "Postal/ZIP code",
@@ -2644,8 +2644,8 @@
           "message": "The state, province, or region"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.display_name": {
-          "source": "Billing Address",
-          "message": "Billing Address"
+          "source": "Billing address",
+          "message": "Billing address"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.short_desc": {
           "source": "Billing address",
@@ -2680,8 +2680,8 @@
           "message": "The country name"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
-          "message": "Address Line 1"
+          "source": "Address line 1",
+          "message": "Address line 1"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTE.short_desc": {
           "source": "First line of address",
@@ -2692,8 +2692,8 @@
           "message": "The first line of the address (street address)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
-          "message": "Address Line 2"
+          "source": "Address line 2",
+          "message": "Address line 2"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTI.short_desc": {
           "source": "Second line of address",
@@ -2704,8 +2704,8 @@
           "message": "The second line of the address (apt, suite, etc.)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
-          "message": "Postal Code"
+          "source": "Postal code",
+          "message": "Postal code"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.UG9zdGNvZGU.short_desc": {
           "source": "Postal/ZIP code",
@@ -2740,8 +2740,8 @@
           "message": "Notes for shipping"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VzdG9tZXJSZWZlcmVuY2U.display_name": {
-          "source": "Customer Reference",
-          "message": "Customer Reference"
+          "source": "Customer reference",
+          "message": "Customer reference"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VzdG9tZXJSZWZlcmVuY2U.short_desc": {
           "source": "Customer reference",
@@ -3088,8 +3088,8 @@
           "message": "The date the payment was made (defaults to today)"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.display_name": {
-          "source": "Payment Method",
-          "message": "Payment Method"
+          "source": "Payment method",
+          "message": "Payment method"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.short_desc": {
           "source": "Payment method",
@@ -3184,8 +3184,8 @@
           "message": "The account to record the payment"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.display_name": {
-          "source": "Payment Method",
-          "message": "Payment Method"
+          "source": "Payment method",
+          "message": "Payment method"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.short_desc": {
           "source": "Payment method",
@@ -3268,8 +3268,8 @@
           "message": "The unique identifier (GUID) of the sale to attach to"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtYXR0YWNobWVudA.option.RmlsZU5hbWU.display_name": {
-          "source": "File Name",
-          "message": "File Name"
+          "source": "File name",
+          "message": "File name"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtYXR0YWNobWVudA.option.RmlsZU5hbWU.short_desc": {
           "source": "Attachment file name",
@@ -3400,8 +3400,8 @@
           "message": "The box or carton reference for shipping"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
-          "source": "Expiry Date",
-          "message": "Expiry Date"
+          "source": "Expiry date",
+          "message": "Expiry date"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.short_desc": {
           "source": "Expiration date",
@@ -3616,8 +3616,8 @@
           "message": "The box or carton reference for shipping"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
-          "source": "Expiry Date",
-          "message": "Expiry Date"
+          "source": "Expiry date",
+          "message": "Expiry date"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.short_desc": {
           "source": "Expiration date",
@@ -3676,8 +3676,8 @@
           "message": "The product SKU"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcERhdGU.display_name": {
-          "source": "Ship Date",
-          "message": "Ship Date"
+          "source": "Ship date",
+          "message": "Ship date"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcERhdGU.short_desc": {
           "source": "Shipment date",
@@ -3700,8 +3700,8 @@
           "message": "The shipping carrier name"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VHJhY2tpbmdOdW1iZXI.display_name": {
-          "source": "Tracking Number",
-          "message": "Tracking Number"
+          "source": "Tracking number",
+          "message": "Tracking number"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VHJhY2tpbmdOdW1iZXI.short_desc": {
           "source": "Tracking number",
@@ -3808,8 +3808,8 @@
           "message": "Create a new stock adjustment to modify inventory levels."
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.display_name": {
-          "source": "Adjustment Date",
-          "message": "Adjustment Date"
+          "source": "Adjustment date",
+          "message": "Adjustment date"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.short_desc": {
           "source": "Date of adjustment",
@@ -3892,8 +3892,8 @@
           "message": "The bin location within the warehouse"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
-          "source": "Expiry Date",
-          "message": "Expiry Date"
+          "source": "Expiry date",
+          "message": "Expiry date"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.short_desc": {
           "source": "Expiration date",
@@ -4060,8 +4060,8 @@
           "message": "The bin location within the warehouse"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
-          "source": "Expiry Date",
-          "message": "Expiry Date"
+          "source": "Expiry date",
+          "message": "Expiry date"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.short_desc": {
           "source": "Expiration date",
@@ -4132,8 +4132,8 @@
           "message": "The unit cost for the adjustment"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.display_name": {
-          "source": "Adjustment Date",
-          "message": "Adjustment Date"
+          "source": "Adjustment date",
+          "message": "Adjustment date"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.short_desc": {
           "source": "Date of adjustment",

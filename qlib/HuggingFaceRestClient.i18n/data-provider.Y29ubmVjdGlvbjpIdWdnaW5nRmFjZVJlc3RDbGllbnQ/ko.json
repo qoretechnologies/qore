@@ -8,7 +8,7 @@
           "message": "Hugging Face REST API에 연결합니다.\n\nAPI 키(`apikey`)가 필요합니다. [Hugging Face 설정](https://huggingface.co/settings/tokens)에서 설정하세요. 연결은 `huggingface://` URL 스킴을 사용하며, 모델, 데이터셋 및 스페이스용 Hub API에 접근할 수 있습니다"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Hugging Face REST Connection",
+          "source": "Hugging Face REST connection",
           "message": "Hugging Face REST 연결"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {

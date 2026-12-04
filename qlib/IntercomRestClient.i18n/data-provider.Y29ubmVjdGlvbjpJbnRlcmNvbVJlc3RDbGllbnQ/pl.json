@@ -8,7 +8,7 @@
           "message": "Połączenie z [Intercom](https://www.intercom.com) dla kontaktów, firm, rozmów, tagów, notatek, zdarzeń danych i artykułów centrum pomocy.\n\n**Uwierzytelnianie** odbywa się za pomocą przepływu kodu autoryzacyjnego OAuth2 z `oauth2_client_id` i `oauth2_client_secret` z aplikacji utworzonej w centrum deweloperskim Intercom, lub z `token` dla integracji, która działa wyłącznie w własnym środowisku — Intercom wydaje jeden na każdą aplikację właśnie do tego celu. Intercom nie deklaruje zakresów w przepływie: to uprawnienia przypisane aplikacji w jej własnym panelu decydują o tym, co token może robić, więc potrzebna funkcjonalność dodawana jest tam, a nie tu.\n\n**Wersja API jest wysyłana przy każdym wywołaniu** jako `Intercom-Version: 2.16`, zgodnie z opisem akcji, z których są generowane. Bez niej wywołanie korzystałoby z wersji, którą pakiet aplikacji w danym środowisku nazwał, więc ta sama integracja mogła działać inaczej w dwóch różnych środowiskach.\n\n**Hostowanie regionalne**: środowisko znajduje się w Stanach Zjednoczonych (`api.intercom.io`), Europie (`api.eu.intercom.io`) lub Australii (`api.au.intercom.io`). Intercom przekierowuje wywołanie do odpowiedniego hosta, więc region zazwyczaj nie wymaga uwagi; ustaw URL na host regionalny, aby skierować do niego bezpośrednio.\n\nIntercom to znak towarowy firmy Intercom, Inc."
         },
         "connection.SW50ZXJjb21SZXN0Q2xpZW50.scheme.SW50ZXJjb21SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Intercom REST Connection",
+          "source": "Intercom REST connection",
           "message": "Połączenie REST Intercom"
         },
         "connection.SW50ZXJjb21SZXN0Q2xpZW50.scheme.SW50ZXJjb21SZXN0Q29ubmVjdGlvbg.short_desc": {

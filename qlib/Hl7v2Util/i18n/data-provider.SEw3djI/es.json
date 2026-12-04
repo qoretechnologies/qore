@@ -28,7 +28,7 @@
           "message": "Lee datos de mensajes HL7 v2 de un archivo y devuelve un registro tipado por segmento."
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Ruta del archivo"
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Escribe datos de mensajes HL7 v2 en un archivo a partir de segmentos analizados o registros de segmento simples. La respuesta incluye el `path` de salida, el recuento de caracteres serializados y el recuento de segmentos."
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Ruta del archivo"
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.short_desc": {

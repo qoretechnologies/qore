@@ -145,6 +145,13 @@ class DgcTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     issue3841Test() {
         hash<Issue3841> h();
         h += {
@@ -162,6 +169,7 @@ class DgcTest inherits QUnit::Test {
     }
 
     issue3101Test() {
+        requireGc();
         {
             MyQueue q();
             q.push(q);
@@ -209,6 +217,7 @@ class DgcTest inherits QUnit::Test {
 
     # issue #5028: TreeMap DGC support
     issue5028Test() {
+        requireGc();
         # Test 1: Self-reference via TreeMap
         {
             MyTreeMap obj();
@@ -257,8 +266,7 @@ class DgcTest inherits QUnit::Test {
     }
 
     gcTests() {
-        if (!HAVE_DETERMINISTIC_GC)
-            testSkip("HAVE_DETERMINISTIC_GC is not defined");
+        requireGc();
 
         int cnt = 0;
         code inc = sub () { ++cnt; };
@@ -417,6 +425,8 @@ class DgcTest inherits QUnit::Test {
         }
         assertEq(1, cnt);
 
+        # the closure that t2 holds references t2: a cycle
+        requireGc();
         {
             GcClosureTest2 t2(inc);
             t2.f = sub() {print(t2);};
@@ -444,6 +454,7 @@ class DgcTest inherits QUnit::Test {
     }
 
     dtorOrder() {
+        requireGc();
         DtorOrder::Result = "";
         {
             DtorOrder::C a();
@@ -469,6 +480,7 @@ class DgcTest inherits QUnit::Test {
     }
 
     refLeakTest() {
+        requireGc();
         int cnt = 0;
         code inc = sub () { ++cnt; };
 

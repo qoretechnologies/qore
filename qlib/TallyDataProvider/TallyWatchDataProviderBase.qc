@@ -37,7 +37,7 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
                 "desc": "The ID of the form to watch for new submissions",
             },
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "Polling interval in seconds",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Polling interval in seconds (minimum `" + MinPollInterval + "`, default `"

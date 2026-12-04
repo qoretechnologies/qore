@@ -355,7 +355,7 @@ public class IntercomManifest {
 
         #! Overlay for the page size of a cursor-paged listing
         const PerPageOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Page Size",
+            "display_name": "Page size",
             "short_desc": "How many records to return in one page",
             "preselected": True,
             "example_value": MaxPageSize,
@@ -586,7 +586,7 @@ public class IntercomManifest {
                         "preselected": True,
                     },
                     "remote_created_at": TimestampOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created At",
+                        "display_name": "Created at",
                         "short_desc": "When the company was created in your own system",
                     },
                 },
@@ -638,7 +638,7 @@ public class IntercomManifest {
                         "preselected": True,
                         "fields": {
                             "type": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Contact Type",
+                                "display_name": "Contact type",
                                 "short_desc": "Whether the conversation comes from a user or a lead",
                                 "default_value": "user",
                             },
@@ -735,7 +735,7 @@ public class IntercomManifest {
                 "field_order": ("event_name", "created_at", "id", "user_id", "email", "metadata"),
                 "fields": Common + {
                     "event_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Event Name",
+                        "display_name": "Event name",
                         "short_desc": "The name of the event being recorded",
                         "required": True,
                         "preselected": True,
@@ -876,7 +876,7 @@ public class IntercomManifest {
                         "preselected": True,
                     },
                     "parent_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Parent Type",
+                        "display_name": "Parent type",
                         "short_desc": "Must be \"collection\"",
                         "desc": "The kind of thing `parent_id` names.\n\n"
                             "Only `collection` remains: Intercom removed help center sections at API "

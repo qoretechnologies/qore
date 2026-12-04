@@ -496,7 +496,7 @@
           "message": "`true`(기본값 `false`)인 경우 적중 항목의 일부로 점수 계산에 대한 자세한 정보를 반환합니다."
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZnJvbV9xdWVyeQ.display_name": {
-          "source": "From Query",
+          "source": "From query",
           "message": "From Query"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZnJvbV9xdWVyeQ.short_desc": {
@@ -640,7 +640,7 @@
           "message": "스크롤을 위해 검색 컨텍스트를 유지하는 기간입니다.\n\n기본적으로 이 값은 `1d`(24시간)을 초과할 수 없습니다. `search.max_keep_alive` 클러스터 수준 설정을 사용하여 이 제한을 변경할 수 있습니다"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VhcmNoX3R5cGU.display_name": {
-          "source": "Search Type",
+          "source": "Search type",
           "message": "검색 유형"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VhcmNoX3R5cGU.short_desc": {
@@ -664,7 +664,7 @@
           "message": "`true`인 경우, 각 적중 항목의 마지막 수정에 대한 시퀀스 번호 및 프라이머리 텀을 반환합니다"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2l6ZV9xdWVyeQ.display_name": {
-          "source": "Size Query",
+          "source": "Size query",
           "message": "크기 쿼리"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2l6ZV9xdWVyeQ.short_desc": {
@@ -688,7 +688,7 @@
           "message": "쉼표로 구분된 `<field>:<direction>` 쌍 목록"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9xdWVyeQ.display_name": {
-          "source": "Source Query",
+          "source": "Source query",
           "message": "Source Query"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9xdWVyeQ.short_desc": {
@@ -1776,7 +1776,7 @@
           "message": "L-무한대"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0aG9kX25hbWU.display_name": {
-          "source": "Method Name",
+          "source": "Method name",
           "message": "메서드 이름"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0aG9kX25hbWU.short_desc": {
@@ -2064,7 +2064,7 @@
           "message": "동시성 제어를 위한 명시적 버전 번호입니다. 요청이 성공하려면 지정된 버전이 문서의 현재 버전과 일치해야 합니다."
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.dmVyc2lvbl90eXBl.display_name": {
-          "source": "Version Type",
+          "source": "Version type",
           "message": "버전 유형"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.dmVyc2lvbl90eXBl.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "이전 스크롤 응답의 스크롤 ID입니다. 제공된 경우 스크롤을 계속 진행합니다. 제공되지 않은 경우 새 스크롤을 시작합니다."
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2l6ZQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2l6ZQ.short_desc": {

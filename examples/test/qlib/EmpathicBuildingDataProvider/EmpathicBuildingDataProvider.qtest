@@ -270,6 +270,9 @@ public class Main inherits QUnit::Test {
     }
 
     dataProviderTest() {
+        assertEq("Poll interval",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("EmpathicBuilding", "watch-sensor")
+                .options{"poll_interval_ms"}.display_name);
         checkModule();
         if (!ebrc) {
             testSkip("no connection");

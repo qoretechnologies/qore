@@ -90,13 +90,13 @@ public class UnbouncePageDataType inherits HashDataType {
                 "type": SoftIntOrNothingType,
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "When the page was created",
                 "type": SoftDateOrNothingType,
             },
             "last_published_at": {
-                "display_name": "Last Published At",
+                "display_name": "Last published at",
                 "short_desc": "Last publish timestamp",
                 "desc": "When the page was last published",
                 "type": SoftDateOrNothingType,

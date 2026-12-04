@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ZeyOS Connection",
-          "message": "ZeyOS Connection"
+          "source": "ZeyOS connection",
+          "message": "ZeyOS connection"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to a ZeyOS instance with the REST API",

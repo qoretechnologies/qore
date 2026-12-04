@@ -712,7 +712,7 @@
           "message": "Leggere la configurazione e i ruoli di una chiave API per esaminarne l'accesso. La risposta esclude il segreto."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LWFwaS1rZXk.option.YXBpX2tleV9pZA.display_name": {
-          "source": "API Key ID",
+          "source": "API key ID",
           "message": "ID chiave API"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LWFwaS1rZXk.option.YXBpX2tleV9pZA.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Revoca una chiave API del progetto quando un'integrazione viene ritirata o le sue credenziali devono essere sostituite."
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.display_name": {
-          "source": "API Key ID",
+          "source": "API key ID",
           "message": "ID chiave API"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Modifica il nome o i ruoli di una chiave API per mantenere il suo accesso allineato con l'integrazione che serve."
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.display_name": {
-          "source": "API Key ID",
+          "source": "API key ID",
           "message": "ID chiave API"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.short_desc": {
@@ -1000,11 +1000,11 @@
           "message": "UUID del progetto. Obbligatorio quando `resource_type` è `project`; omettere per l'ambito `organization`."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Tipo di risorsa"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Tipo di risorsa"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.desc": {
@@ -1240,11 +1240,11 @@
           "message": "UUID del progetto. Obbligatorio quando `resource_type` è `project`; omettere per l'ambito `organization`."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Tipo di risorsa"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Tipo di risorsa"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.desc": {
@@ -1336,7 +1336,7 @@
           "message": "Leggi i dettagli di un account di servizio per verificare l'identità di un'integrazione. Il suo segreto è disponibile solo quando viene creato o ruotato."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "ID dell'account di servizio"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Elimina un account di servizio e le relative associazioni di ruolo; i token coniati vengono revocati entro pochi secondi."
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "ID dell'account di servizio"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "Rinominare un account di servizio per identificare l'integrazione che serve. Gestisci le sue autorizzazioni con le azioni di associazione dei ruoli."
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "ID dell'account di servizio"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Ruotare il segreto client OAuth di un account di servizio; il segreto precedente e i relativi token vengono revocati in pochi secondi e il nuovo segreto viene restituito una sola volta.\n\n**Salva il segreto:** conserva `client_secret` in modo sicuro quando viene restituito; non può essere riletto. Aggiorna le connessioni che utilizzano questo account di servizio dopo la rotazione."
         },
         "app.UGluZWNvbmVBZG1pbg.action.cm90YXRlLXNlcnZpY2UtYWNjb3VudC1zZWNyZXQ.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "ID dell'account di servizio"
         },
         "app.UGluZWNvbmVBZG1pbg.action.cm90YXRlLXNlcnZpY2UtYWNjb3VudC1zZWNyZXQ.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1484,11 +1484,11 @@
           "message": "L'ID risorsa dell'`principal_type` selezionato, da **Elenca utenti**, **Elenca account di servizio**, **Elenca chiavi API progetto** o **Elenca inviti**. Per un account di servizio, utilizza `id`, non OAuth2 `client_id`."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Tipo di risorsa"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Tipo di risorsa"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.desc": {
@@ -1656,11 +1656,11 @@
           "message": "L'ID risorsa dell'`principal_type` selezionato, da **Elenca utenti**, **Elenca account di servizio**, **Elenca chiavi API progetto** o **Elenca inviti**. Per un account di servizio, utilizza `id`, non OAuth2 `client_id`."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Tipo di risorsa"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Tipo di risorsa"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.desc": {

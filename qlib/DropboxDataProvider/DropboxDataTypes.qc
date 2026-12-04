@@ -26,7 +26,7 @@
 public namespace DropboxDataProvider {
 #! Common field describing the path of an existing file
 const FilePathField = {
-    "display_name": "File Path",
+    "display_name": "File path",
     "short_desc": "The path of the file",
     "desc": "The path of the file in the Dropbox account, starting at the account root, for example "
         "`/reports/2026-q1.pdf`",
@@ -226,7 +226,7 @@ public class DropboxSearchRequestDataType inherits HashDataType {
                 "default_value": DefaultPageSize,
             },
             "order_by": {
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "The sort order for matches",
                 "desc": "The sort order for matches",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -234,7 +234,7 @@ public class DropboxSearchRequestDataType inherits HashDataType {
                 "allowed_values": SearchOrderValues,
             },
             "file_status": {
-                "display_name": "File Status",
+                "display_name": "File status",
                 "short_desc": "Whether to match active or deleted files",
                 "desc": "Whether to match active or deleted files",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -862,13 +862,13 @@ public class DropboxAccountInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "display_name": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "The account holder's full name",
                 "desc": "The account holder's full name as Dropbox displays it",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "given_name": {
-                "display_name": "Given Name",
+                "display_name": "Given name",
                 "short_desc": "The account holder's given name",
                 "desc": "The account holder's given name",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -898,7 +898,7 @@ public class DropboxAccountInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "account_type": {
-                "display_name": "Account Type",
+                "display_name": "Account type",
                 "short_desc": "The kind of Dropbox account",
                 "desc": "The kind of Dropbox account: `basic`, `pro`, or `business`.\n\n"
                     "Several capabilities depend on this; a shared link cannot be password-protected on a "
@@ -987,7 +987,7 @@ public class DropboxSpaceUsageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "allocation_type": {
-                "display_name": "Allocation Type",
+                "display_name": "Allocation type",
                 "short_desc": "Whether the quota is personal or shared with a team",
                 "desc": "Whether the quota is the account's own (`individual`) or shared with a Dropbox "
                     "Business team (`team`)",
@@ -1094,7 +1094,7 @@ public class DropboxCheckJobStatusRequestDataType inherits HashDataType {
                 "required": True,
             },
             "job_type": {
-                "display_name": "Job Type",
+                "display_name": "Job type",
                 "short_desc": "Which operation started the job",
                 "desc": "Which operation started the job.\n\n"
                     "Dropbox has a separate status endpoint per operation, so the kind of job has to be named "
@@ -1266,7 +1266,7 @@ public class DropboxRenderedContentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "mime_type": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "The MIME type of the rendered content",
                 "desc": "The MIME type of the rendered content",
                 "type": AbstractDataProviderTypeMap."*string",

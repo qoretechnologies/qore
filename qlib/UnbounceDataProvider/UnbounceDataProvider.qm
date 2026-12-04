@@ -93,7 +93,7 @@ module UnbounceDataProvider {
                     "ref_data": "accounts",
                 },
                 "sort_order": <ActionOptionInfo>{
-                    "display_name": "Sort Order",
+                    "display_name": "Sort order",
                     "short_desc": "Sort direction",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
@@ -175,7 +175,7 @@ module UnbounceDataProvider {
                     "ref_data": "sub_accounts",
                 },
                 "sort_order": <ActionOptionInfo>{
-                    "display_name": "Sort Order",
+                    "display_name": "Sort order",
                     "short_desc": "Sort direction",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
@@ -256,7 +256,7 @@ module UnbounceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "sort_order": <ActionOptionInfo>{
-                    "display_name": "Sort Order",
+                    "display_name": "Sort order",
                     "short_desc": "Sort direction",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
@@ -331,7 +331,7 @@ module UnbounceDataProvider {
                     "ref_data": "sub_accounts",
                 },
                 "sort_order": <ActionOptionInfo>{
-                    "display_name": "Sort Order",
+                    "display_name": "Sort order",
                     "short_desc": "Sort direction",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
@@ -403,7 +403,7 @@ module UnbounceDataProvider {
                     ),
                 },
                 "sort_order": <ActionOptionInfo>{
-                    "display_name": "Sort Order",
+                    "display_name": "Sort order",
                     "short_desc": "Sort direction",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
@@ -519,7 +519,7 @@ module UnbounceDataProvider {
                     "ref_data": "leads",
                 },
                 "sort_order": <ActionOptionInfo>{
-                    "display_name": "Sort Order",
+                    "display_name": "Sort order",
                     "short_desc": "Sort direction",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (

@@ -604,7 +604,7 @@
           "message": "Inclure uniquement les sources de la dernière année"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "Jetons max."
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bWF4X3Rva2Vucw.short_desc": {
@@ -712,7 +712,7 @@
           "message": "Liste de codes de langue ISO 639-1 pour filtrer les résultats de recherche. 10 langues au maximum"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Format de réponse"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Inclure uniquement les sources de la dernière année"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "Jetons max."
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bWF4X3Rva2Vucw.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Liste de codes de langue ISO 639-1 pour filtrer les résultats de recherche. 10 langues au maximum"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Format de réponse"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "Inclure uniquement les sources de la dernière année"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "Jetons max."
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bWF4X3Rva2Vucw.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Liste de codes de langue ISO 639-1 pour filtrer les résultats de recherche. 10 langues au maximum"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Format de réponse"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -2512,7 +2512,7 @@
           "message": "Nombre maximal de résultats de recherche à renvoyer. Plage : 1-20, valeur par défaut : 10"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "Jetons max."
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vucw.short_desc": {

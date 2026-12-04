@@ -496,7 +496,7 @@
           "message": "Календар, з якого потрібно перелічити події"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Час початку"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Нижня межа (не включно) часу закінчення події; повертаються лише події, які закінчуються після цього часу. Типово фільтрація за часом закінчення не виконується"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Час закінчення"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Якщо `True`, повторювані події розгортаються на окремі екземпляри, і повертаються лише одноразові події та екземпляри повторюваних подій, але не самі базові повторювані події. Якщо `False`, кожна повторювана подія повертається один раз із правилом повторення замість своїх екземплярів. Має бути `True`, щоб упорядкувати результат за часом початку"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Упорядкувати за"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.short_desc": {
@@ -576,7 +576,7 @@
           "message": "Довільні пошукові терміни для пошуку подій, які відповідають цим термінам у полях `summary`, `description` і `location`, у відображуваних іменах та адресах електронної пошти учасників і організаторів, а також у властивостях робочого місця"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.short_desc": {
@@ -588,7 +588,7 @@
           "message": "Токен, який вказує, яку сторінку результатів повернути; щоб отримати наступну сторінку, використовуйте значення `nextPageToken` з попередньої відповіді"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
+          "source": "Show deleted",
           "message": "Показувати видалені"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Максимальна кількість записів списку календарів, що повертаються на одній сторінці результатів; неповні сторінки можна виявити за непорожнім полем `nextPageToken` у відповіді. Типове значення — `100`; розмір сторінки ніколи не може перевищувати `250`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.short_desc": {

@@ -1703,6 +1703,11 @@ DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_base_policy_manager_ref();
 /** (dbg_sandbox_drop_policy(), issues #6913, #6942)
 */
 DLLLOCAL QoreSandboxManager* qore_sandbox_dbg_filter_policy(QoreSandboxManager* sm);
+
+//! Makes the policy managers of \a pgm look as if they could not be referenced on the thread; returns the old Program
+/** (dbg_sandbox_unresolve_program(), issue #8133); nullptr ends it
+*/
+DLLLOCAL const QoreProgram* qore_sandbox_dbg_set_unresolved_program(const QoreProgram* pgm);
 #endif
 
 //! Returns true if \a sm, or a composition that it is a member of, governs the code running on the current thread
@@ -4128,7 +4133,7 @@ DLLLOCAL extern std::atomic<int> qore_sandbox_interrupt_count;
 #ifdef DEBUG
 //! Test hook of the current thread called by QoreSandboxManager::requestInterrupt() between its increment of
 //! qore_sandbox_interrupt_count and its setting of the interrupt bit; see dbg_sandbox_interrupt_request_window()
-DLLLOCAL extern thread_local void (*qore_sandbox_interrupt_request_hook)(QoreSandboxManager* sm);
+DLLLOCAL extern thread_local constinit void (*qore_sandbox_interrupt_request_hook)(QoreSandboxManager* sm);
 #endif
 
 //! Gives the Program of a module (a registered user module, or an AOT module) module lifetime
@@ -4257,11 +4262,11 @@ DLLLOCAL bool qore_module_cleanup_handle_held(int64 id);
 //! returns the number of handles of handed-over module cleanup work that are held (qore#7239)
 DLLLOCAL size_t qore_module_cleanup_handle_count();
 //! true while the current thread runs a dispatcher item that the module cleanup counts (qore#7239)
-DLLLOCAL extern thread_local bool qore_module_cleanup_counted_item_running;
+DLLLOCAL extern thread_local constinit bool qore_module_cleanup_counted_item_running;
 
 //! the owner of the dispatcher item that the module cleanup counts and that the current thread runs, if any
 //! (qore#7239)
-DLLLOCAL extern thread_local const std::string* qore_module_cleanup_counted_owner;
+DLLLOCAL extern thread_local constinit const std::string* qore_module_cleanup_counted_owner;
 
 //! marks the dispatcher item that the current thread runs as work that the module cleanup counts (qore#7239)
 class QoreModuleCleanupCountedWorkScope {
@@ -4346,7 +4351,7 @@ DLLLOCAL bool qore_module_entry_refusals_only(ExceptionSink* xsink);
 DLLLOCAL bool qore_module_cleanup_handed_over_work();
 
 //! True while the current thread runs a task that the module cleanup counts (ThreadTask::run(), qore#7027)
-DLLLOCAL extern thread_local bool qore_module_cleanup_task_running;
+DLLLOCAL extern thread_local constinit bool qore_module_cleanup_task_running;
 
 //! Keeps the Programs of the modules open to the calling thread while it runs work that the module cleanup handed
 //! over, if \a delegate (the result of qore_module_cleanup_delegation() in the handing thread) is true
@@ -7267,7 +7272,7 @@ DLLLOCAL const pthread_mutexattr_t* qore_recursive_mutex_attr();
 //! the count that the current thread adds to thread_counter (its own run, or the ThreadPool task it runs)
 /** A child process created with fork() by the thread keeps only this count; see QoreForkHandlers.h
 */
-DLLLOCAL extern thread_local int qore_thread_counter_share;
+DLLLOCAL extern thread_local constinit int qore_thread_counter_share;
 
 //! The bound, in milliseconds, of the waits of the end of the process for threads that do not end: exit() for the
 //! threads that are ending (qore_exit_process()), and the deletion of the Program of the script for the foreign threads
@@ -7282,12 +7287,12 @@ DLLLOCAL int64 qore_process_end_foreign_wait_ms();
 //! Sets the bound of qore_process_end_foreign_wait_ms(); for the tests (dbg_set_process_end_foreign_wait())
 DLLLOCAL void qore_set_process_end_foreign_wait_ms(int64 ms);
 //! the count that the current thread adds to tp_thread_counter (an external-lifecycle thread until it is joined)
-DLLLOCAL extern thread_local int qore_tp_thread_counter_share;
+DLLLOCAL extern thread_local constinit int qore_tp_thread_counter_share;
 
 #ifdef DEBUG
 //! called by QoreThreadList::cancelThread() before it publishes a claimed cancellation request, if set; tests use it
 //! to publish after the thread has ended (dbg_cancel_thread_after_end())
-DLLLOCAL extern thread_local std::function<void()>* qore_dbg_cancel_before_publish;
+DLLLOCAL extern thread_local constinit std::function<void()>* qore_dbg_cancel_before_publish;
 #endif
 
 #ifdef QORE_HAVE_THREAD_NAME

@@ -8,7 +8,7 @@
           "message": "與 [AWS Bedrock](https://aws.amazon.com/bedrock/) 的連接，透過 SigV4 簽署的 REST 請求執行對話、嵌入與模型管理操作。\n\n執行時端點由 `aws_region` 決定。驗證使用明確提供的存取金鑰，否則使用標準 AWS 環境、ECS 任務角色或 IMDSv2 憑證鏈。可選的角色 ARN 在解析基本憑證後，使用 STS AssumeRole。連接測試會發出已驗證、無推論的 `ListFoundationModels` 請求。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AWS Bedrock Connection",
+          "source": "AWS Bedrock connection",
           "message": "AWS Bedrock 連接"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.desc": {

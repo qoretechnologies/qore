@@ -46,7 +46,7 @@ public class TableauCreateProjectRequestDataType inherits HashDataType {
             },
             "parent_project_id": {
                 "type": StringOrNothingType,
-                "display_name": "Parent Project ID",
+                "display_name": "Parent project ID",
                 "short_desc": "The parent project ID",
                 "desc": "The ID of the parent project, if creating a nested project",
                 "example_value": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",

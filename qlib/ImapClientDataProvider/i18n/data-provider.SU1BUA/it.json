@@ -412,7 +412,7 @@
           "message": "Flag da impostare sul messaggio memorizzato (es: `\\Seen`)"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.display_name": {
-          "source": "Internal Date",
+          "source": "Internal date",
           "message": "Data interna"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "I criteri di ricerca IMAP che determinano quali nuovi messaggi vengono segnalati.\n\nLa corrispondenza avviene sul server, pertanto i messaggi non corrispondenti non vengono mai trasferiti; ad esempio `UNSEEN FROM \"orders@example.com\"` reagisce solo alla posta non letta proveniente da un mittente"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "I criteri di ricerca IMAP che determinano quali nuovi messaggi vengono segnalati.\n\nLa corrispondenza avviene sul server, pertanto i messaggi non corrispondenti non vengono mai trasferiti; ad esempio `UNSEEN FROM \"orders@example.com\"` reagisce solo alla posta non letta proveniente da un mittente"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

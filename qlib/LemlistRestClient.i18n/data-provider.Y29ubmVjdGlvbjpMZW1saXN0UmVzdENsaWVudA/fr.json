@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST Lemlist pour le marketing par e-mail et la gestion des campagnes de prospection.\n\nLemlist est une plateforme d'engagement commercial permettant des campagnes de prospection personnalisées, la gestion des leads et l'automatisation des e-mails.\n\n**Limites de débit :**\n- 20 requêtes toutes les 2 secondes par clé API\n- Les en-têtes de limitation de débit sont inclus dans toutes les réponses"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Lemlist REST Connection",
+          "source": "Lemlist REST connection",
           "message": "Connexion REST Lemlist"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

@@ -688,8 +688,8 @@
           "message": "High reasoning effort"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
-          "message": "Response Format"
+          "source": "Response format",
+          "message": "Response format"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
           "source": "The response format",
@@ -748,8 +748,8 @@
           "message": "Configuration for web search integration with date ranges, sources, and citation options"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
-          "message": "From Date"
+          "source": "From date",
+          "message": "From date"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
           "source": "Start date for search results (ISO-8601)",
@@ -844,8 +844,8 @@
           "message": "Specific sources to query for web search"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
-          "message": "To Date"
+          "source": "To date",
+          "message": "To date"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
           "source": "End date for search results (ISO-8601)",
@@ -1336,8 +1336,8 @@
           "message": "High reasoning effort"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
-          "message": "Response Format"
+          "source": "Response format",
+          "message": "Response format"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
           "source": "The response format",
@@ -1396,8 +1396,8 @@
           "message": "Configuration for web search integration with date ranges, sources, and citation options"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
-          "message": "From Date"
+          "source": "From date",
+          "message": "From date"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
           "source": "Start date for search results (ISO-8601)",
@@ -1492,8 +1492,8 @@
           "message": "Specific sources to query for web search"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
-          "message": "To Date"
+          "source": "To date",
+          "message": "To date"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
           "source": "End date for search results (ISO-8601)",
@@ -1912,8 +1912,8 @@
           "message": "Maximum number of tokens that can be generated in a response, including both output and reasoning tokens"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
-          "message": "Previous Response ID"
+          "source": "Previous response ID",
+          "message": "Previous response ID"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
           "source": "Prior response ID for continuation",
@@ -2296,8 +2296,8 @@
           "message": "Configuration for web search integration"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
-          "message": "From Date"
+          "source": "From date",
+          "message": "From date"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
           "source": "Start date for search results (ISO-8601)",
@@ -2392,8 +2392,8 @@
           "message": "Specific sources to query for web search"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
-          "message": "To Date"
+          "source": "To date",
+          "message": "To date"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
           "source": "End date for search results (ISO-8601)",
@@ -2836,8 +2836,8 @@
           "message": "Maximum number of tokens that can be generated in a response, including both output and reasoning tokens"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
-          "message": "Previous Response ID"
+          "source": "Previous response ID",
+          "message": "Previous response ID"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
           "source": "Prior response ID for continuation",
@@ -3220,8 +3220,8 @@
           "message": "Configuration for web search integration"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
-          "message": "From Date"
+          "source": "From date",
+          "message": "From date"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
           "source": "Start date for search results (ISO-8601)",
@@ -3316,8 +3316,8 @@
           "message": "Specific sources to query for web search"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
-          "message": "To Date"
+          "source": "To date",
+          "message": "To date"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
           "source": "End date for search results (ISO-8601)",
@@ -3760,8 +3760,8 @@
           "message": "Maximum number of tokens that can be generated in a response, including both output and reasoning tokens"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
-          "message": "Previous Response ID"
+          "source": "Previous response ID",
+          "message": "Previous response ID"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
           "source": "Prior response ID for continuation",
@@ -4144,8 +4144,8 @@
           "message": "Configuration for web search integration"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
-          "message": "From Date"
+          "source": "From date",
+          "message": "From date"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
           "source": "Start date for search results (ISO-8601)",
@@ -4240,8 +4240,8 @@
           "message": "Specific sources to query for web search"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
-          "message": "To Date"
+          "source": "To date",
+          "message": "To date"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
           "source": "End date for search results (ISO-8601)",

@@ -120,6 +120,8 @@ public class NdjsonEncodingErrorsTest inherits QUnit::Test {
     }
 
     private metadataTest() {
+        assertEq("File path",
+            NdjsonDataProvider::NdjsonReadDataProvider::ConstructorOptions{"path"}.display_name);
         hash<DataProviderOptionInfo> info = NdjsonReadDataProvider::ConstructorOptions.encoding_errors;
         assertEq("raise", info.default_value);
         assertEq(("raise", "latin1", "keep"), map $1.value, info.allowed_values);

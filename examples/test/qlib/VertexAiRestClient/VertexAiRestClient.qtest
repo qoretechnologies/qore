@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../LiveProviderTest.qm
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires Logger
 %requires Mime
@@ -742,6 +743,8 @@ public class VertexAiTest inherits QUnit::Test {
     }
 
     private connectionTest() {
+        assertEq("Google Vertex AI connection",
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("vertex-ai").display_name);
         VertexAiTest::checkJson(self);
         VertexAiRestClient::VertexAiRestConnection conn(
             "vertex-test", "test", "", NOTHING, {

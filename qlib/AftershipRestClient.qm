@@ -171,7 +171,7 @@ public class AftershipRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("AftershipRestClient",
             "AftershipRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Aftership REST Connection",
+            "display_name": "Aftership REST connection",
             "short_desc": "A connection to the Aftership REST API",
             "desc": "A connection to the Aftership REST API for package tracking and returns management.\n\n"
                 "Requires an API key (set as `apikey`) from the "

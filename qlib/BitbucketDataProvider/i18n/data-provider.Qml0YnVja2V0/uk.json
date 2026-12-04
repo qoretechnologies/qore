@@ -400,7 +400,7 @@
           "message": "owner"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Сортувати за"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.c29ydA.short_desc": {
@@ -1928,7 +1928,7 @@
           "message": "[Вираз фільтра](https://developer.atlassian.com/cloud/bitbucket/rest/intro/#filtering) Bitbucket, наприклад: `state = \"OPEN\"` або `updated_on > 2026-01-01`.\n\nПоля, які можна вказати у фільтрі, відрізняються для кожної колекції та описані в документації кінцевої точки."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Сортувати за"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.c29ydA.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "[Вираз фільтра](https://developer.atlassian.com/cloud/bitbucket/rest/intro/#filtering) Bitbucket, наприклад: `state = \"OPEN\"` або `updated_on > 2026-01-01`.\n\nПоля, які можна вказати у фільтрі, відрізняються для кожної колекції та описані в документації кінцевої точки."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Сортувати за"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.c29ydA.short_desc": {
@@ -3812,7 +3812,7 @@
           "message": "Робоча область для роботи, вказана як її slug або як її UUID у дужках.\n\nУсе інше в межах робочої області (репозиторії, учасники) береться з цієї робочої області, тому її зміна призводить до їх повторного зчитування."
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Пошуковий запит"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -3872,7 +3872,7 @@
           "message": "UUID облікового запису у фігурних дужках, наприклад `{account UUID}`, АБО ідентифікатор облікового запису Atlassian."
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Пошуковий запит"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -3932,7 +3932,7 @@
           "message": "Обліковий запис для пошуку: ім'я користувача або UUID у фігурних дужках"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Пошуковий запит"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "Фільтрувати робочі простори залежно від того, чи має користувач права адміністратора."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Сортувати за"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.c29ydA.short_desc": {

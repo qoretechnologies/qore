@@ -1251,7 +1251,9 @@ if (NOT NGHTTP2_FOUND_SYSTEM)
     set(_SAVE_NG2_ENABLE_DOC ${ENABLE_DOC})
     set(_SAVE_NG2_PIC ${CMAKE_POSITION_INDEPENDENT_CODE})
     set(_QORE_NGHTTP2_DISABLE_FIND_PACKAGE_DEFINED)
-    set(_QORE_NGHTTP2_DISABLED_FIND_PACKAGES Jansson Libevent Jemalloc)
+    # nghttp2 looks for ngtcp2 and nghttp3 only for its HTTP/3 applications, which a lib-only build does not build;
+    # a cached path of an ngtcp2 or nghttp3 that is no longer installed would otherwise fail the configuration
+    set(_QORE_NGHTTP2_DISABLED_FIND_PACKAGES Jansson Libevent Jemalloc Libngtcp2 Libnghttp3)
     foreach(_qore_pkg IN LISTS _QORE_NGHTTP2_DISABLED_FIND_PACKAGES)
         set(_qore_var "CMAKE_DISABLE_FIND_PACKAGE_${_qore_pkg}")
         if (DEFINED ${_qore_var})
@@ -3200,6 +3202,11 @@ add_executable(qore-aot-dot-target-test examples/test/ir/aot_dot_target.cpp)
 target_include_directories(qore-aot-dot-target-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-aot-dot-target-test PRIVATE libqore)
+# the in-place int push helpers of native code (#5578); see examples/test/ir/IRNativeIntListPush.qtest
+add_executable(qore-native-int-list-push-test examples/test/ir/native_int_list_push.cpp)
+target_include_directories(qore-native-int-list-push-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-native-int-list-push-test PRIVATE libqore)
 add_executable(qore-user-signature-link-test examples/test/ir/user_signature_link.cpp)
 target_include_directories(qore-user-signature-link-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)

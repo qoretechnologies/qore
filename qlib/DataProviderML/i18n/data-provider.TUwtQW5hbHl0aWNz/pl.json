@@ -404,7 +404,7 @@
           "message": "Lista nazw pól, dla których mają zostać obliczone analizy; każde pole musi zawierać wartości numeryczne w rekordach wejściowych; obsługuje notację z kropką dla pól zagnieżdżonych (np. `sensor.temperature`)"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Rozmiar okna"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.d2luZG93X3NpemU.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Lista nazw pól, dla których mają zostać obliczone analizy; każde pole musi zawierać wartości numeryczne w rekordach wejściowych; obsługuje notację z kropką dla pól zagnieżdżonych (np. `sensor.temperature`)"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Rozmiar okna"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.d2luZG93X3NpemU.short_desc": {

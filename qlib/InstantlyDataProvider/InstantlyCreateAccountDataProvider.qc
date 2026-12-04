@@ -39,7 +39,7 @@ public class InstantlyCreateAccountRequestDataType inherits HashDataType {
             },
             "provider_code": {
                 "type": IntOrNothingType,
-                "display_name": "Provider Code",
+                "display_name": "Provider code",
                 "short_desc": "Email provider code",
                 "desc": "The email provider code: `1` = Custom IMAP/SMTP, `2` = Google, `3` = Microsoft, "
                     "`4` = AWS, `8` = AirMail",

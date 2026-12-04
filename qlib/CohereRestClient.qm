@@ -166,7 +166,7 @@ public class CohereRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("CohereRestClient",
             "CohereRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Cohere REST Connection",
+            "display_name": "Cohere REST connection",
             "short_desc": "A connection to the Cohere REST API",
             "desc": "A connection to the [Cohere](https://cohere.com) REST API for chat, "
                 "embeddings, reranking, and classification.\n\n"

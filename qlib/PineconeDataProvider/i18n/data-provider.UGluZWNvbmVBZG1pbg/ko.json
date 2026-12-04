@@ -712,7 +712,7 @@
           "message": "API 키의 구성과 역할을 읽고 액세스를 검토하세요. 응답에서 비밀이 제외됩니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LWFwaS1rZXk.option.YXBpX2tleV9pZA.display_name": {
-          "source": "API Key ID",
+          "source": "API key ID",
           "message": "API 키 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LWFwaS1rZXk.option.YXBpX2tleV9pZA.short_desc": {
@@ -736,7 +736,7 @@
           "message": "통합이 중단되거나 자격 증명을 교체해야 하는 경우 프로젝트 API 키를 취소합니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.display_name": {
-          "source": "API Key ID",
+          "source": "API key ID",
           "message": "API 키 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "API 키의 이름이나 역할을 변경하여 API 키가 제공하는 통합에 맞게 액세스를 유지하세요."
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.display_name": {
-          "source": "API Key ID",
+          "source": "API key ID",
           "message": "API 키 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.short_desc": {
@@ -1000,11 +1000,11 @@
           "message": "프로젝트 UUID. `resource_type`이 `project`인 경우 필수입니다. `organization` 범위는 생략하세요."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.desc": {
@@ -1240,11 +1240,11 @@
           "message": "프로젝트 UUID. `resource_type`이 `project`인 경우 필수입니다. `organization` 범위는 생략하세요."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.desc": {
@@ -1336,7 +1336,7 @@
           "message": "통합의 ID를 검토하려면 서비스 계정의 세부정보를 읽어보세요. 해당 비밀은 생성되거나 회전된 경우에만 사용할 수 있습니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "서비스 계정 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "서비스 계정 및 해당 역할 결합을 삭제합니다. 발행된 토큰은 몇 초 내에 취소됩니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "서비스 계정 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "서비스 계정의 이름을 변경하여 서비스 계정이 제공하는 통합을 식별합니다. 역할 바인딩 작업을 통해 권한을 관리하세요."
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "서비스 계정 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "서비스 계정의 OAuth 클라이언트 비밀번호를 순환합니다. 이전 비밀과 해당 토큰은 몇 초 내에 취소되고 새 비밀은 한 번만 반환됩니다.\n\n**비밀번호를 저장하세요.** 반환 시 `client_secret`를 안전하게 보관하세요. 다시 읽을 수 없습니다. 교체 후 이 서비스 계정을 사용하는 연결을 업데이트하세요."
         },
         "app.UGluZWNvbmVBZG1pbg.action.cm90YXRlLXNlcnZpY2UtYWNjb3VudC1zZWNyZXQ.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "서비스 계정 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.cm90YXRlLXNlcnZpY2UtYWNjb3VudC1zZWNyZXQ.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1484,11 +1484,11 @@
           "message": "**사용자 나열**, **서비스 계정 나열**, **프로젝트 API 키 나열** 또는 **초대 나열**에서 선택한 `principal_type`의 리소스 ID입니다. 서비스 계정의 경우 OAuth2 `client_id`가 아닌 `id`를 사용하세요."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.desc": {
@@ -1656,11 +1656,11 @@
           "message": "**사용자 나열**, **서비스 계정 나열**, **프로젝트 API 키 나열** 또는 **초대 나열**에서 선택한 `principal_type`의 리소스 ID입니다. 서비스 계정의 경우 OAuth2 `client_id`가 아닌 `id`를 사용하세요."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.desc": {

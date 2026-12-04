@@ -556,7 +556,7 @@
           "message": "Der Wert, nach dem Sie suchen möchten."
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cGVyX3BhZ2U.short_desc": {
@@ -648,7 +648,7 @@
           "message": "Listet Kontakte auf, die neuesten zuerst.\n\nDies wird exportiert, damit die Kontakt-Dropdowns eine aufrufbare Aktion haben; **Search Contacts** ist zu wählen, wenn eine Teilmenge von Kontakten benötigt wird.\n\nDie Intercom-Beschreibung deklariert für diesen Vorgang keine Paginierungsargumente, obwohl eine paginierte Antwort zurückgegeben wird; `per_page` und `starting_after` werden hinzugefügt, wenn das Schema importiert wird. Siehe `IntercomSchema`."
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.cGVyX3BhZ2U.short_desc": {
@@ -948,7 +948,7 @@
           "message": "Ein Hash von Schlüssel-Wert-Paaren mit allen weiteren Daten über das Unternehmen, die Intercom speichern soll."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlT3JVcGRhdGVDb21wYW55.option.cmVtb3RlX2NyZWF0ZWRfYXQ.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "Erstellt am"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlT3JVcGRhdGVDb21wYW55.option.cmVtb3RlX2NyZWF0ZWRfYXQ.short_desc": {
@@ -996,7 +996,7 @@
           "message": "Die abzurufende Ergebnisseite. Standardwert ist die erste Seite"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbXBhbmllcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbXBhbmllcw.option.cGVyX3BhZ2U.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "Die Kennung des Kontakts, die von Intercom bereitgestellt wird."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.display_name": {
-          "source": "Contact Type",
+          "source": "Contact type",
           "message": "Kontakttyp"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Der Wert, nach dem Sie suchen möchten."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cGVyX3BhZ2U.short_desc": {
@@ -1756,7 +1756,7 @@
           "message": "Erfasst ein Datenereignis für einen Kontakt – eine Registrierung, einen Kauf, eine verwendete Funktion.\n\nDer Kontakt wird auf genau eine von drei Arten benannt: `id` ist dessen Kennung in Intercom, `user_id` ist die externe Kennung aus Ihrem eigenen System und `email` ist die Adresse. Geben Sie eine davon an.\n\n`metadata` enthält bis zu fünf Werte, die das Ereignis selbst beschreiben."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.ZXZlbnRfbmFtZQ.display_name": {
-          "source": "Event Name",
+          "source": "Event name",
           "message": "Ereignisname"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.ZXZlbnRfbmFtZQ.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "Listet die Hilfecenter-Artikel des Workspaces auf.\n\nDie Beschreibung von Intercom deklariert für diese Operation keine Paginierungsargumente, obwohl sie einen paginierten Umschlag zurückgibt; `per_page` und `starting_after` werden hinzugefügt, wenn das Schema importiert wird. Siehe `IntercomSchema`."
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.cGVyX3BhZ2U.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "Listet die Hilfecenter-Sammlungen auf, unter denen Artikel abgelegt werden können.\n\nDies wird exportiert, damit das übergeordnete Dropdown von **Artikel erstellen** eine Aktion zum Aufrufen hat.\n\nSammlungen sind verschachtelt: Eine Sammlung mit `parent_id` befindet sich innerhalb einer anderen. Was in früheren API-Versionen als *Abschnitt* bezeichnet wurde, wird hier als verschachtelte Sammlung zurückgegeben – Intercom hat Abschnitte in Version 2.10 entfernt."
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.cGVyX3BhZ2U.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "Entwurf"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.cGFyZW50X3R5cGU.display_name": {
-          "source": "Parent Type",
+          "source": "Parent type",
           "message": "Übergeordneter Typ"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.cGFyZW50X3R5cGU.short_desc": {
@@ -4440,7 +4440,7 @@
           "message": "Die Unterhaltung, auf die geantwortet werden soll"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.bWVzc2FnZV90eXBl.display_name": {
-          "source": "Message Type",
+          "source": "Message type",
           "message": "Nachrichtentyp"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.bWVzc2FnZV90eXBl.short_desc": {
@@ -4500,7 +4500,7 @@
           "message": "Die URLs von Dateien, die an die Antwort angehängt werden sollen; Intercom akzeptiert bis zu fünf"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.Y3JlYXRlZF9hdA.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "Erstellt am"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.Y3JlYXRlZF9hdA.short_desc": {

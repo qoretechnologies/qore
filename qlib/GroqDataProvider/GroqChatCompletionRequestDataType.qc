@@ -37,7 +37,7 @@ public class GroqChatToolCallDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "type": {
-                "display_name": "Tool Type",
+                "display_name": "Tool type",
                 "short_desc": "Type of tool invoked",
                 "desc": "Type of tool invoked.  `function` is the only supported type for "
                     "OpenAI-compatible tool calling.",
@@ -97,7 +97,7 @@ public class GroqChatMessageDataType inherits HashDataType {
                 "example_value": "Summarize this invoice.",
             },
             "name": {
-                "display_name": "Author Name",
+                "display_name": "Author name",
                 "short_desc": "Optional name of the author",
                 "desc": "Optional name identifying the specific author of the message.",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -289,7 +289,7 @@ public class GroqChatCompletionRequestDataType inherits HashDataType {
                 "example_value": 0.7,
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Maximum tokens to emit in the completion",
                 "desc": "Legacy output limit. Prefer `max_completion_tokens`; do not supply both.",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -355,7 +355,7 @@ public class GroqChatCompletionRequestDataType inherits HashDataType {
                 ),
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "Force structured output (e.g. JSON)",
                 "desc": "Hash that forces a structured response shape.  The most common use is "
                     "JSON mode: `{type: \"json_object\"}`.",

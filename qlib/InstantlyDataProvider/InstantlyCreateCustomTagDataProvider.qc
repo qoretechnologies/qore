@@ -39,7 +39,7 @@ public class InstantlyCreateCustomTagRequestDataType inherits HashDataType {
             },
             "resource_type": {
                 "type": StringOrNothingType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "Resource type",
                 "desc": "The resource type the tag applies to (e.g., account, campaign)",
             },

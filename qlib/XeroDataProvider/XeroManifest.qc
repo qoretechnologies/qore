@@ -331,7 +331,7 @@ public class XeroManifest {
 
         #! Overlay for the \c pageSize argument
         const PageSizeOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Page Size",
+            "display_name": "Page size",
             "short_desc": "How many records to return in one page",
             "desc": "How many records to return in one page. Xero's default is 100 and its maximum is "
                 + MaxPageSize + ".",
@@ -495,7 +495,7 @@ public class XeroManifest {
                                 },
                             },
                             "LineItems": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Line Items",
+                                "display_name": "Line items",
                                 "preselected": True,
                                 "fields": {
                                     "AccountID": <RestSchemaFieldOverlayInfo>{
@@ -504,17 +504,17 @@ public class XeroManifest {
                                         "supports_custom_values": True,
                                     },
                                     "AccountCode": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Account Code",
+                                        "display_name": "Account code",
                                         "ref_data": RefAccountCode,
                                         "supports_custom_values": True,
                                     },
                                     "ItemCode": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Item Code",
+                                        "display_name": "Item code",
                                         "ref_data": RefItemCode,
                                         "supports_custom_values": True,
                                     },
                                     "TaxType": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Tax Type",
+                                        "display_name": "Tax type",
                                         "ref_data": RefTaxType,
                                         "supports_custom_values": True,
                                     },
@@ -604,7 +604,7 @@ public class XeroManifest {
                                 },
                             },
                             "LineItems": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Line Items",
+                                "display_name": "Line items",
                                 "preselected": True,
                                 "fields": {
                                     "AccountID": <RestSchemaFieldOverlayInfo>{
@@ -613,12 +613,12 @@ public class XeroManifest {
                                         "supports_custom_values": True,
                                     },
                                     "ItemCode": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Item Code",
+                                        "display_name": "Item code",
                                         "ref_data": RefItemCode,
                                         "supports_custom_values": True,
                                     },
                                     "TaxType": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Tax Type",
+                                        "display_name": "Tax type",
                                         "ref_data": RefTaxType,
                                         "supports_custom_values": True,
                                     },
@@ -656,7 +656,7 @@ public class XeroManifest {
                                 },
                             },
                             "LineItems": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Line Items",
+                                "display_name": "Line items",
                                 "preselected": True,
                                 "fields": {
                                     "AccountID": <RestSchemaFieldOverlayInfo>{
@@ -665,17 +665,17 @@ public class XeroManifest {
                                         "supports_custom_values": True,
                                     },
                                     "AccountCode": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Account Code",
+                                        "display_name": "Account code",
                                         "ref_data": RefAccountCode,
                                         "supports_custom_values": True,
                                     },
                                     "ItemCode": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Item Code",
+                                        "display_name": "Item code",
                                         "ref_data": RefItemCode,
                                         "supports_custom_values": True,
                                     },
                                     "TaxType": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Tax Type",
+                                        "display_name": "Tax type",
                                         "ref_data": RefTaxType,
                                         "supports_custom_values": True,
                                     },
@@ -881,7 +881,7 @@ public class XeroManifest {
                                 },
                             },
                             "LineItems": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Line Items",
+                                "display_name": "Line items",
                                 "preselected": True,
                                 "fields": {
                                     "AccountID": <RestSchemaFieldOverlayInfo>{
@@ -890,17 +890,17 @@ public class XeroManifest {
                                         "supports_custom_values": True,
                                     },
                                     "AccountCode": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Account Code",
+                                        "display_name": "Account code",
                                         "ref_data": RefAccountCode,
                                         "supports_custom_values": True,
                                     },
                                     "ItemCode": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Item Code",
+                                        "display_name": "Item code",
                                         "ref_data": RefItemCode,
                                         "supports_custom_values": True,
                                     },
                                     "TaxType": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Tax Type",
+                                        "display_name": "Tax type",
                                         "ref_data": RefTaxType,
                                         "supports_custom_values": True,
                                     },
@@ -1011,12 +1011,12 @@ public class XeroManifest {
                     "If-Modified-Since"),
                 "fields": AccountingCommon + {"order": OrderOverlay} + PagingOverlay + ModifiedOverlay + {
                     "DateFrom": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Date From",
+                        "display_name": "Date from",
                         "short_desc": "Return only orders dated on or after this day",
                         "codec": XeroCodecs::QueryDate,
                     },
                     "DateTo": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Date To",
+                        "display_name": "Date to",
                         "short_desc": "Return only orders dated on or before this day",
                         "codec": XeroCodecs::QueryDate,
                     },

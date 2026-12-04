@@ -8,7 +8,7 @@
           "message": "Spojenie s Unleashed Software REST API pre správu zásob.\n\nUnleashed je výkonná cloudu založená platforma na správu zásob, ktorá vám umožňuje spravovať produkty, predajné objednávky, nákupné objednávky, zákazníkov, dodávateľov a úrovne zásob.\n\n**Funkcie:**\n- Spravovať zákazníkov a kontaktov zákazníkov\n- Vytvárať a sledovať predajné objednávky\n- Spracovávať kreditné účty\n- Spravovať produkty a zásoby\n- Sledovať úrovne zásob v rôznych skladoch\n\n**Overenie:**\nUnleashed používa overenie podpisom HMAC-SHA256. Je potrebné mať obidva: ID API a kľúč API."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unleashed REST Connection",
+          "source": "Unleashed REST connection",
           "message": "Unleashed REST spojenie"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

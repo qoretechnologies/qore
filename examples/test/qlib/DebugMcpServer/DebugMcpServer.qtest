@@ -104,6 +104,8 @@ public class DebugMcpServerTest inherits QUnit::Test {
 
     # the report of a session: events, output and the end of the program, as JSON objects
     reportTest() {
+        assertEq("Time zone",
+            DebugMcpFields{"time_zone"}.display_name);
         hash<auto> o = DebugMcpSession::summarizeEvent({"type": "event", "event": "interrupt",
             "text": "Paused at exception E at a.q:4 (thread 2)", "hint": "hint (X): h",
             "data": {"func": "exception", "tid": 2, "file": "a.q", "line": 4, "uncaught": True,

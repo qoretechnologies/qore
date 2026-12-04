@@ -385,7 +385,7 @@ public class BitbucketManifest {
 
         #! Overlay shared by the \c sort option of every listing action that offers one
         const SortOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Sort By",
+            "display_name": "Sort by",
             "short_desc": "A field to sort by; prefix with \"-\" to reverse",
             "example_value": "-updated_on",
         };
@@ -901,7 +901,7 @@ public class BitbucketManifest {
                 "fields": PagingOverlay + {
                     "workspace": WorkspaceOverlay,
                     "search_query": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Search Query",
+                        "display_name": "Search query",
                         "short_desc": "Bitbucket code search syntax, ex: \"foo lang:python\"",
                         "preselected": True,
                     },
@@ -924,7 +924,7 @@ public class BitbucketManifest {
                         "preselected": True,
                     },
                     "search_query": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Search Query",
+                        "display_name": "Search query",
                         "preselected": True,
                     },
                 },
@@ -950,7 +950,7 @@ public class BitbucketManifest {
                         "preselected": True,
                     },
                     "search_query": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Search Query",
+                        "display_name": "Search query",
                         "preselected": True,
                     },
                 },

@@ -412,7 +412,7 @@
           "message": "Treść tekstowa do przekonwertowania na osadzenia. Może to być pojedynczy ciąg znaków lub lista ciągów znaków do przetwarzania wsadowego.\n\n**Przykłady**:\n- Pojedynczy tekst: `\"How do I reset my password?\"`\n- Partia: `[\"Product A description\", \"Product B description\", \"Product C description\"]`\n\nMaksymalnie **1000** elementów na żądanie. Całkowite limity tokenów różnią się w zależności od modelu"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.display_name": {
-          "source": "Input Type",
+          "source": "Input type",
           "message": "Typ danych wejściowych"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.short_desc": {
@@ -504,7 +504,7 @@
           "message": "Binarny bez znaku — minimalna pamięć (32x mniej)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
-          "source": "Encoding Format",
+          "source": "Encoding format",
           "message": "Format kodowania"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.short_desc": {

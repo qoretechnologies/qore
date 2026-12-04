@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SendCloud REST Connection",
-          "message": "SendCloud REST Connection"
+          "source": "SendCloud REST connection",
+          "message": "SendCloud REST connection"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "Connect to SendCloud shipping with OAuth2 or HTTP Basic authentication",

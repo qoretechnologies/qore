@@ -134,7 +134,7 @@ public class Cin7CoreUpdateStockAdjustmentRequestDataType inherits HashDataType 
             },
             "AdjustmentDate": {
                 "type": DateOrNothingType,
-                "display_name": "Adjustment Date",
+                "display_name": "Adjustment date",
                 "short_desc": "Date of adjustment",
                 "desc": "The date of the stock adjustment",
             },

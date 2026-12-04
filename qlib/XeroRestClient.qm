@@ -443,7 +443,7 @@ public class XeroRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("XeroRestClient",
             "XeroRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Xero REST Connection",
+            "display_name": "Xero REST connection",
             "short_desc": "A connection to the Xero REST API",
             "desc": "A connection to [Xero](https://www.xero.com) for contacts, invoices, payments, bank "
                 "transactions, quotes, projects and payroll employees.\n\n"

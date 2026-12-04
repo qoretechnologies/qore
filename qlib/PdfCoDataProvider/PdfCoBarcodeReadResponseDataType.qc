@@ -37,7 +37,7 @@ public class PdfCoBarcodeResultDataType inherits HashDataType {
             },
             "TypeName": {
                 "type": StringOrNothingType,
-                "display_name": "Type Name",
+                "display_name": "Type name",
                 "short_desc": "Human-readable barcode type",
                 "desc": "Human-readable barcode type (e.g. `QRCode`, `Code128`)",
             },
@@ -94,7 +94,7 @@ public class PdfCoBarcodeReadResponseDataType inherits HashDataType {
             },
             "pageCount": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Page Count",
+                "display_name": "Page count",
                 "short_desc": "Number of pages scanned",
                 "desc": "The number of pages scanned for barcodes",
             },

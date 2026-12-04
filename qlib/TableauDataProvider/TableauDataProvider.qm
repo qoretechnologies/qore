@@ -495,7 +495,7 @@ module TableauDataProvider {
             "action_val": EVENT_DATASOURCE_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new events (minimum 30 seconds)",
@@ -518,7 +518,7 @@ module TableauDataProvider {
             "action_val": EVENT_DATASOURCE_DELETED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new events (minimum 30 seconds)",
@@ -541,7 +541,7 @@ module TableauDataProvider {
             "action_val": EVENT_DATASOURCE_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new events (minimum 30 seconds)",
@@ -564,7 +564,7 @@ module TableauDataProvider {
             "action_val": EVENT_DATASOURCE_REFRESH_STARTED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new events (minimum 30 seconds)",
@@ -587,7 +587,7 @@ module TableauDataProvider {
             "action_val": EVENT_DATASOURCE_REFRESH_SUCCEEDED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new events (minimum 30 seconds)",
@@ -610,7 +610,7 @@ module TableauDataProvider {
             "action_val": EVENT_DATASOURCE_REFRESH_FAILED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new events (minimum 30 seconds)",
@@ -633,7 +633,7 @@ module TableauDataProvider {
             "action_val": EVENT_WATCH_DATASOURCES,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -656,7 +656,7 @@ module TableauDataProvider {
             "action_val": EVENT_WATCH_PROJECTS,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",

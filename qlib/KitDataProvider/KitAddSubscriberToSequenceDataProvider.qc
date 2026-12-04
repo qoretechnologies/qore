@@ -41,7 +41,7 @@ public class KitAddSubscriberToSequenceRequestDataType inherits HashDataType {
             },
             "email_address": {
                 "type": EmailType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The subscriber's email address",
                 "desc": "The email address of the subscriber to add to the sequence",
                 "required": True,

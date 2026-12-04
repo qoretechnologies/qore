@@ -8,7 +8,7 @@
           "message": "連接到 [Tavily](https://www.tavily.com) — 一個為程式設計打造的搜尋 API：語意網路搜尋、頁面擷取、網站爬蟲與地圖製作，以及能搜尋、閱讀與推理直至回答問題的研究代理程式。\n\n需要 API 金鑰，以 Bearer 權杖形式傳送。從 [Tavily 控制台](https://app.tavily.com/) 取得。"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Tavily Connection",
+          "source": "Tavily connection",
           "message": "Tavily 連接"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

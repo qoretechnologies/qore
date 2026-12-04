@@ -99,7 +99,7 @@ public class OllamaChatCompletionRequestDataType inherits HashDataType {
                 "example_value": 0.7,
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Maximum tokens to emit",
                 "desc": "Maximum number of tokens to generate.",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -129,7 +129,7 @@ public class OllamaChatCompletionRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "Force structured output (e.g. JSON)",
                 "desc": "Hash that forces a structured response shape, e.g. "
                     "`{type: \"json_object\"}` or `{type: \"json_schema\", schema: {...}}`.",
@@ -158,7 +158,7 @@ public class OllamaChatChoiceDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "desc": "Why generation stopped — `stop`, `length`, `tool_calls`.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -174,17 +174,17 @@ public class OllamaUsageDataType inherits HashDataType {
     private {
         const Fields = {
             "prompt_tokens": {
-                "display_name": "Prompt Tokens",
+                "display_name": "Prompt tokens",
                 "desc": "Number of tokens consumed by the prompt.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "completion_tokens": {
-                "display_name": "Completion Tokens",
+                "display_name": "Completion tokens",
                 "desc": "Number of tokens emitted in the completion.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "desc": "Total tokens processed.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
@@ -205,7 +205,7 @@ public class OllamaChatCompletionResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (typically 'chat.completion').",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -336,7 +336,7 @@ public class OllamaModelInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "modified_at": {
-                "display_name": "Modified At",
+                "display_name": "Modified at",
                 "desc": "When this model was last modified locally.",
                 "type": AbstractDataProviderTypeMap."*string",
             },

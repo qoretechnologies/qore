@@ -404,7 +404,7 @@
           "message": "Eine Liste von Feldnamen, für die Analysen berechnet werden sollen; jedes Feld muss numerische Werte in den Eingabedatensätzen enthalten; unterstützt Punktnotation für verschachtelte Felder (z. B. `sensor.temperature`)"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Fenstergröße"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.d2luZG93X3NpemU.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Eine Liste von Feldnamen, für die Analysen berechnet werden sollen; jedes Feld muss numerische Werte in den Eingabedatensätzen enthalten; unterstützt Punktnotation für verschachtelte Felder (z. B. `sensor.temperature`)"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Fenstergröße"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.d2luZG93X3NpemU.short_desc": {

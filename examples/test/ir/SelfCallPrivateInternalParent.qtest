@@ -29,7 +29,7 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
         string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string fixture = get_script_dir() + "/SelfCallPrivateInternalParent.qr";
-        #! the prefix that bounds the qcc compiles and the runs of the executables, if a timeout command exists
+        #! the prefix that bounds the runs of the interpreter, the qcc compiles and the runs of the executables
         string timeout_prefix;
         *string expected;
 
@@ -58,8 +58,8 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
     }
 
     private string getExpected() {
-        return expected ?? (expected = ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=ast "
-            + quote(fixture)));
+        return expected ?? (expected = ExecModeHarness::run_stdout(env() + timeout_prefix + quote(qore)
+            + " --exec-mode=ast " + quote(fixture)));
     }
 
     private assertLine(string out, string line) {
@@ -111,11 +111,11 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
     modes() {
         string ast = getExpected();
         foreach string mode in (("ir", "jit", "tiered")) {
-            assertEq(ast, ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=" + mode + " "
-                + quote(fixture)), mode);
+            assertEq(ast, ExecModeHarness::run_stdout(env() + timeout_prefix + quote(qore) + " --exec-mode=" + mode
+                + " " + quote(fixture)), mode);
         }
-        assertEq(ast, ExecModeHarness::run_ir_tier(env() + quote(qore) + " --exec-mode=tiered " + quote(fixture)),
-            "IR tier");
+        assertEq(ast, ExecModeHarness::run_ir_tier(env() + timeout_prefix + quote(qore) + " --exec-mode=tiered "
+            + quote(fixture)), "IR tier");
     }
 
     aot() {

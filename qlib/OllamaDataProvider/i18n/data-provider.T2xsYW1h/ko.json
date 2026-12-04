@@ -452,7 +452,7 @@
           "message": "출력의 무작위성을 제어합니다.  범위는 `0.0`부터 `2.0`까지입니다."
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "최대 토큰 수"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.short_desc": {
@@ -512,7 +512,7 @@
           "message": "모델이 호출할 수 있는 도구 정의 목록입니다."
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "응답 형식"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {

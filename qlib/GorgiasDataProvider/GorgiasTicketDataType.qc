@@ -150,7 +150,7 @@ public class GorgiasTicketDataType inherits HashDataType {
             },
             "created_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The ISO 8601 timestamp when the ticket was created",
             },

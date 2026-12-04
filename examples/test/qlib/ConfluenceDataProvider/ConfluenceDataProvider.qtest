@@ -459,6 +459,8 @@ public class ConfluenceDataProviderTest inherits QUnit::Test {
     }
 
     private connectionTest() {
+        assertEq("Confluence REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("confluence").display_name);
         # this application supports OAuth2, so the OAuth2 option set is named FIRST in
         # "required_options": that is what declares OAuth2 support to the platform and makes the
         # authorization-code flow the connection's default rather than an API token.  It asks for the
@@ -805,6 +807,8 @@ public class ConfluenceDataProviderTest inherits QUnit::Test {
         action reaches is offered to nobody.
     */
     private recordTableTest() {
+        assertEq("REST client",
+            (new ConfluenceDataProviderFactory()).getProviderInfo().constructor_options{"restclient"}.display_name);
         FakeConfluenceRestClient rest();
         ConfluenceDataProvider::ConfluenceDataProvider dp(rest);
         AbstractDataProvider tables = dp.getChildProviderEx(ConfluenceDataProvider::ConfluenceDataProvider::TablesChildName);

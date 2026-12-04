@@ -168,7 +168,7 @@ public class MongoDbUpdateResponseDataType inherits HashDataType {
                 "desc": "The number of documents that matched the filter",
             },
             "modified_count": {
-                "display_name": "Modified Count",
+                "display_name": "Modified count",
                 "short_desc": "Number of documents modified",
                 "type": IntType,
                 "desc": "The number of documents that were actually modified",

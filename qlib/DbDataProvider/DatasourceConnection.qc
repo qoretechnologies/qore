@@ -43,7 +43,7 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("DbDataProvider",
             "DatasourceConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Database Connection",
+            "display_name": "Database connection",
             "short_desc": "Connection to a database server",
             "desc": "Connection to a database server using a datasource connection string",
             "cls": Class::forName("DbDataProvider::DatasourceConnection"),

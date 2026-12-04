@@ -64,7 +64,7 @@
           "message": "Vstupní stream pro data s pevnou délkou; vzájemně se vylučuje s „path“"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formát data"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Pokud je `true`, prázdné řádky se přeskakují; pokud je `false` (výchozí), prázdný řádek se čte jako záznam a selže, pokud specifikace nemá typ záznamu, který mu odpovídá"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Formát čísel"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -220,7 +220,7 @@
           "message": "výstupní stream pro data s pevnou délkou; vzájemně se vylučuje s „path“"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formát data"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {

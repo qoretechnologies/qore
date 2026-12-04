@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST Philips Hue"
         },
         "connection.SHVlUmVzdENsaWVudA.scheme.SHVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Philips Hue REST Connection",
+          "source": "Philips Hue REST connection",
           "message": "Connexion REST Philips Hue"
         },
         "connection.SHVlUmVzdENsaWVudA.scheme.SHVlUmVzdENvbm5lY3Rpb24.short_desc": {

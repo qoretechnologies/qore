@@ -496,7 +496,7 @@
           "message": "L'agenda dont les événements doivent être listés"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Heure de début"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Borne inférieure (exclusive) de l'heure de fin d'un événement ; seuls les événements qui se terminent après cette heure sont renvoyés. Par défaut, aucun filtre n'est appliqué sur l'heure de fin"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Heure de fin"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Si `True`, les événements récurrents sont développés en leurs occurrences individuelles, et seuls les événements ponctuels et les occurrences d'événements récurrents sont renvoyés, mais pas les événements récurrents sous-jacents eux-mêmes. Si `False`, chaque événement récurrent est renvoyé une seule fois avec sa règle de récurrence au lieu de ses occurrences. Doit être `True` pour trier le résultat par heure de début"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Trier par"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.short_desc": {
@@ -576,7 +576,7 @@
           "message": "Termes de recherche en texte libre pour trouver les événements correspondant à ces termes dans les champs `summary`, `description` et `location`, dans les noms affichés et adresses e-mail des participants et des organisateurs, ainsi que dans les propriétés de lieu de travail"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Jeton de page"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.short_desc": {
@@ -588,7 +588,7 @@
           "message": "Jeton indiquant la page de résultats à renvoyer ; utilisez la valeur `nextPageToken` de la réponse précédente pour récupérer la page suivante"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
+          "source": "Show deleted",
           "message": "Afficher les supprimés"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Le nombre maximal d'entrées de la liste d'agendas à renvoyer sur une page de résultats ; les pages incomplètes se reconnaissent à un champ `nextPageToken` non vide dans la réponse. La valeur par défaut est `100` ; la taille de page ne peut jamais dépasser `250`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Jeton de page"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.short_desc": {

@@ -2305,8 +2305,16 @@ NewObjectCallNode::NewObjectCallNode(const QoreClass* qc, QoreListNode* args,
         return;
     }
     ExceptionSink xsink;
-    variant = qore_method_private::get(*constructor)->getFunction()->runtimeFindVariant(&xsink, args, false, nullptr,
-        object_type_info);
+    // a variant resolved from the values of the arguments is bound only if the result depends on nothing else: when
+    // the search can have depended on whether a variant with QCF_CONDITIONAL_ACCESS can be called now, the call is
+    // left to the search made when it runs, as its module tells then whether the variant can be called (qore#8285)
+    bool content_dependent = false;
+    const QoreFunction* ctor_func = qore_method_private::get(*constructor)->getFunction();
+    variant = ctor_func->runtimeFindVariant(&xsink, args, false, nullptr, object_type_info, nullptr, nullptr,
+        &content_dependent);
+    if (ctor_func->searchDependsOnCallableCheck(content_dependent)) {
+        variant = nullptr;
+    }
 
     ExceptionSink* pxs = qore_program_ops(pgm).getParseExceptionSink();
     if (pxs) {

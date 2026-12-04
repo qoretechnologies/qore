@@ -38,7 +38,7 @@ public class BigCommerceCreateShipmentRequestDataType inherits HashDataType {
                 "ref_data": "orders",
             },
             "order_address_id": {
-                "display_name": "Order Address ID",
+                "display_name": "Order address ID",
                 "short_desc": "Shipping address ID",
                 "type": IntType,
                 "desc": "ID of the shipping address for this shipment",
@@ -52,7 +52,7 @@ public class BigCommerceCreateShipmentRequestDataType inherits HashDataType {
                 "required": True,
             },
             "tracking_number": {
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Tracking number",
                 "type": StringOrNothingType,
                 "desc": "Tracking number for the shipment",

@@ -8,7 +8,7 @@
           "message": "用於原始碼、問題、合併請求、CI/CD 變數與 Wiki 的 [GitLab](https://gitlab.com) 連接。\n\n**實例即為連接。** `hostname` 指定此連接所對應的 GitLab 安裝 - `https://gitlab.com` 或自管理實例 - 且目標 URL 與兩個 OAuth2 端點皆由此推導而出。GitLab.com 與自管理實例雖運行相同的 API，但資料完全不同，因此指向錯誤實例的整合不會失敗；它只是成功地作用於錯誤的儲存庫。\n\n**驗證** 可以是存取權杖或 OAuth2 授權碼流程：\n- 在 **使用者設定 > 存取權杖** 下建立的個人、專案或群組存取權杖，具有 `api` 範圍，以承載權杖形式傳送；或\n- 來自實例本身註冊的 OAuth 應用程式的 `oauth2_client_id` 和 `oauth2_client_secret`。並無共用應用程式，因此自管理實例需自行註冊。\n\nGitLab 是 GitLab B.V. 的商標。"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitLab REST Connection",
+          "source": "GitLab REST connection",
           "message": "GitLab REST 連接"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {

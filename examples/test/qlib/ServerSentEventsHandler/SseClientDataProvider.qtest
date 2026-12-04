@@ -334,6 +334,8 @@ public class Main inherits QUnit::Test {
 
     #! Request options are sent
     requestOptionsTest() {
+        assertEq("Request headers",
+            ServerSentEventClient::ServerSentEventClientDataProviderBase::ConstructorOptions{"headers"}.display_name);
         ServerSentEventClientDataProvider prov({
             "url": "sse://localhost:" + port + "/post",
             "method": "POST",

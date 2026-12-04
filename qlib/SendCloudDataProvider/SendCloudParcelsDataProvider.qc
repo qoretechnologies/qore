@@ -59,25 +59,25 @@ public class SendCloudParcelsDataProvider inherits SendCloudDataProviderBase {
                 "desc": "Opaque pagination cursor returned by a previous page",
             },
             "page_size": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page (max 100)",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Number of results per page; SendCloud caps this at 100",
             },
             "order_number": <DataProviderOptionInfo>{
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "Filter by merchant order number",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter parcels by the merchant-provided order number",
             },
             "tracking_number": <DataProviderOptionInfo>{
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Filter by carrier tracking number",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter parcels by the carrier tracking number",
             },
             "external_reference": <DataProviderOptionInfo>{
-                "display_name": "External Reference",
+                "display_name": "External reference",
                 "short_desc": "Filter by external reference",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter parcels by the merchant-supplied `external_reference` field",
@@ -95,7 +95,7 @@ public class SendCloudParcelsDataProvider inherits SendCloudDataProviderBase {
                 "desc": "Only return parcels announced to the carrier on or after this timestamp",
             },
             "updated_after": <DataProviderOptionInfo>{
-                "display_name": "Updated After",
+                "display_name": "Updated after",
                 "short_desc": "Earliest update date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only return parcels updated on or after this timestamp",

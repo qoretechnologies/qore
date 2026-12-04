@@ -8,7 +8,7 @@
           "message": "문서 저장, 검색, 집계 및 Atlas 벡터 검색을 위한 [MongoDB](https://www.mongodb.com) 서버 또는 [MongoDB Atlas](https://www.mongodb.com/atlas) 클러스터에 대한 연결.\n\n호스트가 알려진 서버 또는 리플리카 세트에 대해 `mongodb://` URL을 사용하고, 호스트가 DNS에서 발견되며 TLS가 암시되는 Atlas에 대해 `mongodb+srv://` URL을 사용합니다. Atlas 연결 문자열은 `mongodb+srv://cluster0.abcde.mongodb.net`와 같습니다.\n\n자격 증명은 URL에 포함하지 말고 `username` 및 `password` 옵션으로 제공하세요. 그러면 연결 옵션으로 저장되며, 클라이언트 생성 시 URL 인코딩됩니다. 따라서 `@`, `:` 또는 `/`를 포함하는 비밀번호도 호출자가 인코딩할 필요 없이 작동합니다."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "MongoDB 연결"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

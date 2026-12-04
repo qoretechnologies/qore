@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Freshsales CRM per gestire contatti, account, affari, attività, appuntamenti e note.\n\n**Per ottenere la tua chiave API:**\n1. Accedi al tuo account Freshsales\n2. Clicca sulla tua immagine del profilo nell'angolo in alto a destra\n3. Vai su **Impostazioni** > **Impostazioni API**\n4. Copia la tua chiave API\n\n**Per trovare il tuo sottodominio:**\nIl tuo sottodominio è la parte prima di `.myfreshworks.com` nella tua URL di Freshsales (es. `mycompany` da `https://mycompany.myfreshworks.com`)\n\n**OAuth2** può essere usato al posto di una chiave API: usa l'ID client e il segreto delle credenziali OAuth create per la tua organizzazione Freshworks e imposta gli ambiti selezionati per esse. Gli endpoint OAuth2 vengono costruiti a partire dal tuo dominio."
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Freshsales REST Connection",
+          "source": "Freshsales REST connection",
           "message": "Connessione REST di Freshsales"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.desc": {

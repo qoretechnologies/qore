@@ -59,7 +59,7 @@ public class WaveSalesTaxDataType inherits HashDataType {
             },
             "taxNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Number",
+                "display_name": "Tax number",
                 "short_desc": "The tax registration number",
                 "desc": "The tax registration number associated with this sales tax",
                 "example_value": "123456789RT0001",
@@ -94,13 +94,13 @@ public class WaveSalesTaxDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the sales tax was created",
                 "desc": "The date and time when the sales tax was created",
             },
             "modifiedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Modified At",
+                "display_name": "Modified at",
                 "short_desc": "When the sales tax was last modified",
                 "desc": "The date and time when the sales tax was last modified",
             },
@@ -157,7 +157,7 @@ public class WaveSalesTaxCreateDataType inherits HashDataType {
             },
             "taxNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Number",
+                "display_name": "Tax number",
                 "short_desc": "The tax registration number",
                 "desc": "The tax registration number associated with this sales tax",
                 "example_value": "123456789RT0001",

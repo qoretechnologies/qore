@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Stability AI Connection",
-          "message": "Stability AI Connection"
+          "source": "Stability AI connection",
+          "message": "Stability AI connection"
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "Authenticated access to Stability AI media services",

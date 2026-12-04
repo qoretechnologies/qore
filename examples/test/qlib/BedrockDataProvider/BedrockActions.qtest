@@ -295,6 +295,8 @@ class BedrockActionsTest inherits QUnit::Test {
     }
 
     private nestedTypeTest() {
+        assertEq("Input text token count",
+            BedrockEmbedResponseDataType.getFields(){"inputTextTokenCount"}.getDisplayName());
         AbstractDataProviderType original = BedrockSchema::getOperationEx("converse").getRequestType();
         hash<string, AbstractDataField> fields = original.getFields();
         AbstractDataProviderType message = fields.messages.getType().getElementType();

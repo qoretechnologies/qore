@@ -364,7 +364,7 @@
           "message": "문서의 원시 바이트입니다. 지원되는 형식: PNG, JPEG, PDF, TIFF. 동기 호출의 경우 최대 10 MB입니다. `document_path` 및 `s3_*` 필드와 함께 사용할 수 없습니다."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "문서 경로"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
@@ -516,7 +516,7 @@
           "message": "문서의 원시 바이트입니다. 소스 선택 규칙은 `AwsTextractDetectDocumentTextRequestDataType.document_bytes`을(를) 참조하세요."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "문서 경로"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.short_desc": {

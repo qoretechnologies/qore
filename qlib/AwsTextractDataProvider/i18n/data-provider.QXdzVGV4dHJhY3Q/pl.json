@@ -364,7 +364,7 @@
           "message": "Surowe bajty dokumentu. Obsługiwane formaty: PNG, JPEG, PDF, TIFF. Maksymalnie 10 MB dla wywołań synchronicznych. Wzajemnie wyklucza się z polem `document_path` oraz polami `s3_*`."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "Ścieżka dokumentu"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
@@ -516,7 +516,7 @@
           "message": "Surowe bajty dokumentu. Zobacz `AwsTextractDetectDocumentTextRequestDataType.document_bytes`, aby poznać reguły wyboru źródła."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "Ścieżka dokumentu"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.short_desc": {

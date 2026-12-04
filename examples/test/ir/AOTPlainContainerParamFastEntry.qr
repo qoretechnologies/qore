@@ -1,0 +1,164 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the fixture of AOTPlainContainerParamFastEntry.qtest (qore#8015): calls of functions whose parameter has the plain type
+# hash or list, given a container with a complex type; one line per case: the case, "=", the result of the call, and the
+# number of calls that bound parameters on the local variable stack (dbg_aot_stack_bound_calls(), debug builds) in the
+# rounds after the first ones.  The binding of such a parameter copies the container without its complex types at every
+# level of nesting (and drops a hashdecl), and the fast entry does the same in its prologue
+
+%modern
+
+const Rounds = 50;
+
+hashdecl Point {
+    int x;
+    int y;
+}
+
+# what the callee does with the parameter: read, derive a value and write it, copy it, return it, pass it on
+string sub nested_type(hash h) {
+    auto x = h.a;
+    return x.fullType();
+}
+
+int sub nested_write(hash h) {
+    auto x = h.a;
+    x.b = "string";
+    return x.size();
+}
+
+int sub copy_write(hash h) {
+    hash<auto!> c = h;
+    c.b = "string";
+    return c.size();
+}
+
+string sub return_type(hash h) {
+    hash r = h;
+    return r.fullType();
+}
+
+hash sub return_hash(hash h) {
+    return h;
+}
+
+string sub unknown_key(hash h) {
+    return sprintf("%y", h.nokey);
+}
+
+string sub self_type(hash h) {
+    return h.fullType();
+}
+
+string sub list_element_type(list l) {
+    string r;
+    foreach auto e in (l) {
+        r += e.fullType() + ";";
+    }
+    return r;
+}
+
+string sub list_nested_write(list l) {
+    auto e = l[0];
+    e[3] = "s";
+    return sprintf("%y", e);
+}
+
+string sub list_type(list l) {
+    return l.fullType();
+}
+
+int sub list_sum(list l) {
+    int s = 0;
+    foreach int i in (l) {
+        s += i;
+    }
+    return s;
+}
+
+string sub passed_on(hash h) {
+    return self_type(h);
+}
+
+# the caller's container is changed by a callback while the callee reads its parameter
+int sub with_callback(hash h, code cb) {
+    cb();
+    return h.size();
+}
+
+# the cases: the call is made from the function of the case, with an argument whose static type is narrower than the
+# parameter's
+string sub c_nested_type() { hash<string, hash<string, int>> n = {"a": {"x": 1}}; return nested_type(n); }
+int sub c_nested_write() { hash<string, hash<string, int>> n = {"a": {"x": 1}}; return nested_write(n); }
+int sub c_copy_write() { hash<string, int> n = {"a": 1}; return copy_write(n); }
+string sub c_return_type() { hash<string, hash<string, int>> n = {"a": {"x": 1}}; return return_type(n); }
+string sub c_return_hash() { hash<string, int> n = {"a": 1}; hash r = return_hash(n); return r.fullType(); }
+string sub c_hashdecl_unknown_key() {
+    hash<Point> p = <Point>{"x": 1, "y": 2};
+    try {
+        return unknown_key(p);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub c_hashdecl_type() { hash<Point> p = <Point>{"x": 1, "y": 2}; return self_type(p); }
+string sub c_list_element_type() { list<list<int>> n = ((1, 2), (3,)); return list_element_type(n); }
+string sub c_list_nested_write() { list<list<int>> n = ((1, 2), (3,)); return list_nested_write(n); }
+string sub c_list_type() { list<int> n = (1, 2); return list_type(n); }
+int sub c_list_sum() { list<int> n = (1, 2, 3); return list_sum(n); }
+string sub c_passed_on() { hash<string, hash<string, int>> n = {"a": {"x": 1}}; return passed_on(n); }
+int sub c_with_callback() {
+    hash<string, int> n = {"a": 1};
+    code cb = sub () { n.b = 2; };
+    return with_callback(n, cb);
+}
+string sub c_same_type() { hash h = {"a": 1}; return self_type(h); }
+
+# the first rounds compile the calls; the rounds after them are counted
+sub run(string name, code body) {
+    auto result;
+    for (int i = 0; i < 10; ++i) {
+        try {
+            result = body();
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+    }
+    int before = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    before = dbg_aot_stack_bound_calls();
+%endif
+    for (int i = 0; i < Rounds; ++i) {
+        try {
+            result = body();
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+    }
+    int bound = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    bound = dbg_aot_stack_bound_calls() - before;
+%endif
+    printf("%s=%y %d\n", name, result, bound);
+}
+
+sub main() {
+    run("nested_type", \c_nested_type());
+    run("nested_write", \c_nested_write());
+    run("copy_write", \c_copy_write());
+    run("return_type", \c_return_type());
+    run("return_hash", \c_return_hash());
+    run("hashdecl_unknown_key", \c_hashdecl_unknown_key());
+    run("hashdecl_type", \c_hashdecl_type());
+    run("list_element_type", \c_list_element_type());
+    run("list_nested_write", \c_list_nested_write());
+    run("list_type", \c_list_type());
+    run("list_sum", \c_list_sum());
+    run("passed_on", \c_passed_on());
+    run("with_callback", \c_with_callback());
+    run("same_type", \c_same_type());
+}
+
+main();

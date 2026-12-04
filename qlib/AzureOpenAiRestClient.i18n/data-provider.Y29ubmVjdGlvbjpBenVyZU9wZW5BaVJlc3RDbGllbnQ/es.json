@@ -8,7 +8,7 @@
           "message": "Conéctese a un recurso de Azure OpenAI para inferencia de modelos, archivos, lotes y recuperación. Autentíquese con una clave de API de recurso o con Microsoft Entra ID. Las comprobaciones de conexión verifican la autenticación sin generar contenido."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Azure OpenAI Connection",
+          "source": "Azure OpenAI connection",
           "message": "Conexión de Azure OpenAI"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.desc": {

@@ -31,7 +31,7 @@ public class ApolloCreateContactRequestDataType inherits HashDataType {
         const Fields = {
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The first name of the contact",
                 "example_value": "John",
@@ -39,7 +39,7 @@ public class ApolloCreateContactRequestDataType inherits HashDataType {
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The last name of the contact",
                 "example_value": "Doe",
@@ -61,13 +61,13 @@ public class ApolloCreateContactRequestDataType inherits HashDataType {
             },
             "organization_name": {
                 "type": StringOrNothingType,
-                "display_name": "Organization Name",
+                "display_name": "Organization name",
                 "short_desc": "The company name",
                 "desc": "The name of the company the contact belongs to",
             },
             "phone_number": {
                 "type": StringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The contact's phone number",
                 "desc": "The phone number of the contact",
             },

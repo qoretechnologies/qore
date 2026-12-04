@@ -946,6 +946,11 @@ private:
     // cleanup can run without dangling cached locals.
     std::vector<llvm::AllocaInst*> fast_entry_param_allocas;
     std::unordered_map<const void*, llvm::AllocaInst*> fast_entry_param_allocas_by_local;
+    //! the parameters of an object type whose object the prologue of a fast entry marks with a real reference, as the
+    //! binding of a parameter on the runtime stack does (qore#8327); their allocas are real reference allocas
+    std::unordered_set<const void*> fast_entry_object_param_keys;
+    //! the allocas of the parameters in fast_entry_object_param_keys (for isRealReferenceAlloca())
+    std::unordered_set<const llvm::AllocaInst*> fast_entry_object_param_allocas;
     //! the arguments of native locals that the prologue of a fast entry took a reference to, released at exit with
     //! preinstantiated_entry_loads
     std::vector<llvm::Value*> fast_entry_converted_arg_refs;
@@ -1813,6 +1818,9 @@ private:
         (qore_rt_object_slot_release())
     */
     bool isRealReferenceLocal(const void* key) const {
+        if (fast_entry_object_param_keys.count(key)) {
+            return true;
+        }
         return current_ir_func && current_ir_func->hasRealReferenceStorage(key)
             && ir_only_locals_set && ir_only_locals_set->count(key);
     }
@@ -1991,6 +1999,12 @@ private:
     // When a Call/CallDirect/CallMethodDirect throws outside a try, execution
     // jumps here to return NOTHING immediately.  Created lazily on first use.
     llvm::BasicBlock* error_return_block = nullptr;
+    //! true if the fast entry of the function binds a parameter with a helper that can raise an exception (the copy of a
+    //! container with a complex type for a parameter of the plain type hash or list, or of the type `any`): the entry
+    //! checks the sink after it has bound the parameters
+    bool entry_bind_may_raise = false;
+    //! true until the first instruction of the function has made the check of entry_bind_may_raise
+    bool entry_bind_check_pending = false;
     //! the block that the exits of the function on an exception that no handler of the function takes (a throw, a
     //! rethrow, a thread exit) share after the release of their statement's temporaries: it runs the on_block_exit
     //! handlers, releases the locals and returns NOTHING, as error_return_block does; it is created by the first exit

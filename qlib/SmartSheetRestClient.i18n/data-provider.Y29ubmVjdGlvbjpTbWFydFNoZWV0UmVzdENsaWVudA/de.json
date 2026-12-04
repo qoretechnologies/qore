@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Smartsheet REST-API für Tabellen und Arbeitsmanagement, einschließlich Tabellen, Zeilen, Spalten, Arbeitsbereiche, Ordner, Berichte, Benutzer und Gruppen"
         },
         "connection.U21hcnRTaGVldFJlc3RDbGllbnQ.scheme.U21hcnRTaGVldFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Smartsheet REST Connection",
+          "source": "Smartsheet REST connection",
           "message": "Smartsheet REST-Verbindung"
         },
         "connection.U21hcnRTaGVldFJlc3RDbGllbnQ.scheme.U21hcnRTaGVldFJlc3RDb25uZWN0aW9u.option.ZG9tYWlu.allowed_values.c3RyaW5nOi5hdQ.desc": {

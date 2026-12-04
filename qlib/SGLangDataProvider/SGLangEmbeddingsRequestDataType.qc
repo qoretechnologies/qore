@@ -30,7 +30,7 @@ public class SGLangEmbeddingItemDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Always `embedding`.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -83,7 +83,7 @@ public class SGLangEmbeddingsRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "encoding_format": {
-                "display_name": "Encoding Format",
+                "display_name": "Encoding format",
                 "short_desc": "How embedding values are encoded in the response",
                 "desc": "Controls how embedding vectors are returned.\n\n"
                     "- `float` — plain JSON number array (default, easiest to consume)\n"

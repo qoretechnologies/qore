@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Cin7Core для управління запасами, продажами та обробки замовлень.\n\nCin7Core (раніше DEAR Inventory) — комплексна платформа управління запасами та ERP, яка дозволяє керувати товарами, продажами, закупівлями, клієнтами, постачальниками та рівнем запасів.\n\n**Функції:**\n- Управління клієнтами та постачальниками\n- Створення та відстеження замовлень\n- Обробка платежів та рахунків-фактур\n- Моніторинг запасів та рівня запасів\n- Обробка корекцій запасів\n- Відстеження відправок та виконання замовлень\n\n**Автентифікація:**\nCin7Core використовує автентифікацію за Account ID та API Key. Обидва обов’язкові."
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Cin7Core REST Connection",
+          "source": "Cin7Core REST connection",
           "message": "Підключення до Cin7Core REST"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

@@ -61,7 +61,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                 "preselected": True,
             },
             "tracking_api_key": <DataProviderOptionInfo>{
-                "display_name": "Tracking API Key",
+                "display_name": "Tracking API key",
                 "short_desc": "Customer.io Tracking API key",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Customer.io Tracking API key for Track API Basic auth",

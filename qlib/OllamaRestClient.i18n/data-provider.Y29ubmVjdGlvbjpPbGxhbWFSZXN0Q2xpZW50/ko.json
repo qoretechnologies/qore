@@ -8,7 +8,7 @@
           "message": "로컬 머신에서 오픈웨이트 LLM을 제공하는 로컬 [Ollama](https://ollama.com) 런타임과의 연결.\n\nOllama는 기본적으로 `http://localhost:11434` 에서 로컬에서 실행됩니다. 로컬 배포에는 인증이 필요하지 않습니다. 호스팅된 Ollama 클라우드 또는 역프록시 배포에만 `apikey` 을 전달하세요.\n\n이 연결은 평문 HTTP에 대해 `ollama://` URL 스킴을, TLS 뒤의 서버에 대해 `ollamas://` 을 사용합니다."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
+          "source": "Ollama local LLM connection",
           "message": "Ollama 로컬 LLM 연결"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

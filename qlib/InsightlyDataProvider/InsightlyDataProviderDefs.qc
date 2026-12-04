@@ -112,7 +112,7 @@ public namespace InsightlyDataProvider {
             "desc": "If `True`, returns only a subset of fields for each record",
         },
         "count_total": <ActionOptionInfo>{
-            "display_name": "Count Total",
+            "display_name": "Count total",
             "short_desc": "Include total count in response",
             "type": AbstractDataProviderTypeMap."*bool",
             "desc": "If `True`, returns the total number of matching records in an "
@@ -128,7 +128,7 @@ public namespace InsightlyDataProvider {
             "example_value": "2026-04-09T16:58:14Z",
         },
         "field_name": <ActionOptionInfo>{
-            "display_name": "Field Name",
+            "display_name": "Field name",
             "short_desc": "Filter by a standard or custom field name",
             "type": AbstractDataProviderTypeMap."*string",
             "desc": "Standard field name (e.g. `LEAD_RATING`) or custom field name "
@@ -137,7 +137,7 @@ public namespace InsightlyDataProvider {
             "example_value": "LEAD_RATING",
         },
         "field_value": <ActionOptionInfo>{
-            "display_name": "Field Value",
+            "display_name": "Field value",
             "short_desc": "Value to match for the named field",
             "type": AbstractDataProviderTypeMap."*string",
             "desc": "Value to match against `field_name`. Must be paired with `field_name`. "

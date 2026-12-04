@@ -247,7 +247,7 @@ public class SquareRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SquareRestClient",
             "SquareRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Square REST Connection",
+            "display_name": "Square REST connection",
             "short_desc": "A connection to the Square REST API",
             "desc": "A connection to the Square REST API for payments, orders, invoices, "
                 "customers, inventory, and bookings",

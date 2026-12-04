@@ -115,19 +115,19 @@ public class CirclePostDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time the post was created",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "The date and time the post was last updated",
             },
             "published_at": {
                 "type": StringOrNothingType,
-                "display_name": "Published At",
+                "display_name": "Published at",
                 "short_desc": "Publication timestamp",
                 "desc": "The date and time the post was published",
             },
@@ -208,7 +208,7 @@ public class CircleCreatePostRequestDataType inherits HashDataType {
             },
             "published_at": {
                 "type": DateOrNothingType,
-                "display_name": "Published At",
+                "display_name": "Published at",
                 "short_desc": "Publication date for scheduling",
                 "desc": "The date and time to publish the post in ISO 8601 format. "
                     "Use with `status` set to `scheduled` to schedule a post for future "
@@ -295,7 +295,7 @@ public class CircleUpdatePostRequestDataType inherits HashDataType {
             },
             "published_at": {
                 "type": DateOrNothingType,
-                "display_name": "Published At",
+                "display_name": "Published at",
                 "short_desc": "Publication date",
                 "desc": "The date and time to publish the post in ISO 8601 format. "
                     "Example: `2026-04-15T10:00:00Z`",

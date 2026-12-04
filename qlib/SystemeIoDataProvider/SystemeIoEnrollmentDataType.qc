@@ -49,13 +49,13 @@ public class SystemeIoEnrollmentDataType inherits HashDataType {
             },
             "accessType": {
                 "type": StringOrNothingType,
-                "display_name": "Access Type",
+                "display_name": "Access type",
                 "short_desc": "Type of course access",
                 "desc": "The type of access granted to the contact",
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time when the enrollment was created",
             },
@@ -91,7 +91,7 @@ public class SystemeIoCreateEnrollmentRequestDataType inherits HashDataType {
             },
             "accessType": {
                 "type": StringType,
-                "display_name": "Access Type",
+                "display_name": "Access type",
                 "short_desc": "Type of course access",
                 "desc": "The type of access to grant the contact",
                 "required": True,

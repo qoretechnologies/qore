@@ -108,7 +108,7 @@
           "message": "Підключення до об’єктного сховища, що використовує протокол Amazon S3, але не є Amazon S3, наприклад [MinIO](https://min.io) або [Ceph](https://ceph.io).\n\nПотрібен URL-адреса служби, а також ідентифікатор ключа доступу та секретний ключ доступу. Регіон — це те, з яким була налаштована служба, і часто залишається `us-east-1`, що є значенням за замовчуванням для більшості служб, сумісних із S3.\n\nВикористовуйте підключення **Amazon S3** для самого Amazon S3; воно визначає URL-адресу з регіону і не потребує URL-адреси взагалі"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "S3-Compatible Storage",
+          "source": "S3-compatible storage",
           "message": "Сховище, сумісне з S3"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.desc": {

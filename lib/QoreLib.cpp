@@ -318,7 +318,7 @@ const qore_option_s qore_option_list_l[] = {
 #endif
    },
    { QORE_OPT_DETERMINISTIC_GC,
-     "HAVE_DETEMINISTIC_GC",
+     "HAVE_DETERMINISTIC_GC",
      QO_OPTION,
      true
    },
@@ -521,18 +521,35 @@ int q_add_module_to_blacklist(const char* name, const char* msg) {
     return QMM.addModuleToBlacklist(name, msg);
 }
 
+bool qore_option_runtime_value(const qore_option_s& o) {
+    // the options that also depend on how the library was initialized: the value of the matching constant
+    // (HAVE_DETERMINISTIC_GC, HAVE_SIGNAL_HANDLING; qore#8357)
+    if (!o.value) {
+        return false;
+    }
+    if (!strcmp(o.option, QORE_OPT_DETERMINISTIC_GC)) {
+        return qore_is_gc_enabled();
+    }
+    if (!strcmp(o.option, QORE_OPT_SIGNAL_HANDLING)) {
+        return !(qore_library_options & QLO_DISABLE_SIGNAL_HANDLING);
+    }
+    return true;
+}
+
 bool q_get_option_value(const char* opt) {
     for (unsigned i = 0; i < QORE_OPTION_LIST_SIZE; ++i) {
-        if (!strcasecmp(opt, qore_option_list_l[i].option))
-            return qore_option_list_l[i].value;
+        if (!strcasecmp(opt, qore_option_list_l[i].option)) {
+            return qore_option_runtime_value(qore_option_list_l[i]);
+        }
     }
     return false;
 }
 
 bool q_get_option_constant_value(const char* opt) {
     for (unsigned i = 0; i < QORE_OPTION_LIST_SIZE; ++i) {
-        if (!strcasecmp(opt, qore_option_list_l[i].constant))
-            return qore_option_list_l[i].value;
+        if (!strcasecmp(opt, qore_option_list_l[i].constant)) {
+            return qore_option_runtime_value(qore_option_list_l[i]);
+        }
     }
     return false;
 }
@@ -554,6 +571,33 @@ static int get_number(char** param) {
 #define P_INCLUDE_PLUS      2
 #define P_SPACE_FILL        4
 #define P_ZERO_FILL         8
+
+// writes a NaN for a floating-point conversion of the printf functions as glibc writes it: the sign of a negative NaN,
+// else '+' or ' ' by the flags; "nan" or "NAN" by the conversion; padded with spaces to the width (a '0' flag does not
+// apply); the C library of macOS writes a NaN without any sign, even with the '+' flag (qore#8393)
+static void q_concat_printf_nan(QoreString& str, double val, int opts, int width, bool upper) {
+    assert(std::isnan(val));
+    char buf[4];
+    size_t len = 0;
+    if (std::signbit(val)) {
+        buf[len++] = '-';
+    } else if (opts & P_INCLUDE_PLUS) {
+        buf[len++] = '+';
+    } else if ((opts & P_SPACE_FILL) && width != -1) {
+        // the format has the ' ' flag only with a width
+        buf[len++] = ' ';
+    }
+    memcpy(buf + len, upper ? "NAN" : "nan", 3);
+    len += 3;
+    unsigned pad = (width > 0 && static_cast<size_t>(width) > len) ? static_cast<unsigned>(width - len) : 0;
+    if (pad && !(opts & P_JUSTIFY_LEFT)) {
+        str.addch(' ', pad);
+    }
+    str.concat(buf, len);
+    if (pad && (opts & P_JUSTIFY_LEFT)) {
+        str.addch(' ', pad);
+    }
+}
 
 bool qore_has_debug() {
 #ifdef DEBUG
@@ -598,7 +642,7 @@ bool qore_has_thread_stack_error(const ExceptionSink& xsink) {
 }
 
 #ifndef NDEBUG
-thread_local const AbstractQoreNode* qore_parse_init_entry = nullptr;
+thread_local constinit const AbstractQoreNode* qore_parse_init_entry = nullptr;
 #endif
 
 namespace {
@@ -1007,7 +1051,9 @@ static int process_opt(QoreString *cstr, char* param, QoreValue qv, int type, bo
                 assert(f < fmt_end);
                 double val = qv.getAsFloat();
                 size_t offset = tbuf.size();
-                if (qore_string_private::get(tbuf)->sprintfChecked(fmt, val)) {
+                if (std::isnan(val)) [[unlikely]] {
+                    q_concat_printf_nan(tbuf, val, opts, width, *param >= 'A' && *param <= 'Z');
+                } else if (qore_string_private::get(tbuf)->sprintfChecked(fmt, val)) {
                     process_opt_format_error(str, param, xsink);
                     return static_cast<int>(param - str);
                 }
@@ -1157,7 +1203,7 @@ QoreStringNode* q_vsprintf(const QoreListNode* params, int field, int offset, Ex
     return qore_sprintf_intern(xsink, *fmt, arg_list, arg_offset, field, last_arg, ignore_broken_sprintf);
 }
 
-thread_local QoreFormatBoundsHelper* QoreFormatBoundsHelper::graph = nullptr;
+thread_local constinit QoreFormatBoundsHelper* QoreFormatBoundsHelper::graph = nullptr;
 
 QoreFormatBoundsHelper::~QoreFormatBoundsHelper() {
     if (entered) {
@@ -5602,14 +5648,20 @@ QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset) {
     return q_fix_decimal_tmpl<QoreStringNode>(str, offset);
 }
 
-QoreString& q_concat_float(QoreString& str, double f) {
+QoreString& q_concat_float_printf(QoreString& str, const char* fmt, double f) {
     size_t offset = str.size();
-    str.sprintf("%.9g", f);
+    str.sprintf(fmt, f);
     if (std::isnan(f)) [[unlikely]] {
         // the C library of macOS writes a negative NaN without its sign; glibc writes it
         str.terminate(offset);
         str.concat(std::signbit(f) ? "-nan" : "nan");
     }
+    return str;
+}
+
+QoreString& q_concat_float(QoreString& str, double f) {
+    size_t offset = str.size();
+    q_concat_float_printf(str, "%.9g", f);
     // issue 1556: external modules that call setlocale() can change the decimal point character from '.' to ','
     q_fix_decimal(&str, offset);
     return str;
@@ -6208,5 +6260,16 @@ void qore_dbg_fail_aot_parse_ref_alloc(int64 n) {
 
 bool qore_dbg_aot_parse_ref_alloc_fails() {
     return qore_dbg_aot_parse_ref_alloc_fail_countdown && !--qore_dbg_aot_parse_ref_alloc_fail_countdown;
+}
+
+//! the allocations of the state of a copy of a RuntimeConfig left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_runtime_config_copy_fail_countdown = 0;
+
+void qore_dbg_fail_runtime_config_copy(int64 n) {
+    qore_dbg_runtime_config_copy_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_runtime_config_copy_fails() {
+    return qore_dbg_runtime_config_copy_fail_countdown && !--qore_dbg_runtime_config_copy_fail_countdown;
 }
 #endif

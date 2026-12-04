@@ -400,7 +400,7 @@
           "message": "owner"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Zoradiť podľa"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.c29ydA.short_desc": {
@@ -1928,7 +1928,7 @@
           "message": "Bitbucket [výraz filtra](https://developer.atlassian.com/cloud/bitbucket/rest/intro/#filtering), napr.: `state = \"OPEN\"` alebo `updated_on > 2026-01-01`.\n\nPolia, ktoré môže filter pomenovať, sa líšia podľa kolekcie a sú zdokumentované pri koncovom bode."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Zoradiť podľa"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.c29ydA.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "Bitbucket [výraz filtra](https://developer.atlassian.com/cloud/bitbucket/rest/intro/#filtering), napr.: `state = \"OPEN\"` alebo `updated_on > 2026-01-01`.\n\nPolia, ktoré môže filter pomenovať, sa líšia podľa kolekcie a sú zdokumentované pri koncovom bode."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Zoradiť podľa"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.c29ydA.short_desc": {
@@ -3812,7 +3812,7 @@
           "message": "Pracovný priestor, v ktorom sa má pracovať, zadaný ako jeho slug alebo UUID v zložených zátvorkách.\n\nVšetko ostatné v rozsahu pracovného priestoru – repozitáre, členovia – sa načítava z tohto pracovného priestoru, takže jeho zmena ich načíta znova."
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Vyhľadávací dopyt"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -3872,7 +3872,7 @@
           "message": "Buď UUID účtu v zložených zátvorkách, napríklad `{account UUID}`, ALEBO ID účtu Atlassian."
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Vyhľadávací dopyt"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -3932,7 +3932,7 @@
           "message": "Účet, v ktorom sa má vyhľadávať; buď používateľské meno alebo UUID v zložených zátvorkách"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Vyhľadávací dopyt"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "Filtrovať pracovné priestory podľa toho, či k nim má volajúci administrátorské oprávnenia alebo nie."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Zoradiť podľa"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.c29ydA.short_desc": {

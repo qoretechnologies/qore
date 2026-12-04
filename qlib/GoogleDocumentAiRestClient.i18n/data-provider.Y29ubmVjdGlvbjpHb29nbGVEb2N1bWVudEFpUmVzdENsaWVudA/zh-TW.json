@@ -8,7 +8,7 @@
           "message": "與 [Google Document AI](https://cloud.google.com/document-ai) 的連接 — 一項托管式文件擷取服務。認證方式為使用 GcpAuth 透過應用程式預設憑證，或明確指定服務帳戶或授權使用者憑證檔。"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Google Document AI Connection",
+          "source": "Google Document AI connection",
           "message": "Google Document AI 連接"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.desc": {

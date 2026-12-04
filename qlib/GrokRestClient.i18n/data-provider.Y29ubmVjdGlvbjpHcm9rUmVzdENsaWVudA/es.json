@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de xAI Grok.\n\nRequiere una clave de API para la autenticación Bearer. Obtén tu clave de API desde la [Consola de xAI](https://console.x.ai/)"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "xAI Grok REST Connection",
+          "source": "xAI Grok REST connection",
           "message": "Conexión REST de xAI Grok"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {

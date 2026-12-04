@@ -9,7 +9,7 @@ public class BflMediaDataType inherits HashDataType {
         const Fields = {
             "data": {"display_name": "Media Bytes", "type": AbstractDataProviderTypeMap."binary", "required": True,
                 "desc": "Downloaded image or video bytes with verified MIME and container metadata."},
-            "content_type": {"display_name": "Content Type", "type": AbstractDataProviderTypeMap."string", "required": True,
+            "content_type": {"display_name": "Content type", "type": AbstractDataProviderTypeMap."string", "required": True,
                 "desc": "Verified MIME type of the downloaded media."},
             "width": {"display_name": "Width", "type": AbstractDataProviderTypeMap."int", "required": True,
                 "desc": "Media width in pixels."},
@@ -37,7 +37,7 @@ public class BflDraftBundleDataType inherits HashDataType {
         const Fields = {
             "data": {"display_name": "Media Bytes", "type": AbstractDataProviderTypeMap."binary", "required": True,
                 "desc": "Encrypted draft bundle bytes. Save them to reproduce the video after its URL expires."},
-            "content_type": {"display_name": "Content Type", "type": AbstractDataProviderTypeMap."string", "required": True,
+            "content_type": {"display_name": "Content type", "type": AbstractDataProviderTypeMap."string", "required": True,
                 "desc": "MIME type of the downloaded draft bundle."},
         };
     }
@@ -57,9 +57,9 @@ public class BflGenerateImageResultDataType inherits HashDataType {
                 "desc": "Seed reported by the service, including zero."},
             "prompt": {"display_name": "Final Prompt", "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Final prompt used by the service."},
-            "start_time": {"display_name": "Start Time", "type": AbstractDataProviderTypeMap."*float",
+            "start_time": {"display_name": "Start time", "type": AbstractDataProviderTypeMap."*float",
                 "desc": "Generation start time as Unix seconds."},
-            "end_time": {"display_name": "End Time", "type": AbstractDataProviderTypeMap."*float",
+            "end_time": {"display_name": "End time", "type": AbstractDataProviderTypeMap."*float",
                 "desc": "Generation end time as Unix seconds."},
             "draft_cache": {"display_name": "Draft Cache URL", "type": AbstractDataProviderTypeMap."*uri",
                 "desc": "Temporary signed draft bundle URL for a later full-quality video render."},
@@ -120,7 +120,7 @@ public class BflJobRequestDataType inherits HashDataType {
         const Controls = {
             "job_timeout": {"display_name": "Overall Timeout", "type": AbstractDataProviderTypeMap."*timeout",
                 "desc": "Maximum time for setup, submission, polling, and any required download.", "default_value": 5m},
-            "poll_interval": {"display_name": "Poll Interval", "type": AbstractDataProviderTypeMap."*timeout",
+            "poll_interval": {"display_name": "Poll interval", "type": AbstractDataProviderTypeMap."*timeout",
                 "desc": "Delay between polls. Production requests require at least 500 milliseconds.", "default_value": 2s},
             "max_bytes": {"display_name": "Maximum Download Size", "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Maximum downloaded bytes; the default is 100 MiB and the limit is 512 MiB.", "default_value": 104857600},
