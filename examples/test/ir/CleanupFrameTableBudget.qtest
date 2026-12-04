@@ -19,13 +19,12 @@
     costs the same at every exit, also at a return that runs before any temporary holds a value, while the inline
     sequence folds away there, but the inline sequences make the slots SSA values merged at every exit, whose
     register allocation makes the compile time grow with the number of exits times the number of temporaries.  The
-    exits are emitted with the call; once the function is lowered (QoreIRToLLVM::inlineExitCleanupCalls()), the
-    temporaries registered first are released inline in their place up to QORE_JIT_EXIT_CLEANUP_INLINE_CAP inline
-    releases (256 by default, qore#8350, checked by ir/TempReleaseSplit.qtest), within the budget
-    (QORE_JIT_CLEANUP_PHI_BUDGET, 4096 by default; 0 is no limit), and when the calls are the only code that reads the
-    table, a call that stays is removed where no temporary may hold a value, made conditional on a flag that a
-    temporary has held one where that depends on the path, and kept elsewhere (QoreIRToLLVM::gateExitCleanupCalls());
-    with a cap of 0 (GatedEnv) every call stays, gated.  This test checks functions with 31,
+    exits of a function with 32 or more temporaries are emitted with the call; once the function is lowered
+    (QoreIRToLLVM::inlineExitCleanupCalls()), when the calls are the only code that reads the table, a call is removed
+    where no temporary may hold a value, made conditional on a flag that a temporary has held one where that depends
+    on the path, and kept elsewhere (QoreIRToLLVM::gateExitCleanupCalls()); with QORE_JIT_EXIT_CLEANUP_INLINE_CAP, the
+    calls of a function with at most that many inline releases are replaced with the inline sequences instead, within
+    the budget (QORE_JIT_CLEANUP_PHI_BUDGET, 4096 by default; 0 is no limit).  This test checks functions with 31,
     32, 33, 40 and 60 temporaries and one with many returns: their results, exceptions, destructions and on_exit and
     on_error handlers in every execution mode and in AOT executables, with the default settings, with a budget of 1
     and with the inline sequences; the form that the code of each function uses; and, with a debug build, that the
@@ -41,11 +40,8 @@ class CleanupFrameTableBudgetTest inherits QUnit::Test {
         #! the environment that keeps the call for its releases (budget) in every function with at least 32
         #! temporaries
         const TableEnv = "QORE_JIT_CLEANUP_PHI_BUDGET=1 ";
-        #! the environment that replaces the calls of the functions with few exits with the inline sequences (also for
-        #! the temporaries that the release sequences would release with tables)
-        const InlineEnv = "QORE_JIT_EXIT_CLEANUP_INLINE_CAP=1000000 QORE_JIT_TEMP_RELEASE_INLINE_TEMPS=1000000 ";
-        #! the environment that keeps every call at the exits, gated
-        const GatedEnv = "QORE_JIT_EXIT_CLEANUP_INLINE_CAP=0 ";
+        #! the environment that replaces the calls of the functions with few exits with the inline sequences
+        const InlineEnv = "QORE_JIT_EXIT_CLEANUP_INLINE_CAP=1000000 ";
         #! the environment that makes the places that run handlers and the reload chains use the runtime helpers that
         #! read and write the slots of the cleanup frame by their indexes
         const FrameHelperEnv = "QORE_JIT_OBE_TABLE_BUDGET=1 QORE_JIT_RELOAD_CHAIN_CALL_THRESHOLD=1 ";
@@ -264,8 +260,7 @@ for (int pass = 0; pass < 2; ++pass) {
         foreach string line in (out.split("\n")) {
             *list<*string> m = line.regexExtract("^IR-OPT-LLVM: temp-exit-cleanup function=([^ ]+) temps=([0-9]+) "
                 "calls=([0-9]+) releases=([0-9]+) table=([01]) gated=([01]) removed=([0-9]+) flagged=([0-9]+) "
-                "narrowed=([0-9]+) frame-writes=([0-9]+) inline=[0-9]+ split=[0-9]+ seq-inline=[0-9]+ "
-                "seq-table=[0-9]+(?: kept=([a-z-]+))?(?: gate-fail=([a-z-]+))?$");
+                "narrowed=([0-9]+) frame-writes=([0-9]+)(?: kept=([a-z-]+))?(?: gate-fail=([a-z-]+))?$");
             if (!m) {
                 continue;
             }
@@ -374,8 +369,8 @@ for (int pass = 0; pass < 2; ++pass) {
             "QORE_IR_OPT_STATS=1 "), getNames());
         foreach int n in (Sizes) {
             assertEq(n, stats{"f" + n}.temps, "f" + n);
-            # the exits are emitted with the calls, whatever the number of temporaries (qore#8350)
-            assertGt(0, stats{"f" + n}.calls, "f" + n + " calls");
+            # the exits of a function with fewer than 32 temporaries never call the helper
+            assertEq(n >= 32, stats{"f" + n}.calls > 0, "f" + n + " calls");
         }
         # the inline releases of the function with many exits exceed the default budget
         assertGt(4096, stats.many.releases);
@@ -421,13 +416,15 @@ for (int pass = 0; pass < 2; ++pass) {
             + " --exec-mode=tiered " + quote(getFixture())), "tiered-ir");
     }
 
-    #! the form that each function's exits use: the calls, gated, with GatedEnv, and the inline sequences in the
-    #! functions with few exits with InlineEnv
+    #! the form that each function's exits use: the calls, gated, in every function with at least 32 temporaries,
+    #! and the inline sequences in the functions with few exits with InlineEnv
     forms() {
-        list<string> gated = ("f31", "f32", "f33", "f60", "held");
+        list<string> gated = ("f32", "f33", "f60", "held");
         foreach string mode in (("jit", "tiered")) {
             hash<string, hash<auto>> stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()),
-                "QORE_IR_OPT_STATS=1 " + GatedEnv), getNames());
+                "QORE_IR_OPT_STATS=1 "), getNames());
+            # the exits of a function with fewer than 32 temporaries never call the helper
+            assertEq(0, stats.f31.calls, mode + " f31");
             # the function whose exception exits hold its return value has the temporaries it is made for
             assertGe(HeldSize, stats.held.temps, mode + " held temps");
             foreach string f in (gated) {
@@ -446,21 +443,14 @@ for (int pass = 0; pass < 2; ++pass) {
                 # the flag is set
                 assertGe(1, stats{f}.flagged, label + " flagged");
             }
-            # the function with many exits keeps its calls too, gated: the release sequences of its exception edges
-            # release their temporaries with tables of their own, which do not read the tables of the exits
+            # the function with many exits keeps the calls for their releases, which exceed the budget; its
+            # exception edges read the tables as well, so its calls are not gated
             assertTrue(stats.many.table, mode + " many");
-            assertEq("gated", stats.many.kept, mode + " many kept");
-            assertTrue(stats.many.gated, mode + " many gated");
-            assertEq(NOTHING, stats.many.gate_fail, mode + " many gate-fail");
-            # with a cap below the number of its exit calls (about 170: two at each of its 83 returns), the inline
-            # release of even the first temporary of the function with many exits at every exit would exceed it, so
-            # its calls stay, gated (the default cap, 256, is above it)
-            stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()),
-                "QORE_IR_OPT_STATS=1 QORE_JIT_EXIT_CLEANUP_INLINE_CAP=128 "), getNames());
-            assertTrue(stats.many.table, mode + " many low cap");
-            assertEq("gated", stats.many.kept, mode + " many low cap kept");
-            assertTrue(stats.many.gated, mode + " many low cap gated");
-            # with a budget of 1, every function keeps its calls for their releases, and gates them
+            assertEq("budget", stats.many.kept, mode + " many kept");
+            assertFalse(stats.many.gated, mode + " many gated");
+            assertEq("other-reads", stats.many.gate_fail, mode + " many gate-fail");
+            # with a budget of 1, every function with at least 32 temporaries keeps its calls for their releases,
+            # and gates them
             stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()), "QORE_IR_OPT_STATS=1 " + TableEnv),
                 getNames());
             foreach string f in (gated) {
@@ -476,11 +466,11 @@ for (int pass = 0; pass < 2; ++pass) {
                 assertFalse(stats{f}.gated, mode + " " + f + " inline gated");
             }
             assertEq("budget", stats.many.kept, mode + " many inline");
-            # a budget of 0 puts no limit on the inline sequences: the function with many exits releases its
-            # temporaries inline too
+            # a budget of 0 puts no limit on the inline sequences: the function with many exits keeps its calls
+            # only because its exception edges read the tables
             stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()),
                 "QORE_IR_OPT_STATS=1 QORE_JIT_CLEANUP_PHI_BUDGET=0 " + InlineEnv), getNames());
-            assertFalse(stats.many.table, mode + " many no budget");
+            assertEq("other-reads", stats.many.kept, mode + " many no budget");
             foreach string f in (gated) {
                 assertFalse(stats{f}.table, mode + " " + f + " no budget");
             }
@@ -518,9 +508,7 @@ printf(\"no-debug\\n\");
     }
 
     #! the early return of a function whose exits keep the calls calls no helper, and the return at its end does
-    /** By default the early return releases inline the temporaries registered before it, which are among the first,
-        within the cap, and the other exits call the helper for the newer ones (qore#8350).  Counted with
-        dbg_get_cleanup_run_frame_count() in JIT, tiered and AOT executables (qcc -O0 and -O3), and with
+    /** Counted with dbg_get_cleanup_run_frame_count() in JIT, tiered and AOT executables (qcc -O0 and -O3), and with
         the inline sequences (InlineEnv), which make no call at any exit; a release build has no counter
     */
     gating() {
@@ -650,7 +638,7 @@ printf(\"no-debug\\n\");
 
     #! the object of each function references qore_rt_cleanup_run_frame() unless its exits release their temporaries
     #! inline
-    /** Checked on the qcc -O3 objects alone, without the statistics: with GatedEnv the functions keep the calls (gated:
+    /** Checked on the qcc -O3 objects alone, without the statistics: by default the functions keep the calls (gated:
         see gating()); with InlineEnv the functions of 33 and 60 temporaries and few exits release them inline, and
         the function with many exits (over the budget) keeps the call, as each function compiled without optimization
         (--big-fn-threshold=1) or with a budget of 1 does
@@ -662,7 +650,7 @@ printf(\"no-debug\\n\");
         foreach hash<auto> i in (funcs.pairIterator()) {
             string src = writeFixture("object-" + i.key, fixtureSource({i.key: i.value}, True));
             list<hash<auto>> controls = (
-                {"name": "gated", "env": GatedEnv, "args": (), "table": True},
+                {"name": "default", "env": "", "args": (), "table": True},
                 {"name": "inline", "env": InlineEnv, "args": (), "table": i.key == "many"},
                 {"name": "table", "env": TableEnv, "args": (), "table": True},
                 {"name": "optnone", "env": InlineEnv, "args": ("--big-fn-threshold=1",), "table": True},

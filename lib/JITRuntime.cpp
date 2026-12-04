@@ -554,7 +554,6 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_load_local_aot", reinterpret_cast<void*>(&qore_rt_load_local_aot) },
     { "qore_rt_cleanup_run_frame", reinterpret_cast<void*>(&qore_rt_cleanup_run_frame) },
     { "qore_rt_cleanup_release_frame_slots", reinterpret_cast<void*>(&qore_rt_cleanup_release_frame_slots) },
-    { "qore_rt_object_param_mark", reinterpret_cast<void*>(&qore_rt_object_param_mark) },
     { "qore_rt_object_slot_release", reinterpret_cast<void*>(&qore_rt_object_slot_release) },
     { "qore_rt_object_slot_unmark", reinterpret_cast<void*>(&qore_rt_object_slot_unmark) },
     { "qore_rt_remove_local", reinterpret_cast<void*>(&qore_rt_remove_local) },
@@ -657,8 +656,6 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_list_assignment_value_throwing", reinterpret_cast<void*>(&qore_rt_list_assignment_value_throwing) },
     { "qore_rt_list_push_int_in_place_unchecked_v1",
         reinterpret_cast<void*>(&qore_rt_list_push_int_in_place_unchecked_v1) },
-    { "qore_rt_list_push_int_bits_in_place_unchecked_v1",
-        reinterpret_cast<void*>(&qore_rt_list_push_int_bits_in_place_unchecked_v1) },
     { "qore_rt_load_static_var_by_path", reinterpret_cast<void*>(&qore_rt_load_static_var_by_path) },
     { "qore_rt_load_static_var_by_path_for_call",
         reinterpret_cast<void*>(&qore_rt_load_static_var_by_path_for_call) },
@@ -1556,25 +1553,7 @@ extern "C" DLLEXPORT void qore_rt_cleanup_push(uint64_t** stack, int32_t* count,
 /** See QoreIRFunction::real_reference_locals: an object stored in the cache of an object local is marked with a real
     reference, as a variable on the runtime stack marks the object it holds (check_lvalue_object_in_out())
 */
-//! Returns the object that a value holds as a plain pointer, or nullptr for every other representation (an opaque
-//! reference to an object included: its encoding, 0xFFD0-0xFFDF, is not TAG_POINTER, so it takes the generic path)
-/** This reads the type from the node, with no call of QoreValue::getType(), which is out of line
-*/
-static inline QoreObject* qore_rt_pointer_object(uint64_t value) {
-    if ((value & TAG_MASK) != TAG_POINTER) {
-        return nullptr;
-    }
-    AbstractQoreNode* n = reinterpret_cast<AbstractQoreNode*>(value & PAYLOAD_MASK);
-    return n && n->getType() == NT_OBJECT ? static_cast<QoreObject*>(n) : nullptr;
-}
-
 extern "C" DLLEXPORT void qore_rt_object_slot_release(uint64_t value, ExceptionSink* xsink) {
-    // a plain pointer to an object releases its reference with its real reference directly; this is
-    // qore_release_real_reference_value() with the representation known, and takeNode() has nothing to end
-    if (QoreObject* o = qore_rt_pointer_object(value)) {
-        qore_object_private::get(*o)->customDeref(xsink, true);
-        return;
-    }
     QoreValue v = fromBits(value);
     qore_release_real_reference_value(v, xsink);
 }
@@ -1596,30 +1575,11 @@ extern "C" DLLEXPORT void qore_rt_object_slot_unmark(uint64_t value) {
     @param value the value stored, whose reference the cache takes
 */
 extern "C" DLLEXPORT void qore_rt_object_slot_replace(uint64_t old_value, uint64_t value, ExceptionSink* xsink) {
-    if (QoreObject* o = qore_rt_pointer_object(value)) {
-        qore_object_private::get(*o)->setRealReference();
-    } else {
-        QoreValue v = fromBits(value);
-        if (v.getType() == NT_OBJECT) {
-            qore_object_private::get(*v.get<QoreObject>())->setRealReference();
-        }
-    }
-    qore_rt_object_slot_release(old_value, xsink);
-}
-
-//! Marks the object of an object parameter of a fast entry with a real reference (qore#8327, qore#8337)
-/** The parameter has no value in its cache yet, so this is qore_rt_object_slot_replace() with nothing to release;
-    qore_rt_object_slot_release() releases the mark with the value
-*/
-extern "C" DLLEXPORT void qore_rt_object_param_mark(uint64_t value) {
-    if (QoreObject* o = qore_rt_pointer_object(value)) {
-        qore_object_private::get(*o)->setRealReference();
-        return;
-    }
     QoreValue v = fromBits(value);
     if (v.getType() == NT_OBJECT) {
         qore_object_private::get(*v.get<QoreObject>())->setRealReference();
     }
+    qore_rt_object_slot_release(old_value, xsink);
 }
 
 //! Returns the slot of the cleanup frame that the entry of a cleanup frame table gives (see QORE_FRAME_ENTRY_SHIFT)
@@ -8412,13 +8372,6 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_push_bool_in_place_unchecked(
 extern "C" DLLEXPORT uint64_t qore_rt_list_push_int_in_place_unchecked_v1(
         uint64_t list_bits, int64_t value) {
     return qore_rt_list_push_native_in_place_unchecked(list_bits, QoreValue(value));
-}
-
-extern "C" DLLEXPORT uint64_t qore_rt_list_push_int_bits_in_place_unchecked_v1(
-        uint64_t list_bits, uint64_t value_bits) {
-    QoreValue value = fromBits(value_bits);
-    assert(value.getType() == NT_INT);
-    return qore_rt_list_push_native_in_place_unchecked(list_bits, value.refSelf());
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_list_push_by_type_path(uint64_t list_bits, uint64_t val_bits,

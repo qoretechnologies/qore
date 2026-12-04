@@ -42,14 +42,19 @@
 /** One pair for all flags: a call waits only while another thread runs the action of the same flag (two threads lower
     the same function at the same time), which is rare, and a wake-up for another flag only makes it check its flag
     again
+
+    The pair is never destroyed: code run by static destructors and atexit handlers (the global Program of a module
+    that a static object deletes at exit) can still lower code to IR after the pair was first used, and with libc++
+    a destroyed std::mutex cannot be locked again (std::system_error "mutex lock failed", which ends the process in
+    the destructor of ReleaseHelper)
 */
 struct QoreRetryableOnceSync {
     std::mutex m;
     std::condition_variable cond;
 
     DLLLOCAL static QoreRetryableOnceSync& get() {
-        static QoreRetryableOnceSync sync;
-        return sync;
+        static QoreRetryableOnceSync* sync = new QoreRetryableOnceSync;
+        return *sync;
     }
 };
 
