@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 
@@ -56,6 +57,34 @@ def stale_frames(source, library):
     return [f"{entry}: fun:{frame}" for entry, frame in frames if frame in missing]
 
 
+def build_type(build):
+    """Returns the CMAKE_BUILD_TYPE of the CMake build tree build, or None if it has no CMakeCache.txt."""
+    try:
+        cache = (build / "CMakeCache.txt").read_text(errors="replace")
+    except FileNotFoundError:
+        return None
+    match = re.search(r"(?m)^CMAKE_BUILD_TYPE(?::[^=]*)?=(.*)$", cache)
+    return match.group(1).strip() if match else ""
+
+
+class BuildTypeTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="qore-build-type-")
+        self.addCleanup(temporary.cleanup)
+        self.build = Path(temporary.name)
+
+    def test_cache_values(self):
+        for line, expected in (("CMAKE_BUILD_TYPE:STRING=Debug", "Debug"), ("CMAKE_BUILD_TYPE:STRING=debug", "debug"),
+                               ("CMAKE_BUILD_TYPE:STRING=Release", "Release"), ("CMAKE_BUILD_TYPE=RelWithDebInfo",
+                               "RelWithDebInfo"), ("CMAKE_BUILD_TYPE:STRING=", ""), ("OTHER:STRING=Debug", "")):
+            with self.subTest(line=line):
+                (self.build / "CMakeCache.txt").write_text(f"# cache\nCMAKE_C_FLAGS:STRING=-g\n{line}\n")
+                self.assertEqual(expected, build_type(self.build))
+
+    def test_no_cache(self):
+        self.assertIsNone(build_type(self.build))
+
+
 @unittest.skipUnless(sys.platform.startswith("linux"), "suppressions name Linux ELF frames")
 class ValgrindSuppressionSymbolsTest(unittest.TestCase):
     @classmethod
@@ -64,6 +93,15 @@ class ValgrindSuppressionSymbolsTest(unittest.TestCase):
         cls.library = build / "libqore.so"
         if not cls.library.exists() and "QORE_TEST_BUILD_DIR" not in os.environ:
             raise unittest.SkipTest("set QORE_TEST_BUILD_DIR to the Qore debug build")
+        # The suppressions name the frames of the debug builds that the CI test jobs run under Valgrind, and do not
+        # apply to a release build by design (see the header of valgrind.supp, qore#8425): GCC's LTO renames a
+        # file-local function such as optimizeModule() to <name>.lto_priv.<n>, the name that Valgrind reports and
+        # matches, and the entries that name libqore frames match only Ubuntu's aarch64 libLLVM.so.21.1. A package
+        # build (the RPM %check, a Release build with -flto=auto) therefore has no frames to check here.
+        kind = build_type(build)
+        if kind is not None and kind.lower() != "debug":
+            raise unittest.SkipTest(f"{build} is a {kind or 'default'} build, not the debug build the suppressions "
+                                    "are for")
 
     def test_stale_frame_names_its_entry(self):
         # Include a real libqore frame and a foreign frame in the same entry.
