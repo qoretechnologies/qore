@@ -28262,6 +28262,13 @@ static QoreValue f_dbg_conditional_access_checks(const QoreListNode* params, Run
     return dbg_conditional_access_check_count.load(std::memory_order_relaxed);
 }
 
+//! Debug-only: dbg_variant_callable_check_exceptions(): the number of exceptions that escaped a variant callable check
+//! of any class and that the variant search caught so far (qore#8463)
+static QoreValue f_dbg_variant_callable_check_exceptions(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_variant_callable_check_exception_count.load(std::memory_order_relaxed));
+}
+
 //! Debug-only: dbg_new_object_call_bound(string class_path, list<auto> args): true if the expression that
 //! QoreClass::getNewObjectExpression() makes for a call of the constructor of the class with the arguments has its
 //! constructor variant bound, so that the call does not search for it when it runs (qore#8285)
@@ -48322,6 +48329,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "throws");
     qns.addBuiltinVariant("dbg_conditional_access_checks", f_dbg_conditional_access_checks, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_variant_callable_check_exceptions", f_dbg_variant_callable_check_exceptions,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 0);
     qns.addBuiltinVariant("dbg_new_object_call_bound", f_dbg_new_object_call_bound, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "class_path", listTypeInfo,
         QORE_PARAM_NO_ARG, "args");
