@@ -458,6 +458,13 @@ const HAVE_SANDBOX_CALL_GOVERNED_COMPOSED = bool(true);
 */
 const HAVE_SANDBOX_RAW_DATASOURCE_POLICY = bool(true);
 
+//! Indicates that the @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" constructors that take a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" are available
+/** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
+
+    @since %Qore 3.0 (qore#8539)
+*/
+const HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS = bool(true);
+
 //! Indicates that the HttpServer module isolates the listeners that serve their own handlers (qore#7690)
 /** When this option is available:
     - a listener with @ref HttpServer::HttpListenerOptionInfo::own_handlers_only "own_handlers_only" never serves the

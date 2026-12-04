@@ -346,6 +346,26 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         }
     }
 
+    #! Returns the snapshot of the code that created the connection, bound to its target, if the target is unchanged
+    /** The datasources of the connection are created from this snapshot (see
+        @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot"): their target is the choice of the code
+        that created (or deserialized) the connection, also when other code uses it.  A subclass that creates objects
+        of its own @ref Qore::SQL::DatasourcePool "DatasourcePool" or @ref Qore::SQL::Datasource "Datasource" subclass
+        for the connection passes it to the base constructor that takes a snapshot (qore#8539), so that they keep that
+        choice, while the sandbox of the code that creates them governs their destinations.
+
+        @return the snapshot, or @ref nothing if the connection has no datasource URL hash or its target changed after
+        the snapshot was taken, in which case no snapshot stands for its target
+
+        @note the snapshot creates datasources only with the target of the connection; the pool limits (\c "min" and
+        \c "max" options) are not part of it and are given to the pool constructor
+
+        @since DbDataProvider 2.5
+    */
+    final private *DatasourceCreatorSnapshot getCreatorSnapshot() {
+        return (creator_snapshot && ds_urlh === creator_snapshot_urlh) ? creator_snapshot : NOTHING;
+    }
+
     #! Common setup logic called from both constructors
     private commonSetup() {
         children_can_support_transactions = True;
