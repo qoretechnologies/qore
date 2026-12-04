@@ -1551,6 +1551,19 @@ private:
     void* prev = nullptr;
 };
 
+//! returns the float that q_concat_float_g() wrote as the given text, with the sign of a NaN, an infinity and a zero
+/** The text \c "nan", \c "-nan", \c "inf" and \c "-inf" (also with a leading \c '+') is converted here, with
+    \c std::copysign() and \c std::numeric_limits, so that the result does not depend on the C library: musl's
+    \c strtod() returns a positive NaN for \c "-nan" (qore#8408).  Any other text is converted with q_strtod(), which
+    converts the text of a finite value exactly (\c "%.17g" round-trips every IEEE double), including the sign of
+    \c "-0".
+
+    A NaN is returned as the quiet NaN of \c std::numeric_limits with the sign given: the text has no payload.
+
+    @param str the text to convert; nullptr gives 0.0
+*/
+DLLLOCAL double q_parse_float_g(const char* str) noexcept;
+
 DLLLOCAL QoreString* q_fix_decimal(QoreString* str, size_t offset);
 DLLLOCAL QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset);
 

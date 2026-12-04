@@ -69,8 +69,10 @@
 #include <charconv>
 #include <climits>
 #include <clocale>
+#include <cmath>
 #include <cstring>
 #include <ctime>
+#include <limits>
 #include <locale>
 #include <map>
 #include <memory>
@@ -4287,6 +4289,29 @@ double q_strtod(const char* str) {
     // strtod() converts the longest valid prefix and returns 0.0 when there is none, which also
     // covers empty and whitespace-only input.
     return strtod(str, nullptr);
+}
+
+// documented in QoreLibIntern.h
+double q_parse_float_g(const char* str) noexcept {
+    if (!str) {
+        return 0.0;
+    }
+    const char* p = str;
+    double sign = 1.0;
+    if (*p == '-') {
+        sign = -1.0;
+        ++p;
+    } else if (*p == '+') {
+        ++p;
+    }
+    // the C library is not asked for the non-finite values: musl's strtod() drops the sign of "-nan"
+    if (!strcmp(p, "nan")) {
+        return std::copysign(std::numeric_limits<double>::quiet_NaN(), sign);
+    }
+    if (!strcmp(p, "inf")) {
+        return std::copysign(std::numeric_limits<double>::infinity(), sign);
+    }
+    return q_strtod(str);
 }
 
 #ifdef _Q_WINDOWS
