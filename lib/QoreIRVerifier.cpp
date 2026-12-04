@@ -3285,11 +3285,13 @@ static const QoreValue* getInstructionExpr(const QoreIRInstruction* inst) {
         case QoreIROpcode::CastComplexHash:
         case QoreIROpcode::CastObject:
         case QoreIROpcode::CastEnum: {
+            assert(qore_ir_inst_cast<const QoreIRExprInstruction*>(inst));
             const auto* expr_inst = static_cast<const QoreIRExprInstruction*>(inst);
             return expr_inst->operands.empty() ? &expr_inst->expr : nullptr;
         }
 
         case QoreIROpcode::ListAssignAny: {
+            assert(qore_ir_inst_cast<const QoreIRExprInstruction*>(inst));
             const auto* expr_inst = static_cast<const QoreIRExprInstruction*>(inst);
             return expr_inst->operands.size() >= 2 ? nullptr : &expr_inst->expr;
         }
@@ -3343,6 +3345,7 @@ static const QoreValue* getInstructionExpr(const QoreIRInstruction* inst) {
             if (qore_ir_inst_cast<const QoreIRBackgroundInstruction*>(inst)) {
                 return nullptr;
             }
+            assert(qore_ir_inst_cast<const QoreIRExprInstruction*>(inst));
             return &static_cast<const QoreIRExprInstruction*>(inst)->expr;
 
         default:
