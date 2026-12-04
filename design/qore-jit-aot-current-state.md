@@ -1384,14 +1384,17 @@ had about 2600 of them, and went over the JIT's compile budget
 (`QoreJIT::getMaxJITLLVMInstructions()`, 52000 at opt level 3) that its table
 form was within (qore#8411). They are bounded per function by
 `getTempCodeBudget()` (`QORE_JIT_TEMP_CODE_BUDGET`, 256 by default; 0: no
-limit): the release sequences count their inline releases
-(`checkTempReleaseInlineBudget()`), and the first sequence that would take them
-over it sets the function's split (`temp_release_inline_temps`) to 0, so that
+limit): the release sequences count their inline releases that tables could
+make instead (`temp_release_budget_releases`, of the temporaries with an entry
+in the table: `hasTempReleaseTableEntry()`; a release that the ordered
+error-return edges share counts once), and the first sequence that would take
+them over it (`checkTempReleaseInlineBudget()`) sets the function's split
+(`temp_release_inline_temps`) to 0, so that
 it and the later sequences release every temporary that has a table entry with
 the tables, and the exits release none of them inline (their split follows it).
 The temporaries that the earlier sequences released inline are slots of the
-cleanup frame then, which their inline releases read. The same budget bounds the
-stores of the `temps_held` flag of the gated exit calls (below), which grow with
+cleanup frame then, which their inline releases read. The same budget, a second
+bound of the one knob, bounds the stores of the `temps_held` flag of the gated exit calls (below), which grow with
 the statements that hold temporaries too: over it, the calls are not guarded
 with the flag. A function without a cleanup frame has no tables and releases its
 temporaries inline whatever the budget. The functions of the perf rows have at

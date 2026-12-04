@@ -538,6 +538,7 @@ static bool isFastMethodCallEligible(
 #include "qore/intern/QoreValueEncoding.h"
 #include <qore/QoreStringNode.h>
 #include <atomic>
+#include <cerrno>
 #include <tuple>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/CFG.h>
@@ -7370,22 +7371,28 @@ llvm::BasicBlock* QoreIRToLLVM::getExceptionEdgeTarget(llvm::Module& module, llv
     return edge;
 }
 
+//! Returns the value of the environment variable \a name, a number of decimal digits, or \a default_value if it is
+//! not set, not such a number, or out of the range of size_t
+static size_t qore_jit_size_setting(const char* name, size_t default_value) {
+    QoreEnvironmentValue s_holder(name);
+    const char* s = s_holder.c_str();
+    if (!s || *s < '0' || *s > '9') {
+        return default_value;
+    }
+    char* end = nullptr;
+    errno = 0;
+    unsigned long long value = strtoull(s, &end, 10);
+    if (!end || *end || errno == ERANGE
+            || value > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
+        return default_value;
+    }
+    return static_cast<size_t>(value);
+}
+
 // documented in QoreIRToLLVM.h
 size_t QoreIRToLLVM::getTempReleaseInlineTemps() {
     static constinit QoreLazyValue<size_t> inline_temps_setting([]() -> size_t {
-        QoreEnvironmentValue s_holder("QORE_JIT_TEMP_RELEASE_INLINE_TEMPS");
-        const char* s = s_holder.c_str();
-        if (!s || !*s) {
-            return DefaultTempReleaseInlineTemps;
-        }
-        // a value that is not a number of decimal digits is ignored
-        char* end = nullptr;
-        unsigned long long value = strtoull(s, &end, 10);
-        if (!end || *end || *s < '0' || *s > '9'
-                || value > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
-            return DefaultTempReleaseInlineTemps;
-        }
-        return static_cast<size_t>(value);
+        return qore_jit_size_setting("QORE_JIT_TEMP_RELEASE_INLINE_TEMPS", DefaultTempReleaseInlineTemps);
     });
     return inline_temps_setting.get();
 }
@@ -7393,21 +7400,14 @@ size_t QoreIRToLLVM::getTempReleaseInlineTemps() {
 // documented in QoreIRToLLVM.h
 size_t QoreIRToLLVM::getTempCodeBudget() {
     static constinit QoreLazyValue<size_t> budget_setting([]() -> size_t {
-        QoreEnvironmentValue s_holder("QORE_JIT_TEMP_CODE_BUDGET");
-        const char* s = s_holder.c_str();
-        if (!s || !*s) {
-            return DefaultTempCodeBudget;
-        }
-        // a value that is not a number of decimal digits is ignored
-        char* end = nullptr;
-        unsigned long long value = strtoull(s, &end, 10);
-        if (!end || *end || *s < '0' || *s > '9'
-                || value > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
-            return DefaultTempCodeBudget;
-        }
-        return static_cast<size_t>(value);
+        return qore_jit_size_setting("QORE_JIT_TEMP_CODE_BUDGET", DefaultTempCodeBudget);
     });
     return budget_setting.get();
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::hasTempReleaseTableEntry(llvm::Value* alloca_ptr) const {
+    return invoke_cleanup_table.active && !invoke_cleanup_array_overflow && invoke_cleanup_slot.count(alloca_ptr);
 }
 
 // documented in QoreIRToLLVM.h
@@ -7426,7 +7426,7 @@ void QoreIRToLLVM::checkTempReleaseInlineBudget(size_t more) {
         return;
     }
     size_t budget = getTempCodeBudget();
-    if (budget && temp_release_inline_releases + more > budget) {
+    if (budget && temp_release_budget_releases + more > budget) {
         temp_release_inline_temps = 0;
     }
 }
@@ -7462,11 +7462,12 @@ void QoreIRToLLVM::emitTempReleaseTable(llvm::Module& module, const std::vector<
 
 void QoreIRToLLVM::emitTempReleaseSequence(llvm::Module& module, const std::vector<llvm::Value*>& temps, size_t begin,
         size_t end) {
-    // the inline releases of the sequence count against the function's budget (qore#8411)
+    // the inline releases of the sequence that tables could make instead count against the function's budget
+    // (qore#8411)
     if (temp_release_inline_temps) {
         size_t more = 0;
         for (size_t i = begin; i < end; ++i) {
-            if (!isTableReleasedTemp(temps[i])) {
+            if (hasTempReleaseTableEntry(temps[i]) && !isTableReleasedTemp(temps[i])) {
                 ++more;
             }
         }
@@ -7492,6 +7493,9 @@ void QoreIRToLLVM::emitTempReleaseSequence(llvm::Module& module, const std::vect
         }
         emitCleanupSlotRelease(temps[i], helper);
         ++temp_release_inline_releases;
+        if (hasTempReleaseTableEntry(temps[i])) {
+            ++temp_release_budget_releases;
+        }
         ++i;
     }
 }
@@ -7854,10 +7858,16 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
             while (table_count && !isTableReleasedTemp(released[table_count - 1])) {
                 --table_count;
             }
-            // the inline releases count against the function's budget; over it, the table releases them all
-            // (qore#8411)
-            if (table_count < released.size()) {
-                checkTempReleaseInlineBudget(released.size() - table_count);
+            // the inline releases that tables could make instead count against the function's budget; over it,
+            // the tables release them all (qore#8411)
+            if (temp_release_inline_temps && table_count < released.size()) {
+                size_t more = 0;
+                for (size_t i = table_count; i < released.size(); ++i) {
+                    if (hasTempReleaseTableEntry(released[i])) {
+                        ++more;
+                    }
+                }
+                checkTempReleaseInlineBudget(more);
                 if (!temp_release_inline_temps) {
                     table_count = released.size();
                     while (table_count && !isTableReleasedTemp(released[table_count - 1])) {
@@ -7877,6 +7887,9 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
                     }
                     releases.push_back(SharedRelease{released[i - 1], next, site.loc, site_root});
                     ++added;
+                    if (hasTempReleaseTableEntry(released[i - 1])) {
+                        ++temp_release_budget_releases;
+                    }
                 }
                 next = static_cast<ptrdiff_t>(it->second);
             }
@@ -8326,19 +8339,7 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
 // documented in QoreIRToLLVM.h
 size_t QoreIRToLLVM::getExitCleanupInlineCap() {
     static constinit QoreLazyValue<size_t> inline_cap_setting([]() -> size_t {
-        QoreEnvironmentValue s_holder("QORE_JIT_EXIT_CLEANUP_INLINE_CAP");
-        const char* s = s_holder.c_str();
-        if (!s || !*s) {
-            return DefaultExitCleanupInlineCap;
-        }
-        // a value that is not a number of decimal digits is ignored
-        char* end = nullptr;
-        unsigned long long value = strtoull(s, &end, 10);
-        if (!end || *end || *s < '0' || *s > '9'
-                || value > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
-            return DefaultExitCleanupInlineCap;
-        }
-        return static_cast<size_t>(value);
+        return qore_jit_size_setting("QORE_JIT_EXIT_CLEANUP_INLINE_CAP", DefaultExitCleanupInlineCap);
     });
     return inline_cap_setting.get();
 }
@@ -21073,6 +21074,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     exit_temp_cleanup_count = 0;
     temp_release_inline_releases = 0;
     temp_release_table_releases = 0;
+    temp_release_budget_releases = 0;
     temp_release_inline_temps = getTempReleaseInlineTemps();
     invoke_alloca_map.clear();
     cleanup_alloca_value_ids.clear();
