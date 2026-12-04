@@ -932,9 +932,37 @@ private:
     */
     DLLLOCAL SocketPollOperationBase* newHeaderReadOp(ExceptionSink* xsink, const char* site);
 
+    //! Makes a response body read operation the current operation; the caller took a socket reference for it
+    /** If the operation could not be created (e.g. the socket was closed after the response header was read), the
+        error is reported with setError(), which notifies the pending stream and marks the connection closed, as for a
+        header read (newHeaderReadOp()); the request would otherwise wait for its response forever (qore#8516)
+
+        @param op the operation, created with @a read_xsink
+        @param read_xsink the exception sink that @a op was created with
+        @param xsink for Qore-language exceptions
+
+        @return 0 if @a op is the current operation, -1 if the request failed or @a xsink already holds an exception
+        (@a op is then released)
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL int setBodyReadOp(SocketPollOperationBase* op, ExceptionSink& read_xsink, ExceptionSink* xsink);
+
+    //! Reports a response read operation that could not be created with setError(); clears @a read_xsink
+    DLLLOCAL void setReadStartError(ExceptionSink& read_xsink, ExceptionSink* xsink);
+
+    //! Debug-only hook before a response body read operation is created at @a site; does nothing in a release build
+    DLLLOCAL void dbgFailBodyReadOp(const char* site) {
 #ifdef DEBUG
-    //! Debug-only: closes the socket if the dbg_fail_http1_header_read_op() hook is armed (one-shot), so the response
-    //! header read operation that follows cannot be created
+        dbgFailHeaderReadOp(site);
+#else
+        (void)site;
+#endif
+    }
+
+#ifdef DEBUG
+    //! Debug-only: closes the socket if the dbg_fail_http1_header_read_op() hook is armed for @a site (one-shot), so
+    //! the response header or body read operation that follows cannot be created
     DLLLOCAL void dbgFailHeaderReadOp(const char* site);
 #endif
 

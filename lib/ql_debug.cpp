@@ -27738,12 +27738,16 @@ bool qore_dbg_http1_header_read_op_must_fail(const char* site) {
     return true;
 }
 
-//! Debug-only: a response header read operation of an HTTP/1 client cannot be created (one-shot)
+//! Debug-only: a response header or body read operation of an HTTP/1 client cannot be created (one-shot)
 /** The socket is closed right before the operation is created, so its real construction fails.  Tests clear it with
     dbg_clear_http1_header_read_op_failure() when they end.
 
-    @param site the site where the operation fails (\c "request-sent", \c "streaming-send", \c "full-duplex",
-    \c "interim-response", \c "send-failure-recovery", \c "proxy-connect"); none: the next creation fails
+    @param site the site where the operation fails; header reads: \c "request-sent", \c "streaming-send",
+    \c "full-duplex", \c "interim-response", \c "send-failure-recovery", \c "proxy-connect",
+    \c "proxy-connect-interim"; body reads (qore#8516): \c "content-length-body", \c "chunked-body",
+    \c "chunk-data", \c "chunk-crlf", \c "next-chunk-size", \c "chunked-body-trailer",
+    \c "chunked-body-trailer-line", \c "close-delimited-body", \c "close-delimited-body-more",
+    \c "streaming-close-delimited-body", \c "streaming-body"; none: the next creation fails
 */
 static QoreValue f_dbg_fail_http1_header_read_op(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {

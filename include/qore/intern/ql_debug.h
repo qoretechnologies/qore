@@ -459,7 +459,8 @@ enum class QoreDbgHttp1SendEvent : unsigned char {
 typedef void (*qore_dbg_http1_send_hook_t)(QoreDbgHttp1SendEvent event, int fd, const char* err);
 DLLLOCAL extern std::atomic<qore_dbg_http1_send_hook_t> qore_dbg_http1_send_hook;
 
-//! one-shot: returns true if the HTTP/1 client response header read operation about to be created at \a site must fail
+//! one-shot: returns true if the HTTP/1 client response header or body read operation about to be created at \a site
+//! must fail
 //! (Http1ClientPollOperationPriv::dbgFailHeaderReadOp() then closes the socket); armed by
 //! dbg_fail_http1_header_read_op(), which names the site or none for any
 DLLLOCAL bool qore_dbg_http1_header_read_op_must_fail(const char* site);
