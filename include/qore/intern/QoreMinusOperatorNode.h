@@ -68,7 +68,7 @@ protected:
     bool check_timeout_date_variant = false;
     bool check_date_timeout_variant = false;
 
-    DLLLOCAL static QoreString minus_str;
+    DLLLOCAL static QoreString& minus_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

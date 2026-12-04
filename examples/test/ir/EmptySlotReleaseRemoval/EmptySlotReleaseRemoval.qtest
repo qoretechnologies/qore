@@ -28,7 +28,6 @@ class EmptySlotReleaseRemovalTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         #! the output of the AST interpreter
         string expected;
     }
@@ -36,12 +35,6 @@ class EmptySlotReleaseRemovalTest inherits QUnit::Test {
     constructor() : QUnit::Test("EmptySlotReleaseRemovalTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + DirSep + "qcc") ? libqore_dir + DirSep + "qcc"
-                : dirname(qore_bin) + DirSep + "qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
         addTestCase("releases removed", \testRemoved());
         addTestCase("each execution mode", \testExecModes());
@@ -70,7 +63,7 @@ class EmptySlotReleaseRemovalTest inherits QUnit::Test {
         # AOT code gives the slots to other helpers (its value conversions, the calls that take their arguments over)
         TmpDir tmp("qore-empty-slot-release-stats-");
         string exe = tmp.path + DirSep + "empty-slot-release-stats";
-        r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -O3 -o %s %s", libqore_dir, qcc_bin, exe,
+        r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -O3 -o %s %s", libqore_dir, TestInterpreter::require_qcc_compiler(), exe,
             getWorker()), False, "QORE_IR_OPT_STATS=1");
         assertEq(0, r.rc, r.out);
         checkRemoved(r.stderr, "qcc -O3");
@@ -105,7 +98,7 @@ class EmptySlotReleaseRemovalTest inherits QUnit::Test {
         TmpDir tmp("qore-empty-slot-release-");
         foreach string opt in ("-O0", "-O3") {
             string exe = tmp.path + DirSep + "empty-slot-release" + opt;
-            string out = backquote(sprintf("LD_LIBRARY_PATH=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
+            string out = backquote(sprintf("LD_LIBRARY_PATH=%s %s %s -o %s %s 2>&1", libqore_dir, TestInterpreter::require_qcc_compiler(), opt, exe,
                 getWorker()));
             assertTrue(is_file(exe), sprintf("compiled program (%s): %s", opt, out));
             hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(

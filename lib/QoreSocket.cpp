@@ -57,6 +57,7 @@
 #include <qore/QoreSocketObject.h>
 #include <qore/QoreSSLCertificate.h>
 #include "qore/intern/QoreOpenSSLErrorScope.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/Transform.h>
 
 #include "qore/intern/qore_program_private.h"
@@ -18076,8 +18077,9 @@ struct QoreDbgPollStepHolds {
 };
 
 QoreDbgPollStepHolds& qore_dbg_poll_step_holds() {
-    static QoreDbgPollStepHolds holds;
-    return holds;
+    // never destroyed: code run at exit can still poll (qore#8450)
+    static QoreNeverDestroyed<QoreDbgPollStepHolds> holds;
+    return holds.value;
 }
 }
 
@@ -22575,8 +22577,9 @@ struct QoreDbgHttpIdleEntries {
     int64 count = 0;
 
     static QoreDbgHttpIdleEntries& get() {
-        static QoreDbgHttpIdleEntries state;
-        return state;
+        // never destroyed: code run at exit can still use an HTTP connection (qore#8450)
+        static QoreNeverDestroyed<QoreDbgHttpIdleEntries> state;
+        return state.value;
     }
 };
 }

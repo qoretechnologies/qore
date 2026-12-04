@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 
 #include "qore/intern/qore_program_private.h"
@@ -50,9 +51,17 @@
 
 #include <optional>
 
-QoreString QoreAssignmentOperatorNode::op_str("assignment (=) operator expression");
-QoreString QoreWeakAssignmentOperatorNode::op_str("weak assignment (:=) operator expression");
-QoreString QoreOpaqueAssignmentOperatorNode::op_str("opaque assignment (@=) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreAssignmentOperatorNode_op_str_storage("assignment (=) operator expression");
+QoreString& QoreAssignmentOperatorNode::op_str = QoreAssignmentOperatorNode_op_str_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreWeakAssignmentOperatorNode_op_str_storage(
+    "weak assignment (:=) operator expression");
+QoreString& QoreWeakAssignmentOperatorNode::op_str = QoreWeakAssignmentOperatorNode_op_str_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreOpaqueAssignmentOperatorNode_op_str_storage(
+    "opaque assignment (@=) operator expression");
+QoreString& QoreOpaqueAssignmentOperatorNode::op_str = QoreOpaqueAssignmentOperatorNode_op_str_storage.value;
 
 static const VarRefNode* get_lvalue_root_var_ref(QoreValue value) {
     unsigned depth = 0;

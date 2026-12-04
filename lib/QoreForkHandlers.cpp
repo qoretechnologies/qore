@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
@@ -512,7 +513,8 @@ public:
     }
 };
 
-CacheStripesForkHandler cache_stripes_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<CacheStripesForkHandler> cache_stripes_fork_handler;
 }
 
 std::mutex& qore_cache_stripe_lock(const void* obj) {

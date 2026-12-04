@@ -1,0 +1,151 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# quic-test-clock-busy-worker.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# test-platform: macos - the I/O threads and worker threads of the asynchronous I/O controller and their parking by the QUIC test clock
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class QuicTestClockBusyWorkerTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! A poll operation that watches a notifier for readability; its step for the notification waits for the I/O threads
+/** Its steps run on a worker thread of the controller, as it is implemented in Qore.  The step for the notification
+    reports that it runs, waits until the test lets it go on, and then wakes its notifier's socket and waits until the
+    I/O threads have processed the wake, as a step that makes a synchronous call of a socket waits for them.  A step
+    for anything else (a wake of its socket by the QUIC test clock) watches the notifier again: the test sets
+    \c notified before it notifies.
+*/
+class WaitingStepOperation inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier notifier;
+        Counter notified;
+        Counter started;
+        Counter go;
+        bool watching = False;
+        bool done = False;
+    }
+
+    constructor(EventNotifier notifier, Counter notified, Counter started, Counter go) {
+        self.notifier = notifier;
+        self.notified = notified;
+        self.started = started;
+        self.go = go;
+    }
+
+    string getGoal() {
+        return "done";
+    }
+
+    string getState() {
+        return done ? "done" : (watching ? "watching" : "pending");
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        if (done) {
+            return NOTHING;
+        }
+        if (!watching || notified.getCount()) {
+            watching = True;
+            return <SocketPollInfo>{
+                "events": SOCK_POLLIN,
+                "socket": notifier,
+            };
+        }
+        started.dec();
+        go.waitForZero(HangGuard);
+        AsyncIoController::wakeSocket(notifier);
+        AsyncIoController::waitForProcessing(HangGuard);
+        done = True;
+        return NOTHING;
+    }
+}
+
+#! The QUIC test clock does not wait for the worker threads while it holds the I/O threads parked (qore#8472)
+/** An advance of the QUIC test clock (dbg_quic_advance_clock()) parks the I/O threads of the controller to check that
+    the connections are quiet and to advance.  A worker thread that waits for the I/O threads then, as the step of an
+    operation implemented in Qore or a callback that makes a synchronous call of a socket does, waits until they are
+    unparked: an advance that waited for the workers while they were parked waited for its 30 second limit and failed.
+*/
+class QuicTestClockBusyWorkerTest inherits QUnit::Test {
+    constructor() : QUnit::Test("QuicTestClockBusyWorkerTest", "1.0", \ARGV) {
+        addTestCase("a worker that waits for the parked I/O threads does not stop the QUIC test clock",
+            \testBusyWorker());
+        set_return_value(main());
+    }
+
+    testBusyWorker() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the QUIC test clock and its hold points are in debug builds only");
+        }
+        # a point that was not reached does not stay armed
+        on_exit call_function("dbg_http_hold_clear");
+        EventNotifier n();
+        Counter notified(1);
+        Counter started(1);
+        Counter go(1);
+        # the step is let go whatever happens
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
+        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": n,
+            "spop": new WaitingStepOperation(n, notified, started, go),
+            "owner": "quic-test-clock-busy-worker",
+            "to": HangGuard,
+        });
+        # the operation watches its notifier before the advance starts
+        assertTrue(AsyncIoController::waitForProcessing(HangGuard), "the operation is submitted");
+
+        Counter before_park_reached(1);
+        Counter before_park_release(1);
+        call_function("dbg_http_hold_at", "quic-clock-before-park", before_park_reached, before_park_release);
+        on_exit if (before_park_release.getCount()) {
+            before_park_release.dec();
+        }
+        Counter parked_reached(1);
+        Counter parked_release(1);
+        call_function("dbg_http_hold_at", "quic-clock-parked", parked_reached, parked_release);
+        on_exit if (parked_release.getCount()) {
+            parked_release.dec();
+        }
+        Queue advanced();
+        background sub () {
+            try {
+                advanced.push(call_function("dbg_quic_advance_clock", 1000));
+            } catch (hash<ExceptionInfo> ex) {
+                advanced.push(ex);
+            }
+        }();
+
+        # the advance has waited for the workers, which are idle, and is about to park the I/O threads
+        if (before_park_reached.waitForZero(HangGuard)) {
+            # the advance ended without parking the I/O threads, or is still waiting for them
+            throw "TEST-ERROR", sprintf("the advance did not reach the park: %y", advanced.size()
+                ? advanced.get() : "still running");
+        }
+        # a worker runs the step of the operation, which waits until it is let go
+        notified.dec();
+        n.notify();
+        assertEq(0, started.waitForZero(HangGuard), "a worker runs the step");
+        before_park_release.dec();
+        assertEq(0, parked_reached.waitForZero(HangGuard), "the advance parked the I/O threads");
+        # the step waits for the I/O threads, which are parked
+        go.dec();
+        parked_release.dec();
+
+        auto rv = advanced.get(HangGuard);
+        assertEq(Type::Int, rv.type(), sprintf("the clock is advanced: %y", rv));
+        hash<auto> r = q.get(HangGuard);
+        assertTrue(r.spop.goalReached(), "the operation ends");
+    }
+}

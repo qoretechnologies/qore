@@ -1,0 +1,56 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - a Program teardown that waits for a thread in it, and the cached checks of JIT code
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+
+%exec-class CachedCheckTeardownTest
+
+#! A call site's cached check of a class of another Program is not used once the Program's teardown has started
+/** The compiled modes check the target of a method call that is looked up by name before the call's arguments are
+    evaluated, and the call site caches a check that succeeded, also for a class of another Program (qore#8451).  Once
+    the teardown of that Program has marked it, the lookup refuses other threads (PROGRAM-ERROR), and the call must be
+    refused before its arguments are evaluated, as without the cache (qore#5824): the teardown makes the cached checks
+    stale (the method dispatch epoch), before it waits for the threads in the Program to leave it.
+
+    The scenario runs in a child process (cached-check-teardown/teardown-call.q) in each execution mode, and with the
+    native compilation synchronous (QORE_JIT_SYNC_COMPILE=1), whose code makes the inline cache test of native code;
+    it needs the teardown hooks of a debug build.
+*/
+class CachedCheckTeardownTest inherits QUnit::Test {
+    constructor() : QUnit::Test("cached call target check and Program teardown", "1.0", \ARGV) {
+        addTestCase("a cached check is not used once the Program's teardown has started", \teardownTest());
+        set_return_value(main());
+    }
+
+    teardownTest() {
+%ifndef QoreDebug
+        testSkip("the Program teardown hooks need a debug build");
+%endif
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string script = get_script_dir() + "cached-check-teardown/teardown-call.q";
+        string expected = "before ok 1\nbefore ok 2\nbefore ok 3\nheld True\ncontinued True\nfinal wait True\n"
+            "during teardown PROGRAM-ERROR\nthread 1\ndeleted True\nevaluated 3\n";
+        foreach hash<auto> run in ((
+                {"mode": "ast"},
+                {"mode": "ir"},
+                {"mode": "jit"},
+                {"mode": "tiered", "env": "QORE_IR_THRESHOLD=1 "},
+                {"mode": "jit", "env": "QORE_JIT_SYNC_COMPILE=1 "},
+                {"mode": "tiered", "env": "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "},
+            )) {
+            string label = sprintf("%s%s", run.env ?? "", run.mode);
+            int rc;
+            string out = backquote(sprintf("%s%s -b --enable-debug --exec-mode=%s %s 2>&1", run.env ?? "", qore_bin,
+                run.mode, script), \rc);
+            assertEq(0, rc, label + ": exit status (output: " + out + ")");
+            assertEq(expected, out, label);
+        }
+    }
+}

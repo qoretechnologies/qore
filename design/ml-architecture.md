@@ -506,7 +506,7 @@ build's `ml`, `json`, `yaml`, `reflection` and `protobuf` module directories and
 `QORE_MODULE_DIR`:
 
 ```
-env QORE_PCRE2_NO_JIT=1 valgrind --leak-check=full --errors-for-leak-kinds=definite \
+valgrind --leak-check=full --errors-for-leak-kinds=definite \
     qore -b --exec-mode=ir --enable-debug modules/ml/test/ml.qtest
 ```
 

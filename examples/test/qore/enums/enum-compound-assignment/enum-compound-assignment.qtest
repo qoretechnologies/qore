@@ -65,7 +65,6 @@ class EnumCompoundAssignmentTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         #! the results of the AST interpreter, which every other run must give
         hash<string, string> ast_results;
     }
@@ -82,9 +81,6 @@ class EnumCompoundAssignmentTest inherits QUnit::Test {
             }
         }
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + DirSep + "qcc") ? libqore_dir + DirSep + "qcc"
-                : dirname(qore_bin) + DirSep + "qcc");
 
         addTestCase("each execution mode", \testExecModes());
         addTestCase("IR tier", \testIrTier());
@@ -107,9 +103,7 @@ class EnumCompoundAssignmentTest inherits QUnit::Test {
     }
 
     testCompiledProgram() {
-        if (!is_file(qcc_bin)) {
-            testSkip(sprintf("no qcc binary at %y", qcc_bin));
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-enum-compound-assignment-");
         foreach int level in (0, 3) {
             string exe = sprintf("%s%senum-compound-assignment-O%d", tmp.path, DirSep, level);

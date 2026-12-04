@@ -277,6 +277,23 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         }
     }
 
+    #! Raises the error of a connection that closed after a request was sent on it, before the request's stream was
+    #! registered (qore#7011)
+    /** The I/O thread found the close of the connection (the server's \c CONNECTION_CLOSE, the idle timer) between
+        the submission of the request to the QUIC session and its registration: the request was sent, and it ends with
+        the error of the connection's close, as a request whose stream was registered before the close does
+        (\c HTTP3-PEER-CLOSE, etc), and as the registration of Http3ClientPollOperationBase's own submissions does.
+        Without a recorded error, \c HTTP3-CONNECTION-CLOSED is raised.
+    */
+    private throwClosedDuringSubmission() {
+        *hash<auto> err = self.getError();
+        if (err.err) {
+            throw err.err, err.desc, err.arg;
+        }
+        throw "HTTP3-CONNECTION-CLOSED", sprintf("the connection closed while the request was submitted (state: %y)",
+            self.getState());
+    }
+
     #! Submits a new HTTP/3 request on this connection
     /** @param method HTTP method (GET, POST, etc.)
         @param path request path
@@ -290,6 +307,8 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @return the stream ID assigned to this request
 
         @throw HTTP3-STATE-ERROR if the connection is not ready for requests
+        @throw HTTP3-PEER-CLOSE (or another error of the connection's close) the connection closed after the request
+        was sent, before its stream was registered
         @throw HTTP3-CAPACITY-ERROR if the connection is at capacity
     */
     int submitRequest(string method, string path, *hash<auto> headers, *data body,
@@ -347,9 +366,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
                     sock.cancelQuicStream(sid, stream_id);
                 }
             } catch () {}
-            throw "HTTP3-STATE-ERROR",
-                sprintf("connection closed during request submission (state: %y)",
-                    self.getState());
+            throwClosedDuringSubmission();
         }
 
         return stream_id;
@@ -371,6 +388,8 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @return the stream ID assigned to this request
 
         @throw HTTP3-STATE-ERROR if the connection is not ready for requests
+        @throw HTTP3-PEER-CLOSE (or another error of the connection's close) the connection closed after the request
+        was sent, before its stream was registered
         @throw HTTP3-CAPACITY-ERROR if the connection is at capacity
     */
     int submitRequestWithNotifier(string method, string path, *hash<auto> headers, *data body,
@@ -418,9 +437,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
                     sock.cancelQuicStream(sid, stream_id);
                 }
             } catch () {}
-            throw "HTTP3-STATE-ERROR",
-                sprintf("connection closed during request submission (state: %y)",
-                    self.getState());
+            throwClosedDuringSubmission();
         }
 
         return stream_id;
@@ -493,9 +510,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
                     sock.cancelQuicStream(sid, stream_id);
                 }
             } catch () {}
-            throw "HTTP3-STATE-ERROR",
-                sprintf("connection closed during request submission (state: %y)",
-                    self.getState());
+            throwClosedDuringSubmission();
         }
 
         return stream_id;
@@ -568,9 +583,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
                     sock.cancelQuicStream(sid, stream_id);
                 }
             } catch () {}
-            throw "HTTP3-STATE-ERROR",
-                sprintf("connection closed during request submission (state: %y)",
-                    self.getState());
+            throwClosedDuringSubmission();
         }
 
         # Buffered responses that arrived during the submit-to-registration
