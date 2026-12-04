@@ -134,6 +134,17 @@ inline bool find_loaded_libqore_path(const void* sym_addr, char* out_buf, size_t
     return true;
 }
 
+inline bool is_build_tree_dir(const std::string& dir) {
+    std::string cache;
+    cache.reserve(dir.size() + 15);
+    cache = dir;
+    if (cache.empty() || cache.back() != '/') {
+        cache.push_back('/');
+    }
+    cache.append("CMakeCache.txt");
+    return access(cache.c_str(), F_OK) == 0;
+}
+
 inline PrefixMatch strip_rel_libdir(const std::string& lib_file, const std::string& rel_libdir,
         std::string& out_prefix) {
     size_t sep = lib_file.rfind('/');
@@ -144,8 +155,8 @@ inline PrefixMatch strip_rel_libdir(const std::string& lib_file, const std::stri
     while (lib_dir.size() > 1 && lib_dir.back() == '/') {
         lib_dir.pop_back();
     }
-    // Never treat a CMake build tree as a relocated installation; this decision is final.
-    if (access((lib_dir + "/CMakeCache.txt").c_str(), F_OK) == 0) {
+    // Check lib_dir itself for a single-config build tree; this decision is final.
+    if (is_build_tree_dir(lib_dir)) {
         return PrefixMatch::BuildTree;
     }
     std::string suffix;
@@ -156,22 +167,43 @@ inline PrefixMatch strip_rel_libdir(const std::string& lib_file, const std::stri
             || lib_dir.compare(lib_dir.size() - suffix.size(), suffix.size(), suffix) != 0) {
         return PrefixMatch::NoMatch;
     }
-    out_prefix = lib_dir.substr(0, lib_dir.size() - suffix.size());
+    std::string cand_prefix = lib_dir.substr(0, lib_dir.size() - suffix.size());
+    // Reject if any intermediate directory between lib_dir and cand_prefix (inclusive) holds CMakeCache.txt.
+    std::string cur = lib_dir;
+    while (cur.size() > cand_prefix.size()) {
+        size_t psep = cur.rfind('/');
+        if (psep == std::string::npos) {
+            break;
+        }
+        std::string parent = psep == 0 ? std::string("/") : cur.substr(0, psep);
+        if (is_build_tree_dir(parent)) {
+            return PrefixMatch::BuildTree;
+        }
+        if (psep == 0 || parent.size() <= cand_prefix.size()) {
+            break;
+        }
+        cur = std::move(parent);
+    }
+    out_prefix = std::move(cand_prefix);
     return PrefixMatch::Matched;
 }
 
 //! Recovers the relocated install prefix when the loader reports the canonical library directory
 //! behind a directory symlink alias (e.g. <prefix>/lib64 -> lib on Darwin or Linux): walks up
 //! bounded ancestor directories of canon_dir and verifies that realpath(<cand>/<rel_libdir>) == canon_dir.
-inline bool match_aliased_libdir(const std::string& canon_file, const std::string& rel_libdir,
+//! Any visited directory holding CMakeCache.txt (single- or multi-config build tree) returns BuildTree.
+inline PrefixMatch match_aliased_libdir(const std::string& canon_file, const std::string& rel_libdir,
         std::string& out_prefix) {
     size_t sep = canon_file.rfind('/');
     if (sep == std::string::npos || sep == 0) {
-        return false;
+        return PrefixMatch::NoMatch;
     }
     std::string canon_dir = canon_file.substr(0, sep);
     while (canon_dir.size() > 1 && canon_dir.back() == '/') {
         canon_dir.pop_back();
+    }
+    if (is_build_tree_dir(canon_dir)) {
+        return PrefixMatch::BuildTree;
     }
     std::string cur = canon_dir;
     for (int depth = 0; depth < 4; ++depth) {
@@ -180,6 +212,10 @@ inline bool match_aliased_libdir(const std::string& canon_file, const std::strin
             break;
         }
         std::string cand_prefix = parent_sep == 0 ? std::string() : cur.substr(0, parent_sep);
+        // Reject if this ancestor directory is a CMake build root (e.g. Ninja Multi-Config build/CMakeCache.txt).
+        if (is_build_tree_dir(cand_prefix.empty() ? std::string("/") : cand_prefix)) {
+            return PrefixMatch::BuildTree;
+        }
         std::string cand_libdir;
         cand_libdir.reserve(cand_prefix.size() + 1 + rel_libdir.size());
         cand_libdir = cand_prefix;
@@ -194,7 +230,7 @@ inline bool match_aliased_libdir(const std::string& canon_file, const std::strin
             }
             if (res_dir == canon_dir) {
                 out_prefix = std::move(cand_prefix);
-                return true;
+                return PrefixMatch::Matched;
             }
         }
         if (parent_sep == 0) {
@@ -202,7 +238,7 @@ inline bool match_aliased_libdir(const std::string& canon_file, const std::strin
         }
         cur = std::move(cand_prefix);
     }
-    return false;
+    return PrefixMatch::NoMatch;
 }
 
 //! Resolves prefix-relative module directories from a loaded libqore shared library image.
@@ -267,8 +303,12 @@ struct RelocatedInstallDirs {
                 }
                 // Verify whether an ancestor prefix has a <rel_libdir> directory symlink whose realpath
                 // equals canon_dir (handles Darwin dladdr canonicalization and Linux directory aliases).
-                if (match == PrefixMatch::NoMatch && match_aliased_libdir(canon_str, rel_libdir, runtime_prefix)) {
-                    match = PrefixMatch::Matched;
+                // A BuildTree result from any ancestor is final and prevents falling back to raw_cstr.
+                if (match == PrefixMatch::NoMatch) {
+                    match = match_aliased_libdir(canon_str, rel_libdir, runtime_prefix);
+                    if (match == PrefixMatch::BuildTree) {
+                        return;
+                    }
                 }
             }
             // Fall back to the pre-realpath path only for installed directory aliases not resolved above.

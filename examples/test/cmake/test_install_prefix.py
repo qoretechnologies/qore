@@ -626,6 +626,24 @@ int main(int argc, char** argv) {
         out_unrel = subprocess.check_output([str(runner), str(unrelated / "other" / lib_name)], text=True, timeout=30).splitlines()
         self.assertEqual("/configured", out_unrel[4], f"unrelated dir unexpectedly relocated: {out_unrel}")
 
+        # 5. Ninja Multi-Config build tree (mc/build/CMakeCache.txt, mc/build/Debug/<lib_name>, sibling mc/lib64 -> build/Debug):
+        # ancestor search must reject any directory holding CMakeCache.txt as a final build-tree rejection (qore#8434 fu3)
+        mc = self.tmp / "mc"
+        (mc / "build" / "Debug").mkdir(parents=True)
+        (mc / "build" / "CMakeCache.txt").write_text("# Ninja Multi-Config build cache\n")
+        (mc / "lib64").symlink_to("build/Debug")
+        mc_lib = mc / "build" / "Debug" / lib_name
+        cmd_mc = [cxx, "-std=c++20", "-shared", "-fPIC", f"-I{ROOT / 'include'}", str(dso_src), "-o", str(mc_lib)]
+        if sys.platform.startswith("linux"):
+            cmd_mc.append("-ldl")
+        res = subprocess.run(cmd_mc, text=True, capture_output=True, timeout=30)
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        # Loading either the physical build/Debug library or through the sibling lib64 symlink must keep /configured
+        for probe_path in (mc_lib, mc / "lib64" / lib_name):
+            out_mc = subprocess.check_output([str(runner), str(probe_path)], text=True, timeout=30).splitlines()
+            self.assertEqual("/configured", out_mc[4],
+                             f"multi-config build tree ({probe_path}) unexpectedly relocated: {out_mc}")
+
 
 if __name__ == "__main__":
     unittest.main()
