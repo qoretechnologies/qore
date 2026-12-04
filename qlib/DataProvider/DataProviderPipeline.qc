@@ -474,6 +474,12 @@ class PipelineQueue {
         /** See DataProviderPipeline::setTestHooks()
         */
         static *code release_test_hook;
+
+        #! Called by a thread that submits data to a full queue, with the pipeline lock held, before it waits and
+        #! after it has been woken (debug builds only)
+        /** See DataProviderPipeline::setTestHooks()
+        */
+        static *code submit_wait_test_hook;
 %endif
 
         #! True while the pipeline's run ends: the queue accepts no data from the pipeline (see submit())
@@ -703,7 +709,7 @@ class PipelineQueue {
     /** @param qdata the data to process
 
         @return @ref True if the data was accepted, @ref False if the queue accepts no data because the pipeline's run
-        is ending (see submit_closed)
+        is ending, or has ended while the submission waited for the full queue (see submit_closed)
 
         @throws PIPELINE-SUBMISSION-ABORTED cannot submit data; the pipeline is shutting down or has aborted
     */
@@ -721,19 +727,32 @@ class PipelineQueue {
             lck.unlock();
         }
 
+        # the run that the submission is made in: a submission that waits for the full queue can get the lock again
+        # only once the run has ended, after submit_closed has been reset, and then the queue has no thread to
+        # process its data (qore#8488)
+        int gen = run_gen;
         bool waited = False;
-        while (!queue_stop && !queue_abort && !submit_closed && queue.lsize() == size) {
+        while (gen == run_gen && !queue_stop && !queue_abort && !submit_closed && queue.lsize() == size) {
             waited = True;
+%ifdef QoreDebug
+            callSubmitWaitTestHook(False);
+%endif
             ++queue_waiting;
             cond.wait(lck);
             --queue_waiting;
+%ifdef QoreDebug
+            callSubmitWaitTestHook(True);
+%endif
         }
 
         if (queue_abort) {
             throw "PIPELINE-SUBMISSION-ABORTED", sprintf("pipeline %y has aborted", shared.name);
         }
 
-        if (submit_closed) {
+        # the run is ending, or has ended while the submission waited: the data is submitted to the next run; only
+        # the pipeline submits to queue 0 while its run can end: the thread of a parent queue that submits to a child
+        # queue is a thread of the run, whose end waits for it
+        if (submit_closed || (!id && gen != run_gen)) {
             return False;
         }
 
@@ -854,6 +873,27 @@ class PipelineQueue {
         releasePipelineUnlocked();
     }
 
+%ifdef QoreDebug
+    #! Calls the submission wait test hook, if set (debug builds only); called with the pipeline lock held
+    /** @param woke False before the thread waits for the full queue, True after it has been woken
+
+        See DataProviderPipeline::setTestHooks()
+    */
+    private callSubmitWaitTestHook(bool woke) {
+        if (*code hook = PipelineQueue::submit_wait_test_hook) {
+            try {
+                # the hook can release the lock while it runs code
+                hook(id, woke, sub (code c) {
+                    lck.unlock();
+                    on_exit lck.lock();
+                    c();
+                });
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+
+%endif
     #! Releases the queue thread's reference to the pipeline without the pipeline's lock (see releasePipeline())
     private releasePipelineUnlocked() {
         try {
@@ -2875,11 +2915,15 @@ public class DataProviderPipeline {
         PipelineQueue::getPipeline()), without the pipeline lock, with the queue ID and a closure that releases the
         reference, which can destroy the pipeline in the thread (<tt>sub (int id, code release)</tt>); the reference is
         released after the hook if it has not released it
+        @param submit_wait called by a thread that submits data to a full queue, with the pipeline lock held, before it
+        waits for the queue (\a woke is @ref False) and each time after it has been woken (\a woke is @ref True), with
+        the queue ID and a closure that runs the code that it is given with the lock released
+        (<tt>sub (int id, bool woke, code unlocked)</tt>)
 
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is governed by a
         sandbox
     */
-    static setTestHooks(*code after_flush, *code after_stop, *code release) [dom=PROCESS_CONTROL] {
+    static setTestHooks(*code after_flush, *code after_stop, *code release, *code submit_wait) [dom=PROCESS_CONTROL] {
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set a pipeline test hook from a context with restricted process "
@@ -2891,6 +2935,7 @@ public class DataProviderPipeline {
         }
         PipelineQueue::after_flush_test_hook = after_flush;
         PipelineQueue::release_test_hook = release;
+        PipelineQueue::submit_wait_test_hook = submit_wait;
         stop_test_hook = after_stop;
     }
 
