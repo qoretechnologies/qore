@@ -53,8 +53,11 @@ FILES = (
 #! the types of statics that have no destructor
 TRIVIAL_TYPE = re.compile(
     r"^(?:const\s+)?(?:volatile\s+)?"
-    r"(?:bool|char|signed|unsigned|short|int|int64|long|float|double|size_t|ssize_t|u?int(?:8|16|32|64)_t|uintptr_t"
-    r"|qore_type_t|std::atomic<[^;=]*>|QoreEnvFlag|QoreLazyValue\w*)(?![\w:])")
+    r"(?:bool|char|wchar_t|char(?:8|16|32)_t|signed|unsigned|short|int|int64|long|float|double|ssize_t|off_t|time_t"
+    # the standard integer typedefs, also with std::
+    r"|(?:std::)?(?:size_t|ptrdiff_t|u?intptr_t|u?intmax_t|u?int(?:_least|_fast)?(?:8|16|32|64)_t)"
+    # Qore's scalar typedefs (include/qore/common.h)
+    r"|qore_(?:type|size|offset|classid|program_id)_t|std::atomic<[^;=]*>|QoreEnvFlag|QoreLazyValue\w*)(?![\w:])")
 
 #! a declaration whose name is a pointer or a reference: what it points to is not destroyed by its end
 POINTER_OR_REFERENCE = re.compile(r"[*&]\s*(?:const\s+)?[A-Za-z_]\w*\s*(?:=|\(|\{|$)")
@@ -327,6 +330,20 @@ class ScannerTest(unittest.TestCase):
         self.assertTrue(needs_review("static thread_local Commented c", types))
         self.assertTrue(needs_review("static thread_local Quoted q", types))
         self.assertTrue(needs_review("static thread_local EntryList l", types))
+
+    def test_standard_integer_typedefs(self):
+        # no destructor (qore#8424: a thread_local ptrdiff_t was flagged)
+        for t in ("ptrdiff_t", "std::ptrdiff_t", "size_t", "std::size_t", "ssize_t", "intptr_t", "uintptr_t",
+                "std::uintptr_t", "intmax_t", "uintmax_t", "int8_t", "uint16_t", "std::int32_t", "uint64_t",
+                "int_least32_t", "uint_fast64_t", "off_t", "time_t", "wchar_t", "char16_t", "char32_t", "qore_type_t",
+                "qore_size_t", "qore_offset_t", "qore_classid_t", "qore_program_id_t"):
+            self.assertFalse(needs_review("thread_local " + t + " offset = -1"), t)
+            self.assertFalse(needs_review("static const " + t + " n = 0"), t)
+        # a type that only starts with such a name is not one
+        self.assertTrue(needs_review("thread_local size_t_holder h"))
+        self.assertTrue(needs_review("thread_local std::size_t::other h"))
+        self.assertTrue(needs_review("thread_local ptrdiff_tracker t"))
+        self.assertTrue(needs_review("thread_local qore_size_type_holder h"))
 
     def test_anonymous_struct_member_pointer(self):
         # the pointer is a member of the type, not the declared object

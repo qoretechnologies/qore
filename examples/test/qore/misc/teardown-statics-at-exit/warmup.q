@@ -16,7 +16,8 @@ int second = p.callFunction("late_run");
 printf("teardown-statics: main code returned %d %d\n", first, second);
 if (ENV.QORE_TEARDOWN_EXIT) {
     # a background compile still in LLVM at exit() is detached, and the process then ends without static destructors
-    # (QoreJIT::exitQuickly()): let it end first where the build can wait for it
+    # (QoreJIT::exitQuickly()): the test runs this child with QORE_JIT_SYNC_COMPILE=1, so that none is in flight; this
+    # wait is for a run without it, where the build can wait
     if (Option::HAVE_LIBRARY_DEBUGGING) {
         call_function("dbg_wait_bg_compile_idle");
     }
