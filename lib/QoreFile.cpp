@@ -88,6 +88,12 @@ void qore_dbg_file_read_no_data(int fd) {
     }
 }
 
+void qore_dbg_file_read_end(int fd) {
+    if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hold_hook.load()) {
+        hook(fd);
+    }
+}
+
 void qore_dbg_file_read_ready(int fd) {
     if (qore_dbg_file_read_ready_hook_t hook = qore_dbg_file_read_ready_hook.load()) {
         hook(fd);

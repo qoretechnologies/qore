@@ -1879,6 +1879,10 @@ DLLLOCAL void qore_dbg_file_read_wait(int fd);
 //! descriptor
 DLLLOCAL void qore_dbg_file_read_no_data(int fd);
 
+//! Debug-only: holds a read of a File right after its read of a named pipe returned the end, before the end is
+//! recorded for the other Files of the pipe (qore#8473), if dbg_hold_fd_wait() is armed for the descriptor
+DLLLOCAL void qore_dbg_file_read_end(int fd);
+
 //! Debug-only: called by a read of a File that found its descriptor readable, right before the read (see
 //! dbg_hold_file_read_ready())
 DLLLOCAL void qore_dbg_file_read_ready(int fd);
