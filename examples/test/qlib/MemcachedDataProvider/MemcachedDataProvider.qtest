@@ -5,6 +5,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires Logger
 %requires DataProvider
@@ -29,6 +30,7 @@ public class MemcachedDataProviderTest inherits QUnit::Test {
         addTestCase("touchTest", \touchTest());
         addTestCase("appendPrependTest", \appendPrependTest());
         addTestCase("statsTest", \statsTest());
+        addTestCase("connection scheme labels", \connectionSchemeTest());
         addTestCase("connectionTest", \connectionTest());
         addTestCase("negativeTests", \negativeTests());
         addTestCase("keyValidationTests", \keyValidationTests());
@@ -232,6 +234,13 @@ public class MemcachedDataProviderTest inherits QUnit::Test {
         result = client.version();
         assertTrue(result.version.val(), "version should be returned");
         assertTrue(result.version =~ /^[0-9]+\./, "version should have numeric format");
+    }
+
+    private connectionSchemeTest() {
+        foreach string scheme in ("memcached", "memcacheds") {
+            assertEq("Memcached connection",
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).display_name);
+        }
     }
 
     private connectionTest() {
@@ -449,6 +458,8 @@ public class MemcachedDataProviderTest inherits QUnit::Test {
     }
 
     testActionDataDependentOptions() {
+        assertEq("Total items",
+            MemcachedDataProvider::MemcachedStatsResponseDataType.getFields(){"total_items"}.getDisplayName());
         list<string> expected_actions = (
             "set", "add", "replace", "cas", "get", "gets", "multi-get",
             "delete", "incr", "decr", "touch", "stats", "version", "flush-all",

@@ -27,7 +27,6 @@ class AOTScriptAggregateNativeRegisterTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string source_root;
         string env;
@@ -36,8 +35,6 @@ class AOTScriptAggregateNativeRegisterTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTScriptAggregateNativeRegisterTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         source_root = realpath(dirname(get_script_path()) + "/../../..");
         env = sprintf("QORE_DISABLE_IR_NATIVE_LEAF_INLINE=1 "
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_INCLUDE_DIR=%s",
@@ -123,6 +120,7 @@ int main(int, char**) {
 }
 ");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string qo_out = run(sprintf(
             "%s %s -c --output-dir=%s --batch-script-aggregate=NATIVE_REGISTER_AGG"
             " --batch-script-aggregate-output=%s --script-aggregate-native-registers %s %s",
@@ -187,6 +185,7 @@ int sub report_add(int i, int j) {
 ");
         string verbose_env = "QORE_AOT_VERBOSE=1 " + env;
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string decl_out = run(sprintf(
             "%s %s -c --script-aggregate=REPORT_DECL_AGG --script-aggregate-native-registers"
             " -o %s %s", verbose_env, qcc_bin, tmp_dir + "/decl-agg.qo", src));

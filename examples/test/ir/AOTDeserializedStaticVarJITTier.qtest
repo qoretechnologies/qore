@@ -37,7 +37,6 @@
 class AOTDeserializedStaticVarJITTierTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
 
         const ScenarioCode = "%modern
@@ -117,8 +116,6 @@ main();
     constructor() : QUnit::Test("AOTDeserializedStaticVarJITTierTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("a deferred handler's static read survives JIT promotion",
             \testDeserializedStaticVarReachesJIT());
@@ -148,6 +145,7 @@ main();
         writeSource(src, ScenarioCode);
 
         string exe = tmp.path + "/scenario";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s %s -O3 -o %s %s", env(), qcc_bin, exe, src));
         assertTrue(is_file(exe), "AOT-compiled the fixture: " + compile_out);
 

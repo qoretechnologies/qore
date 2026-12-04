@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Cin7Core REST Connection",
-          "message": "Cin7Core REST Connection"
+          "source": "Cin7Core REST connection",
+          "message": "Cin7Core REST connection"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Cin7Core (DEAR Inventory) API",

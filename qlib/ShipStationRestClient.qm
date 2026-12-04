@@ -334,7 +334,7 @@ public class ShipStationRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ShipStationRestClient",
             "ShipStationRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "ShipStation REST Connection",
+            "display_name": "ShipStation REST connection",
             "short_desc": "A connection to the ShipStation REST API",
             "desc": "A connection to the ShipStation REST API for shipping and fulfillment management.\n\n"
                 "ShipStation is a web-based shipping software that streamlines order fulfillment for "

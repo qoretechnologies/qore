@@ -86,7 +86,7 @@ QoreVarRWLock::~QoreVarRWLock() {
 }
 
 #ifdef DEBUG
-thread_local int qore_lvalue_write_locks_held = 0;
+thread_local constinit int qore_lvalue_write_locks_held = 0;
 #endif
 
 //! grabs the write lock

@@ -187,7 +187,7 @@ public class HueRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("HueRestClient",
             "HueRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Philips Hue REST Connection",
+            "display_name": "Philips Hue REST connection",
             "short_desc": "A connection to the Philips Hue REST API",
             "desc": "A connection to the Philips Hue REST API",
             "cls": Class::forName("HueRestConnection"),

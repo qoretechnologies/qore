@@ -50,7 +50,7 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
                 "desc": "Only watch for events from this team (optional)",
             },
             "event_type": <DataProviderOptionInfo>{
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "Which events to watch for",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The type of events to watch for: 'issue-created' or 'issue-updated'",

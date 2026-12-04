@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Weaviate Vector DB Connection",
-          "message": "Weaviate Vector DB Connection"
+          "source": "Weaviate vector DB connection",
+          "message": "Weaviate vector DB connection"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to a Weaviate vector database",

@@ -70,7 +70,7 @@ class OutOfLineMethodStrongEncapsulationTest inherits QUnit::Test {
     }
 
     private testQcc() {
-        string qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         foreach hash<auto> i in (Forms.pairIterator()) {
             string path = writeScript("qcc-" + i.key, "%modern\n" + i.value);
             string exe = tmp.path + "/qcc-" + i.key;

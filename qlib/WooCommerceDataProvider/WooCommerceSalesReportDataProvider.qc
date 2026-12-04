@@ -30,12 +30,12 @@ public class WooCommerceSalesReportRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "date_min": {
-                "display_name": "Date Min",
+                "display_name": "Date min",
                 "type": DateOrNothingType,
                 "desc": "Start date for the report",
             },
             "date_max": {
-                "display_name": "Date Max",
+                "display_name": "Date max",
                 "type": DateOrNothingType,
                 "desc": "End date for the report",
             },

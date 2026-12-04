@@ -431,6 +431,7 @@ foreach string line in (QoreRepl::formatThreadNotices(events, "summary")) {
         "final": True,
         "synchronized": True,
         "deprecated": True,
+        "@override": True,
         "module": True,
         # Type declarations (used in typed function/variable declarations)
         "int": True,
@@ -1784,7 +1785,7 @@ if (!exists result) {
         # Known modifiers that should NOT be colorized as types
         hash<string, bool> modifiers = {
             "private": True, "public": True, "abstract": True, "static": True,
-            "final": True, "synchronized": True, "deprecated": True,
+            "final": True, "synchronized": True, "deprecated": True, "@override": True,
         };
         for (int i = 0; i < words.size() - 1; i++) {
             string word = words[i];

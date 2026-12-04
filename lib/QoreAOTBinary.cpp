@@ -31,6 +31,7 @@
 
 #include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/QoreAOTBinary.h"
+#include "qore/intern/QoreTeardownSafeTls.h"
 #include "qore/intern/QoreIR.h"
 #include "qore/intern/QoreIRAnalysis.h"
 
@@ -185,7 +186,13 @@
 #include "qore/intern/xxhash.h"
 #include <zstd.h>
 
-static thread_local std::string qore_aot_expr_serialization_error;
+namespace {
+struct qore_aot_expr_serialization_error_tag {};
+//! the first expression serialization error of the thread; not a thread_local object with a destructor, as code run at
+//! exit by the static objects can compile code after exit() destroyed the thread-local objects of its thread
+//! (qore#8448)
+using qore_aot_expr_serialization_error_tls = QoreTeardownSafeTls<std::string, qore_aot_expr_serialization_error_tag>;
+}
 
 extern std::string getVariantKey(const char* name, const AbstractQoreFunctionVariant* variant);
 
@@ -1079,21 +1086,25 @@ static void tracePluginQord(const std::string& msg) {
 }
 
 static void qoreAOTClearExprSerializationError() {
-    qore_aot_expr_serialization_error.clear();
+    if (std::string* err = qore_aot_expr_serialization_error_tls::getIfExists()) {
+        err->clear();
+    }
 }
 
 static void qoreAOTSetExprSerializationError(std::string msg) {
-    if (qore_aot_expr_serialization_error.empty()) {
-        qore_aot_expr_serialization_error = std::move(msg);
+    std::string& err = qore_aot_expr_serialization_error_tls::get();
+    if (err.empty()) {
+        err = std::move(msg);
     }
 }
 
 static bool qoreAOTTakeExprSerializationError(std::string& error) {
-    if (qore_aot_expr_serialization_error.empty()) {
+    std::string* err = qore_aot_expr_serialization_error_tls::getIfExists();
+    if (!err || err->empty()) {
         return false;
     }
-    error = std::move(qore_aot_expr_serialization_error);
-    qore_aot_expr_serialization_error.clear();
+    error = std::move(*err);
+    err->clear();
     return true;
 }
 
@@ -1504,13 +1515,18 @@ static void qore_aot_bind_constructor_variant(ScopedObjectCallNode* socn, const 
         return;
     }
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = qore_method_private::get(*constructor)->getFunction()
-        ->runtimeFindVariant(&xsink, args, false, nullptr);
+    // a variant resolved from the values of the arguments is bound only if the result depends on nothing else: when
+    // the search can have depended on whether a variant with QCF_CONDITIONAL_ACCESS can be called now, the call is
+    // left to the search made when it runs, as its module tells then whether the variant can be called (qore#8285)
+    bool content_dependent = false;
+    const QoreFunction* ctor_func = qore_method_private::get(*constructor)->getFunction();
+    const AbstractQoreFunctionVariant* variant = ctor_func->runtimeFindVariant(&xsink, args, false, nullptr, nullptr,
+        nullptr, nullptr, &content_dependent);
     if (xsink) {
         xsink.clear();
         return;
     }
-    if (variant && !variant->isUser()) {
+    if (variant && !variant->isUser() && !ctor_func->searchDependsOnCallableCheck(content_dependent)) {
         socn->setVariant(variant);
     }
 }
@@ -1520,13 +1536,17 @@ static void qore_aot_bind_default_function_call_variant(FunctionCallNode* fcn, c
     assert(fcn);
     assert(fe);
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = fe->getFunction()->runtimeFindVariant(&xsink, nullptr, false,
-        nullptr);
+    // (a search that checked a variant with QCF_CONDITIONAL_ACCESS is left to the call: see
+    // qore_aot_bind_constructor_variant())
+    bool content_dependent = false;
+    const QoreFunction* func = fe->getFunction();
+    const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, nullptr, false, nullptr, nullptr,
+        nullptr, nullptr, &content_dependent);
     if (xsink) {
         xsink.clear();
         return;
     }
-    if (variant && !variant->isUser()) {
+    if (variant && !variant->isUser() && !func->searchDependsOnCallableCheck(content_dependent)) {
         fcn->setVariant(variant);
     }
 }
@@ -1536,13 +1556,17 @@ static void qore_aot_bind_default_static_method_call_variant(StaticMethodCallNod
     assert(smcn);
     assert(m);
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = qore_method_private::get(*m)->getFunction()
-        ->runtimeFindVariant(&xsink, nullptr, false, nullptr);
+    // (a search that checked a variant with QCF_CONDITIONAL_ACCESS is left to the call: see
+    // qore_aot_bind_constructor_variant())
+    bool content_dependent = false;
+    const QoreFunction* func = qore_method_private::get(*m)->getFunction();
+    const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, nullptr, false, nullptr, nullptr,
+        nullptr, nullptr, &content_dependent);
     if (xsink) {
         xsink.clear();
         return;
     }
-    if (variant && !variant->isUser()) {
+    if (variant && !variant->isUser() && !func->searchDependsOnCallableCheck(content_dependent)) {
         smcn->setVariant(variant);
     }
 }
@@ -3750,6 +3774,15 @@ const AbstractQoreFunctionVariant* qore_aot_resolve_variant_from_arg_type_signat
         receiver_type_info, type_param_instantiation);
     if (xsink) {
         xsink.clear();
+    }
+    // a variant whose module tells when it is called whether it can be called is left to the run-time search, which
+    // checks it for each call, as the parser left it (qore#8285): its function can have inherited variants that the
+    // search selects while it cannot be called (the fallback below cannot return it either)
+    if (variant && (variant->getFlags() & QCF_CONDITIONAL_ACCESS)) {
+        if (type_param_instantiation) {
+            type_param_instantiation->clear();
+        }
+        return nullptr;
     }
     if (variant) {
         return variant;
@@ -6343,14 +6376,15 @@ const QoreTypeInfo* QoreAOTTypeResolver::resolveBuiltin(const char* path) {
     const bool use_index = !use_index_env.get();
     if (use_index) {
         using builtin_type_index_t = std::unordered_map<std::string_view, const QoreTypeInfo**>;
-        static const builtin_type_index_t builtin_type_index = []() {
+        // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+        static const builtin_type_index_t& builtin_type_index = *new builtin_type_index_t([]() {
             builtin_type_index_t index;
             index.reserve((sizeof(builtin_types) / sizeof(*builtin_types)) - 1);
             for (const BuiltinTypeEntry* entry = builtin_types; entry->name; ++entry) {
                 index.emplace(entry->name, entry->type_ptr);
             }
             return index;
-        }();
+        }());
         auto i = builtin_type_index.find(path);
         if (i != builtin_type_index.end()) {
             return *i->second;
@@ -11184,8 +11218,9 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
         writer.writeU32(0);
         uint32_t payload_pos = writer.position();
 
-        static const std::vector<AOTLocalSlotId> no_locals;
-        static const std::vector<AOTGlobalSlotId> no_globals;
+        // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+        static const std::vector<AOTLocalSlotId>& no_locals = *new std::vector<AOTLocalSlotId>;
+        static const std::vector<AOTGlobalSlotId>& no_globals = *new std::vector<AOTGlobalSlotId>;
         qoreAOTClearExprSerializationError();
         // a top-level local that the default argument reads is written by its index (qore#5868)
         struct TopLevelLocalRefScope {
@@ -11606,8 +11641,9 @@ static bool writeNativeMemberDefaultExpr(QoreAOTBinaryWriter& writer, const Qore
     writer.writeU32(0);
     uint32_t payload_pos = writer.position();
 
-    static const std::vector<AOTLocalSlotId> no_locals;
-    static const std::vector<AOTGlobalSlotId> no_globals;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::vector<AOTLocalSlotId>& no_locals = *new std::vector<AOTLocalSlotId>;
+    static const std::vector<AOTGlobalSlotId>& no_globals = *new std::vector<AOTGlobalSlotId>;
     const std::vector<AOTLocalSlotId>& locals = parent_locals ? *parent_locals : no_locals;
     qoreAOTClearExprSerializationError();
     bool ok = classifyAndWriteExpr(writer, v, locals, no_globals,
@@ -12709,7 +12745,8 @@ static bool writeNativeBCAArgBlob(QoreAOTBinaryWriter& writer, const QoreValue& 
     uint32_t size_pos = writer.position();
     writer.writeU32(0);
     uint32_t payload_pos = writer.position();
-    static const std::vector<AOTGlobalSlotId> no_globals;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::vector<AOTGlobalSlotId>& no_globals = *new std::vector<AOTGlobalSlotId>;
 
     qoreAOTClearExprSerializationError();
     bool ok = classifyAndWriteExpr(writer, arg_val, bca_locals, no_globals, const_reverse_map);
@@ -16390,7 +16427,10 @@ static std::string getLocalTypePathString(const LocalVar* lv) {
 }
 
 const char* getLocalTypePath(const LocalVar* lv) {
-    thread_local std::string path;
+    // valid until the next call on the thread; not a thread_local object with a destructor, as code run at exit by
+    // the static objects can compile code after exit() destroyed the thread-local objects of its thread (qore#8448)
+    struct local_type_path_tag {};
+    std::string& path = QoreTeardownSafeTls<std::string, local_type_path_tag>::get();
     path = getLocalTypePathString(lv);
     return path.c_str();
 }

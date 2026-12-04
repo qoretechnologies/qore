@@ -118,7 +118,7 @@ public class MilvusRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("MilvusRestClient",
             "MilvusRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Milvus Vector DB Connection",
+            "display_name": "Milvus vector DB connection",
             "short_desc": "A connection to a Milvus / Zilliz Cloud vector database",
             "desc": "A connection to a [Milvus](https://milvus.io) or "
                 "[Zilliz Cloud](https://zilliz.com) (managed Milvus) vector database via "

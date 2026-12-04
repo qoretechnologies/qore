@@ -8,7 +8,7 @@
           "message": "[Google Cloud Storage](https://cloud.google.com/storage) — Googleのオブジェクトストレージサービスへの接続。`GcpAuth` を使用して、明示的なサービスアカウントJSONキーまたはアプリケーションデフォルト資格情報で認証します。"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Cloud Storage Connection",
+          "source": "Google Cloud Storage connection",
           "message": "Google Cloud Storage接続"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX2FjY2Vzc190b2tlbg.desc": {

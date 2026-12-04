@@ -45,7 +45,7 @@ public class JinaDataProviderCommon inherits DataProvider::AbstractDataProvider 
                 "default_value": DefaultJinaUrl,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {
@@ -54,7 +54,7 @@ public class JinaDataProviderCommon inherits DataProvider::AbstractDataProvider 
                 "desc": "The REST client object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "The options to use when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,
@@ -62,7 +62,7 @@ public class JinaDataProviderCommon inherits DataProvider::AbstractDataProvider 
                 "desc": "Advanced transport options for the REST client.",
             },
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "Jina API version segment",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The API version segment used for `/v1/*` routing.",

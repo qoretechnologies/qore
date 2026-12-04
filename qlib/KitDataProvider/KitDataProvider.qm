@@ -207,7 +207,7 @@ module KitDataProvider {
                     ),
                 },
                 "sort_order": <ActionOptionInfo>{
-                    "display_name": "Sort Order",
+                    "display_name": "Sort order",
                     "short_desc": "Sort direction",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (

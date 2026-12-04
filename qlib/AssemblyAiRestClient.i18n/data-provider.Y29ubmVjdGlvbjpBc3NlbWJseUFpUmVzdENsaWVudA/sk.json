@@ -8,7 +8,7 @@
           "message": "Spojenie s rozhraním REST pre preklad reči [AssemblyAI](https://www.assemblyai.com).\n\nAssemblyAI ponúka preklad záznamov a v reálnom čase, krátky záznamový preklad, jazykové modely, hlasové agenty a analýzu reči (zhrnutie, nálada, detekcia entít, bezpečnosť obsahu, detekcia tém).\n\nVyžaduje kľúč API pre overenie cez hlavičku `Authorization` (pozor: AssemblyAI odosielá čistý kľúč bez predpony `Bearer` / `Token`). Získajte svoj kľúč API z [panelu správy AssemblyAI](https://www.assemblyai.com/app)."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AssemblyAI REST Connection",
+          "source": "AssemblyAI REST connection",
           "message": "Spojenie s REST rozhraním AssemblyAI"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.desc": {

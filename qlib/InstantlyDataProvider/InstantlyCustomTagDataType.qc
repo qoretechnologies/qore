@@ -43,13 +43,13 @@ public class InstantlyCustomTagDataType inherits HashDataType {
                 "required": True,
             },
             "resource_type": {
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "Resource type",
                 "type": StringOrNothingType,
                 "desc": "The resource type the tag applies to (e.g., account, campaign)",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "type": DateOrNothingType,
                 "desc": "The date and time the tag was created",

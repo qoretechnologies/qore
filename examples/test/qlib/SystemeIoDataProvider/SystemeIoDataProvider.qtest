@@ -192,6 +192,8 @@ public class SystemeIoDataProviderTest inherits QUnit::Test {
     }
 
     dataTypeTests() {
+        assertEq("Created at",
+            (new SystemeIoTagDataType()).getFields(){"createdAt"}.getDisplayName());
         SystemeIoDataProvider::SystemeIoContactDataType contact_type();
         hash<auto> fields = contact_type.getFields();
         assertEq(True, fields.hasKey("id"), "contact type has id field");
@@ -289,7 +291,7 @@ public class SystemeIoDataProviderTest inherits QUnit::Test {
     connectionTests() {
         hash<auto> scheme = ConnectionSchemeCache::getScheme("systemeio");
         assertEq(True, scheme.val(), "systemeio scheme registered");
-        assertEq("Systeme.io REST Connection", scheme.display_name);
+        assertEq("Systeme.io REST connection", scheme.display_name);
         assertEq(True, scheme.auto_url);
     }
 

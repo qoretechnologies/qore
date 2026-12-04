@@ -8,7 +8,7 @@
           "message": "Pripojenie k REST API Keap pre CRM, kontakty, firmy, príležitosti, objednávky, značky, úlohy a automatizáciu marketingu"
         },
         "connection.S2VhcFJlc3RDbGllbnQ.scheme.S2VhcFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Keap REST Connection",
+          "source": "Keap REST connection",
           "message": "Pripojenie REST Keap"
         },
         "connection.S2VhcFJlc3RDbGllbnQ.scheme.S2VhcFJlc3RDb25uZWN0aW9u.short_desc": {

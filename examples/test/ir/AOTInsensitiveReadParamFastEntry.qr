@@ -1,0 +1,192 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the fixture of AOTInsensitiveReadParamFastEntry.qtest (qore#8015, step 2b): calls of functions whose parameter has the
+# type hash<auto> or list<auto> (which binding converts nothing for), given a container with a complex type; one line per
+# case: the case, "=", the result of the call, and the number of calls that bound parameters on the local variable stack
+# (dbg_aot_stack_bound_calls(), debug builds) in the rounds after the first ones.  The "read" cases use the parameter
+# only to read it (a size, a key, an element, keys, exists, a truth test, a foreach), so the call takes the fast entry
+# for a narrower container; the "denied" cases copy, return, pass on, write, capture, cast, test the type of the
+# parameter or call a generic method on it, and are bound as before
+
+%modern
+
+const Rounds = 50;
+
+hashdecl Point {
+    int x;
+    int y;
+}
+
+# the uses that cannot tell a complex type from a plain one
+int sub read_size(hash<auto> h) { return h.size(); }
+int sub read_empty(hash<auto> h) { return h.empty() ? 1 : 0; }
+int sub read_key(hash<auto> h) { return h.a; }
+string sub read_key_type(hash<auto> h) { auto x = h.a; return x.fullType(); }
+int sub read_exists(hash<auto> h) { return exists h.a ? 1 : 0; }
+int sub read_keys(hash<auto> h) { return (keys h).size(); }
+int sub read_truth(hash<auto> h) { return h ? 1 : 0; }
+string sub read_unknown_key(hash<auto> h) { return sprintf("%y", h.nokey); }
+int sub list_size(list<auto> l) { return l.size(); }
+int sub list_index(list<auto> l) { return l[0]; }
+string sub list_index_type(list<auto> l) { auto x = l[0]; return x.fullType(); }
+int sub list_first_last(list<auto> l) { return l.first() + l.last(); }
+int sub list_foreach_sum(list<auto> l) { int s = 0; foreach int i in (l) { s += i; } return s; }
+string sub list_foreach_type(list<auto> l) { string r; foreach auto e in (l) { r += e.fullType() + ";"; } return r; }
+
+# the uses that can tell them apart, or that keep the value
+hash<auto> sub deny_return(hash<auto> h) { return h; }
+int sub deny_copy(hash<auto> h) { hash<auto> c = h; return c.size(); }
+int sub deny_pass(hash<auto> h) { return read_size(h); }
+int sub deny_write(hash<auto> h) { h.z = 1; return h.size(); }
+int sub deny_capture(hash<auto> h) { code c = int sub () { return h.size(); }; return c(); }
+string sub deny_fulltype(hash<auto> h) { return h.fullType(); }
+int sub deny_values(hash<auto> h) { return h.values().size(); }
+int sub deny_instanceof(hash<auto> h) { return h instanceof hash<string, int> ? 1 : 0; }
+int sub deny_phi(hash<auto> h, bool b) { hash<auto> x = b ? h : {"q": 1}; return x.size(); }
+int sub deny_mixed(hash<auto> h) { int n = h.size(); hash<auto> c = h; return n + c.size(); }
+int sub deny_list_append(list<auto> l) { l += 1; return l.size(); }
+string sub deny_list_return_type(list<auto> l) { list<auto> r = l; return r.fullType(); }
+
+# the uses that a handler, a reference, another thread or a default value make of the parameter
+int sub deny_on_exit(hash<auto> h) { int n = 0; on_exit n = h.size(); return n; }
+int sub deny_on_error(hash<auto> h) { try { on_error return h.size(); throw "X"; } catch () { } return 0; }
+int sub read_via_ref(reference<hash<auto>> r) { return r.size(); }
+int sub deny_ref(hash<auto> h) { return read_via_ref(\h); }
+int sub deny_background(hash<auto> h) {
+    Counter c(1);
+    int n = 0;
+    background sub () { n = h.size(); c.dec(); }();
+    c.waitForZero();
+    return n;
+}
+int sub deny_default(hash<auto> h = {"d": 1}) { return h.size(); }
+
+# a callback that changes the caller's container while the callee holds its parameter
+int sub with_callback(hash<auto> h, code cb) { cb(); return h.size(); }
+
+# the cases: the call is made from the function of the case, with an argument whose static type is narrower
+int sub c_read_size() { hash<string, int> n = {"a": 1, "b": 2}; return read_size(n); }
+int sub c_read_empty() { hash<string, int> n = {"a": 1}; return read_empty(n); }
+int sub c_read_key() { hash<string, int> n = {"a": 7}; return read_key(n); }
+string sub c_read_key_type() { hash<string, hash<string, int>> n = {"a": {"x": 1}}; return read_key_type(n); }
+int sub c_read_exists() { hash<string, int> n = {"a": 7}; return read_exists(n); }
+int sub c_read_keys() { hash<string, int> n = {"a": 7, "b": 8}; return read_keys(n); }
+int sub c_read_truth() { hash<string, int> n = {"a": 7}; return read_truth(n); }
+string sub c_hashdecl_key() {
+    hash<Point> p = <Point>{"x": 1, "y": 2};
+    return sprintf("%d", read_key2(p));
+}
+int sub read_key2(hash<auto> h) { return h.x; }
+string sub c_hashdecl_unknown_key() {
+    hash<Point> p = <Point>{"x": 1, "y": 2};
+    try {
+        return read_unknown_key(p);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub c_plain_unknown_key() { hash<string, int> n = {"a": 1}; return read_unknown_key(n); }
+int sub c_list_size() { list<int> n = (1, 2, 3); return list_size(n); }
+int sub c_list_index() { list<int> n = (4, 5); return list_index(n); }
+string sub c_list_index_type() { list<list<int>> n = ((1, 2), (3,)); return list_index_type(n); }
+int sub c_list_first_last() { list<int> n = (4, 5, 6); return list_first_last(n); }
+int sub c_list_foreach_sum() { list<int> n = (1, 2, 3); return list_foreach_sum(n); }
+string sub c_list_foreach_type() { list<list<int>> n = ((1, 2), (3,)); return list_foreach_type(n); }
+string sub c_deny_return() { hash<string, int> n = {"a": 1}; hash<auto> r = deny_return(n); return r.fullType(); }
+int sub c_deny_copy() { hash<string, int> n = {"a": 1}; return deny_copy(n); }
+int sub c_deny_pass() { hash<string, int> n = {"a": 1}; return deny_pass(n); }
+int sub c_deny_write() { hash<string, int> n = {"a": 1}; return deny_write(n); }
+int sub c_deny_capture() { hash<string, int> n = {"a": 1}; return deny_capture(n); }
+string sub c_deny_fulltype() { hash<string, int> n = {"a": 1}; return deny_fulltype(n); }
+int sub c_deny_values() { hash<string, int> n = {"a": 1}; return deny_values(n); }
+int sub c_deny_instanceof() { hash<string, int> n = {"a": 1}; return deny_instanceof(n); }
+int sub c_deny_phi() { hash<string, int> n = {"a": 1}; return deny_phi(n, True); }
+int sub c_deny_mixed() { hash<string, int> n = {"a": 1}; return deny_mixed(n); }
+int sub c_deny_list_append() { list<int> n = (1, 2); return deny_list_append(n); }
+string sub c_deny_list_return_type() { list<int> n = (1, 2); return deny_list_return_type(n); }
+int sub c_deny_on_exit() { hash<string, int> n = {"a": 1}; return deny_on_exit(n); }
+int sub c_deny_on_error() { hash<string, int> n = {"a": 1, "b": 2}; return deny_on_error(n); }
+int sub c_deny_ref() { hash<string, int> n = {"a": 1}; return deny_ref(n); }
+int sub c_deny_background() { hash<string, int> n = {"a": 1, "b": 2}; return deny_background(n); }
+int sub c_deny_default() { hash<string, int> n = {"a": 1}; return deny_default(n); }
+# a Program that a debugger may attach to: its functions are not given the rule, and read the parameter as the others do
+int sub c_debug_program() {
+    Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+    p.parse("int sub rd(hash<auto> h) { return h.size(); } int sub go() { hash<string, int> n = {'a': 1, 'b': 2}; return rd(n); }", "dbg");
+    return p.callFunction("go");
+}
+int sub c_with_callback() {
+    hash<string, int> n = {"a": 1};
+    code cb = sub () { n.b = 2; };
+    return with_callback(n, cb);
+}
+
+# the first rounds compile the calls; the rounds after them are counted
+sub run(string name, code body) {
+    auto result;
+    for (int i = 0; i < 10; ++i) {
+        try {
+            result = body();
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+    }
+    int before = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    before = dbg_aot_stack_bound_calls();
+%endif
+    for (int i = 0; i < Rounds; ++i) {
+        try {
+            result = body();
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+    }
+    int bound = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    bound = dbg_aot_stack_bound_calls() - before;
+%endif
+    printf("%s=%y %d\n", name, result, bound);
+}
+
+sub main() {
+    run("read_size", \c_read_size());
+    run("read_empty", \c_read_empty());
+    run("read_key", \c_read_key());
+    run("read_key_type", \c_read_key_type());
+    run("read_exists", \c_read_exists());
+    run("read_keys", \c_read_keys());
+    run("read_truth", \c_read_truth());
+    run("hashdecl_key", \c_hashdecl_key());
+    run("hashdecl_unknown_key", \c_hashdecl_unknown_key());
+    run("plain_unknown_key", \c_plain_unknown_key());
+    run("list_size", \c_list_size());
+    run("list_index", \c_list_index());
+    run("list_index_type", \c_list_index_type());
+    run("list_first_last", \c_list_first_last());
+    run("list_foreach_sum", \c_list_foreach_sum());
+    run("list_foreach_type", \c_list_foreach_type());
+    run("deny_return", \c_deny_return());
+    run("deny_copy", \c_deny_copy());
+    run("deny_pass", \c_deny_pass());
+    run("deny_write", \c_deny_write());
+    run("deny_capture", \c_deny_capture());
+    run("deny_fulltype", \c_deny_fulltype());
+    run("deny_values", \c_deny_values());
+    run("deny_instanceof", \c_deny_instanceof());
+    run("deny_phi", \c_deny_phi());
+    run("deny_mixed", \c_deny_mixed());
+    run("deny_list_append", \c_deny_list_append());
+    run("deny_list_return_type", \c_deny_list_return_type());
+    run("deny_on_exit", \c_deny_on_exit());
+    run("deny_on_error", \c_deny_on_error());
+    run("deny_ref", \c_deny_ref());
+    run("deny_background", \c_deny_background());
+    run("deny_default", \c_deny_default());
+    run("debug_program", \c_debug_program());
+    run("with_callback", \c_with_callback());
+}
+
+main();

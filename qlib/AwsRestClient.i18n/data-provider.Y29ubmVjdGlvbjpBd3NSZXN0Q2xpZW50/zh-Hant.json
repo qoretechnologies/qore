@@ -108,7 +108,7 @@
           "message": "支援 Amazon S3 協定但非 Amazon S3 的物件儲存連接，例如 [MinIO](https://min.io) 或 [Ceph](https://ceph.io)。\n\n需要服務的存取網址，以及存取金鑰 ID 和秘密存取金鑰。區域為服務設定的值，通常保留為 `us-east-1`，這也是大多數 S3 兼容服務的預設值。\n\n如需 Amazon S3 本身，請使用 **Amazon S3** 連接；該連接會根據區域推導出網址，無需額外提供網址"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "S3-Compatible Storage",
+          "source": "S3-compatible storage",
           "message": "S3相容儲存空間"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.desc": {

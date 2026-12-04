@@ -304,14 +304,9 @@ a link elsewhere to a file in a module directory: library @D@/mods/InitHelper.qm
     }
 
     constructor() : QUnit::Test("module path forms", "1.0", \ARGV) {
-        qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         string tmp = make_tmp_dir();
         on_exit remove_tree(tmp);
         dir = realpath(tmp);
-        makeTree();
         foreach string mode in (ExecModeHarness::ExecModes) {
             string execution_mode = mode;
             addTestCase("execution mode " + mode, sub () { checkMode(execution_mode); });
@@ -326,6 +321,11 @@ a link elsewhere to a file in a module directory: library @D@/mods/InitHelper.qm
         }
 
         set_return_value(main());
+    }
+
+    globalSetUp() {
+        qcc_bin = TestInterpreter::require_qcc_compiler();
+        makeTree();
     }
 
     #! creates the modules, links and programs of the test directory

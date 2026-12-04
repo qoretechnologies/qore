@@ -66,13 +66,11 @@ class UnionStoreConversionTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("UnionStoreConversion", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
 
         addTestCase("every mode converts the value as the AST interpreter does", \testMatrix());
         addTestCase("the example of the issue", \testIssue());
@@ -104,6 +102,7 @@ class UnionStoreConversionTest inherits QUnit::Test {
 
         foreach string opt in (("-O0", "-O3")) {
             string exe = tmp.path + DirSep + "union-store" + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe, file));
             assertTrue(is_file(exe), "compiled the executable: " + out);
             compare("executable " + opt, expected, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s "

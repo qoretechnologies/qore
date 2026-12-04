@@ -28,7 +28,7 @@
           "message": "Lire des données de fichier JSON standard à partir d'un emplacement de fichier spécifique.\n\nLe fichier JSON peut contenir :\n- Un **tableau d'objets** : chaque élément est parcouru comme un enregistrement distinct\n- Un **objet unique** : retourné comme un seul enregistrement\n- Un **tableau de valeurs non-objets** : chaque élément est enveloppé dans `{\"value\": <element>}`\n\n### Options clés\n- `path` : l'emplacement du fichier à lire (requis)\n- `encoding` : encodage des caractères (par défaut : `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.short_desc": {

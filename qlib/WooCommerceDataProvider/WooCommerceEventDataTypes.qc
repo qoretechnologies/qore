@@ -71,17 +71,17 @@ public class WooCommerceOrderEventDataType inherits HashDataType {
                 "desc": "Shipping address",
             },
             "line_items": {
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "type": new ListDataType("LineItems", new WooCommerceLineItemDataType(), True),
                 "desc": "Order line items",
             },
             "payment_method": {
-                "display_name": "Payment Method",
+                "display_name": "Payment method",
                 "type": StringOrNothingType,
                 "desc": "Payment method",
             },
             "date_created": {
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "type": DateOrNothingType,
                 "desc": "Date order was created",
             },
@@ -130,27 +130,27 @@ public class WooCommerceProductEventDataType inherits HashDataType {
                 "desc": "Stock keeping unit",
             },
             "regular_price": {
-                "display_name": "Regular Price",
+                "display_name": "Regular price",
                 "type": StringOrNothingType,
                 "desc": "Product regular price",
             },
             "sale_price": {
-                "display_name": "Sale Price",
+                "display_name": "Sale price",
                 "type": StringOrNothingType,
                 "desc": "Product sale price",
             },
             "stock_quantity": {
-                "display_name": "Stock Quantity",
+                "display_name": "Stock quantity",
                 "type": IntOrNothingType,
                 "desc": "Stock quantity",
             },
             "stock_status": {
-                "display_name": "Stock Status",
+                "display_name": "Stock status",
                 "type": StringOrNothingType,
                 "desc": "Stock status (instock, outofstock, onbackorder)",
             },
             "date_created": {
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "type": DateOrNothingType,
                 "desc": "Date product was created",
             },
@@ -179,12 +179,12 @@ public class WooCommerceCustomerEventDataType inherits HashDataType {
                 "desc": "Customer email address",
             },
             "first_name": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "type": StringOrNothingType,
                 "desc": "Customer first name",
             },
             "last_name": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "type": StringOrNothingType,
                 "desc": "Customer last name",
             },
@@ -199,7 +199,7 @@ public class WooCommerceCustomerEventDataType inherits HashDataType {
                 "desc": "Customer role",
             },
             "date_created": {
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "type": DateOrNothingType,
                 "desc": "Date customer was created",
             },
@@ -233,17 +233,17 @@ public class WooCommerceCouponEventDataType inherits HashDataType {
                 "desc": "Coupon amount",
             },
             "discount_type": {
-                "display_name": "Discount Type",
+                "display_name": "Discount type",
                 "type": StringOrNothingType,
                 "desc": "Discount type (percent, fixed_cart, fixed_product)",
             },
             "usage_count": {
-                "display_name": "Usage Count",
+                "display_name": "Usage count",
                 "type": IntOrNothingType,
                 "desc": "Number of times the coupon has been used",
             },
             "date_created": {
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "type": DateOrNothingType,
                 "desc": "Date coupon was created",
             },

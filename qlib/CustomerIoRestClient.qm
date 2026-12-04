@@ -345,7 +345,7 @@ public class CustomerIoRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("CustomerIoRestClient",
             "CustomerIoRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Customer.io REST Connection",
+            "display_name": "Customer.io REST connection",
             "short_desc": "A connection to the Customer.io REST API",
             "desc": "A connection to the Customer.io REST API for marketing automation, messaging, and customer "
                 "engagement.\n\n"

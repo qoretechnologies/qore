@@ -104,7 +104,7 @@ public class AzureDocumentIntelligenceManifest {
     private static hash<RestSchemaActionInfo> action(string id, string method, string path, string operation_id,
             string label, string summary) {
         hash<string, hash<RestSchemaFieldOverlayInfo>> fields = {
-            "api-version": <RestSchemaFieldOverlayInfo>{"name": "api_version", "display_name": "API Version",
+            "api-version": <RestSchemaFieldOverlayInfo>{"name": "api_version", "display_name": "API version",
                 "default_value": DefaultApiVersion, "allowed_values": (
                     <AllowedValueInfo>{"value": DefaultApiVersion, "display_name": "2024-11-30"},)},
         };

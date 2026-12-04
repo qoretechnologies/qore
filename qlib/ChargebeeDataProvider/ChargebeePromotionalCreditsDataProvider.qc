@@ -69,14 +69,14 @@ public class ChargebeePromotionalCreditsDataProvider inherits ChargebeeDataProvi
                 ),
             },
             "created_at_from": <DataProviderOptionInfo>{
-                "display_name": "Created At From",
+                "display_name": "Created at from",
                 "short_desc": "Filter by creation date (after)",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Filter promotional credits created at or after this Unix timestamp "
                     "(created_at[after])",
             },
             "created_at_to": <DataProviderOptionInfo>{
-                "display_name": "Created At To",
+                "display_name": "Created at to",
                 "short_desc": "Filter by creation date (before)",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Filter promotional credits created at or before this Unix timestamp "

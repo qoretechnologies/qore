@@ -84,7 +84,7 @@
           "message": "フィールドのオプションの読みやすい説明"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.bmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "フィールド名"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.bmFtZQ.short_desc": {
@@ -152,7 +152,7 @@
           "message": "乱数ジェネレーターの整数シード。指定すると、同じシードから常に同じレコードシーケンスが生成され、再現可能なテストデータを作成できます。`random` 戦略でのみ有効です"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.YmFzZV9kYXRl.display_name": {
-          "source": "Base Date",
+          "source": "Base date",
           "message": "基準日"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.YmFzZV9kYXRl.short_desc": {
@@ -244,7 +244,7 @@
           "message": "再現可能な出力のための乱数ジェネレータの整数シード。`random` 戦略でのみ有効です"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.YmFzZV9kYXRl.display_name": {
-          "source": "Base Date",
+          "source": "Base date",
           "message": "基準日"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.YmFzZV9kYXRl.short_desc": {

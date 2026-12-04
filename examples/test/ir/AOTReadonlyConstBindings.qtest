@@ -15,7 +15,6 @@
 class AOTReadonlyConstBindingsTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string reflection_module_dir;
     }
@@ -23,8 +22,6 @@ class AOTReadonlyConstBindingsTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTReadonlyConstBindingsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         # the reflection module of the build of the qore that runs this test, which this test has loaded as well
         reflection_module_dir = ENV.QORE_REFLECTION_MODULE_DIR ?? dirname(get_module_hash().reflection.filename);
 
@@ -120,6 +117,7 @@ printf(\"%d\\n%s\\n%s\\n\", AOTReadonlyConstBindingsMod::verify(),
         script.close();
 
         string qmod_path = qmod_dir + "/AOTReadonlyConstBindingsMod.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "QORE_LIBDIR=%s %s -m --strip-source -o %s %s 2>&1",
             libqore_dir, qcc_bin, qmod_path, qm_path));

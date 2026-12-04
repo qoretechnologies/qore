@@ -36,7 +36,7 @@ public class WooCommerceListVariationsRequestDataType inherits HashDataType {
                 "required": True,
             },
             "per_page": {
-                "display_name": "Per Page",
+                "display_name": "Per page",
                 "type": IntOrNothingType,
                 "desc": "Maximum number of items to return per page (max 100)",
                 "example_value": 10,

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Exa Connection",
-          "message": "Exa Connection"
+          "source": "Exa connection",
+          "message": "Exa connection"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Exa web search and research API",

@@ -46,7 +46,7 @@ public class PdfCoAiInvoiceParserRequestDataType inherits HashDataType {
             },
             "customField": {
                 "type": new ListDataType("CustomFields", SoftStringType, True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field names to extract",
                 "desc": "Custom field names to extract in camelCase format "
                     "(e.g., `purchaseOrderNumber`, `taxId`, `vendorAddress`)",

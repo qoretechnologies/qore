@@ -24,7 +24,6 @@ class AOTStringSplitTrimTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
         string fixture = get_script_dir() + "/AOTStringSplitTrim.qr";
         *string expected;
         # every child process is ended after this time, so a hang fails the test instead of outliving it
@@ -143,6 +142,7 @@ class AOTStringSplitTrimTest inherits QUnit::Test {
                 {"name": "trim-disabled", "env": "QORE_DISABLE_AOT_STRING_TRIM=1 ", "split": True, "trim": False}) {
             string out_dir = dir.path + "/" + control.name;
             mkdir(out_dir);
+            string qcc = TestInterpreter::require_qcc_compiler();
             hash<ExecModeHarness::ModeRunResult> r = runResult((qcc, "-O3", "-c", "--output-dir=" + out_dir, fixture),
                 control.env);
             assertEq(0, r.rc, control.name + ": " + r.out);
@@ -168,6 +168,7 @@ class AOTStringSplitTrimTest inherits QUnit::Test {
         foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
             foreach string level in (("-O0", "-O3")) {
                 string label = prefix + level;
+                string qcc = TestInterpreter::require_qcc_compiler();
                 string out = run((qcc, level, "-o", executable, fixture), prefix);
                 # negative: the compile does not refuse any function
                 assertNRegex("cannot serialize function|slot map walk did not assign", out, label);

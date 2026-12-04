@@ -1602,15 +1602,20 @@ private:
 // U+10FFFF or a surrogate in UTF-32 (glibc's "UCS-4" converts values up to 0x7fffffff), an unpaired surrogate in
 // UTF-16, or a surrogate in UCS-2; also if the conversion cannot be opened, so that the text is validated then
 static bool iconv_accepts_invalid_form(const char* source, UnicodeForm form, bool utf32, bool non_bmp) {
-    static const std::vector<unsigned> utf32_samples[] = {{0x110000}, {0xd800}, {0xdc00}};
-    static const std::vector<unsigned> utf16_samples[] = {{0xdc00, 0x41}, {0xd800, 0x41}};
-    static const std::vector<unsigned> ucs2_samples[] = {{0xd800}, {0xdc00}};
-    const std::vector<unsigned>* samples = utf32 ? utf32_samples : (non_bmp ? utf16_samples : ucs2_samples);
+    // the code unit sequences, of one or two units; 0 ends one of one unit (constant data, which code run at exit
+    // can still use: qore#8450)
+    static constexpr unsigned utf32_samples[][2] = {{0x110000, 0}, {0xd800, 0}, {0xdc00, 0}};
+    static constexpr unsigned utf16_samples[][2] = {{0xdc00, 0x41}, {0xd800, 0x41}};
+    static constexpr unsigned ucs2_samples[][2] = {{0xd800, 0}, {0xdc00, 0}};
+    const unsigned (*samples)[2] = utf32 ? utf32_samples : (non_bmp ? utf16_samples : ucs2_samples);
     size_t num = utf32 ? 3 : 2;
     for (size_t i = 0; i < num; ++i) {
         // the byte order mark gives the byte order to an encoding that takes it from the text
         std::string in = encode_unicode(form, 0xfeff) + encode_unicode(form, 0x61);
         for (unsigned unit : samples[i]) {
+            if (!unit) {
+                break;
+            }
             in += encode_unicode(form, unit);
         }
         in += encode_unicode(form, 0x62);

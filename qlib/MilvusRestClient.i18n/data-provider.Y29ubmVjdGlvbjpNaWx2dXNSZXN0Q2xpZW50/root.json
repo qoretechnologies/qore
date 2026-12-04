@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Milvus Vector DB Connection",
-          "message": "Milvus Vector DB Connection"
+          "source": "Milvus vector DB connection",
+          "message": "Milvus vector DB connection"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to a Milvus / Zilliz Cloud vector database",

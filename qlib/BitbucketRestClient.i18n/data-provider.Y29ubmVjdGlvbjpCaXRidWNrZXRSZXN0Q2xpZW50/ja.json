@@ -8,7 +8,7 @@
           "message": "[Bitbucket Cloud](https://bitbucket.org) への接続。リポジトリ、コミット、プルリクエスト、デプロイ、コード検索に対応。\n\n**認証**は以下の3つの資格情報のいずれかです：\n- **アクセストークン** は `token` に設定。リポジトリ、プロジェクト、またはワークスペースのアクセストークンで、関連する **設定 > アクセストークン** で作成されます。最も限定的な選択肢であり、推奨されます。\n- **アプリパスワード** は `username` と `password` に設定され、基本認証として送信されます。ユーザー名は Atlassian アカウントのユーザー名（**メールアドレスではありません**）です。\n- **OAuth2 認可コードフロー** は、ワークスペース設定で作成された OAuth コンシューマーからの `oauth2_client_id` と `oauth2_client_secret` を使用します。\n\nこの接続は Bitbucket **クラウド** を対象としています。Bitbucket Data Center は別製品であり、異なる API を持ち、サポートされていません。\n\nBitbucket は Atlassian Pty Ltd. の商標です。"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Bitbucket REST Connection",
+          "source": "Bitbucket REST connection",
           "message": "Bitbucket REST 接続"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.cGFzc3dvcmQ.desc": {

@@ -69,15 +69,7 @@ try {
     constructor() : QUnit::Test("AOTRegexCaseLoadFailureTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE;
-        if (!qcc_bin) {
-            foreach string dir in ((libqore_dir, dirname(qore_bin))) {
-                if (is_file(dir + DirSep + "qcc")) {
-                    qcc_bin = dir + DirSep + "qcc";
-                    break;
-                }
-            }
-        }
+        qcc_bin = TestInterpreter::qcc_compiler();
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", quote(libqore_dir), quote(libqore_dir));
         string timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
             "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");

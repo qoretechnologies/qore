@@ -47,6 +47,8 @@
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 
+#include <type_traits>
+#include <cstring>
 #include <shared_mutex>
 #include <optional>
 #include <unordered_map>
@@ -172,6 +174,8 @@ static const QoreMethod* qore_call_reference_code_method(const ResolvedCallRefer
 // only those of the code that authored it (qore_callable_authored_restrictions_po(), qore#7056)
 static QoreParseOptions qore_callable_restrictions_po(const QoreValue v, bool recorded_origin) {
     // only the restricting options are domains: not the positive options (PO_ALLOW_*) or PO_IN_MODULE
+    static_assert(std::is_trivially_destructible_v<QoreParseOptions>,
+        "code run at exit can use the object: it must have no destructor (qore#8448)");
     static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(PO_IN_MODULE);
     QoreParseOptions rv;
@@ -1706,48 +1710,19 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchNamed(const QoreListNode* ar
     QoreProgram* pgm = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_WEAK_REF);
     QoreProgram* pgm_ctx = pgm != rc_get_current_program(rc) ? pgm : nullptr;
     // the method of the class of the object (which inherits or overrides the method that the reference was created
-    // with), whose variants the names are bound to; a methodGate() method takes
-    // its arguments by position
-    const qore_class_private* cls = qore_class_private::get(*qore_object_private::get(*obj)->theclass);
+    // with), whose variants the names are bound to; a methodGate() method takes its arguments by position
     QoreMethodDispatchEntry dispatch_entry(xsink);
-    const QoreMethod* m = cls->getMethodForEval(method.c_str(), obj->getProgram(), getLookupContext(), xsink,
-        &dispatch_entry, pgm_ctx);
+    const QoreMethod* pseudo;
+    const QoreMethod* m = lookupNamed(&dispatch_entry, pgm_ctx, pseudo, xsink);
     if (*xsink) {
         return QoreValue();
     }
     if (!m) {
-        // a member of the name holding code is called before a pseudo-method by a positional call
-        // (qore_eval_missing_method()); a named call of it is refused, as a direct named call of a member declared
-        // with a code type is (a direct named call of an auto member binds the names to the pseudo-method and calls
-        // the code by position: qore#6361); a member holding no code leaves the call to the pseudo-method (issue
-        // #995)
-        if (qore_object_member_holds_code(cls, obj, method.c_str(), qc)) {
-            xsink->raiseException("NAMED-CALL-NOT-SUPPORTED", "cannot call %s::%s() with named arguments: it is a "
-                "member of the class, whose code takes the arguments of the call by position", obj->getClassName(),
-                method.c_str());
-            return QoreValue();
-        }
-        // a pseudo-method of objects with its variants bound to the arguments by name, as a direct named call binds
-        // them (issue #995)
-        QoreClass* pqc;
-        if (const QoreMethod* w = pseudo_classes_find_method(NT_OBJECT, method.c_str(), pqc)) {
-            return evalInContext([&] () {
-                return NMETHF(qore_method_private::get(*w)->func)->evalPseudoMethodNamed(xsink, rc, QoreValue(obj),
-                    args, false, qc, arg_names, policy);
-            });
-        }
-        // as for a named call of the method (AbstractMethodCallNode::execNamed()): a method of the name is handled by
-        // the class's methodGate() method, which takes its arguments by position, so a named call of it is refused,
-        // as at parse time for a direct call
-        if (cls->methodGate) {
-            xsink->raiseException("NAMED-CALL-NOT-SUPPORTED", "cannot call %s::%s() with named arguments: the class "
-                "has no method of the name, and its methodGate() method takes the arguments of the call by position",
-                obj->getClassName(), method.c_str());
-            return QoreValue();
-        }
-        xsink->raiseException("METHOD-DOES-NOT-EXIST", "no method %s::%s() has been defined", obj->getClassName(),
-            method.c_str());
-        return QoreValue();
+        assert(pseudo);
+        return evalInContext([&] () {
+            return NMETHF(qore_method_private::get(*pseudo)->func)->evalPseudoMethodNamed(xsink, rc, QoreValue(obj),
+                args, false, qc, arg_names, policy);
+        });
     }
     // with no class context, only the public variants of the method, as for a call with positional arguments
     // the call is the creator's (qore#8007)
@@ -1805,15 +1780,12 @@ int RunTimeObjectMethodReferenceNode::checkObject(ExceptionSink* xsink) const {
     // the status is read inline, without the exported call of QoreObject::isValid() (#5692)
     if (obj && qore_object_private::get(*obj)->status == OS_DELETED) {
         // the method that the call finds by name, as the call names it (qore_object_private::startCall()): looked up
-        // in the class context of the reference, as the call looks it up (evalMethod()), not in that of the caller;
-        // the object's class if there is none
-        const qore_class_private* class_ctx = qc;
-        if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*obj->getClass(), class_ctx)) {
-            class_ctx = nullptr;
-        }
+        // in the class context that the call looks it up in (evalMethod() with getLookupContext()), not in that of the
+        // caller, also for a reference to a method that the object's class does not have, which is looked up in the
+        // class context of the code that made it (qore#8371); the object's class if there is none
         ExceptionSink lookup_xsink;
         const QoreMethod* m = qore_class_private::get(*obj->getClass())->getMethodForEval(method.c_str(),
-            obj->getProgram(), class_ctx, &lookup_xsink);
+            obj->getProgram(), getLookupContext(), &lookup_xsink);
         // an error of the lookup is the call's own, which is not made
         lookup_xsink.clear();
         qore_object_private::get(*obj)->raiseDeletedCall(m ? qore_class_private::get(*m->getClass()) : nullptr,
@@ -1833,14 +1805,160 @@ void qore_raise_not_call_reference(ExceptionSink* xsink, const QoreProgramLocati
     }
 }
 
-int qore_call_reference_check_target(const ResolvedCallReferenceNode* rcr, ExceptionSink* xsink) {
+// documented in CallReferenceNode.h
+int RunTimeObjectMethodReferenceNode::checkCallBeforeArgs(ExceptionSink* xsink, bool named,
+        const QoreCallRefLookupCache* call_cache) const {
+    if (checkObject(xsink)) {
+        return -1;
+    }
+    if (!obj) {
+        return 0;
+    }
+    // the object, its class and the class context of the lookup are those of the reference: a lookup that found a
+    // method finds it again in the same method dispatch epoch while the lookup is stable; the epoch is read before
+    // any lookup that follows, so that a change of the method tables during it makes an entry stale
+    const uint64_t epoch = qore_get_method_dispatch_epoch();
+    const bool stable = qore_class_private::get(*obj->getClass())->runtimeMethodLookupIsStable();
+    if (stable && lookup_found_epoch.load(std::memory_order_relaxed) == epoch + 1) {
+        return 0;
+    }
+    return checkCallLookup(xsink, named, call_cache, stable, epoch);
+}
+
+// documented in CallReferenceNode.h
+int RunTimeObjectMethodReferenceNode::checkCallLookup(ExceptionSink* xsink, bool named,
+        const QoreCallRefLookupCache* call_cache, bool cacheable, uint64_t epoch) const {
+    const QoreClass* cls = obj->getClass();
+    const qore_class_private* cls_priv = qore_class_private::get(*cls);
+    const qore_class_private* lookup_ctx = getLookupContext();
+    // the call site found the method of the same name for an object of the class from the same lookup context: a
+    // reference made for each call, whose own entry is empty; the name is compared, as a call site can be given
+    // references to methods of different names
+    if (cacheable && call_cache) {
+        const QoreMethod* m = call_cache->get(cls, lookup_ctx);
+        if (m && !strcmp(m->getName(), method.c_str())) {
+            lookup_found_epoch.store(epoch + 1, std::memory_order_relaxed);
+            return 0;
+        }
+    }
+    const QoreMethod* m;
+    if (named) {
+        // the lookup of dispatchNamed(), which raises its error before the named arguments are evaluated
+        const QoreMethod* pseudo = nullptr;
+        m = lookupNamed(nullptr, getCallProgramContext(), pseudo, xsink);
+        if (*xsink) {
+            return -1;
+        }
+    } else {
+        // the lookup of evalMethod() in dispatchValue(), which raises its error before the arguments are evaluated:
+        // that of checkMethodForEval(), whose method lookup is made here so that the method found is known
+        if (!strcmp(method.c_str(), "copy")) {
+            return 0;
+        }
+        m = cls_priv->getMethodForEval(method.c_str(), obj->getProgram(), lookup_ctx, xsink);
+        if (*xsink) {
+            return -1;
+        }
+        if (!m) {
+            // a member holding code, a pseudo-method, methodGate() or the error of a missing method, without the
+            // lookup again
+            return cls_priv->checkMissingMethodForEval(obj, method.c_str(), lookup_ctx, xsink);
+        }
+    }
+    if (m && cacheable) {
+        lookup_found_epoch.store(epoch + 1, std::memory_order_relaxed);
+        if (call_cache) {
+            call_cache->set(cls, lookup_ctx, m, epoch);
+        }
+    }
+    return 0;
+}
+
+// documented in CallReferenceNode.h
+const QoreMethod* QoreCallRefLookupCache::get(const QoreClass* c, const qore_class_private* x) const {
+    uint32_t s = seq.load(std::memory_order_acquire);
+    if (s & 1) {
+        return nullptr;
+    }
+    const QoreMethod* m = cls.load(std::memory_order_relaxed) == c && ctx.load(std::memory_order_relaxed) == x
+        && epoch.load(std::memory_order_relaxed) == qore_get_method_dispatch_epoch()
+        ? method.load(std::memory_order_relaxed) : nullptr;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    return seq.load(std::memory_order_relaxed) == s ? m : nullptr;
+}
+
+// documented in CallReferenceNode.h
+void QoreCallRefLookupCache::set(const QoreClass* c, const qore_class_private* x, const QoreMethod* m,
+        uint64_t e) const {
+    uint32_t s = seq.load(std::memory_order_relaxed);
+    if ((s & 1) || !seq.compare_exchange_strong(s, s + 1, std::memory_order_relaxed)) {
+        return;
+    }
+    std::atomic_thread_fence(std::memory_order_release);
+    cls.store(c, std::memory_order_relaxed);
+    ctx.store(x, std::memory_order_relaxed);
+    epoch.store(e, std::memory_order_relaxed);
+    method.store(m, std::memory_order_relaxed);
+    seq.store(s + 2, std::memory_order_release);
+}
+
+// documented in CallReferenceNode.h
+const QoreMethod* RunTimeObjectMethodReferenceNode::lookupNamed(QoreMethodDispatchEntry* dispatch_entry,
+        QoreProgram* pgm_ctx, const QoreMethod*& pseudo, ExceptionSink* xsink) const {
+    pseudo = nullptr;
+    const qore_class_private* cls = qore_class_private::get(*qore_object_private::get(*obj)->theclass);
+    const QoreMethod* m = cls->getMethodForEval(method.c_str(), obj->getProgram(), getLookupContext(), xsink,
+        dispatch_entry, pgm_ctx);
+    if (*xsink || m) {
+        return m;
+    }
+    // a member of the name holding code is called before a pseudo-method by a positional call
+    // (qore_eval_missing_method()); a named call of it is refused, as a direct named call of a member declared
+    // with a code type is (a direct named call of an auto member binds the names to the pseudo-method and calls
+    // the code by position: qore#6361); a member holding no code leaves the call to the pseudo-method (issue
+    // #995)
+    if (qore_object_member_holds_code(cls, obj, method.c_str(), qc)) {
+        xsink->raiseException("NAMED-CALL-NOT-SUPPORTED", "cannot call %s::%s() with named arguments: it is a "
+            "member of the class, whose code takes the arguments of the call by position", obj->getClassName(),
+            method.c_str());
+        return nullptr;
+    }
+    // a pseudo-method of objects with its variants bound to the arguments by name, as a direct named call binds
+    // them (issue #995)
+    QoreClass* pqc;
+    if ((pseudo = pseudo_classes_find_method(NT_OBJECT, method.c_str(), pqc))) {
+        return nullptr;
+    }
+    // as for a named call of the method (AbstractMethodCallNode::execNamed()): a method of the name is handled by
+    // the class's methodGate() method, which takes its arguments by position, so a named call of it is refused,
+    // as at parse time for a direct call
+    if (cls->methodGate) {
+        xsink->raiseException("NAMED-CALL-NOT-SUPPORTED", "cannot call %s::%s() with named arguments: the class "
+            "has no method of the name, and its methodGate() method takes the arguments of the call by position",
+            obj->getClassName(), method.c_str());
+        return nullptr;
+    }
+    xsink->raiseException("METHOD-DOES-NOT-EXIST", "no method %s::%s() has been defined", obj->getClassName(),
+        method.c_str());
+    return nullptr;
+}
+
+// documented in CallReferenceNode.h
+QoreProgram* RunTimeObjectMethodReferenceNode::getCallProgramContext() const {
+    // the Program of the call as for a call with positional arguments (see dispatchValue())
+    QoreProgram* pgm = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_WEAK_REF);
+    return pgm != rc_get_current_program(rc_get_current_ref()) ? pgm : nullptr;
+}
+
+int qore_call_reference_check_target(const ResolvedCallReferenceNode* rcr, ExceptionSink* xsink, bool lookup,
+        bool named, const QoreCallRefLookupCache* call_cache) {
     // made for every call through a call reference: the classes are final, so they are tested by their exact type,
     // without the string comparisons of a dynamic_cast
     if (const RunTimeResolvedMethodReferenceNode* r = qore_exact_node_cast<RunTimeResolvedMethodReferenceNode>(rcr)) {
         return r->checkObject(xsink);
     }
     if (const RunTimeObjectMethodReferenceNode* r = qore_exact_node_cast<RunTimeObjectMethodReferenceNode>(rcr)) {
-        return r->checkObject(xsink);
+        return lookup ? r->checkCallBeforeArgs(xsink, named, call_cache) : r->checkObject(xsink);
     }
     return 0;
 }

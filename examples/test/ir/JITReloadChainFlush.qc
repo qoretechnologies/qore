@@ -50,7 +50,6 @@ class JITReloadChainFlushBase inherits QUnit::Test {
         int part;
 
         string qore_bin;
-        string qcc_bin;
         #! the library path of the qcc compiles and of the executables
         string lib_env;
     }
@@ -59,7 +58,6 @@ class JITReloadChainFlushBase inherits QUnit::Test {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         addPartCase(1, "the code of a function with many tracked locals grows linearly", \testLinear());
         addPartCase(2, "the flushes keep the results and the order of the destructors of the AST", \testResults());
@@ -212,9 +210,10 @@ for (int c = 0; c < 3; ++c) {
     #! Checks that the entry blocks have a cleanup frame and store no address
     private checkEntryBlocks(list<string> entries, string what) {
         foreach string entry in (entries) {
-            # (an array type once optimized)
-            assertRegex("%cleanup_frame[0-9]* = alloca (i64, i64 [0-9]+|\\[[0-9]+ x i64\\])", entry,
-                what + ": the function has a frame");
+            # (an array type once optimized; a call of qore.frame.new in the dump of qcc, which is made before the
+            # optimizer, qore#8380)
+            assertRegex("%cleanup_frame[0-9]* = (alloca (i64, i64 [0-9]+|\\[[0-9]+ x i64\\])"
+                "|call [^@\\n]*@qore\\.frame\\.new\\(i64 [0-9]+\\))", entry, what + ": the function has a frame");
             assertEq(0, (entry =~ x/(store ptr %)/g ?? ()).size(), what + ": no address is stored in the entry block");
         }
     }
@@ -233,6 +232,7 @@ for (int c = 0; c < 3; ++c) {
         f.close();
         foreach string opt in (("-O0", "-O3")) {
             string exe = join_paths(dir.path, "entry" + opt);
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("%s QORE_DUMP_LLVM_IR=1 %s %s -o %s %s 2>&1", lib_env, qcc_bin, opt,
                 exe, src));
             assertTrue(is_executable(exe), sprintf("qcc %s made an executable: %s", opt, out.substr(-2000)));
@@ -281,6 +281,7 @@ for (int c = 0; c < 3; ++c) {
         f.write(code);
         f.close();
         string exe = join_paths(dir.path, "flush" + opt);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_DUMP_LLVM_IR=1 %s %s -o %s %s 2>&1", lib_env, qcc_bin, opt,
             exe, src));
         assertTrue(is_executable(exe), sprintf("qcc %s made an executable: %s", opt, out.substr(-2000)));

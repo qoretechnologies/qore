@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Deepgram REST Connection",
-          "message": "Deepgram REST Connection"
+          "source": "Deepgram REST connection",
+          "message": "Deepgram REST connection"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Deepgram speech (ASR + TTS) REST API",

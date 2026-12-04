@@ -258,6 +258,8 @@ class McpClientDataProviderTest inherits QUnit::Test {
     }
 
     testTypeDefinitions() {
+        assertEq("MIME type",
+            McpContentItemDataType.getFields(){"mimeType"}.getDisplayName());
         # Test that type definitions exist and have correct structure
         assertTrue(exists McpContentItemDataType);
         assertTrue(exists McpToolResultDataType);

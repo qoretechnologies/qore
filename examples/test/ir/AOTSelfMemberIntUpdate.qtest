@@ -14,7 +14,6 @@ class SelfMemberIntUpdateTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
     }
     constructor() : Test("checked inline integer member updates", "1.0", \ARGV) {
         addTestCase("operations, representations, contexts and concurrent updates", \check());
@@ -49,6 +48,7 @@ class SelfMemberIntUpdateTest inherits QUnit::Test {
         string original = File::readTextFile(get_script_dir() + "/AOTSelfMemberIntUpdate.qr");
         string expected = "self-member-int-update: ok\n";
         TmpDir dir("qore-self-member-update-");
+        *string qcc = TestInterpreter::qcc_compiler();
         foreach string access in (("public", "private", "private:internal")) {
             string source = dir.path + "/fixture.qr";
             File file();
@@ -62,6 +62,9 @@ class SelfMemberIntUpdateTest inherits QUnit::Test {
                     assertEq(expected, runProgram((qore, "--exec-mode=" + mode, source), runtime),
                         access + mode + runtime);
                 }
+            }
+            if (!qcc) {
+                continue;
             }
             foreach string prefix in (("", "QORE_AOT_EH=1 ", "QORE_AOT_NO_DEBUG_INFO=1 ",
                     "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {

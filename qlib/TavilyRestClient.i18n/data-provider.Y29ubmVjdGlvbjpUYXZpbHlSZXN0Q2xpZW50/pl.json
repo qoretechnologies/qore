@@ -8,7 +8,7 @@
           "message": "Połączenie z [Tavily](https://www.tavily.com) — interfejsem API do wyszukiwania zaprojektowanym dla programów: wyszukiwanie semantyczne, wyodrębnianie stron, przeszukiwanie stron internetowych i mapowanie, a także agenty badawcze, które wyszukują, czytają i rozumują, aż do odpowiedzi.\n\nWymaga klucza API, wysyłanego jako token Bearer. Uzyskaj go na [pulpicie Tavily](https://app.tavily.com/)."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Tavily Connection",
+          "source": "Tavily connection",
           "message": "Połączenie Tavily"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

@@ -10,7 +10,7 @@ public class StabilityAiWaitRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string", "required": True},
             "operation_timeout": {"display_name": "Wait Timeout", "desc": "Total wait time including status requests.",
                 "type": AbstractDataProviderTypeMap."*timeout", "default_value": 5m},
-            "poll_interval": {"display_name": "Poll Interval", "desc": "Polling delay; at least ten seconds in production.",
+            "poll_interval": {"display_name": "Poll interval", "desc": "Polling delay; at least ten seconds in production.",
                 "type": AbstractDataProviderTypeMap."*timeout", "default_value": 10s},
         };
     }

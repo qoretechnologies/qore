@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Customer.io REST Connection",
-          "message": "Customer.io REST Connection"
+          "source": "Customer.io REST connection",
+          "message": "Customer.io REST connection"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Customer.io REST API",

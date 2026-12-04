@@ -31,13 +31,13 @@ public class WooCommerceSystemStatusDatabaseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "wc_database_version": {
-                "display_name": "WC Database Version",
+                "display_name": "WC database version",
                 "short_desc": "WooCommerce database version",
                 "type": StringOrNothingType,
                 "desc": "The WooCommerce database version",
             },
             "database_prefix": {
-                "display_name": "Database Prefix",
+                "display_name": "Database prefix",
                 "short_desc": "WordPress database table prefix",
                 "type": StringOrNothingType,
                 "desc": "The WordPress database table prefix (e.g., `wp_`)",
@@ -49,13 +49,13 @@ public class WooCommerceSystemStatusDatabaseDataType inherits HashDataType {
                 "desc": "The maximum database packet size",
             },
             "database_size": {
-                "display_name": "Database Size",
+                "display_name": "Database size",
                 "short_desc": "Total database size",
                 "type": AutoHashOrNothingType,
                 "desc": "The total database size including data and index sizes",
             },
             "database_tables": {
-                "display_name": "Database Tables",
+                "display_name": "Database tables",
                 "short_desc": "Database tables information",
                 "type": AutoHashOrNothingType,
                 "desc": "Information about WooCommerce and WordPress database tables",

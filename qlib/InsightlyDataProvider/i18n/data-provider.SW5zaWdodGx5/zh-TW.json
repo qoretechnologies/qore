@@ -28,7 +28,7 @@
           "message": "使用已設定連線的驗證向 **Insightly** 發出自訂 HTTP / REST API 呼叫。\n\n請指定 HTTP 方法、URI 路徑（相對於連線的 API 基礎 URL）、選用的查詢參數、標頭以及請求內文。回應將以包含狀態碼、回應標頭和回應內文的雜湊形式傳回。\n\n對於此應用程式中尚未公開為第一類動作的端點，請使用此動作。"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTP 方法"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "URI 路徑"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "相於連線 API 基本 URL 的 URI 路徑。可能包含從 `path_vars` 替換的 `{name}` 預留位置。範例：`/users/{id}/comments`。"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "主體類型"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "主體如何序列化以及傳送何種 Content-Type"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "選擇主體序列化模式與相應的 `Content-Type` 標頭。變更此欄位會重塑 `body` 編輯器 - 選擇 JSON 會顯示 JSON 編輯器，選擇 Multipart Form 會顯示檔案選擇器，依此類推。"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "將表單欄位的雜湊序列化為 `application/x-www-form-urlencoded`。主體必須是值為純量 (字串/數字/布林值) 的雜湊。"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Multipart 表單"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "將主體作為 YAML 傳送。若主體為雜湊，則會序列化為 YAML；若為字串，則原樣傳送。設定 `Content-Type: application/x-yaml`。"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "純文字"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "將主體作為純文字傳送。主體必須是字串。設定 `Content-Type: text/plain`。"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "原始二進位"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "請求主體。有效類型取決於 `body_type`：JSON/表單/YAML 預期為雜湊，XML/文字預期為字串，multipart 預期為檔案結構，二進位預期為原始位元組。"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "路徑變數"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "替換至 URI 路徑中 `{name}` 預留位置的值 Hash。範例：使用 `path = /users/{id}` 與 `path_vars = {id: 123}` 時，框架會傳送 `/users/123`。數值均經過 URL 編碼。"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "查詢引數"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "要附加至 URI 路徑的查詢字串參數 Hash。數值均經過 URL 編碼；清單值會使用 `,` 連接。"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "自訂標頭"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "新增至請求的自訂標頭雜湊。這些會覆寫由 `body_type` 設定的任何預設標頭 (例如：在此處提供 `Content-Type` 會優先於主體類型的預設值)。"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "預期的狀態碼"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "視為成功的選擇性 HTTP 狀態碼清單。若已設定且回應狀態不在此清單中，該動作將拋出 `REST-STATUS-ERROR`。未設定時，套用 REST 用戶端的預設行為 (通常：2xx 代表成功，非 2xx 拋出例外)。"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "將錯誤作為資料返回"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "若為 `True`，非 2xx 的 HTTP 回應將作為正常的回應雜湊 (包含實際狀態碼) 返回，而不是引發 `REST-RESPONSE-ERROR`。適用於將 4xx/5xx 作為資料處理 - 例如檢查資源是否存在。僅針對本次呼叫覆寫連線的 `error_passthru` 設定。"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "包含除錯資訊"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -352,7 +352,7 @@
           "message": "在 Insightly CRM 中建立新聯絡人"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.RklSU1RfTkFNRQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.RklSU1RfTkFNRQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "聯絡人的名字（必填）"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.TEFTVF9OQU1F.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.TEFTVF9OQU1F.short_desc": {
@@ -400,7 +400,7 @@
           "message": "聯絡人的職稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.RU1BSUxfQUREUkVTUw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.RU1BSUxfQUREUkVTUw.short_desc": {
@@ -484,7 +484,7 @@
           "message": "此聯絡人所屬組織的 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -496,7 +496,7 @@
           "message": "擁有此聯絡人的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
+          "source": "Visible to",
           "message": "可見範圍"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.VklTSUJMRV9UTw.short_desc": {
@@ -544,7 +544,7 @@
           "message": "當 `VISIBLE_TO` 為 `TEAM` 時，可看見此聯絡人的團隊 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.short_desc": {
@@ -556,7 +556,7 @@
           "message": "聯絡人的自訂欄位值清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
@@ -568,7 +568,7 @@
           "message": "系統產生的自訂欄位識別碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
@@ -580,7 +580,7 @@
           "message": "自訂欄位的名稱（例如 `MyCustomField__c`）"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
@@ -604,7 +604,7 @@
           "message": "聯絡人的地址清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.display_name": {
-          "source": "Address Type",
+          "source": "Address type",
           "message": "地址類型"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.short_desc": {
@@ -836,7 +836,7 @@
           "message": "連結物件的唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
@@ -908,7 +908,7 @@
           "message": "要套用至聯絡人的標籤清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
@@ -992,7 +992,7 @@
           "message": "要更新之聯絡人的唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.RklSU1RfTkFNRQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.RklSU1RfTkFNRQ.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "聯絡人的名字（必填）"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.TEFTVF9OQU1F.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.TEFTVF9OQU1F.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "聯絡人的職稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.RU1BSUxfQUREUkVTUw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.RU1BSUxfQUREUkVTUw.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "此聯絡人所屬組織的 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "擁有此聯絡人的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
+          "source": "Visible to",
           "message": "可見範圍"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.VklTSUJMRV9UTw.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "當 `VISIBLE_TO` 為 `TEAM` 時，可看見此聯絡人的團隊 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.short_desc": {
@@ -1196,7 +1196,7 @@
           "message": "聯絡人的自訂欄位值清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
@@ -1208,7 +1208,7 @@
           "message": "系統產生的自訂欄位識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
@@ -1220,7 +1220,7 @@
           "message": "自訂欄位的名稱（例如 `MyCustomField__c`）"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
@@ -1244,7 +1244,7 @@
           "message": "聯絡人的地址清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.display_name": {
-          "source": "Address Type",
+          "source": "Address type",
           "message": "地址類型"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "連結物件的唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "要套用至聯絡人的標籤清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
@@ -1688,7 +1688,7 @@
           "message": "若為 `True`，則每筆記錄僅傳回欄位子集"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
+          "source": "Count total",
           "message": "計算總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.Y291bnRfdG90YWw.short_desc": {
@@ -1712,7 +1712,7 @@
           "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.ZmllbGRfbmFtZQ.short_desc": {
@@ -1724,7 +1724,7 @@
           "message": "用於篩選的標準欄位名稱（例如 `LEAD_RATING`）或自訂欄位名稱（例如 `MyCustomField__c`）。必須與 `field_value` 搭配使用。將透過 Insightly 的 `/Search` 端點路由請求。"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.ZmllbGRfdmFsdWU.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "關於組織的背景資訊"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "擁有此組織的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
+          "source": "Visible to",
           "message": "可見範圍"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9UTw.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "當 `VISIBLE_TO` 為 `TEAM` 時可檢視此組織的團隊 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "自訂欄位值清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
@@ -1876,7 +1876,7 @@
           "message": "系統產生的自訂欄位識別碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "自訂欄位的名稱（例如 `MyCustomField__c`）"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "組織的地址清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.display_name": {
-          "source": "Address Type",
+          "source": "Address type",
           "message": "地址類型"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.short_desc": {
@@ -2144,7 +2144,7 @@
           "message": "連結物件的唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "要套用至組織的標籤清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
@@ -2324,7 +2324,7 @@
           "message": "關於組織的背景資訊"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -2336,7 +2336,7 @@
           "message": "擁有此組織的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
+          "source": "Visible to",
           "message": "可見範圍"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9UTw.short_desc": {
@@ -2384,7 +2384,7 @@
           "message": "當 `VISIBLE_TO` 為 `TEAM` 時可檢視此組織的團隊 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.short_desc": {
@@ -2396,7 +2396,7 @@
           "message": "自訂欄位值清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
@@ -2408,7 +2408,7 @@
           "message": "系統產生的自訂欄位識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
@@ -2420,7 +2420,7 @@
           "message": "自訂欄位的名稱（例如 `MyCustomField__c`）"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
@@ -2444,7 +2444,7 @@
           "message": "組織的地址清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.display_name": {
-          "source": "Address Type",
+          "source": "Address type",
           "message": "地址類型"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.short_desc": {
@@ -2676,7 +2676,7 @@
           "message": "連結物件的唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
@@ -2748,7 +2748,7 @@
           "message": "要套用至組織的標籤清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
@@ -2888,7 +2888,7 @@
           "message": "若為 `True`，則每筆記錄僅傳回欄位子集"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
+          "source": "Count total",
           "message": "計算總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.Y291bnRfdG90YWw.short_desc": {
@@ -2912,7 +2912,7 @@
           "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.ZmllbGRfbmFtZQ.short_desc": {
@@ -2924,7 +2924,7 @@
           "message": "用於篩選的標準欄位名稱（例如 `LEAD_RATING`）或自訂欄位名稱（例如 `MyCustomField__c`）。必須與 `field_value` 搭配使用。將透過 Insightly 的 `/Search` 端點路由請求。"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.ZmllbGRfdmFsdWU.short_desc": {
@@ -2968,7 +2968,7 @@
           "message": "在 Insightly CRM 中建立新潛在客戶"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEFTVF9OQU1F.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEFTVF9OQU1F.short_desc": {
@@ -2980,7 +2980,7 @@
           "message": "潛在客戶的姓氏（必填）"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.RklSU1RfTkFNRQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.RklSU1RfTkFNRQ.short_desc": {
@@ -3212,7 +3212,7 @@
           "message": "負責此潛在客戶的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -3224,7 +3224,7 @@
           "message": "擁有此潛在客戶的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
+          "source": "Visible to",
           "message": "可見範圍"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.VklTSUJMRV9UTw.short_desc": {
@@ -3260,7 +3260,7 @@
           "message": "對擁有者的團隊可見"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.short_desc": {
@@ -3272,7 +3272,7 @@
           "message": "潛在客戶的自訂欄位值清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
@@ -3284,7 +3284,7 @@
           "message": "系統產生的自訂欄位識別碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
@@ -3296,7 +3296,7 @@
           "message": "自訂欄位的名稱（例如 `MyCustomField__c`）"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
@@ -3320,7 +3320,7 @@
           "message": "潛在客戶的地址清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.display_name": {
-          "source": "Address Type",
+          "source": "Address type",
           "message": "地址類型"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.short_desc": {
@@ -3436,7 +3436,7 @@
           "message": "要套用至潛在客戶的標籤清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": "要更新的潛在客戶唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEFTVF9OQU1F.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEFTVF9OQU1F.short_desc": {
@@ -3484,7 +3484,7 @@
           "message": "潛在客戶的姓氏（必填）"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.RklSU1RfTkFNRQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.RklSU1RfTkFNRQ.short_desc": {
@@ -3716,7 +3716,7 @@
           "message": "負責此潛在客戶的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -3728,7 +3728,7 @@
           "message": "擁有此潛在客戶的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
+          "source": "Visible to",
           "message": "可見範圍"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.VklTSUJMRV9UTw.short_desc": {
@@ -3764,7 +3764,7 @@
           "message": "對擁有者的團隊可見"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.short_desc": {
@@ -3776,7 +3776,7 @@
           "message": "潛在客戶的自訂欄位值清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
@@ -3788,7 +3788,7 @@
           "message": "系統產生的自訂欄位識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
@@ -3800,7 +3800,7 @@
           "message": "自訂欄位的名稱（例如 `MyCustomField__c`）"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
@@ -3824,7 +3824,7 @@
           "message": "潛在客戶的地址清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.display_name": {
-          "source": "Address Type",
+          "source": "Address type",
           "message": "地址類型"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.short_desc": {
@@ -3940,7 +3940,7 @@
           "message": "要套用至潛在客戶的標籤清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
@@ -4032,7 +4032,7 @@
           "message": "若為 `True`，則每筆記錄僅傳回欄位子集"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
+          "source": "Count total",
           "message": "計算總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.Y291bnRfdG90YWw.short_desc": {
@@ -4056,7 +4056,7 @@
           "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.ZmllbGRfbmFtZQ.short_desc": {
@@ -4068,7 +4068,7 @@
           "message": "用於篩選的標準欄位名稱（例如 `LEAD_RATING`）或自訂欄位名稱（例如 `MyCustomField__c`）。必須與 `field_value` 搭配使用。將透過 Insightly 的 `/Search` 端點路由請求。"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.ZmllbGRfdmFsdWU.short_desc": {
@@ -4320,7 +4320,7 @@
           "message": "負責此商機的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -4332,7 +4332,7 @@
           "message": "擁有此商機的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
+          "source": "Visible to",
           "message": "可見範圍"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.VklTSUJMRV9UTw.short_desc": {
@@ -4368,7 +4368,7 @@
           "message": "對擁有者的團隊可見"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.short_desc": {
@@ -4380,7 +4380,7 @@
           "message": "自訂欄位值清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
@@ -4392,7 +4392,7 @@
           "message": "系統產生的自訂欄位識別碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
@@ -4404,7 +4404,7 @@
           "message": "自訂欄位的名稱（例如 `MyCustomField__c`）"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
@@ -4428,7 +4428,7 @@
           "message": "要套用至商機的標籤清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
@@ -4476,7 +4476,7 @@
           "message": "連結物件的唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
@@ -4768,7 +4768,7 @@
           "message": "負責此商機的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -4780,7 +4780,7 @@
           "message": "擁有此商機的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
+          "source": "Visible to",
           "message": "可見範圍"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.VklTSUJMRV9UTw.short_desc": {
@@ -4816,7 +4816,7 @@
           "message": "對擁有者的團隊可見"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.short_desc": {
@@ -4828,7 +4828,7 @@
           "message": "自訂欄位值清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
@@ -4840,7 +4840,7 @@
           "message": "系統產生的自訂欄位識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
@@ -4852,7 +4852,7 @@
           "message": "自訂欄位的名稱（例如 `MyCustomField__c`）"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
@@ -4876,7 +4876,7 @@
           "message": "要套用至商機的標籤清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
@@ -4924,7 +4924,7 @@
           "message": "連結物件的唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
@@ -5064,7 +5064,7 @@
           "message": "若為 `True`，則每筆記錄僅傳回欄位子集"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
+          "source": "Count total",
           "message": "計算總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.Y291bnRfdG90YWw.short_desc": {
@@ -5088,7 +5088,7 @@
           "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.ZmllbGRfbmFtZQ.short_desc": {
@@ -5100,7 +5100,7 @@
           "message": "用於篩選的標準欄位名稱（例如 `LEAD_RATING`）或自訂欄位名稱（例如 `MyCustomField__c`）。必須與 `field_value` 搭配使用。將透過 Insightly 的 `/Search` 端點路由請求。"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.ZmllbGRfdmFsdWU.short_desc": {
@@ -5144,7 +5144,7 @@
           "message": "在 Insightly CRM 中建立新專案"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.UFJPSkVDVF9OQU1F.display_name": {
-          "source": "Project Name",
+          "source": "Project name",
           "message": "專案名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.UFJPSkVDVF9OQU1F.short_desc": {
@@ -5232,7 +5232,7 @@
           "message": "此專案連結的商機 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.U1RBUlRFRF9EQVRF.display_name": {
-          "source": "Started Date",
+          "source": "Started date",
           "message": "開始日期"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.U1RBUlRFRF9EQVRF.short_desc": {
@@ -5292,7 +5292,7 @@
           "message": "負責此專案的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -5304,7 +5304,7 @@
           "message": "擁有此專案的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
+          "source": "Visible to",
           "message": "可見範圍"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.VklTSUJMRV9UTw.short_desc": {
@@ -5340,7 +5340,7 @@
           "message": "對擁有者的團隊可見"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.short_desc": {
@@ -5352,7 +5352,7 @@
           "message": "自訂欄位值清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
@@ -5364,7 +5364,7 @@
           "message": "系統產生的自訂欄位識別碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
@@ -5376,7 +5376,7 @@
           "message": "自訂欄位的名稱（例如 `MyCustomField__c`）"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
@@ -5400,7 +5400,7 @@
           "message": "要套用至專案的標籤清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
@@ -5448,7 +5448,7 @@
           "message": "連結物件的唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
@@ -5532,7 +5532,7 @@
           "message": "要更新的專案唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.UFJPSkVDVF9OQU1F.display_name": {
-          "source": "Project Name",
+          "source": "Project name",
           "message": "專案名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.UFJPSkVDVF9OQU1F.short_desc": {
@@ -5620,7 +5620,7 @@
           "message": "此專案連結的商機 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.U1RBUlRFRF9EQVRF.display_name": {
-          "source": "Started Date",
+          "source": "Started date",
           "message": "開始日期"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.U1RBUlRFRF9EQVRF.short_desc": {
@@ -5680,7 +5680,7 @@
           "message": "負責此專案的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -5692,7 +5692,7 @@
           "message": "擁有此專案的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
+          "source": "Visible to",
           "message": "可見範圍"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.VklTSUJMRV9UTw.short_desc": {
@@ -5728,7 +5728,7 @@
           "message": "對擁有者的團隊可見"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.short_desc": {
@@ -5740,7 +5740,7 @@
           "message": "自訂欄位值清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
@@ -5752,7 +5752,7 @@
           "message": "系統產生的自訂欄位識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
@@ -5764,7 +5764,7 @@
           "message": "自訂欄位的名稱（例如 `MyCustomField__c`）"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
@@ -5788,7 +5788,7 @@
           "message": "要套用至專案的標籤清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
@@ -5836,7 +5836,7 @@
           "message": "連結物件的唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
@@ -5976,7 +5976,7 @@
           "message": "若為 `True`，則每筆記錄僅傳回欄位子集"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
+          "source": "Count total",
           "message": "計算總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.Y291bnRfdG90YWw.short_desc": {
@@ -6000,7 +6000,7 @@
           "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.ZmllbGRfbmFtZQ.short_desc": {
@@ -6012,7 +6012,7 @@
           "message": "用於篩選的標準欄位名稱（例如 `LEAD_RATING`）或自訂欄位名稱（例如 `MyCustomField__c`）。必須與 `field_value` 搭配使用。將透過 Insightly 的 `/Search` 端點路由請求。"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.ZmllbGRfdmFsdWU.short_desc": {
@@ -6080,7 +6080,7 @@
           "message": "任務類別的 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.RFVFX0RBVEU.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "到期日"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.RFVFX0RBVEU.short_desc": {
@@ -6168,7 +6168,7 @@
           "message": "任務已完成的百分比 (0-100)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.U1RBUlRfREFURQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "開始日期"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.U1RBUlRfREFURQ.short_desc": {
@@ -6248,7 +6248,7 @@
           "message": "負責此任務的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -6332,7 +6332,7 @@
           "message": "連結物件的唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.VEFTS0xJTktT.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.VEFTS0xJTktT.field.T0JKRUNUX05BTUU.short_desc": {
@@ -6452,7 +6452,7 @@
           "message": "任務類別的 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.RFVFX0RBVEU.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "到期日"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.RFVFX0RBVEU.short_desc": {
@@ -6540,7 +6540,7 @@
           "message": "任務已完成的百分比 (0-100)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.U1RBUlRfREFURQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "開始日期"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.U1RBUlRfREFURQ.short_desc": {
@@ -6620,7 +6620,7 @@
           "message": "負責此任務的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -6704,7 +6704,7 @@
           "message": "連結物件的唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.VEFTS0xJTktT.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "物件名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.VEFTS0xJTktT.field.T0JKRUNUX05BTUU.short_desc": {
@@ -6856,7 +6856,7 @@
           "message": "若為 `True`，則每筆記錄僅傳回欄位子集"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
+          "source": "Count total",
           "message": "計算總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.Y291bnRfdG90YWw.short_desc": {
@@ -6880,7 +6880,7 @@
           "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.ZmllbGRfbmFtZQ.short_desc": {
@@ -6892,7 +6892,7 @@
           "message": "用於篩選的標準欄位名稱（例如 `LEAD_RATING`）或自訂欄位名稱（例如 `MyCustomField__c`）。必須與 `field_value` 搭配使用。將透過 Insightly 的 `/Search` 端點路由請求。"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.ZmllbGRfdmFsdWU.short_desc": {
@@ -7004,7 +7004,7 @@
           "message": "記事的內文內容"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW5vdGU.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW5vdGU.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -7016,7 +7016,7 @@
           "message": "擁有此記事的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW5vdGU.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
+          "source": "Visible to",
           "message": "可見範圍"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW5vdGU.option.VklTSUJMRV9UTw.short_desc": {
@@ -7076,7 +7076,7 @@
           "message": "要更新之記事的唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.UEFSRU5UX1RZUEU.display_name": {
-          "source": "Parent Type",
+          "source": "Parent type",
           "message": "父級類型"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.UEFSRU5UX1RZUEU.short_desc": {
@@ -7144,7 +7144,7 @@
           "message": "記事的內文內容"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -7156,7 +7156,7 @@
           "message": "擁有此記事的使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
+          "source": "Visible to",
           "message": "可見範圍"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.VklTSUJMRV9UTw.short_desc": {
@@ -7272,7 +7272,7 @@
           "message": "若為 `True`，則每筆記錄僅傳回欄位子集"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
+          "source": "Count total",
           "message": "計算總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.Y291bnRfdG90YWw.short_desc": {
@@ -7296,7 +7296,7 @@
           "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.ZmllbGRfbmFtZQ.short_desc": {
@@ -7308,7 +7308,7 @@
           "message": "用於篩選的標準欄位名稱（例如 `LEAD_RATING`）或自訂欄位名稱（例如 `MyCustomField__c`）。必須與 `field_value` 搭配使用。將透過 Insightly 的 `/Search` 端點路由請求。"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.ZmllbGRfdmFsdWU.short_desc": {
@@ -7388,7 +7388,7 @@
           "message": "日曆活動的詳細說明"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "開始日期"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
@@ -7400,7 +7400,7 @@
           "message": "活動的 UTC 開始日期與時間 (必填)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "結束日期"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
@@ -7448,7 +7448,7 @@
           "message": "活動提醒的 UTC 時間戳記"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -7520,7 +7520,7 @@
           "message": "日曆活動的詳細說明"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "開始日期"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
@@ -7532,7 +7532,7 @@
           "message": "活動的 UTC 開始日期與時間 (必填)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "結束日期"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
@@ -7580,7 +7580,7 @@
           "message": "活動提醒的 UTC 時間戳記"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
+          "source": "Owner user ID",
           "message": "擁有者使用者 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.short_desc": {
@@ -7672,7 +7672,7 @@
           "message": "若為 `True`，則每筆記錄僅傳回欄位子集"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
+          "source": "Count total",
           "message": "計算總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.Y291bnRfdG90YWw.short_desc": {
@@ -7696,7 +7696,7 @@
           "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.ZmllbGRfbmFtZQ.short_desc": {
@@ -7708,7 +7708,7 @@
           "message": "用於篩選的標準欄位名稱（例如 `LEAD_RATING`）或自訂欄位名稱（例如 `MyCustomField__c`）。必須與 `field_value` 搭配使用。將透過 Insightly 的 `/Search` 端點路由請求。"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.ZmllbGRfdmFsdWU.short_desc": {
@@ -7752,7 +7752,7 @@
           "message": "在 Insightly CRM 中建立新產品"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9OQU1F.display_name": {
-          "source": "Product Name",
+          "source": "Product name",
           "message": "產品名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9OQU1F.short_desc": {
@@ -7764,7 +7764,7 @@
           "message": "產品名稱（必填）"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9DT0RF.display_name": {
-          "source": "Product Code",
+          "source": "Product code",
           "message": "產品代碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9DT0RF.short_desc": {
@@ -7860,7 +7860,7 @@
           "message": "若為 `True`，則價目表項目為啟用狀態"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9QUklDRUJPT0tT.field.Q1VSUkVOQ1lfQ09ERQ.display_name": {
-          "source": "Currency Code",
+          "source": "Currency code",
           "message": "貨幣代碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9QUklDRUJPT0tT.field.Q1VSUkVOQ1lfQ09ERQ.short_desc": {
@@ -7896,7 +7896,7 @@
           "message": "價目表項目唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.short_desc": {
@@ -7908,7 +7908,7 @@
           "message": "自訂欄位值清單"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
@@ -7920,7 +7920,7 @@
           "message": "系統產生的自訂欄位識別碼"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
@@ -7932,7 +7932,7 @@
           "message": "自訂欄位的名稱（例如 `MyCustomField__c`）"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
@@ -7968,7 +7968,7 @@
           "message": "要更新的產品唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9OQU1F.display_name": {
-          "source": "Product Name",
+          "source": "Product name",
           "message": "產品名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9OQU1F.short_desc": {
@@ -7980,7 +7980,7 @@
           "message": "產品名稱（必填）"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9DT0RF.display_name": {
-          "source": "Product Code",
+          "source": "Product code",
           "message": "產品代碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9DT0RF.short_desc": {
@@ -8076,7 +8076,7 @@
           "message": "若為 `True`，則價目表項目為啟用狀態"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9QUklDRUJPT0tT.field.Q1VSUkVOQ1lfQ09ERQ.display_name": {
-          "source": "Currency Code",
+          "source": "Currency code",
           "message": "貨幣代碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9QUklDRUJPT0tT.field.Q1VSUkVOQ1lfQ09ERQ.short_desc": {
@@ -8112,7 +8112,7 @@
           "message": "價目表項目唯一識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.short_desc": {
@@ -8124,7 +8124,7 @@
           "message": "自訂欄位值清單"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
@@ -8136,7 +8136,7 @@
           "message": "系統產生的自訂欄位識別碼"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
@@ -8148,7 +8148,7 @@
           "message": "自訂欄位的名稱（例如 `MyCustomField__c`）"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
@@ -8240,7 +8240,7 @@
           "message": "若為 `True`，則每筆記錄僅傳回欄位子集"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
+          "source": "Count total",
           "message": "計算總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.Y291bnRfdG90YWw.short_desc": {
@@ -8264,7 +8264,7 @@
           "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.ZmllbGRfbmFtZQ.short_desc": {
@@ -8276,7 +8276,7 @@
           "message": "用於篩選的標準欄位名稱（例如 `LEAD_RATING`）或自訂欄位名稱（例如 `MyCustomField__c`）。必須與 `field_value` 搭配使用。將透過 Insightly 的 `/Search` 端點路由請求。"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.ZmllbGRfdmFsdWU.short_desc": {
@@ -8388,7 +8388,7 @@
           "message": "若為 `True`，則每筆記錄僅傳回欄位子集"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
+          "source": "Count total",
           "message": "計算總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.Y291bnRfdG90YWw.short_desc": {
@@ -8412,7 +8412,7 @@
           "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.ZmllbGRfbmFtZQ.short_desc": {
@@ -8424,7 +8424,7 @@
           "message": "用於篩選的標準欄位名稱（例如 `LEAD_RATING`）或自訂欄位名稱（例如 `MyCustomField__c`）。必須與 `field_value` 搭配使用。將透過 Insightly 的 `/Search` 端點路由請求。"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.ZmllbGRfdmFsdWU.short_desc": {

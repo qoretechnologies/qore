@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Shippo REST Connection",
-          "message": "Shippo REST Connection"
+          "source": "Shippo REST connection",
+          "message": "Shippo REST connection"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Shippo shipping API",

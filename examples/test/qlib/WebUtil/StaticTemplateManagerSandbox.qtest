@@ -410,7 +410,20 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
         assertEq("<p>FIRST-7857</p>", tfm.render("recompile.qhtml", path, mtime, {}).body);
         tfm.deleteProgram("recompile.qhtml");
         writeFile(path, "<p>SECOND-7857</p>");
-        assertThrows("TEMPLATE-ERROR", "cannot be read", \tfm.render(), ("recompile.qhtml", path, mtime + 1D, {}));
+        assertThrows("TEMPLATE-ERROR", "is no value or was deleted", \tfm.render(),
+            ("recompile.qhtml", path, mtime + 1D, {}));
+        # no Program, and a deleted one, cannot be read: a deleted object is no value for a class type (qore#7760)
+        assertThrows("TEMPLATE-ERROR", "is no value or was deleted", \StaticTextTemplateBase::getTemplateRestrictions(),
+            NOTHING);
+        Program deleted();
+        Program ref = deleted;
+        delete deleted;
+        assertThrows("TEMPLATE-ERROR", "is no value or was deleted", \StaticTextTemplateBase::getTemplateRestrictions(),
+            ref);
+        # a live Program's restrictions are read
+        Program live(PO_NO_EXTERNAL_PROCESS);
+        assertEq(PO_NO_EXTERNAL_PROCESS, StaticTextTemplateBase::getTemplateRestrictions(live)
+            & PO_NO_EXTERNAL_PROCESS);
     }
 
     readdRestrictionsTest() {

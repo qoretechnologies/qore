@@ -42,7 +42,7 @@ extern QoreNamespace LinenoiseNS;
 extern QoreRecursiveThreadLock lock;
 
 //! how many times the current thread holds the module lock
-extern thread_local int linenoise_lock_depth;
+extern thread_local constinit int linenoise_lock_depth;
 
 //! holds the module lock and counts the holds of the current thread
 /** The lock is held while a thread waits for terminal input and while user callbacks run, which can call fork(); a

@@ -69,27 +69,27 @@ public class WaveInvoiceDataType inherits HashDataType {
             },
             "invoiceNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "The invoice number",
                 "desc": "The invoice number for reference",
                 "example_value": "INV-0001",
             },
             "invoiceDate": {
                 "type": DateOrNothingType,
-                "display_name": "Invoice Date",
+                "display_name": "Invoice date",
                 "short_desc": "The invoice date",
                 "desc": "The date of the invoice",
             },
             "poNumber": {
                 "type": StringOrNothingType,
-                "display_name": "PO Number",
+                "display_name": "PO number",
                 "short_desc": "The purchase order number",
                 "desc": "The purchase order number associated with the invoice",
                 "example_value": "PO-12345",
             },
             "dueDate": {
                 "type": DateOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "The payment due date",
                 "desc": "The date by which payment is due",
             },
@@ -131,7 +131,7 @@ public class WaveInvoiceDataType inherits HashDataType {
             },
             "taxTotal": {
                 "type": new WaveMoneyRefDataType(),
-                "display_name": "Tax Total",
+                "display_name": "Tax total",
                 "short_desc": "The total tax amount",
                 "desc": "The total tax amount on the invoice (value, currency)",
             },
@@ -143,7 +143,7 @@ public class WaveInvoiceDataType inherits HashDataType {
             },
             "exchangeRate": {
                 "type": FloatOrNothingType,
-                "display_name": "Exchange Rate",
+                "display_name": "Exchange rate",
                 "short_desc": "The exchange rate",
                 "desc": "The exchange rate applied to the invoice",
                 "example_value": 1.0,
@@ -241,7 +241,7 @@ public class WaveInvoiceDataType inherits HashDataType {
             },
             "lastSentAt": {
                 "type": DateOrNothingType,
-                "display_name": "Last Sent At",
+                "display_name": "Last sent at",
                 "short_desc": "When the invoice was last sent",
                 "desc": "The date and time when the invoice was last sent to the customer",
             },
@@ -267,13 +267,13 @@ public class WaveInvoiceDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the invoice was created",
                 "desc": "The date and time when the invoice was created",
             },
             "modifiedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Modified At",
+                "display_name": "Modified at",
                 "short_desc": "When the invoice was last modified",
                 "desc": "The date and time when the invoice was last modified",
             },
@@ -313,13 +313,13 @@ public class WaveInvoiceCreateDataType inherits HashDataType {
             },
             "invoiceDate": {
                 "type": DateOrNothingType,
-                "display_name": "Invoice Date",
+                "display_name": "Invoice date",
                 "short_desc": "The invoice date",
                 "desc": "The date of the invoice (defaults to today if not specified)",
             },
             "dueDate": {
                 "type": DateOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "The payment due date",
                 "desc": "The date by which payment is due",
             },
@@ -371,7 +371,7 @@ public class WaveInvoiceCreateDataType inherits HashDataType {
             },
             "poNumber": {
                 "type": StringOrNothingType,
-                "display_name": "PO Number",
+                "display_name": "PO number",
                 "short_desc": "The purchase order number",
                 "desc": "The purchase order number associated with the invoice",
                 "example_value": "PO-12345",
@@ -413,7 +413,7 @@ public class WaveInvoiceCreateItemInputDataType inherits HashDataType {
             },
             "unitPrice": {
                 "type": FloatOrNothingType,
-                "display_name": "Unit Price",
+                "display_name": "Unit price",
                 "short_desc": "The unit price",
                 "desc": "The price per unit of the item (overrides the product default price)",
                 "example_value": 150.0,

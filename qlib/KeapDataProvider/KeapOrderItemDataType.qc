@@ -65,20 +65,20 @@ public class KeapOrderItemDataType inherits HashDataType {
             },
             "price_per_unit": {
                 "type": FloatOrNothingType,
-                "display_name": "Price Per Unit",
+                "display_name": "Price per unit",
                 "short_desc": "The unit price",
                 "desc": "The price per unit. Defaults to the product price. Must be >= `0`",
                 "example_value": 29.99,
             },
             "cost_per_unit": {
                 "type": FloatOrNothingType,
-                "display_name": "Cost Per Unit",
+                "display_name": "Cost per unit",
                 "short_desc": "The unit cost",
                 "desc": "The cost per unit. Defaults to the product cost. Must be >= `0`",
             },
             "item_type": {
                 "type": StringOrNothingType,
-                "display_name": "Item Type",
+                "display_name": "Item type",
                 "short_desc": "The item type",
                 "desc": "The type of the order item. Defaults to `PRODUCT`",
                 "allowed_values": (

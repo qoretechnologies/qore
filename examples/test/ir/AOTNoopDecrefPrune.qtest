@@ -84,11 +84,7 @@ hash<StreamOutput> sub run_streams(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string root = tmp.path + "/noop-decref-prune";
 mkdir(root);
@@ -117,6 +113,41 @@ file.close();
 string env = sprintf("LD_LIBRARY_PATH=%s", libqore_dir);
 string enabled_exe = root + "/enabled";
 string disabled_exe = root + "/disabled";
+# the qore run that the executables' output is compared with runs the same way
+string ast = run_executable(sprintf("%s %s %s", env, qore_bin, source_path));
+# the JIT's simplification of the slots removes the releases of values that can only be zero before the
+# optimization (qore#8317), which leaves the pruning nothing to remove in this code: it is disabled to test the pruning
+hash<StreamOutput> jit = run_streams(sprintf(
+    "%s QORE_IR_OPT_STATS=1 QORE_JIT_DISABLE_SLOT_SIMPLIFY=1 %s --exec-mode=jit %s",
+    env, qore_bin, source_path));
+hash<StreamOutput> jit_disabled = run_streams(sprintf(
+    "%s QORE_IR_OPT_STATS=1 QORE_JIT_DISABLE_SLOT_SIMPLIFY=1 QORE_DISABLE_IR_NOOP_DECREF_PRUNE=1"
+        " %s --exec-mode=jit %s",
+    env, qore_bin, source_path));
+if (ast != "10000\n") {
+    printf("unexpected AST output:\n%s", ast);
+    test_exit(2);
+}
+# with the simplification, the output is the same
+string jit_simplified = run_executable(sprintf("%s %s --exec-mode=jit %s", env, qore_bin, source_path));
+if (jit_simplified != ast) {
+    printf("unexpected JIT output with the slot simplification:\n%s", jit_simplified);
+    test_exit(2);
+}
+{
+    *string enabled_error = check_jit_run(jit, True);
+    *string disabled_error = check_jit_run(jit_disabled, False);
+    if (enabled_error || disabled_error) {
+        printf("unexpected JIT execution:\nenabled: %s\ndisabled: %s\n", enabled_error ?? "OK",
+            disabled_error ?? "OK");
+        test_exit(2);
+    }
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 string enabled_compile = backquote(sprintf(
     "%s QORE_IR_OPT_STATS=1 %s -O3 --strip-source -o %s %s 2>&1",
     env, qcc_bin, enabled_exe, source_path));
@@ -137,30 +168,12 @@ if (enabled_compile !~ /IR-OPT-AOT-LLVM: pruned-noop-decrefs=[1-9][0-9]*/
     test_exit(2);
 }
 
-# the qore run that the executables' output is compared with runs the same way
-string ast = run_executable(sprintf("%s %s %s", env, qore_bin, source_path));
-hash<StreamOutput> jit = run_streams(sprintf(
-    "%s QORE_IR_OPT_STATS=1 %s --exec-mode=jit %s",
-    env, qore_bin, source_path));
-hash<StreamOutput> jit_disabled = run_streams(sprintf(
-    "%s QORE_IR_OPT_STATS=1 QORE_DISABLE_IR_NOOP_DECREF_PRUNE=1"
-        " %s --exec-mode=jit %s",
-    env, qore_bin, source_path));
 string enabled = run_executable(sprintf("%s %s", env, enabled_exe));
 string disabled = run_executable(sprintf("%s %s", env, disabled_exe));
-if (ast != "10000\n" || enabled != ast || disabled != ast) {
+if (enabled != ast || disabled != ast) {
     printf("execution mismatch:\nAST:\n%sEnabled:\n%sDisabled:\n%s",
         ast, enabled, disabled);
     test_exit(2);
-}
-{
-    *string enabled_error = check_jit_run(jit, True);
-    *string disabled_error = check_jit_run(jit_disabled, False);
-    if (enabled_error || disabled_error) {
-        printf("unexpected JIT execution:\nenabled: %s\ndisabled: %s\n", enabled_error ?? "OK",
-            disabled_error ?? "OK");
-        test_exit(2);
-    }
 }
 
 unlink(enabled_exe);

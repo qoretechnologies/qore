@@ -38,13 +38,13 @@ public class KeapUpdateContactRequestDataType inherits HashDataType {
             },
             "given_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The new given (first) name of the contact",
             },
             "family_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The new family (last) name of the contact",
             },
@@ -57,14 +57,14 @@ public class KeapUpdateContactRequestDataType inherits HashDataType {
             },
             "phone_number": {
                 "type": StringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The contact's phone number",
                 "desc": "The contact's phone number. Converted to the API's `phone_numbers` "
                     "array format automatically",
             },
             "middle_name": {
                 "type": StringOrNothingType,
-                "display_name": "Middle Name",
+                "display_name": "Middle name",
                 "short_desc": "The contact's middle name",
                 "desc": "The new middle name of the contact",
             },
@@ -77,7 +77,7 @@ public class KeapUpdateContactRequestDataType inherits HashDataType {
             },
             "job_title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "The contact's job title",
                 "desc": "The new job title of the contact",
             },
@@ -125,7 +125,7 @@ public class KeapUpdateContactRequestDataType inherits HashDataType {
             },
             "time_zone": {
                 "type": StringOrNothingType,
-                "display_name": "Time Zone",
+                "display_name": "Time zone",
                 "short_desc": "The contact's time zone",
                 "desc": "The new time zone of the contact (e.g., `US/Eastern`)",
             },

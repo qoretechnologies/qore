@@ -76,11 +76,13 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 
 #include <string>
+#include <system_error>
 #include <set>
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/QoreQueueIntern.h"
+#include "qore/intern/QorePendingClassIntern.h"
 #include <typeinfo>
 #include <utility>
 #include <vector>
@@ -877,6 +879,8 @@ void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
     new (&user_variant_lock) std::mutex();
     // a leaf lock held briefly by the changes and checks of the parse options; a thread of the parent can have held it
     new (&po_mutex) std::mutex();
+    // the leaf lock of the data breakpoints (qore#5565)
+    data_watches.fixupAfterFork();
     // the copies of the external data made by the parent's other threads do not go on in the child, and its waiters
     // do not exist there
     ext_copy_count = getOwnExtDataCopies();
@@ -1148,7 +1152,8 @@ qore_program_private::CallerCreationRestrictions qore_program_private::getCaller
     return cr;
 }
 
-thread_local const qore_program_private::CallerCreationRestrictions* qore_program_private::precomputed_cr = nullptr;
+thread_local constinit const qore_program_private::CallerCreationRestrictions*
+    qore_program_private::precomputed_cr = nullptr;
 
 int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
     QoreParseOptions restrictions;
@@ -1327,7 +1332,7 @@ std::atomic<qore_program_private_base::dbg_thread_container_hook_t>
 std::atomic<qore_program_private_base::dbg_record_hook_t> qore_program_private_base::dbg_record_hook{nullptr};
 #endif
 
-thread_local QoreForkCountedHold* QoreForkCountedHold::top = nullptr;
+thread_local constinit QoreForkCountedHold* QoreForkCountedHold::top = nullptr;
 
 namespace {
 class QoreProgramTeardownScope;
@@ -1510,6 +1515,8 @@ qore_program_private::~qore_program_private() {
     qore_counter_ops(debug_program_counter).waitForZero();
     // a Program destroyed without being cleared still holds its sandbox managers
     releaseSandboxManagers(nullptr);
+    // and the pending classes scoped to it (qore#7703)
+    qore_program_release_pending_classes(this);
     deleteAllBreakpoints();
     // a hook that was not run (the Program was destroyed without being cleared) is never run
     qore_drop_exit_hooks(pgm);
@@ -2341,7 +2348,7 @@ bool expand_module_path_macros(const std::string& in, std::string& out, std::str
             } else if (name == "QORE_VERSION") {
                 expansion = QORE_VERSION;
             } else if (name == "QORE_PREFIX") {
-                expansion = QORE_INSTALL_PREFIX;
+                expansion = qore_install_prefix;
             } else if (name == "QORE_MODULE_VERSION") {
                 owned = qore_module_api_version_str();
                 expansion = owned.c_str();
@@ -2880,7 +2887,7 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
 }
 
 // see InheritAllUserCodeHelper
-thread_local bool q_inherit_all_user_code = false;
+thread_local constinit bool q_inherit_all_user_code = false;
 
 namespace {
 //! a copy of the external data of a Program made by the current thread in copyExternalData()
@@ -3184,6 +3191,11 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
             // no foreign thread can enter the Program from now on (see canEnterIntern()): the decision above is
             // final, and is made before any of the Program's data is destroyed
             foreign_teardown_tid = foreignThreadsLeftIntern() || foreign_wait_deadline_us ? q_gettid() : 0;
+            if (foreign_teardown_tid) {
+                // the lookup now refuses the other foreign threads: the checks of method calls cached for classes of
+                // this Program are not found from now on (runtimeMethodCheckCacheable(), qore#8451)
+                qore_bump_method_dispatch_epoch();
+            }
             need_cleanup = true;
         }
     }
@@ -3244,6 +3256,9 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         updateFastClosedIntern();
         // mark the program so that only code from this thread can run during data destruction
         ptid = q_gettid();
+        // the checks of method calls cached for classes of this Program are not found from now on, as the lookup now
+        // fails for other threads (runtimeMethodCheckCacheable(), qore#8451)
+        qore_bump_method_dispatch_epoch();
         // the fast paths that run the code of its variants without entering it take the call path from now on,
         // which refuses the calls of other threads and of other Programs (qore#5822)
         markUserVariantsDeleted();
@@ -3864,51 +3879,64 @@ void qore_program_private::addStatement(AbstractStatement* s, const QoreNativePa
     }
 }
 
-void qore_program_private::runtimeImportSystemClassesIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
-    assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_CLASSES)) {
+int qore_program_private::liftImportSystemOptions(const QoreParseOptions& options, ExceptionSink* xsink) {
+    // the checks and the change are one step: the write lock of the options is held throughout, as in
+    // disableParseOptions(), and po_mutex only in changeIfNotLocked(), so that no exception is raised under it
+    std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
+    QoreParseOptions current = pwo.parse_options.loadShared();
+    // definitions imported already, in the order in which importSystemApi() imports them
+    if ((options & PO_NO_INHERIT_SYSTEM_CLASSES) && !(current & PO_NO_INHERIT_SYSTEM_CLASSES)) {
         xsink->raiseException("IMPORT-SYSTEM-CLASSES-ERROR", "cannot import system classes in a Program container "
             "where system classes have already been imported");
-        return;
+        return -1;
     }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_CLASSES;
+    if ((options & PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS) && !(current & PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS)) {
+        xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system functions in a Program container "
+            "where system functions have already been imported");
+        return -1;
+    }
+    if ((options & PO_NO_INHERIT_SYSTEM_CONSTANTS) && !(current & PO_NO_INHERIT_SYSTEM_CONSTANTS)) {
+        xsink->raiseException("IMPORT-SYSTEM-CONSTANTS-ERROR", "cannot import system constants in a Program "
+            "container where system constants have already been imported");
+        return -1;
+    }
+    if ((options & PO_NO_INHERIT_SYSTEM_HASHDECLS) && !(current & PO_NO_INHERIT_SYSTEM_HASHDECLS)) {
+        xsink->raiseException("IMPORT-SYSTEM-CLASSES-ERROR", "cannot import system hashdecls in a Program container "
+            "where system hashdecls have already been imported");
+        return -1;
+    }
+    // lifting an option that keeps system definitions from the Program removes a restriction, which the lock
+    // refuses as for Program::disableParseOptions() (qore#8325); a change of the Program's own options, also when the
+    // thread parses code of the Program with scoped options: the frame's code sees it, as a change of
+    // Program::setParseOptions() (qore#8080)
+    SharedParseOptionsWrite spw;
+    if (changeIfNotLocked(options, false)) {
+        xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "parse options have been locked on this program object");
+        return -1;
+    }
+    return 0;
+}
+
+// the options that keep the definitions from the Program were lifted before (liftImportSystemOptions()); they are not
+// checked here, as Program::setParseOptions() may set them again in another thread meanwhile, which does not keep the
+// definitions from being imported
+void qore_program_private::runtimeImportSystemClassesIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
+    assert(&spgm != pgm->priv);
     qore_root_ns_private::runtimeImportSystemClasses(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemHashDeclsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_HASHDECLS)) {
-        xsink->raiseException("IMPORT-SYSTEM-CLASSES-ERROR", "cannot import system classes in a Program container "
-            "where system classes have already been imported");
-        return;
-    }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_HASHDECLS;
     qore_root_ns_private::runtimeImportSystemHashDecls(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemConstantsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_CONSTANTS)) {
-        xsink->raiseException("IMPORT-SYSTEM-CONSTANTS-ERROR", "cannot import system constants in a Program "
-            "container where system constants have already been imported");
-        return;
-    }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_CONSTANTS;
     qore_root_ns_private::runtimeImportSystemConstants(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemFunctionsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS)) {
-        xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system functions in a Program container "
-            "where system functions have already been imported");
-        return;
-    }
-    if (po_locked) {
-        xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "parse options have been locked on this program object");
-        return;
-    }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS;
     qore_root_ns_private::runtimeImportSystemFunctions(*RootNS, *spgm.RootNS, xsink);
 }
 
@@ -3921,7 +3949,7 @@ void qore_program_private::runtimeImportSystemClasses(ExceptionSink* xsink) {
     // must acquire current program before setting program context below
     const QoreProgram* spgm = getProgram();
     ProgramRuntimeParseContextHelper pch(xsink, pgm);
-    if (*xsink) {
+    if (*xsink || liftImportSystemOptions(QoreParseOptions(PO_NO_INHERIT_SYSTEM_CLASSES), xsink)) {
         return;
     }
     RuntimeNamespaceMergeLocker rnml(*RootNS, *spgm->priv->RootNS);
@@ -3935,7 +3963,7 @@ void qore_program_private::runtimeImportSystemHashDecls(ExceptionSink* xsink) {
     // must acquire current program before setting program context below
     const QoreProgram* spgm = getProgram();
     ProgramRuntimeParseContextHelper pch(xsink, pgm);
-    if (*xsink) {
+    if (*xsink || liftImportSystemOptions(QoreParseOptions(PO_NO_INHERIT_SYSTEM_HASHDECLS), xsink)) {
         return;
     }
     RuntimeNamespaceMergeLocker rnml(*RootNS, *spgm->priv->RootNS);
@@ -3952,7 +3980,7 @@ void qore_program_private::runtimeImportSystemConstants(ExceptionSink* xsink) {
     // must acquire current program before setting program context below
     const QoreProgram* spgm = getProgram();
     ProgramRuntimeParseContextHelper pch(xsink, pgm);
-    if (*xsink) {
+    if (*xsink || liftImportSystemOptions(QoreParseOptions(PO_NO_INHERIT_SYSTEM_CONSTANTS), xsink)) {
         return;
     }
     RuntimeNamespaceMergeLocker rnml(*RootNS, *spgm->priv->RootNS);
@@ -3966,7 +3994,7 @@ void qore_program_private::runtimeImportSystemFunctions(ExceptionSink* xsink) {
     // must acquire current program before setting program context below
     const QoreProgram* spgm = getProgram();
     ProgramRuntimeParseContextHelper pch(xsink, pgm);
-    if (*xsink) {
+    if (*xsink || liftImportSystemOptions(QoreParseOptions(PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS), xsink)) {
         return;
     }
     RuntimeNamespaceMergeLocker rnml(*RootNS, *spgm->priv->RootNS);
@@ -3980,7 +4008,10 @@ void qore_program_private::runtimeImportSystemApi(ExceptionSink* xsink) {
     // must acquire current program before setting program context below
     const QoreProgram* spgm = getProgram();
     ProgramRuntimeParseContextHelper pch(xsink, pgm);
-    if (*xsink) {
+    // every option is checked and lifted before anything is imported (qore#8325)
+    if (*xsink || liftImportSystemOptions(QoreParseOptions(PO_NO_INHERIT_SYSTEM_CLASSES
+            | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS | PO_NO_INHERIT_SYSTEM_CONSTANTS | PO_NO_INHERIT_SYSTEM_HASHDECLS),
+            xsink)) {
         return;
     }
     RuntimeNamespaceMergeLocker rnml(*RootNS, *spgm->priv->RootNS);
@@ -4744,6 +4775,10 @@ void qore_program_private::del(ExceptionSink* xsink) {
     // owns is removed from the JIT (qore#5772)
     QoreJIT::instance().releaseCodeOwner(pgm);
 
+    // the pending classes scoped to the Program, whose types its declarations and code named: a declaration that
+    // survived the namespace references the placeholder classes that it names (qore#7703)
+    qore_program_release_pending_classes(this);
+
     //printd(5, "QoreProgram::~QoreProgram() this: %p deleting root ns %p\n", this, RootNS);
 
     for (name_section_sline_statement_map_t::const_iterator it = statementByFileIndex.begin(); it != statementByFileIndex.end(); it++) {
@@ -5210,6 +5245,36 @@ void qore_program_private::onException(const AbstractStatement *statement, Debug
     }
 }
 
+void qore_program_private::onDataBreakpoint(const AbstractStatement* statement, const QoreListNode* hits,
+        DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
+    AutoQoreCounterDec ad(&debug_program_counter, false);
+    qore_debug_program_private* p = getDebugProgram(ad);
+    if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
+        p->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink);
+    } else {
+        rs = DBG_RS_DETACH;
+    }
+}
+
+void qore_program_private::onDataBreakpointExpired(const QoreListNode* ids, ExceptionSink* xsink) {
+    AutoQoreCounterDec ad(&debug_program_counter, false);
+    qore_debug_program_private* p = getDebugProgram(ad);
+    if (p) {
+        p->onDataBreakpointExpired(pgm, ids, xsink);
+    }
+}
+
+void qore_program_private::onDataBreakpointForeignChange(const AbstractStatement* statement, const QoreListNode* hits,
+        ExceptionSink* xsink) {
+    AutoQoreCounterDec ad(&debug_program_counter, false);
+    qore_debug_program_private* p = getDebugProgram(ad);
+    if (p) {
+        p->onDataBreakpointForeignChange(pgm, statement, hits, xsink);
+    }
+}
+
 void qore_program_private::onExit(const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
@@ -5415,6 +5480,13 @@ int ThreadLocalProgramData::dbgStep(const StatementBlock* blockStatement, const 
     if (*xsink) {
         return 0;
     }
+    // the data breakpoints: a change made by the previous statement stops the thread before this one (qore#5565)
+    if (pgm->priv->data_watches.active()) {
+        dbgDataBreakpoints(statement ? statement : blockStatement, xsink);
+        if (*xsink || runState == DBG_RS_DETACH) {
+            return 0;
+        }
+    }
     int rc = 0;
     unsigned bkptId = 0;
     bool cond = runState == DBG_RS_STEP || (runState == DBG_RS_STEP_OVER && functionCallLevel == 0);
@@ -5436,6 +5508,7 @@ int ThreadLocalProgramData::dbgStep(const StatementBlock* blockStatement, const 
         runToStatement = nullptr;
         getProgram()->priv->onStep(blockStatement, statement, bkptId, rc, rs, rts, xsink);
         setRunState(rs, rts);
+        dbgDataBreakpointsResync(xsink);
         printd(5, "ThreadLocalProgramData::dbgStep() this: %p, rs: %d, rts: %p, rc: %d, xsink:%d\n", this, runState, runToStatement, rc, xsink && xsink->isEvent());
     }
     return rc;
@@ -5465,6 +5538,7 @@ int ThreadLocalProgramData::dbgSyntheticBlockStep(const StatementBlock* blockSta
         runToStatement = nullptr;
         getProgram()->priv->onStep(blockStatement, nullptr, 0, rc, rs, rts, xsink);
         setRunState(rs, rts);
+        dbgDataBreakpointsResync(xsink);
         printd(5, "ThreadLocalProgramData::dbgSyntheticBlockStep() this: %p, rs: %d, rts: %p, rc: %d, xsink:%d\n",
             this, runState, runToStatement, rc, xsink && xsink->isEvent());
     }
@@ -5481,6 +5555,13 @@ void ThreadLocalProgramData::dbgFunctionEnter(const StatementBlock* statement, E
         if (*xsink) {
             return;
         }
+        // a change made before the call stops the thread at the entry of the function (qore#5565)
+        if (pgm->priv->data_watches.active()) {
+            dbgDataBreakpoints(statement, xsink);
+            if (*xsink) {
+                return;
+            }
+        }
     }
     if (runState == DBG_RS_STOPPED || runState == DBG_RS_DETACH) {
         // no code
@@ -5493,6 +5574,7 @@ void ThreadLocalProgramData::dbgFunctionEnter(const StatementBlock* statement, E
         runToStatement = nullptr;
         getProgram()->priv->onFunctionEnter(statement, rs, rts, xsink);
         setRunState(rs, rts);
+        dbgDataBreakpointsResync(xsink);
         printd(5, "ThreadLocalProgramData::dbgFunctionEnter() this: %p, rs: %d, rts: %p, xsink: %d\n", this, runState, runToStatement, xsink && xsink->isEvent());
     } else if (runState == DBG_RS_STEP_OVER && functionCallLevel == 0) {
         functionCallLevel = 1;
@@ -5512,11 +5594,35 @@ void ThreadLocalProgramData::dbgFunctionExit(const StatementBlock* statement, Qo
             dbgDropAttachFrames(live - 1);
         }
     }
+    qore_program_private* pp = pgm->priv;
+    // a change made by the last statement of the function stops the thread at its exit (qore#5565)
+    if (pp->data_watches.active() && runState != DBG_RS_STOPPED && runState != DBG_RS_DETACH) {
+        dbgDataBreakpoints(statement, xsink);
+    }
+    // the watches of the local variables of the frame end with it, also those that are disabled: the frame boundary
+    // of the function is still on the stack of local variables
+    if (dbg_data_watches.load(std::memory_order_relaxed)) {
+        std::vector<unsigned> expired;
+        pp->data_watches.frameExit(this, lvstack.getFrameCount(), &expired);
+        if (!expired.empty()) {
+            dbgDataBreakpointsExpired(expired);
+        }
+    }
     dbgFunctionExitIntern(statement, returnValue, xsink);
 }
 
 void ThreadLocalProgramData::dbgFunctionExitIntern(const StatementBlock* statement, QoreValue& returnValue,
         ExceptionSink* xsink) {
+    // the watches of the local variables of frames that have left the stack of local variables end: this is also the
+    // exit event of a frame that was running when the debugger attached (native code), whose frame boundary has
+    // been removed, or of a frame that ended with an exception (qore#5565)
+    if (dbg_data_watches.load(std::memory_order_relaxed)) {
+        std::vector<unsigned> expired;
+        pgm->priv->data_watches.frameExit(this, lvstack.getFrameCount() + 1, &expired);
+        if (!expired.empty()) {
+            dbgDataBreakpointsExpired(expired);
+        }
+    }
     if (runState == DBG_RS_STOPPED || runState == DBG_RS_DETACH) {
         // no code
     } else if ((runState == DBG_RS_UNTIL_RETURN && functionCallLevel == 1) || runState == DBG_RS_STEP || (runState == DBG_RS_STEP_OVER && functionCallLevel == 0) || isRunToStatement(statement)) {
@@ -5528,6 +5634,7 @@ void ThreadLocalProgramData::dbgFunctionExitIntern(const StatementBlock* stateme
         runToStatement = nullptr;
         getProgram()->priv->onFunctionExit(statement, returnValue, rs, rts, xsink);
         setRunState(rs, rts);
+        dbgDataBreakpointsResync(xsink);
         printd(5, "ThreadLocalProgramData::dbgFunctionExit() this: %p, rs: %d, rts: %p, xsink: %d\n", this, runState, runToStatement, xsink && xsink->isEvent());
     } else if (functionCallLevel > 0) {
         functionCallLevel--;
@@ -5554,6 +5661,13 @@ void ThreadLocalProgramData::dbgException(const AbstractStatement* statement, Ex
             dbgFlushReturnedFrames(&frame_xsink);
             xsink->assimilate(frame_xsink);
         }
+        // a change made before the exception stops the thread first (qore#5565)
+        if (pgm->priv->data_watches.active() && runState != DBG_RS_STOPPED && runState != DBG_RS_DETACH) {
+            dbgDataBreakpoints(statement, xsink);
+            if (runState == DBG_RS_DETACH) {
+                return;
+            }
+        }
         functionCallLevel = 0;
         DebugRunStateEnum rs = runState;
         const AbstractStatement* rts = runToStatement;
@@ -5561,8 +5675,108 @@ void ThreadLocalProgramData::dbgException(const AbstractStatement* statement, Ex
         runToStatement = nullptr;
         getProgram()->priv->onException(statement, rs, rts, xsink);
         setRunState(rs, rts);
+        dbgDataBreakpointsResync(xsink);
         printd(5, "ThreadLocalProgramData::dbgException() this: %p, rs: %d, rts: %p, xsink: %d\n", this, runState, runToStatement, xsink && xsink->isEvent());
     }
+}
+
+void ThreadLocalProgramData::dbgDataBreakpoints(const AbstractStatement* statement, ExceptionSink* xsink) {
+    assert(runState != DBG_RS_STOPPED && runState != DBG_RS_DETACH);
+    qore_program_private* pp = pgm->priv;
+    // an error of the comparison is raised to the code at the event, after an exception that it raises already
+    ExceptionSink wsink;
+    // the watches of local variables that the comparison found out of scope
+    std::vector<unsigned> expired;
+    // the changes made by writers that cannot be stopped, which are reported without stopping (decision 3)
+    QoreListNode* foreign_hits = nullptr;
+    ReferenceHolder<QoreListNode> hits(pp->data_watches.check(this, &wsink, true, &expired, &foreign_hits), &wsink);
+    ReferenceHolder<QoreListNode> foreign(foreign_hits, &wsink);
+    if (foreign) {
+        // the debugged code does not stop here: the exceptions of the debugger's callback are not raised to it
+        ExceptionSink fsink;
+        pp->onDataBreakpointForeignChange(statement, *foreign, &fsink);
+        fsink.clear();
+        foreign = nullptr;
+    }
+    if (hits) {
+        printd(5, "ThreadLocalProgramData::dbgDataBreakpoints() this: %p, rs: %d, hits: %d, tid: %d\n", this, runState,
+            (int)hits->size(), q_gettid());
+        functionCallLevel = 0;
+        DebugRunStateEnum rs = runState;
+        const AbstractStatement* rts = runToStatement;
+        // restores the run state if the callback ends with a C++ exception
+        class RunStateGuard {
+        public:
+            RunStateGuard(ThreadLocalProgramData& tlpd, DebugRunStateEnum rs, const AbstractStatement* rts)
+                    : tlpd(tlpd), rs(rs), rts(rts) {
+            }
+            ~RunStateGuard() {
+                if (active) {
+                    tlpd.runState = rs;
+                    tlpd.runToStatement = rts;
+                }
+            }
+            bool active = true;
+        private:
+            ThreadLocalProgramData& tlpd;
+            DebugRunStateEnum rs;
+            const AbstractStatement* rts;
+        } rsg(*this, rs, rts);
+        runState = DBG_RS_STOPPED;
+        runToStatement = nullptr;
+        pp->onDataBreakpoint(statement, *hits, rs, rts, xsink);
+        rsg.active = false;
+        setRunState(rs, rts);
+        // the values that the debugger set while the thread was stopped
+        hits = nullptr;
+        dbgDataBreakpointsResync(&wsink);
+        printd(5, "ThreadLocalProgramData::dbgDataBreakpoints() this: %p, rs: %d, rts: %p, xsink: %d\n", this,
+            runState, runToStatement, xsink && xsink->isEvent());
+    }
+    hits = nullptr;
+    // the watches that ended are reported after the stop, so that a change that ends a watch (a value with more
+    // elements than it allows) is reported before its end
+    if (!expired.empty()) {
+        dbgDataBreakpointsExpired(expired);
+    }
+    if (wsink) {
+        xsink->assimilate(wsink);
+    }
+}
+
+void ThreadLocalProgramData::dbgDataBreakpointsResync(ExceptionSink* xsink) {
+    qore_program_private* pp = pgm->priv;
+    if (!pp->data_watches.active()) {
+        return;
+    }
+    // the snapshots of the values that the debugger set while the thread was stopped, which do not stop the thread
+    ExceptionSink wsink;
+    std::vector<unsigned> expired;
+    pp->data_watches.check(this, &wsink, false, &expired);
+    if (!expired.empty()) {
+        dbgDataBreakpointsExpired(expired);
+    }
+    if (wsink) {
+        xsink->assimilate(wsink);
+    }
+}
+
+void ThreadLocalProgramData::dbgDropDataWatches() {
+    pgm->priv->data_watches.dropThread(this);
+}
+
+void ThreadLocalProgramData::dbgDataBreakpointsExpired(const std::vector<unsigned>& ids) {
+    assert(!ids.empty());
+    // the debugged code does not stop here: the exceptions of the debugger's callback are not raised to it
+    ExceptionSink xsink;
+    {
+        ReferenceHolder<QoreListNode> l(new QoreListNode(bigIntTypeInfo), &xsink);
+        for (unsigned id : ids) {
+            l->push(static_cast<int64>(id), &xsink);
+        }
+        pgm->priv->onDataBreakpointExpired(*l, &xsink);
+    }
+    xsink.clear();
 }
 
 void qore_program_private::dbgRunExit(QoreValue& rv, ExceptionSink* xsink) {
@@ -7612,6 +7826,38 @@ void QoreDebugProgram::onException(QoreProgram *pgm, const AbstractStatement *st
 void QoreDebugProgram::onExit(QoreProgram *pgm, const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) {
 }
 
+void QoreDebugProgram::onDataBreakpoint(QoreProgram* pgm, const AbstractStatement* statement,
+        const QoreListNode* hits, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
+}
+
+void QoreDebugProgram::onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink) {
+}
+
+void QoreDebugProgram::onDataBreakpointForeignChange(QoreProgram* pgm, const AbstractStatement* statement,
+        const QoreListNode* hits, ExceptionSink* xsink) {
+}
+
+unsigned QoreDebugProgram::addDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink) {
+    return priv->addDataBreakpoint(pgm, target, xsink);
+}
+
+QoreHashNode* QoreDebugProgram::checkDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target,
+        ExceptionSink* xsink) {
+    return priv->checkDataBreakpoint(pgm, target, xsink);
+}
+
+int QoreDebugProgram::removeDataBreakpoint(QoreProgram* pgm, unsigned id, ExceptionSink* xsink) {
+    return priv->removeDataBreakpoint(pgm, id, xsink);
+}
+
+int QoreDebugProgram::setDataBreakpointEnabled(QoreProgram* pgm, unsigned id, bool enabled, ExceptionSink* xsink) {
+    return priv->setDataBreakpointEnabled(pgm, id, enabled, xsink);
+}
+
+QoreListNode* QoreDebugProgram::getDataBreakpoints(QoreProgram* pgm, ExceptionSink* xsink) {
+    return priv->getDataBreakpoints(pgm, xsink);
+}
+
 void QoreDebugProgram::onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
         ExceptionSink* xsink) {
     // the warning as the runtime wrote it before qore#7789
@@ -8088,6 +8334,17 @@ bool QoreProgram::checkAllowDebugging(ExceptionSink* xsink) {
 }
 
 void QoreProgram::setSandboxManager(QoreSandboxManager* sm) {
+    // a standard descriptor that the process has closed is reopened on the null device before the Program's code can
+    // be sandboxed, so that no descriptor that sandboxed code creates takes its number; if it cannot be, the Program
+    // gets no manager (qore#8347)
+    if (sm) {
+        int fd = -1;
+        if (qore_refill_standard_descriptors(fd)) {
+            int err = errno;
+            throw std::system_error(err, std::generic_category(), "cannot set the sandbox manager of the Program: "
+                "standard descriptor " + std::to_string(fd) + " is closed and cannot be reopened on the null device");
+        }
+    }
     // the C++ API sets a manager that governs the Program's code alone (see qore_program_private::own_manager_additive)
     priv->setOwnSandboxManager(sm, false, false);
 }
@@ -8262,6 +8519,11 @@ static QoreForkRWLock breakpoint_fork_handler(qore_program_private::getBreakpoin
     "breakpoints");
 bkp_list_t QoreBreakpoint::breakpointList;
 unsigned QoreBreakpoint::breakpointIdCounter = 1;
+
+unsigned qore_breakpoint_ops::allocateBreakpointId() {
+    QoreAutoRWWriteLocker al(&QoreBreakpoint::lck_breakpoint);
+    return QoreBreakpoint::breakpointIdCounter++;
+}
 
 void qore_breakpoint_ops::unassignAllStatementsImpl(QoreBreakpoint* b) {
     for (std::list<AbstractStatement*>::iterator it = b->statementList.begin(); it != b->statementList.end(); ++it) {

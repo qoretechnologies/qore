@@ -8,7 +8,7 @@
           "message": "Una conexión con [Xero](https://www.xero.com) para contactos, facturas, pagos, transacciones bancarias, cotizaciones, proyectos y empleados de nómina.\n\n**Autenticación** es el flujo de autorización OAuth2 con `oauth2_client_id` y `oauth2_client_secret` desde una aplicación registrada en el portal de desarrolladores de Xero. De forma predeterminada se solicita el ámbito `offline_access`, sin el cual la conexión deja de funcionar cuando expira el token de acceso.\n\n**`tenant_id` nombra la organización.** Una credencial de Xero puede acceder a varias organizaciones y cada llamada debe indicar cuál se está utilizando, por lo que el inquilino se especifica aquí en lugar de en cada acción: una conexión es una conexión a los libros de una organización. Se rellena automáticamente cuando se autoriza la conexión, a partir de `GET /connections` —que lista las organizaciones a las que la credencial tiene acceso y también sirve como ping.\n\n**`payroll_region`** selecciona la API de nómina: Australia se sirve en `payroll.xro/1.0` y Nueva Zelanda y el Reino Unido en `payroll.xro/2.0`, que son versiones diferentes de la API en lugar de la misma en direcciones distintas.\n\nXero es una marca registrada de Xero Limited."
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Xero REST Connection",
+          "source": "Xero REST connection",
           "message": "Conexión REST de Xero"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.allowed_values.c3RyaW5nOm56.desc": {

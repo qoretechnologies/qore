@@ -2511,6 +2511,7 @@ std::string CSTSearcher::buildFunctionSignature(TSNode node, const AstParseResul
         if (strcmp(childType, "access_modifier") == 0 ||
             strcmp(childType, "static") == 0 ||
             strcmp(childType, "abstract") == 0 ||
+            strcmp(childType, "@override") == 0 ||
             strcmp(childType, "synchronized") == 0 ||
             strcmp(childType, "deprecated") == 0) {
             ss << result->getNodeText(child) << " ";

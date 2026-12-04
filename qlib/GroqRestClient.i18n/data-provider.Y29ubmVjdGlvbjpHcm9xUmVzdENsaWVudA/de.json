@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur [Groq](https://groq.com) LPU-Inferenz-REST-API.\n\nGroq bietet Open-Weight-Modelle mit außergewöhnlich hoher Durchsatzleistung auf seiner speziellen LPU-Hardware über eine OpenAI-kompatible API-Oberfläche an; siehe die [Groq-Modell-Dokumentation](https://console.groq.com/docs/models) für die derzeit verfügbaren Modelle.\n\nBenötigt einen API-Schlüssel für die Bearer-Authentifizierung. Holen Sie sich Ihren API-Schlüssel im [Groq Console](https://console.groq.com/keys)."
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Groq REST Connection",
+          "source": "Groq REST connection",
           "message": "Groq REST-Verbindung"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {

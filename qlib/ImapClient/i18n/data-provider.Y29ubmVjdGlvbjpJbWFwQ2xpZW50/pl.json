@@ -8,7 +8,7 @@
           "message": "Połączenie z serwerem IMAP4rev1 do odczytu i zarządzania pocztą e-mail.\n\nIMAP przechowuje wiadomości na serwerze, więc można je wyszukiwać, pobierać, oznaczać i przenosić bez pobierania i usuwania. Jest to standardowy sposób integracji z dostawcami poczty, którzy nie udostępniają własnego interfejsu API"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.display_name": {
-          "source": "IMAP Connection",
+          "source": "IMAP connection",
           "message": "Połączenie IMAP"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

@@ -28,7 +28,7 @@
           "message": "Odczytaj dane ze standardowego pliku JSON z określonej lokalizacji pliku.\n\nPlik JSON może zawierać:\n- **Tablicę obiektów**: każdy element jest iterowany jako osobny rekord\n- **Pojedynczy obiekt**: zwracany jako jeden rekord\n- **Tablicę wartości niebędących obiektami**: każdy element jest opakowywany w `{\"value\": <element>}`\n\n### Kluczowe opcje\n- `path`: lokalizacja pliku, z której należy odczytać (wymagane)\n- `encoding`: kodowanie znaków (domyślnie: `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Ścieżka do pliku"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.short_desc": {

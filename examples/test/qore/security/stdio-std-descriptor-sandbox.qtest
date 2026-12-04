@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - descriptors that take the number of a closed standard descriptor, dup2(), fcntl() descriptor duplication and locks, fchown() and terminal attributes, in child processes whose native code closes a standard descriptor
+# test-platform: macos - descriptors that take the number of a closed standard descriptor, dup2(), fcntl() descriptor duplication and locks, fchown(), fchmod(), unnamed files (Linux O_TMPFILE and linkat()) and terminal attributes, in child processes whose native code closes a standard descriptor
 # test-exec-mode: children - the checks run in child processes that set their own --exec-mode
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
@@ -20,28 +20,32 @@
 
 #! The standard-stream guard covers descriptors numbered 0, 1 and 2 (qore#8347)
 /** A descriptor numbered 0, 1 or 2 is a process standard stream whatever object holds it.  The startup of the process
-    reserves missing standard descriptors, but native code (a module, an embedding application) can close one later.
-    When the process has one of them closed:
+    and the activation of a sandbox reopen missing standard descriptors (stdio-std-descriptor-refill.qtest), but
+    native code (a module, an embedding application) can close one later.  When the process has one of them closed:
     - a descriptor that code restricted by the rule of the standard I/O objects opens (File::open(), open2(), the
-      methods that reopen a File, File::getPipe(), the file streams) never takes the closed number, while code that
-      the rule allows still gets the lowest free descriptor, as before
+      methods that reopen a File, File::openUnnamed(), File::getPipe(), the file streams) never takes the closed
+      number, while code that the rule allows still gets the lowest free descriptor, as before; an unnamed file opened
+      on a moved descriptor is linked to its path through it
     - a File of the host whose descriptor has the number is refused to such code as the standard I/O objects are: the
       methods that act on the open file description, the file or the terminal, the methods that close or replace its
-      descriptor, and redirects of or onto it; the methods that act only on the object stay allowed
+      descriptor, and redirects of or onto it, also onto itself; the methods that act only on the object stay
+      allowed
     - a File redirected onto such a File, and a File that such a File was redirected onto, share the description of
       the standard stream and are refused the methods that act on it
 
     The cases run in child processes whose standard descriptors are /dev/null and whose native code closes descriptor
-    0, 1 or 2 after startup, in each execution mode and sandbox context.
+    0, 1 or 2 once the sandbox is set up, in each execution mode and sandbox context.  The cases that create unnamed files are
+    skipped where the file system of the temporary directory cannot create them, as in qore/files/file-unnamed.qtest.
 */
 class StdioStdDescriptorSandboxTest inherits QUnit::Test {
     public {
         #! the methods that act on the open file description, the file or the terminal of the descriptor
-        const DescriptionMethods = ("setPos", "lock", "lockBlocking", "chown", "setTerminalAttributes");
+        const DescriptionMethods = ("setPos", "lock", "lockBlocking", "chown", "chmod", "linkUnnamed",
+            "setTerminalAttributes");
 
         #! the methods that close or replace the object's own descriptor, and a redirect onto the File
-        const DescriptorMethods = ("open", "open2", "close", "redirect", "startPollRead", "FilePollOperation",
-            "target");
+        const DescriptorMethods = ("open", "open2", "openUnnamed", "close", "redirect", "startPollRead",
+            "FilePollOperation", "target", "self");
 
         #! the methods that act only on the object
         const ObjectMethods = ("setCharset", "setEncoding", "setEncodingErrors", "setEventQueue");
@@ -49,6 +53,9 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         #! the APIs that open a descriptor
         const OpenApis = ("open", "open2", "startPollRead", "FilePollOperation", "getPipe", "FileInputStream",
             "FileOutputStream");
+
+        #! the APIs that open an unnamed file (the second links it to a path through its descriptor)
+        const UnnamedApis = ("openUnnamed", "linkUnnamed");
 
         #! the execution modes of the child processes
         const Modes = ("ast", "ir", "jit", "tiered");
@@ -63,13 +70,30 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
     private {
         #! the results of the children by closed descriptor, ctx and mode
         hash<string, hash<string, hash<string, hash<string, string>>>> results;
+
+        #! the reason why unnamed files cannot be created in a temporary directory here, if they cannot
+        *string unnamed_unsupported;
     }
 
     constructor() : QUnit::Test("StdioStdDescriptorSandboxTest", "1.0") {
         addTestCase("restricted code: descriptors opened while a standard descriptor is closed", \restrictedOpenTest());
         addTestCase("restricted code: a File whose descriptor is a standard descriptor", \restrictedFdTest());
         addTestCase("code that the guard allows", \allowedTest());
+        addTestCase("unnamed files opened while a standard descriptor is closed", \unnamedTest());
         set_return_value(main());
+    }
+
+    globalSetUp() {
+        TmpDir dir();
+        try {
+            File f();
+            f.openUnnamed(dir.path);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "UNNAMED-FILE-UNSUPPORTED") {
+                rethrow;
+            }
+            unnamed_unsupported = ex.desc;
+        }
     }
 
     #! returns the results of the child with the given descriptor closed, in the given mode and ctx
@@ -85,8 +109,11 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         TmpDir dir();
         string out = dir.path + "/result.txt";
         # the standard descriptors are /dev/null (the child closes one of them): no case can reach a terminal
-        string cmd = sprintf("'%s' -b --exec-mode=%s '%s/stdio-std-descriptor-sandbox-child.q' '%s' %s %d </dev/null "
-            ">/dev/null 2>&1", TestInterpreter::qore_interpreter(), mode, get_script_dir(), out, ctx, fd);
+        string unnamed_dir = dir.path + "/unnamed";
+        mkdir(unnamed_dir, 0700);
+        string cmd = sprintf("'%s' -b --exec-mode=%s '%s/stdio-std-descriptor-sandbox-child.q' '%s' %s %d '%s' "
+            "</dev/null >/dev/null 2>&1", TestInterpreter::qore_interpreter(), mode, get_script_dir(), out, ctx, fd,
+            unnamed_dir);
         assertEq(0, system(cmd), sprintf("fd %d: the %s child in mode %s ended", fd, ctx, mode));
         hash<string, string> rv;
         if (is_file(out)) {
@@ -174,6 +201,37 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
                         notRefused(r, label, "joined " + m);
                         notRefused(r, label, "replaced " + m);
                     }
+                }
+            }
+        }
+    }
+
+    unnamedTest() {
+        if (unnamed_unsupported) {
+            testSkip(sprintf("unnamed files are not supported here: %s", unnamed_unsupported));
+        }
+        foreach int fd in (0, 1, 2) {
+            foreach string ctx in (Restricted + Allowed) {
+                bool restricted = Restricted.contains(ctx);
+                foreach string mode in (Modes) {
+                    hash<string, string> r = runChild(fd, mode, ctx);
+                    string label = sprintf("fd %d %s/%s", fd, ctx, mode);
+                    foreach string api in (UnnamedApis) {
+                        string res = r{"unnamed " + api};
+                        if (restricted) {
+                            assertEq("free", res, sprintf("%s: an unnamed file opened with %s does not take the "
+                                "closed standard descriptor", label, api));
+                        } else if (ctx == "none") {
+                            assertEq("taken", res, sprintf("%s: an unnamed file opened with %s takes the lowest "
+                                "free descriptor", label, api));
+                        } else {
+                            # under a manager, the directory is opened first, which holds the lowest free descriptor
+                            # while the file is created
+                            assertTrue(res == "free" || res == "taken", sprintf("%s: an unnamed file is opened with "
+                                "%s: %y", label, api, res));
+                        }
+                    }
+                    assertEq("8347", r."linked -", sprintf("%s: the unnamed file is linked with its data", label));
                 }
             }
         }

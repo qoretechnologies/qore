@@ -108,7 +108,7 @@ public class SharePointSiteDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "displayName": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "The title of the site",
                 "desc": "The full title of the site as shown to users",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -222,7 +222,7 @@ public class SharePointListDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "displayName": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "The title of the list",
                 "desc": "The title of the list as shown to users",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -338,7 +338,7 @@ public class SharePointColumnDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "displayName": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "The title of the column",
                 "desc": "The title of the column as shown to users",
                 "type": AbstractDataProviderTypeMap."*string",

@@ -67,6 +67,8 @@ public class SalesforceRestDataProviderTest inherits QUnit::Test {
     }
 
     testActionDataDependentOptions() {
+        assertEq("OAuth2 client ID",
+            SalesforceRestDataProvider::SalesforceRestDataProviderBase::ConstructorOptions{"oauth2_client_id"}.display_name);
         list<string> expected_actions = (
             "create", "find_single", "find", "update", "upsert", "delete",
         );
@@ -89,6 +91,7 @@ public class SalesforceRestDataProviderTest inherits QUnit::Test {
     testSoqlFieldPaths() {
         QueryCaptureRestClientIo rest();
         SalesforceRestObjectDataProvider contact(rest, "Contact", {"queryable": True});
+        assertEq("Group by", contact.getSearchOptions().groupby.display_name);
         code<string(string)> get_query = string sub (string field) {
             map $1, contact.searchRecords(<DataProviderExpression>{
                 "exp": DP_SEARCH_OP_EQ,

@@ -36,6 +36,39 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreLibIntern.h"
+#include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QoreNeverDestroyed.h"
+
+#include <new>
+#include <type_traits>
+
+// the state is assigned in place where a RuntimeConfig has one, which cannot fail
+static_assert(std::is_trivially_copyable<RuntimeConfig::Impl>::value,
+    "the state of a RuntimeConfig is assigned in place without allocation");
+
+//! allocates a copy of the state \a src; the only allocation of a copy of a RuntimeConfig
+static RuntimeConfig::Impl* rc_new_impl(const RuntimeConfig::Impl& src) {
+#ifdef DEBUG
+    if (qore_dbg_runtime_config_copy_fails()) {
+        throw std::bad_alloc();
+    }
+#endif
+    return new RuntimeConfig::Impl(src);
+}
+
+// A RuntimeConfig that does not own its state is a view of state owned elsewhere: the thread's canonical
+// RuntimeConfig (rc_get_tls_ref()) is a view of the thread-local storage that the thread's data (rc_get_tls_impl()) and
+// rc_tls_swap_element() use directly, and that stays valid while the exit handlers of the main thread run, after the
+// thread-local destructors.  A view therefore never takes or gives up its storage: assigning to it assigns the state
+// in place, moving an owner's state to it releases the owner's state, and moving from it leaves it as it is.
+
+//! assigns \a src, or the empty state, to the state of a view in place; the view keeps its call site slot, which is
+//! the slot of the thread whose storage it views
+static void rc_assign_view_state(RuntimeConfig::Impl& view, const RuntimeConfig::Impl* src) noexcept {
+    const QoreProgramLocation** call_site_ptr = view.call_site_ptr;
+    view = src ? *src : RuntimeConfig::Impl();
+    view.call_site_ptr = call_site_ptr;
+}
 
 RuntimeConfig::RuntimeConfig() : impl(new Impl()), owned(true) {
 }
@@ -45,29 +78,43 @@ RuntimeConfig::RuntimeConfig(Impl* impl, bool owned) : impl(impl), owned(owned) 
 
 RuntimeConfig::RuntimeConfig(const RuntimeConfig& other) : impl(nullptr), owned(false) {
     if (other.impl) {
-        impl = new Impl(*other.impl);
+        impl = rc_new_impl(*other.impl);
         owned = true;
     }
 }
 
 RuntimeConfig::RuntimeConfig(RuntimeConfig&& other) noexcept : impl(other.impl), owned(other.owned) {
-    other.impl = nullptr;
-    other.owned = false;
+    // a view stays in place: this is a view of the same storage
+    if (owned) {
+        other.impl = nullptr;
+        other.owned = false;
+    }
 }
 
 RuntimeConfig& RuntimeConfig::operator=(const RuntimeConfig& other) {
     if (this == &other) {
         return *this;
     }
-    if (owned && impl) {
-        delete impl;
+    if (impl && !owned) {
+        rc_assign_view_state(*impl, other.impl);
+        return *this;
     }
-    impl = nullptr;
-    owned = false;
-    if (other.impl) {
-        impl = new Impl(*other.impl);
-        owned = true;
+    if (!other.impl) {
+        if (owned) {
+            delete impl;
+        }
+        impl = nullptr;
+        owned = false;
+        return *this;
     }
+    // an owner's state is assigned in place, which cannot fail; only a RuntimeConfig without state allocates, and a
+    // failed allocation leaves it unchanged (PR #5578: the state used to be released before the allocation)
+    if (impl) {
+        *impl = *other.impl;
+        return *this;
+    }
+    impl = rc_new_impl(*other.impl);
+    owned = true;
     return *this;
 }
 
@@ -75,13 +122,26 @@ RuntimeConfig& RuntimeConfig::operator=(RuntimeConfig&& other) noexcept {
     if (this == &other) {
         return *this;
     }
-    if (owned && impl) {
+    if (impl && !owned) {
+        rc_assign_view_state(*impl, other.impl);
+        // the state moved from an owner is released, so that it has no state, as after any other move
+        if (other.owned) {
+            delete other.impl;
+            other.impl = nullptr;
+            other.owned = false;
+        }
+        return *this;
+    }
+    if (owned) {
         delete impl;
     }
     impl = other.impl;
     owned = other.owned;
-    other.impl = nullptr;
-    other.owned = false;
+    // a view stays in place: this is a view of the same storage
+    if (owned) {
+        other.impl = nullptr;
+        other.owned = false;
+    }
     return *this;
 }
 
@@ -101,8 +161,9 @@ RuntimeConfig::Impl& RuntimeConfig::implRef() {
 
 const RuntimeConfig::Impl& RuntimeConfig::implRef() const {
     if (!impl) {
-        static const Impl empty;
-        return empty;
+        // never destroyed: code run at exit can still read the configuration (qore#8450)
+        static const QoreNeverDestroyed<Impl> empty;
+        return empty.value;
     }
     return *impl;
 }
@@ -183,7 +244,7 @@ void RuntimeConfig::setReturnTypeInfo(const QoreTypeInfo* return_type_info) {
 static_assert(((QCF_NOOP | QCF_USES_EXTRA_ARGS | QCF_CONSTANT_INTERN | QCF_DEPRECATED | QCF_RET_VALUE_ONLY
     | QCF_RUNTIME_NOOP | QCF_ABSTRACT_OVERRIDE_ALL | QCF_NAMED_ARGS | QCF_NO_SIDE_EFFECTS | QCF_DETERMINISTIC
     | QCF_NO_DOMAIN_THROW | QCF_HOST_PORTABLE | QCF_OWN_PROGRAM_STATE | QCF_CURRENT_THREAD_ONLY | QCF_MODULE_OWNED
-    | QCF_NO_PARTIAL_ARGS)
+    | QCF_NO_PARTIAL_ARGS | QCF_CONDITIONAL_ACCESS)
     & LexicalSemanticPolicy::NativeMask) == 0);
 
 q_rt_flags_t RuntimeConfig::getRuntimeFlags() const {
@@ -332,59 +393,6 @@ RuntimeConfigHelper::RuntimeConfigHelper() : config(rc_get_current()), needs_syn
 RuntimeConfigHelper::~RuntimeConfigHelper() {
     if (needs_sync) {
         rc_sync_to_thread(config);
-    }
-}
-
-//! sets the statement and the location of the current thread, with the parse options of \a rc
-/** Out of line: the options are a temporary passed by reference, and a caller that takes the address of a local gets
-    the stack protector's check; RuntimeConfigLocationHelper, which calls this only when it is given no exception sink
-    or no parse options, runs on every AST statement
-*/
-static __attribute__((noinline, cold)) void rc_update_thread_location(const AbstractStatement* stmt,
-        const QoreProgramLocation* loc, const RuntimeConfig& rc) {
-    update_runtime_statement_location(stmt, loc, rc.getParseOptions());
-}
-
-RuntimeConfigLocationHelper::RuntimeConfigLocationHelper(RuntimeConfig& rc,
-        const QoreProgramLocation* new_loc,
-        const AbstractStatement* new_stmt,
-        bool has_po,
-        const QoreParseOptions& new_po,
-        ExceptionSink* xsink)
-    : rc(rc), old_loc(rc.getLocation()), old_stmt(rc.getStatement()), old_po(rc.getParseOptions()),
-      tls_old_loc(rc.getLocation()), tls_old_stmt(rc.getStatement()), tls_old_po(rc.getParseOptions()),
-      restore_po(has_po), used_swap(false) {
-    rc.setLocation(new_loc);
-    if (new_stmt) {
-        rc.setStatement(new_stmt);
-    }
-    if (has_po) {
-        rc.setParseOptions(new_po);
-    }
-    // Sync to TLS so code that falls back to TLS (like rc_get_current() from contexts
-    // without RuntimeConfig access) gets the correct location
-    if (xsink) {
-        used_swap = true;
-        swap_runtime_statement_location(xsink, rc.getStatement(), rc.getLocation(), rc.getParseOptions(),
-            tls_old_stmt, tls_old_loc, tls_old_po);
-    } else {
-        rc_update_thread_location(rc.getStatement(), rc.getLocation(), rc);
-    }
-}
-
-RuntimeConfigLocationHelper::~RuntimeConfigLocationHelper() {
-    rc.setLocation(old_loc);
-    rc.setStatement(old_stmt);
-    if (restore_po) {
-        rc.setParseOptions(old_po);
-    }
-    // Restore TLS to old values
-    if (restore_po) {
-        update_runtime_statement_location(tls_old_stmt, tls_old_loc, tls_old_po);
-    } else if (used_swap) {
-        update_runtime_statement_location(tls_old_stmt, tls_old_loc);
-    } else {
-        rc_update_thread_location(old_stmt, old_loc, rc);
     }
 }
 

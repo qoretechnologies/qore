@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Voyage AI pro textové vektorizace a reranking.\n\nVyžaduje API klíč (nastavený jako `apikey`) z [Panelu Voyage AI](https://dash.voyageai.com/). Připojení používá schéma URL `voyage://`.\n\nModely používané při výběru této konfigurace pro vektorizaci a reranking jsou nastaveny nezávisle pomocí možností `embedding-model` a `rerank-model`"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
+          "source": "Voyage AI REST connection",
           "message": "Připojení k REST API Voyage AI"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {

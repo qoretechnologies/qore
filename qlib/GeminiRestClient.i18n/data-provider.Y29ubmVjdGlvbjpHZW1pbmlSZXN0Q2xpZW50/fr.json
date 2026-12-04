@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST [Google Gemini](https://ai.google.dev) pour les services d'IA générative, y compris la génération de texte, les embeddings et le contenu multimodal.\n\nUne clé d'API est requise pour l'authentification. Pour en obtenir une, rendez-vous sur [Google AI Studio](https://aistudio.google.com/apikey) et créez une nouvelle clé d'API"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Gemini REST Connection",
+          "source": "Google Gemini REST connection",
           "message": "Connexion REST Google Gemini"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

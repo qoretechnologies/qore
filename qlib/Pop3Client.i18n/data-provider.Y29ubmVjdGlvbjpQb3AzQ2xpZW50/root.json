@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.display_name": {
-          "source": "POP3 Connection",
-          "message": "POP3 Connection"
+          "source": "POP3 connection",
+          "message": "POP3 connection"
         },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.short_desc": {
           "source": "A connection to a POP3 server",

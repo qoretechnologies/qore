@@ -8,7 +8,7 @@
           "message": "Spojenie s YAML-RPC serverom pomocou asynchrónneho I/O cez HttpClientIo s automatickým vyhodnocovaním protokolu (HTTP/3, HTTP/2, HTTP/1.1)"
         },
         "connection.WWFtbFJwY0NsaWVudElv.scheme.WWFtbFJwY0lvQ29ubmVjdGlvbg.display_name": {
-          "source": "YAML-RPC (Async I/O) Connection",
+          "source": "YAML-RPC (async I/O) connection",
           "message": "Spojenie YAML-RPC (asynchrónne I/O)"
         },
         "connection.WWFtbFJwY0NsaWVudElv.scheme.WWFtbFJwY0lvQ29ubmVjdGlvbg.short_desc": {

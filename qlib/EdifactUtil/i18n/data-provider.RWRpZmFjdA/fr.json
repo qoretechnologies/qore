@@ -136,7 +136,7 @@
           "message": "Écrire les données de message EDIFACT vers un emplacement de fichier spécifique"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.short_desc": {

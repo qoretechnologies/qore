@@ -37,7 +37,7 @@ public class WooCommerceRefundDataType inherits HashDataType {
                 "desc": "The unique identifier for the refund",
             },
             "date_created": {
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "Date the refund was created",
                 "type": DateOrNothingType,
                 "desc": "The date and time the refund was created",
@@ -55,25 +55,25 @@ public class WooCommerceRefundDataType inherits HashDataType {
                 "desc": "The reason provided for the refund",
             },
             "refunded_by": {
-                "display_name": "Refunded By",
+                "display_name": "Refunded by",
                 "short_desc": "User ID who processed the refund",
                 "type": IntOrNothingType,
                 "desc": "The user ID of the person who processed the refund",
             },
             "refunded_payment": {
-                "display_name": "Refunded Payment",
+                "display_name": "Refunded payment",
                 "short_desc": "Whether the payment was refunded via the gateway",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, the payment was refunded through the payment gateway",
             },
             "line_items": {
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Refunded line items",
                 "type": new ListDataType("LineItems", new WooCommerceLineItemDataType(), True),
                 "desc": "List of line items that were refunded",
             },
             "meta_data": {
-                "display_name": "Meta Data",
+                "display_name": "Meta data",
                 "short_desc": "Refund metadata",
                 "type": new ListDataType("MetaData", new WooCommerceMetaDataType(), True),
                 "desc": "List of metadata key-value pairs associated with the refund",

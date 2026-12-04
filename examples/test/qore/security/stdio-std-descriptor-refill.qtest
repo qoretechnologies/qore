@@ -1,0 +1,153 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - standard descriptors closed by native code and reopened on the null device when a sandbox manager is given to a Program, descriptor numbering of sockets, pipes and files, and the inheritance of the reopened descriptors by child processes
+# test-exec-mode: children - the checks run in child processes that set their own --exec-mode, started with standard descriptors closed
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+# the children close standard descriptors with the "cppapiuser" test module, which is built into the build tree and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+
+%exec-class StdioStdDescriptorRefillTest
+
+#! A standard descriptor that is closed when a sandbox is activated is reopened on the null device (qore#8347)
+/** When a sandbox manager is given to a Program (Program::setSandboxManager(), QoreProgram::setSandboxManager()), each
+    of the standard descriptors 0, 1 and 2 that the process has closed is reopened on the null device, so that no
+    descriptor that the sandboxed code creates afterwards (a socket, a pipe, a file) takes the number of a standard
+    descriptor.  The reopened descriptors are inherited by the programs that the process starts, as standard
+    descriptors are.  If a descriptor cannot be reopened, the activation is refused and the Program gets no manager.
+
+    The cases run in child processes whose standard descriptors are /dev/null and whose native code closes descriptor
+    0, 1 or 2, or all three, before the activation, in each execution mode.  The refusal is checked with a debug hook,
+    which only debug builds have.
+*/
+class StdioStdDescriptorRefillTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the child processes
+        const Modes = ("ast", "ir", "jit", "tiered");
+
+        #! the standard descriptors closed by a child
+        const Closed = ("0", "1", "2", "all");
+
+        #! the contexts in which a sandbox manager is given to the Program
+        const Activated = ("restricting", "isolation", "trusted");
+
+        #! the APIs that the code of the Program opens descriptors with
+        const Apis = ("socket", "pipe", "file");
+    }
+
+    constructor() : QUnit::Test("StdioStdDescriptorRefillTest", "1.0") {
+        addTestCase("a sandbox activated with standard descriptors closed", \activatedTest());
+        addTestCase("no sandbox activated", \noSandboxTest());
+        addTestCase("the activation is refused if a descriptor cannot be reopened", \failureTest());
+        set_return_value(main());
+    }
+
+    #! returns the descriptors that \a closed names
+    private static list<int> closedFds(string closed) {
+        return closed == "all" ? (0, 1, 2) : (closed.toInt(),);
+    }
+
+    #! runs the child with the given descriptors closed, in the given mode and ctx, and returns its results
+    private hash<string, string> runChild(string closed, string mode, string ctx) {
+        TmpDir dir();
+        string out = dir.path + "/result.txt";
+        # the standard descriptors are /dev/null (the child closes some of them): no case can reach a terminal
+        string cmd = sprintf("'%s' -b --exec-mode=%s '%s/stdio-std-descriptor-refill-child.q' '%s' %s %s "
+            "</dev/null >/dev/null 2>&1", TestInterpreter::qore_interpreter(), mode, get_script_dir(), out, ctx,
+            closed);
+        string label = sprintf("closed %s %s/%s", closed, ctx, mode);
+        assertEq(0, system(cmd), label + ": the child ended");
+        hash<string, string> rv;
+        if (is_file(out)) {
+            foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+                if (line) {
+                    *list<auto> w = regex_extract(line, "^([^ ]+ [^ ]+) (.*)$");
+                    assertTrue(exists w, sprintf("%s: the child reported a result line: %y", label, line));
+                    if (w) {
+                        rv{w[0]} = w[1];
+                    }
+                }
+            }
+        }
+        assertGt(0, rv.size(), label + ": the child reported");
+        assertFalse(rv.hasKey("error -"), sprintf("%s: the child had no error: %y", label, rv."error -"));
+        return rv;
+    }
+
+    #! asserts that each descriptor in \a value (space-separated) is above the standard descriptors
+    private assertNotStandard(string label, *string value) {
+        assertTrue(value =~ /^[0-9]+( [0-9]+)*$/, sprintf("%s: descriptors were opened: %y", label, value));
+        if (!value) {
+            return;
+        }
+        foreach string fd in (value.split(" ")) {
+            assertGt(2, fd.toInt(), sprintf("%s: descriptor %s is not a standard descriptor", label, fd));
+        }
+    }
+
+    #! asserts that the closed descriptors were reopened on the null device and are inherited
+    private assertRefilled(hash<string, string> r, string label, string closed) {
+        foreach string api in (Apis) {
+            assertNotStandard(sprintf("%s: %s", label, api), r{"pgm " + api});
+        }
+        assertNotStandard(label + ": the host's next file", r."host file");
+        foreach int fd in (closedFds(closed)) {
+            assertEq("0", r{"inherited " + fd}, sprintf("%s: descriptor %d is inherited by a child process", label,
+                fd));
+            assertEq("True", r{"null " + fd}, sprintf("%s: descriptor %d is open on the null device", label, fd));
+        }
+    }
+
+    activatedTest() {
+        foreach string closed in (Closed) {
+            foreach string ctx in (Activated) {
+                foreach string mode in (Modes) {
+                    string label = sprintf("closed %s %s/%s", closed, ctx, mode);
+                    assertRefilled(runChild(closed, mode, ctx), label, closed);
+                }
+            }
+        }
+    }
+
+    #! without a sandbox, a closed standard descriptor is left closed: the next descriptor takes its number, as before
+    noSandboxTest() {
+        foreach string closed in (Closed) {
+            foreach string mode in (Modes) {
+                string label = sprintf("closed %s none/%s", closed, mode);
+                hash<string, string> r = runChild(closed, mode, "none");
+                assertEq(closedFds(closed)[0].toString(), r."pgm socket", label + ": the socket takes the lowest "
+                    "closed standard descriptor");
+            }
+        }
+    }
+
+    failureTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        foreach string closed in (Closed) {
+            foreach string mode in (Modes) {
+                string label = sprintf("closed %s failure/%s", closed, mode);
+                hash<string, string> r = runChild(closed, mode, "failure");
+                assertEq("SANDBOX-STANDARD-DESCRIPTOR-ERROR", r."activation qore", label
+                    + ": Program::setSandboxManager() is refused");
+                assertEq("none", r."activation manager", label + ": the Program has no manager");
+                assertEq("threw", r."activation cpp", label + ": QoreProgram::setSandboxManager() throws");
+                assertEq("False", r."activation cpp-sandboxed", label + ": the Program of the C++ API is not "
+                    "sandboxed");
+                assertEq("True", r."activation still-closed", label + ": the descriptors are left closed");
+                # the activation without the failure reopens them
+                assertRefilled(r, label, closed);
+            }
+        }
+    }
+}

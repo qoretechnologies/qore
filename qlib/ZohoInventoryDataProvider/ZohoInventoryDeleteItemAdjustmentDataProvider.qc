@@ -40,7 +40,7 @@ public class ZohoInventoryDeleteItemAdjustmentDataProvider inherits ZohoInventor
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "inventory_adjustment_id": <DataProviderOptionInfo>{
-                "display_name": "Inventory Adjustment ID",
+                "display_name": "Inventory adjustment ID",
                 "short_desc": "The inventory adjustment to delete",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the inventory adjustment to delete",
@@ -52,7 +52,7 @@ public class ZohoInventoryDeleteItemAdjustmentDataProvider inherits ZohoInventor
         const RequestType = new HashDataType("ZohoInventoryDeleteItemAdjustmentRequest",
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "inventory_adjustment_id": {
-                "display_name": "Inventory Adjustment ID",
+                "display_name": "Inventory adjustment ID",
                 "type": SoftStringType,
                 "desc": "The ID of the inventory adjustment to delete",
             },

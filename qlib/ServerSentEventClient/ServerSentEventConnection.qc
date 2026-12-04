@@ -57,7 +57,7 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ServerSentEventClient",
             "ServerSentEventConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "ServerSentEvent Connection",
+            "display_name": "ServerSentEvent connection",
             "short_desc": "A connection to a ServerSentEvent server service",
             "desc": "A connection to a ServerSentEvent server service",
             "cls": Class::forName("ServerSentEventConnection"),

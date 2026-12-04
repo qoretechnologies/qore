@@ -36,7 +36,7 @@ public class UnbounceLeadDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "When the lead was created",
                 "type": SoftDateOrNothingType,
@@ -60,7 +60,7 @@ public class UnbounceLeadDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "form_data": {
-                "display_name": "Form Data",
+                "display_name": "Form data",
                 "short_desc": "Submitted form data",
                 "desc": "The form data submitted by the lead as key-value pairs. Fields are "
                     "dynamic and depend on the page form configuration",

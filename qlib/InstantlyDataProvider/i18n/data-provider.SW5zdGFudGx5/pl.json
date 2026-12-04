@@ -28,7 +28,7 @@
           "message": "Wykonaj niestandardowe wywołanie HTTP / REST API do **Instantly** przy użyciu uwierzytelniania skonfigurowanego połączenia.\n\nOkreśl metodę HTTP, ścieżkę URI (względną wobec bazowego adresu URL API połączenia), opcjonalne parametry zapytania, nagłówki oraz treść żądania. Odpowiedź jest zwracana jako hash zawierający kod stanu, nagłówki odpowiedzi oraz treść odpowiedzi.\n\nUżyj tej akcji dla punktów końcowych, które nie są jeszcze udostępnione jako pierwszorzędne akcje w tej aplikacji."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Metoda HTTP"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "Ścieżka URI"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Ścieżka URI względna wobec bazowego URL API połączenia. Może zawierać symbole zastępcze `{name}`, które zostaną zastąpione z `path_vars`. Przykład: `/users/{id}/comments`."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "Typ ciała"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "Sposób serializacji ciała i wysyłany Content-Type"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "Wybiera tryb serializacji ciała i odpowiadający mu nagłówek `Content-Type`. Zmiana tego pola zmienia edytor `body` - wybór JSON udostępnia edytor JSON, wybór Multipart Form udostępnia okno wyboru pliku i tak dalej."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "Serializuj hasz pól formularza jako `application/x-www-form-urlencoded`. Ciało musi być haszem, którego wartości są skalarami (ciągi znaków/liczby/wartości logiczne)."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Formularz Multipart"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Wyślij ciało jako YAML. Jeśli ciało jest haszem, jest serializowane do YAML; jeśli jest ciągiem znaków, jest wysyłane bez zmian. Ustawia `Content-Type: application/x-yaml`."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Czysty tekst"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Wyślij ciało jako zwykły tekst. Ciało musi być ciągiem znaków. Ustawia `Content-Type: text/plain`."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "Surowe dane binarne"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Ciało żądania. Rzeczywisty typ zależy od `body_type`: JSON/form/YAML oczekują hasza, XML/text oczekują ciągu znaków, multipart oczekuje struktury pliku, binary oczekuje surowych bajtów."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "Zmienne ścieżki"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Hash wartości podstawianych w miejsce symboli zastępczych `{name}` w ścieżce URI. Przykład: dla `path = /users/{id}` i `path_vars = {id: 123}` framework wysyła `/users/123`. Wartości są kodowane w formacie URL."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "Argumenty zapytania"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Hash parametrów zapytania do dołączenia do ścieżki URI. Wartości są kodowane w formacie URL; wartości list są łączone za pomocą `,`."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Niestandardowe nagłówki"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Hasz niestandardowych nagłówków dodawanych do żądania. Nadpisują one wszelkie domyślne nagłówki ustawione przez `body_type` (np. podanie tutaj `Content-Type` zastępuje domyślną wartość dla typu ciała)."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "Oczekiwane kody stanu"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Opcjonalna lista kodów stanu HTTP traktowanych jako sukces. Jeśli ustawiono, a kod stanu odpowiedzi nie znajduje się na tej liście, akcja zgłasza `REST-STATUS-ERROR`. Gdy pole nie jest ustawione, stosowane jest domyślne zachowanie klienta REST (zwykle: 2xx to sukces, inne niż 2xx zgłaszają błąd)."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "Zwracaj błędy jako dane"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Jeśli `True`, odpowiedzi HTTP inne niż 2xx są zwracane jako zwykły hasz odpowiedzi (z rzeczywistym kodem stanu) zamiast zgłaszania `REST-RESPONSE-ERROR`. Przydatne do obsługi 4xx/5xx jako danych - np. do sprawdzania, czy zasób istnieje. Nadpisuje ustawienie połączenia `error_passthru` tylko dla tego wywołania."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "Dołącz informacje diagnostyczne"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Adres e-mail do dodania jako konto"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.cHJvdmlkZXJfY29kZQ.display_name": {
-          "source": "Provider Code",
+          "source": "Provider code",
           "message": "Kod dostawcy"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.cHJvdmlkZXJfY29kZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Nazwa kampanii do utworzenia"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZW1haWxfbGlzdA.display_name": {
-          "source": "Email List",
+          "source": "Email list",
           "message": "Lista adresów e-mail"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZW1haWxfbGlzdA.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "Adres e-mail leada"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1660,7 +1660,7 @@
           "message": "Imię leada"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.bGFzdF9uYW1l.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "Nazwisko leada"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Nazwa firmy"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "Unikalny identyfikator (UUID) leada do zaktualizowania"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Imię leada"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.bGFzdF9uYW1l.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Nazwisko leada"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Nazwa firmy"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "Identyfikator UUID kampanii, do której mają zostać przeniesione leady"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fbGlzdF9pZA.display_name": {
-          "source": "To List ID",
+          "source": "To list ID",
           "message": "ID listy docelowej"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fbGlzdF9pZA.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "Treść odpowiedzi"
         },
         "app.SW5zdGFudGx5.action.cmVwbHktdG8tZW1haWw.option.ZnJvbV9hZGRyZXNzX2VtYWls.display_name": {
-          "source": "From Address",
+          "source": "From address",
           "message": "Adres nadawcy"
         },
         "app.SW5zdGFudGx5.action.cmVwbHktdG8tZW1haWw.option.ZnJvbV9hZGRyZXNzX2VtYWls.short_desc": {
@@ -2956,7 +2956,7 @@
           "message": "Pobierz listę tagów niestandardowych z Instantly z opcjonalnym filtrowaniem według typu zasobu."
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jdXN0b20tdGFncw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jdXN0b20tdGFncw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -3004,7 +3004,7 @@
           "message": "Etykieta (nazwa) tagu niestandardowego do utworzenia"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "Zaktualizowana etykieta (nazwa) tagu niestandardowego"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY3VzdG9tLXRhZw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY3VzdG9tLXRhZw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -3148,7 +3148,7 @@
           "message": "Unikalny UUID zasobu, do którego ma zostać przypisany tag"
         },
         "app.SW5zdGFudGx5.action.YXNzaWduLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.SW5zdGFudGx5.action.YXNzaWduLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -3400,7 +3400,7 @@
           "message": "Pobierz statystyki analityki dostarczalności do skrzynki odbiorczej pogrupowane według daty."
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Data rozpoczęcia"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -3412,7 +3412,7 @@
           "message": "Data początkowa dla filtra zakresu dat analityki"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.ZW5kX2RhdGU.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "Data końcowa"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.ZW5kX2RhdGU.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Rola do przypisania członkowi obszaru roboczego"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "Imię członka obszaru roboczego"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.bGFzdF9uYW1l.short_desc": {
@@ -3820,7 +3820,7 @@
           "message": "Nowa rola członka obszaru roboczego"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -3832,7 +3832,7 @@
           "message": "Nowe imię członka obszaru roboczego"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.bGFzdF9uYW1l.short_desc": {
@@ -4024,7 +4024,7 @@
           "message": "Filtruj dzienniki audytu według wykonanej akcji"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -4036,7 +4036,7 @@
           "message": "Filtruj dzienniki audytu według typu zasobu, którego dotyczy zdarzenie"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Data rozpoczęcia"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -4048,7 +4048,7 @@
           "message": "Filtruj dzienniki audytu od tej daty (włącznie)"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kX2RhdGU.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "Data końcowa"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kX2RhdGU.short_desc": {

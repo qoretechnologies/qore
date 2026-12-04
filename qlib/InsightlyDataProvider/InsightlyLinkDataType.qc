@@ -38,7 +38,7 @@ public class InsightlyLinkDataType inherits HashDataType {
             },
             "OBJECT_NAME": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Object Name",
+                "display_name": "Object name",
                 "short_desc": "The linked object type",
                 "desc": "The type name of the linked object",
                 "allowed_values": ObjectNameAllowedValues,

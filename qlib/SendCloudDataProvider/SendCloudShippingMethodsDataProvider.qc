@@ -43,7 +43,7 @@ public class SendCloudShippingMethodsDataProvider inherits SendCloudDataProvider
 
         const SearchOptions = {
             "sender_address": <DataProviderOptionInfo>{
-                "display_name": "Sender Address",
+                "display_name": "Sender address",
                 "short_desc": "Filter methods by sender address",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Only return shipping methods available for the given sender address ID",
@@ -71,7 +71,7 @@ public class SendCloudShippingMethodsDataProvider inherits SendCloudDataProvider
                 ),
             },
             "is_return": <DataProviderOptionInfo>{
-                "display_name": "Is Return",
+                "display_name": "Is return",
                 "short_desc": "Filter return methods",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, only return-capable shipping methods are returned",

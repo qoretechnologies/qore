@@ -108,6 +108,70 @@ the class, other threads, a sandboxed Program and the thread entry handler of a 
 are those of the AST interpreter in every execution mode and in AOT code.  The call is
 disabled with `QORE_DISABLE_JIT_STATIC_METHOD_FAST_ENTRY`.
 
+A call of a method of an object (`obj.m(args)`, as a `DotEvalMethodDirect` or an
+`InvokeDotEvalMethodDirect` inside a try block) also takes the fast entry of the method
+(qore#8154), when the receiver is an object of exactly the class of the call at run
+time.  `collectBatchCallees()` collects the method (not static, not `copy`, the class of
+the call is the class of the method, no explicit type arguments) under the same rules as
+a static method and one more: the body must not need its normal method frame, as for the
+AOT implicit-self fast entry (`isInstanceMethodFastEntryIrEligible()`: no explicit read of
+`self` as a local, no opaque AST local access, `self` not AST visible).
+`QoreIRToLLVM::jitMethodFastEntry()` lets the call take the entry only if its arguments
+need no binding and none needs a check for NOTHING, as for a static method.  The receiver
+is checked at run time: `qore_rt_try_enter_native_method_jit_v1()` returns 1 and enters
+the object and class context of the method (`QoreNativeMethodContext`, in storage of the
+caller, undone by `qore_rt_leave_native_method_v1()`) only for an object of exactly the
+class, not being deleted, of the same Program, not sandboxed, with no thread entry
+handler to run, no debugger and a receiver of a type that is not parameterized, reading
+the status of the object once as the runtime call paths do
+(`qore_object_private::checkFastCallEntry()`: the caller holds a reference to the object
+for the call, and a delete from another thread does not wait for the method).  A refusal
+(0) leaves nothing changed and the call is made through the runtime helper
+(`qore_rt_dot_eval_method_direct()`), which dispatches by the class of the object and
+raises as the AST interpreter does; the two results are merged with a phi.  With library
+debugging `dbg_get_method_runtime_call_count()` counts the calls made through the helper
+and `dbg_get_method_fast_entry_count()` the entries made in the current thread.  A
+recursion through such calls reaches a greater depth than through the helper before
+`STACK-LIMIT-EXCEEDED`, as for functions and static methods, and ends with the same
+error in every execution mode.  Not covered: arguments of a type known only at run time,
+as the `$1` of a `map` (qore#8169).  `JitMethodFastEntry.qtest` checks that the calls take the
+entry, `JitMethodFastEntrySemantics.qtest` the results, errors, call stacks and the
+entries taken or refused for each shape (override, subclass, abstract method, deleted
+receiver, narrowed container, synchronized, self, closures, copy, generic class,
+recursion), and `JitMethodFastEntryLifetime.qtest` that dropping the last reference or
+deleting the object while the method runs gives the same outcome in every execution mode
+and in AOT code.  The call is disabled with `QORE_DISABLE_JIT_METHOD_FAST_ENTRY`.
+
+A call of a method of the object that the calling method runs on (`m()` or `self.m()` in a
+method of the same object) whose target cannot be overridden (a method of a final class or
+a final method: a `CallMethodDirect` or an `InvokeMethodDirect`, which the lowering emits
+only for such a target, after its self call target check) takes the fast entry of the
+method in the same way (qore#8168).  `collectBatchCallees()` collects the target under the
+rules above, and the method may be one of a base class of the class of the call (the class
+of the call is the class that the lookup starts in); `jitMethodFastEntry()` takes the index
+of the first argument (0: there is no receiver operand).  The entry is
+`qore_rt_try_enter_native_method_self_jit_v1()`: it enters the *current object*
+(`runtime_get_stack_object()`, as `qore_rt_call_method_fast()` takes it) with the checks of
+the entry above except the exact class (the target is final, so an object of any class is
+called), in the class scope of the variant called (`QoreNativeMethodContext`: a final method
+of a base class that reads its private members runs in the scope of the base class, also
+when a method of a derived class calls it); any refusal takes the runtime helper
+(`qore_rt_call_method_fast()`), which raises as the AST interpreter does.  A call of a
+method of a class that is not final and has no final method (`CallMethod`, a virtual call)
+and a recursion into the method that is being compiled as the root of the batch still go
+through the helper; within a batch a recursive method calls itself through its fast entry as
+a function does.  Both entries share one check, forced inline
+(`qore_rt_try_enter_native_method_object_jit()`): as its own function it made each call of
+the first entry 42 instructions dearer.  With library debugging
+`dbg_get_self_method_runtime_call_count()` counts the calls made through the helper.
+`JitSelfMethodFastEntry.qtest` checks that the calls make none,
+`JitSelfMethodFastEntrySemantics.qtest` the results, errors, call stacks and the entries
+taken or refused (a base method that reads a private member, narrowed containers,
+synchronized, self, closures, a call after the object deleted itself, a recursion and its
+runaway), and `JitSelfMethodFastEntryLifetime.qtest` the outcome of dropping the last
+reference or deleting the object while the called method runs, in every execution mode and
+in AOT code.  The call is disabled with `QORE_DISABLE_JIT_METHOD_FAST_ENTRY` as well.
+
 `JITStaticMethodDirectCalls.qtest`, `AOTPlainFunctionClassContext.qtest` and
 `PlainFunctionCallerContexts.qtest` (constructors, destructors, copy methods, closures,
 map and select, background expressions and modules compiled with
@@ -140,7 +204,9 @@ does nothing and leaves the call to the generic path:
   which it accepts as it is (`closureDirectArgsNeedNoBinding()`, as for a closure: an
   argument of exactly the parameter's type; an `auto` parameter takes the generic path);
 - the reference's Program, the explicit Program of its generic call, is the caller's
-  current Program, and its creator context is the current one
+  current Program or the function's own Program (a reference that another Program made
+  to its own function, or one taken with `Program::getCallReference()`, qore#8342), so
+  that the call needs no call Program, and its creator context is the current one
   (`ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()`: the same effective parse
   options as the creator recorded, the same kind of Program, and no sandbox provenance or
   origin restrictions recorded for the reference), so that the generic path would apply
@@ -157,8 +223,23 @@ does nothing and leaves the call to the generic path:
   of which read the variant's signature, is made before any Program is entered and
   without a reference to it, as entering one runs its thread entry handlers and charges a
   sandbox's budgets, and only there can the signature not be freed meanwhile
-  (qore#5822); a function of another Program, which can be deleted, takes the generic
-  path;
+  (qore#5822); a module's Program is held for the call (`QoreFunctionReferenceCall::pin`,
+  `QoreNativeCallProgramPin`) before anything of the variant's code is read (qore#8241).
+  The function may also run in the reference's Program when that is not the caller's
+  and not a module's (qore#8342): the reference keeps the Program allocated
+  (`FunctionCallReferenceNode::pgm`), and the admission holds it the same way, which
+  counts the thread in it without switching to it (no entry handler, no budget), so that
+  the checks cannot see its data freed and its deletion waits for the call; a Program
+  whose deletion has started refuses the hold, a miss that leaves no trace, and the
+  generic path refuses the call. That call is made by `qore_rt_call_fast_held()`, which
+  enters the Program as the generic path does (its context, entry handler, sandbox
+  budgets and isolation refusals; a parse or commit in progress refuses it) without a
+  count of its own (`ProgramThreadCountContextHelper::setHeld()`, qore#8250), and makes
+  the reference's Program the call Program context of the call, as the generic path
+  does (`QoreFunction::evalFunction()`: `ProgramCallContextHelper`), so that the frame of
+  the call records it. A function of another Program that the caller's Program imported
+  takes the generic path, as nothing keeps that Program allocated, and so does a
+  module's reference to its own function;
 - the callee's Program is not being deleted (`UserVariantBase::pgm_deleted`) and has no
   debugger attached (`qore_rt_debugger_attached()`, as `qore_rt_call_fast()` tests it).
 
@@ -272,9 +353,59 @@ call slot): the Program with the thread's count taken before its deletion is che
 started is refused as the call path refuses it), the runtime parse options of its code (`QoreRtUserCallOverrideHelper`),
 its call Program context (`QoreFunctionCallProgramContextHelper`, qore#7394) and the caller's Program for the frame of
 the call (qore#7101), then pushes the frame and calls the entry.  A callee of another Program without module lifetime
-takes the generic path, as the variant's signature could not be read before the Program is entered.  The admission's
+takes the generic path, as the variant's signature could not be read before the Program is entered; for a function of
+the reference's Program, that is the runtime's fast call through the reference, which holds the Program (qore#8342).  The admission's
 creator-context check of a function reference applies unchanged.  `callref-closure-entry.qtest` compares the results
 with the AST interpreter.
+
+### Binding of parameters at the fast entry
+
+A call that takes the fast entry of compiled code binds no parameter on the thread's local variable stack: the entry
+keeps each parameter in a native slot (`QoreIRToLLVM::preCreateLocalAllocas()`).  The call-site test
+(`qore_ir_fast_entry_args_need_no_binding()`) admits an argument whose type the parameter does not accept unchecked
+only by these rules, each with a kill switch that makes the calls it admits bound again:
+
+- unused container (step 1): a narrower hash or list for a parameter that the callee never reaches; no prologue work;
+  `QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY`
+- object (qore#8015, step 2a): an object of a class for a parameter of the type `object`, also across modules; the
+  prologue marks the object with a real reference; `QORE_DISABLE_AOT_OBJECT_PARAM_FAST_ENTRY`
+- plain container (step 2b): any hash for `hash` and any list for `list`, in the module of the callee; the prologue
+  copies a container with a complex type without it, as the binding does (`qore_rt_strip_plain_container_param()`);
+  `QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY`
+- insensitive read (step 2b): any hash for `hash<auto>` and any list for `list<auto>`, in the module of the callee,
+  when every use of the parameter is a read that cannot tell the container from a plain one
+  (`qore_ir_collect_insensitive_read_params()`); no prologue work;
+  `QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY`
+
+The kill switches of the plain container and object rules gate only the call-site test; the prologue of a function whose
+parameter has the plain type always makes its conversion (it returns a hash or list that has no complex type as it is,
+with no copy and no reference of its own).  A parameter whose argument the caller lends (the borrowed form: the entry
+takes no reference and the exit releases none) is converted by `qore_rt_strip_plain_borrowed_param()`, which returns
+NOTHING when the argument needs no copy and otherwise the owned copy, which the exit releases like the value of a local;
+only that copy makes the parameter take a reference (`qore_aot_fast_entry_param_takes_ref()` does not count a plain
+container parameter, whose copy is made only for an argument with a complex type).  The test of an argument that needs
+no copy is a few instructions of the helper (about 13 per parameter, measured 2026-12: plain-given calls cost 45 (jit)
+and 64 (qcc) instructions more per call than before the binding was done at the entry, which is what the strip costs).
+
+Memory that the copy of a container cannot allocate raises MEMORY-ALLOCATION-ERROR, as the binding on the runtime stack
+raises it (`instantiateFastCallParams()`): the conversion helpers (`qore_rt_strip_plain_container_param()`,
+`qore_rt_strip_any_param()`) catch the `std::bad_alloc`, leave the parameter holding the argument as given and raise in
+the sink, and the first instruction of the function checks the sink once (`entry_bind_check_pending`) and takes the
+exit of an exception, which releases every parameter; the body does not run.  The conversions
+(`map_get_plain_hash()`, `map_get_plain_list()`) release the argument only once the copy is made, so that a failed copy
+leaves the argument with its reference.  The same holds on the runtime stack: `UserVariantBase::setupCall()`, `instantiateFastCallParams()`,
+`instantiateInterpreterFastCallParams()` and the direct-parameter binding of the interpreter catch the `std::bad_alloc` of
+the conversion, raise MEMORY-ALLOCATION-ERROR and release the argument and the parameters bound before it, so that a
+failed copy raises the same exception on every path.  `AOTParamBindingAllocFailure.qtest` checks this in every mode.
+
+An object parameter marks its object with a real reference for the call, as the binding on the runtime stack marks the
+object of a variable (`check_lvalue_object_in_out()`, qore#8327), and the exit releases the mark with the value
+(`qore_rt_object_slot_release()`).  The parity is partial: the binding on the runtime stack marks the object that any
+variable holds, the fast entry only the object of a parameter whose type is `object` (a class-typed parameter keeps the
+object alive through the runtime stack of the caller, and a parameter of the type `auto`, or `any`, is not marked: an
+object that such a parameter holds as the only reference to it is not marked with a real reference while the function
+runs).  This is a known limit of the fast entry, not a difference that a program can observe through the reference
+counts the language exposes.
 
 ## Tiered Execution
 
@@ -1255,9 +1386,7 @@ size (78M host instructions per statement at level 3 between 48 and 96
 statements, 14M with the table). The hot functions of the perf rows have at
 most 168 operands (`run_tc()` of the tc row: 8 locals and 21 edges) and keep the
 inline form. `prepareIteratorCleanupArray()` uses the same budget. The
-temporaries are not affected: their exits keep the table calls that
-`gateExitCleanupCalls()` gates (qore#8197), and `inlineExitCleanupCalls()` still
-compares its releases with `getCleanupPhiBudget()`.
+temporaries have a rule of the same shape of their own, below (qore#8350).
 
 **The size reference mode.** The JIT's size budget (`QORE_JIT_MAX_LLVM_INSTRUCTIONS`,
 `jit_check_llvm_budget()` and `jit_check_llvm_function_budget()` in `QoreJIT.cpp`) is
@@ -1296,7 +1425,9 @@ it replaces in the size reference mode and record the reduction in its
 `prepareBoxedExitCleanupArray()` and `prepareIteratorCleanupArray()` record a table
 that the size reference mode would not take (`getExitPhiBudget()` is
 `getCleanupPhiBudget()` there); nested lowerings inherit the mode
-(`lowerNestedFunction()`).
+(`lowerNestedFunction()`). The budget bounds what LLVM's own per-pass limits do
+not: those limits, and the passes that have none (SROA), are listed in
+[`jit-compile-cost-budget.md`](jit-compile-cost-budget.md#llvms-per-pass-limits).
 
 `prepareIteratorCleanupArray()` applies the identical treatment to
 `iterator_cleanup_allocas` and `qore_rt_iterator_cleanup_frame()`. Iterator
@@ -1306,17 +1437,113 @@ edge count.
 
 The release of the statement temporaries at the exits (`emitExitStatementCleanup()`
 and `emitInvokeCleanup()`) is emitted as a `qore_rt_cleanup_run_frame()` call
-at every exit of a function with 32 or more temporaries, which bounds the code
-of a function with many exits (qore#5989). The call reads every entry of its
-table, about 8 instructions for an empty slot, also at a return taken before
-any temporary holds a value. Once the function is lowered,
+at every exit of a function whose cleanup tables are active, which bounds the
+code of a function with many exits (qore#5989). The call reads every entry of
+its table, about 8 instructions for an empty slot, also at a return taken
+before any temporary holds a value. Once the function is lowered,
 `QoreIRToLLVM::inlineExitCleanupCalls()` decides the form of the calls.
 
 Replacing them with the inline sequence of their emitter (qore#7905) makes the
 slots SSA values merged at every exit, with a call site for each release: the
-register allocation of those made the JIT compile time of a function with
-32 or more temporaries grow with exits x temporaries (2.3x per statement for a
-48-statement function, qore#8197). So the calls stay, and
+register allocation of those makes the JIT compile time of a function grow with
+exits x temporaries (2.3x per statement for a 48-statement function with 32
+temporaries, qore#8197), while the call costs the hot path of a small function
+(+15 to +78 Ir per row iteration with the calls at every exit, qore#8350).
+
+**The temporaries' rule (qore#8350)** has the shape of the boxed exit-cleanup
+rule above (`prepareBoxedExitCleanupArray()`): a budget of the product, decided
+at finalization where the counts are known, with a split form instead of a step.
+The three rules side by side:
+
+| Rule | Releases | Decided by | Default | Over the budget |
+|---|---|---|---|---|
+| boxed exit cleanup (`prepareBoxedExitCleanupArray()`, qore#8186) | entry, parameter and IR-only local slots at the error return | slots x predecessors of `error_return_block` (`getExitPhiBudget()`) | 192 in the JIT, 4096 in AOT code | all the slots in a table, one call |
+| temporaries at the exits (`inlineExitCleanupCalls()`, qore#8350) | statement temporaries at each exit | inline releases over all exits (`getExitCleanupInlineCap()`) | 256 | the oldest temporaries inline, the newer ones with a call per exit |
+| temporaries of the sequences (`emitTempReleaseSequence()`, qore#8350) | statement temporaries at statement ends and exception or error-return edges | registration index of each temporary (`getTempReleaseInlineTemps()`) | 32 | temporaries from that index with a call for each run of them |
+
+The temporaries registered first are released inline at
+every exit, up to `getExitCleanupInlineCap()` inline releases over all the exits
+(`QORE_JIT_EXIT_CLEANUP_INLINE_CAP`, 256 by default; 0 gates every call), and
+the calls release the others, with tables of their own
+(`exit_cleanup_subtables`); the inline releases of an exit follow its call, as
+the call releases the newer temporaries, so the order is that of the inline
+sequence over all of them (LIFO). The split is by registration order and the
+same at every exit, so that a slot is either released inline everywhere, and
+stays an SSA value, or by the calls, which make it a slot of the cleanup frame.
+A temporary or an exit more adds an inline release up to the cap and a table
+entry after it: the code size and compile time grow with temporaries and exits
+without a step (before, a function went from the inline form to the calls at 32
+temporaries, and the inline form below the step was the larger one: int-sub-dbg
+1877 LLVM instructions at 31 temporaries, 1614 at 33). A function within the
+cap has exactly the code of the inline form (the hot functions of the perf rows
+have at most 108 releases: 12 temporaries x 9 exits); a function over it keeps
+the inline releases of the cap and its compile cost stays bounded by it, at the
+price of a call for the newer temporaries at each exit, and functions of 32 or
+more temporaries within the cap are now inline.
+
+The release sequences of the statements and of the exception edges
+(`emitTempReleaseSequence()`, and the ordered error-return edges of
+`finalizeOrderedErrorReturnEdges()`, whose shared releases (qore#7174) stay
+shared) follow the same principle with a split of their own: the first
+`getTempReleaseInlineTemps()` temporaries of the function in registration order
+(`QORE_JIT_TEMP_RELEASE_INLINE_TEMPS`, 32 by default; 0 releases every
+temporary with a table) are released inline by every sequence,
+and the others with one `qore_rt_cleanup_release_frame_slots()` call for each
+run of them in a sequence, with a table of their entries of its own (before, a
+sequence of 16 or more temporaries was released with a call). A table makes the
+slots of its temporaries slots of the cleanup frame, a cost of the hot path (+34
+to +434 Ir per row iteration with the calls for every sequence), so the number
+covers the temporaries of the hot functions of the perf rows; as the tables are
+the calls' own, a sequence's table no longer makes every temporary of the
+function a slot of the frame, nor keeps the calls at the exits (`other-reads`).
+The exits release no temporary inline that the sequences release with a table
+(their split is at most this number), so the temporaries of a function released
+inline form one set: those registered before one split, which stay SSA values,
+while the others are slots of the frame (asserted in a debug build). A temporary
+more adds an inline release or a table entry to the sequences that release it.
+At the exits, the newest temporary is above the split once the cap is reached,
+so it adds a table entry (and a call at the exits that had none) and leaves the
+split as it is; an exit more, or a temporary registered before others, can lower
+the split, which replaces the inline releases of the temporaries above it with
+entries of the calls' tables at each exit: then the instructions can drop by a
+few (about 2 for each inline release, against about 7 for each call added), and
+the compile cost, which grows with the inline releases, stays bounded by the cap
+(ir/TempReleaseSplit.qtest checks the sizes around 16 and 32 temporaries).
+
+The inline releases of the sequences are repeated in each sequence that
+releases the first temporaries, so a function with thousands of statements that
+hold temporaries (the 2700 of `big()` in qore/threads/FrameCheckStack-1.qtest)
+had about 2600 of them, and went over the JIT's compile budget
+(`QoreJIT::getMaxJITLLVMInstructions()`, 52000 at opt level 3) that its table
+form was within (qore#8411). They are bounded per function by
+`getTempCodeBudget()` (`QORE_JIT_TEMP_CODE_BUDGET`, 256 by default; 0: no
+limit): the release sequences count their inline releases that tables could
+make instead (`temp_release_budget_releases`, of the temporaries with an entry
+in the table: `hasTempReleaseTableEntry()`; a release that the ordered
+error-return edges share counts once), and the first sequence that would take
+them over it (`checkTempReleaseInlineBudget()`) sets the function's split
+(`temp_release_inline_temps`) to 0, so that
+it and the later sequences release every eligible temporary (one that has a
+table entry) with the tables, and the exits release none of them inline (their
+split follows it). The releases of the temporaries without an entry stay inline
+and do not count; once the table has overflowed (a slot that cannot be a slot of
+the frame, or more slots than the rough capacity estimate) none has one, a
+defensive path that no test exercises.
+The temporaries that the earlier sequences released inline are slots of the
+cleanup frame then, which their inline releases read. The same budget, a second
+bound of the one knob, bounds the stores of the `temps_held` flag of the gated exit calls (below), which grow with
+the statements that hold temporaries too: over it, the calls are not guarded
+with the flag. A function without a cleanup frame has no tables and releases its
+temporaries inline whatever the budget. The functions of the perf rows have at
+most 203 inline releases in their sequences (the top-level code of
+bench-hasheq.q; 23 in a function), within the budget (ir/TempCodeBudget.qtest).
+
+Both budgets are the same in every mode (JIT, the size reference mode and AOT),
+so they record no size reduction (`SizeReductions`). `QoreIRToLLVM.cpp` is in
+the qcc format fingerprint, so the AOT modules are rebuilt with the new form.
+
+The calls that stay, and all the calls of a function that keeps them for their
+releases (`kept=gated`, `budget` and `big-fn`), are gated:
 `QoreIRToLLVM::gateExitCleanupCalls()` decides each one from a forward data
 flow over the CFG of whether each slot of the two tables may hold a value (on
 some path) and must (on every path): a store of a constant NOTHING into a slot
@@ -1339,26 +1566,27 @@ terminator in every block. Then for each call:
   value there, in their order, from a table of its own
   (`exit_cleanup_subtables`, made by `finalizeCleanupFrame()`).
 
-This applies to the calls of a function that keeps them (`kept=gated`, or
-`budget` and `big-fn`) unless another reader of the tables (an exception edge
-that releases 16 or more temporaries with
-`qore_rt_cleanup_release_frame_slots()`), an initializer or `optnone` keeps
-them as they are. The inline sequences replace the calls only in a function whose
-releases are at most `getExitCleanupInlineCap()`
-(`QORE_JIT_EXIT_CLEANUP_INLINE_CAP`, 0 by default) and when all of these hold:
+The calls stay for all their releases (`kept=<reason>`), gated unless another
+reader of the tables, an initializer or `optnone` keeps them as they are, when:
 
-- the calls are the only readers of `invoke_cleanup_table` and
-  `exit_temp_cleanup_table`;
-- the total of their releases is at most `getCleanupPhiBudget()` (0: no limit);
-- the function is no initializer (`__const_init::` and the others), which runs
-  once;
-- the function is optimized and the added blocks do not make it reach qcc's
-  `--big-fn-threshold` (`getBigFunctionThreshold()`).
+- the cap is 0 (`gated`);
+- other code reads `invoke_cleanup_table` or `exit_temp_cleanup_table`
+  (`other-reads`: a `qore_rt_cleanup_release_frame_slots()` call of a release
+  sequence over its budget);
+- the inline releases exceed `getCleanupPhiBudget()` (`budget`; 0: no limit);
+- the function is an initializer (`__const_init::` and the others), which runs
+  once (`init`);
+- the function is not optimized (`optnone`), or the added blocks would make it
+  reach qcc's `--big-fn-threshold` (`big-fn`, `getBigFunctionThreshold()`).
 
 `QORE_IR_OPT_STATS` prints the choice for each function (`temp-exit-cleanup ...
-table=<0|1> gated=<0|1> removed=<n> flagged=<n> narrowed=<n> kept=<reason>
-gate-fail=<reason>`), and the debug-only `dbg_get_cleanup_run_frame_count()`
-counts the calls of the helper in the thread (ir/CleanupFrameTableBudget.qtest).
+table=<0|1> gated=<0|1> removed=<n> flagged=<n> narrowed=<n> frame-writes=<n>
+inline=<n> split=<n> seq-inline=<n> seq-table=<n> kept=<reason>
+gate-fail=<reason>`: `inline` is the releases put in the place of the calls,
+`split` the number of temporaries released inline, `seq-inline` and `seq-table`
+the releases of the release sequences, inline and by tables), and the debug-only
+`dbg_get_cleanup_run_frame_count()` counts the calls of the helper in the thread
+(ir/CleanupFrameTableBudget.qtest, ir/TempReleaseSplit.qtest).
 
 A third instance of the pattern lives on the temp-boundary path.
 `flushLocalReloadStateAtTempBoundary()` emitted a two-block NOTHING test per
@@ -1415,6 +1643,71 @@ of at most 8 bytes keeps the inline form (the invoke and exit tables stop at
 it), and a finalization that finds one anyway refuses the function. Only the
 allocas of the tables that are read move, so every ordinary function, which
 uses no table, keeps its allocas and their promotion.
+
+**The frame is made after the optimizer (qore#8380).** As an alloca, the frame had
+a user for each slot address, the memset and each helper call given it (about
+5,600 in a function of 800 statements), and SROA, which has no limit on the uses
+that it walks, walked all of them on each of its runs before giving up on the
+escaping alloca. So `finalizeCleanupFrame()` makes the frame with a call of
+`qore.frame.new(i64 <slots>)` (`getCleanupFrameFunction()`: `nounwind willreturn
+memory(inaccessiblemem: readwrite)`; the call's result is `nonnull align 8
+dereferenceable(8 * slots)`, not `noalias`), and the slots stay constant GEPs of
+its result, so that alias analysis still tells the slots apart (store forwarding
+and dead-store elimination between slots work as before).
+`QoreIRToLLVM::lowerCleanupFrames()` makes each call an alloca after the
+optimization passes, before `sinkFrameSlotAddresses()` (the two JIT compile paths,
+`optimizeModule()`'s callers in `QoreJIT.cpp`, and `emitObjectFile()` of qcc), at
+every optimization level: in the call's place in the entry block, after the
+allocas that the inliner moved there, so the stack frame has the layout of the
+alloca. The frame of an inlined callee would be a call in the body of its caller,
+which would become an alloca at the start of the entry block without the lifetime
+markers that the inliner gives the allocas that it moves (lifetime markers are
+only for allocas, and LLVM 22 rejects others), so that several inlined frames
+would take the sum of their sizes on the stack, not the largest. Nothing in the
+code forbids inlining a function that has a frame (the fast entries of batch
+callees are `inlinehint`), but none is inlined: the frame is only made for a
+function whose cleanup goes through the runtime's tables (more than
+`DefaultExitCleanupInlineCap` releases at its exits, handler, iterator or
+reload-chain tables), and LLVM's cost of inlining even the smallest generated
+function is far above its threshold (325 for `inlinehint` at O3): 1400 for a fast
+entry that returns `("t" + n).size()`, which has no frame, and 1885 for one that
+returns the sum of the sizes of two such strings with a frame of 6 slots
+(`QORE_JIT_EXIT_CLEANUP_INLINE_CAP=0`; LLVM's inline remarks on the module of qcc
+with its allocas moved to the entry block, as in the JIT); a fast entry of qcc
+with a debugger entry (`emitAOTDebugFastEntry()`) has an alloca outside its entry
+block, which LLVM never inlines. The frames made and lowered (the `cleanup-frame`
+and `cleanup-frame-lowered` lines of `QORE_IR_OPT_STATS`) are in the same
+functions for the cgrows bench scripts in the JIT and with qcc -O3 and for the
+Util, Mime, FsUtil and HttpServerUtil modules with qcc -O3 (234 frames), and in
+small programs whose every function has a frame
+(`QORE_JIT_EXIT_CLEANUP_INLINE_CAP=0`). The declaration is `nomerge`, so that
+SimplifyCFG never sinks two calls into one whose size is a phi; a call whose size
+is not a constant fails an assertion and, in a release build, the function is
+refused. TailCallElim marks a call `tail` only if it cannot reach an alloca of its
+caller, and it does not see the call as one, so it marks the memset of the frame
+and could mark the calls given the frame or made after it escapes; the lowering
+clears those markers with the walk of TailCallElim (`AllocaDerivedValueTracker`)
+on the new alloca, so a sibling call never runs after the stack frame that holds
+the slots is released. The optimized code differs from that of the alloca only in
+accesses to the frame: dead-store elimination drops a store that the caller cannot
+see after a return or an unwind only into an alloca, and GVN and EarlyCSE forward
+the zeros of the memset across calls only into an alloca that has not escaped yet,
+so with the intrinsic some `store i64 0` to slots before an exit stay, the slots
+that the stack-overflow path releases are loaded and released although they still
+hold the zeros of the memset, and the memset is not shortened to the slots that
+are read (`noalias` on the call does not change this). The machine code of the
+bench loops of the #8317 rows is identical apart from the large top-level code of
+`q` and `o`; `ir/JITCleanupFrameIntrinsic.qtest` checks that the optimized IR of
+the JIT and of qcc with and without the intrinsic differs only in frame accesses.
+A module that still declares `qore.frame.new` at code generation (a call would be
+an unresolved symbol) is refused (`checkCleanupFramesLowered()`, before
+`addIRModule()` and in `codegenModuleToObjectOnce()`): the JIT keeps the function
+on the IR tier and qcc fails. `QORE_JIT_DISABLE_FRAME_INTRINSIC` makes the alloca
+at once in the JIT and in qcc, for diagnosis only. `QORE_IR_OPT_STATS` prints
+`cleanup-frame ... frame=intrinsic|alloca` at the finalization and
+`cleanup-frame-lowered function=... slots=... untailed=...` for each lowered
+frame. The compile cost and the LLVM limits that matter here are in
+[`jit-compile-cost-budget.md`](jit-compile-cost-budget.md#the-cleanup-frame).
 
 Two details matter for correctness. The runtime helper releases slots in LIFO
 order, so the slots are recorded in order and the values are released in

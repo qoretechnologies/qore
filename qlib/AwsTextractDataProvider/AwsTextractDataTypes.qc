@@ -79,7 +79,7 @@ public class AwsTextractBlockDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "TextType": {
-                "display_name": "Text Type",
+                "display_name": "Text type",
                 "desc": "For `WORD` blocks: `PRINTED` or `HANDWRITING`.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -152,7 +152,7 @@ public class AwsTextractDetectDocumentTextRequestDataType inherits HashDataType 
                     "with `document_path` and the `s3_*` fields.",
             },
             "document_path": {
-                "display_name": "Document Path",
+                "display_name": "Document path",
                 "short_desc": "Local file path to read and upload as bytes",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Local file path.  The file is read and uploaded as "
@@ -249,7 +249,7 @@ public class AwsTextractAnalyzeDocumentRequestDataType inherits HashDataType {
                     "for source-selection rules.",
             },
             "document_path": {
-                "display_name": "Document Path",
+                "display_name": "Document path",
                 "short_desc": "Local file path to read and upload as bytes",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Local file path.  The file is read and uploaded as `Bytes`.",

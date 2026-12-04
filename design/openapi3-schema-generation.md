@@ -60,6 +60,7 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
 | `@desc` | Detailed description (can be multi-line with `\` continuation) | No |
 | `@params` | Parameter definitions | No |
 | `@return` | Return type and field descriptions | No |
+| `@status` | Explicit three-digit HTTP success status, from 200 through 399 | No |
 | `@error` | Error response codes and descriptions | No |
 | `@perms` | Required permissions | No |
 | `@since` | Version when endpoint was added | No |
@@ -70,6 +71,12 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
 | `@x-ai-tool-name` | LLM-facing tool-name override for MCP/agent gateways (output as `x-ai-tool-name` extension) | No |
 | `@content_type` | Response MIME type override (e.g., `application/x-yaml` for file downloads) | No |
 | `@ENDSCHEMA` | Marks the end of schema documentation | Yes |
+
+An endpoint can override its method’s default with `@status 202`, for example when a POST queues work.
+A declared `@return` supplies the response schema. For 204, 205 or 304 the generator omits the body.
+Redirects (300, 301, 302, 303, 307 and 308) publish a `Location` response header and omit the body.
+An explicitly annotated HEAD response also omits its body. If `@error` names the same code, `@status` takes precedence.
+Without `@status`, POST uses 201, DELETE without a declared return uses 204, and other operations use 200.
 
 ### Parameter Definitions
 

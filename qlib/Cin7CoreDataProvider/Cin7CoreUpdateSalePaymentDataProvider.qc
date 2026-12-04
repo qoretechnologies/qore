@@ -148,7 +148,7 @@ public class Cin7CoreUpdateSalePaymentRequestDataType inherits HashDataType {
             },
             "PaymentMethod": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Method",
+                "display_name": "Payment method",
                 "short_desc": "Payment method",
                 "desc": "The method of payment (e.g., Cash, Credit Card, Bank Transfer)",
             },

@@ -32,7 +32,7 @@ public class KitDeleteCustomFieldRequestDataType inherits HashDataType {
         const Fields = {
             "custom_field_id": {
                 "type": StringType,
-                "display_name": "Custom Field ID",
+                "display_name": "Custom field ID",
                 "short_desc": "The custom field ID to delete",
                 "desc": "The unique identifier of the custom field to delete",
                 "required": True,

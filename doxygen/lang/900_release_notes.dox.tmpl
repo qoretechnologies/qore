@@ -90,6 +90,11 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par The Garbage Collection Option Has the Name of Its Constant
+    The entry of @ref Qore::Option::HAVE_DETERMINISTIC_GC "HAVE_DETERMINISTIC_GC" in @ref Qore::get_qore_option_hash()
+    "get_qore_option_hash()" and @ref Qore::get_qore_option_list() "get_qore_option_list()" has the constant's name; it
+    was misspelled \c HAVE_DETEMINISTIC_GC (<a href="https://github.com/qoretechnologies/qore/issues/8357">issue 8357</a>).
+
     @par Reloading Modules During Process Shutdown Raises LOAD-MODULE-ERROR on Cycles
     Loading a module from a destructor during process teardown now tears down late-loaded modules in dependency order
     before their providers, and refuses reloading a module currently being unloaded or reloading an already-unloaded
@@ -153,6 +158,12 @@
     %Program or set it up at module load or for unrestricted callers (\c SANDBOX-ACCESS-ERROR; see
     @ref sandbox_lent_program_information; <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>).
 
+    @par The Release of a Thread's Resources Calls the Close Notification of a Persistent HTTP Handler
+    When the resources of a thread on which an HTTP handler is persistent are released, the handler's close
+    notification is called (see
+    @ref HttpServer::AbstractHttpRequestHandler::notifyClosed() "AbstractHttpRequestHandler::notifyClosed()");
+    before, it was removed without the call (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>).
+
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
     128 + the number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its
@@ -161,8 +172,8 @@
     @par Data Provider Labels Are in Sentence Case
     @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders a display name
     in sentence case in English and without a locale (ex: \c "max_tokens_per_request" -> \c "Max tokens per request"),
-    and the data provider modules' action names follow; code that compares a display name with a literal in title
-    case must change (<a href="https://github.com/qoretechnologies/qore/issues/6784">issue 6784</a>).
+    and the same style applies to action, connection, field and option labels across data providers. Code that
+    compares display text with title-case literals may need updating (<a href="https://github.com/qoretechnologies/qore/issues/6784">issue 6784</a>).
 
     @par Closures Run in the Program That Compiled Them
     A closure created in a method of a class imported from another @ref Qore::Program "Program" runs in the %Program
@@ -1628,7 +1639,37 @@
     selecting those variants as a call in that code does, instead of the public variant of the object's class's method
     (<a href="https://github.com/qoretechnologies/qore/issues/7456">issue 7456</a>).
 
+    @par Choosing a Raw Datasource Target
+    The @ref sandbox_raw_datasources "raw datasource policy" governs whether sandboxed code can choose a connection
+    target. A disallowed target setter or an attempt to open a target chosen without permission raises
+    \c DATASOURCE-ACCESS-DENIED. Code restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" can use a
+    host-chosen datasource (see @ref sandbox_raw_datasource_host_duties and <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Data Breakpoints
+    A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local or closure-bound
+    variable, a member of an object or an element of its value, with conditions and hit conditions
+    (@ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"), also in \c qdbg (\c watch),
+    Visual Studio Code and \c qdbg-mcp (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
+
+    @par Automatic PCRE2 JIT Disabling Under Valgrind
+    %Qore disables PCRE2 regex JIT automatically under any Valgrind tool (always on Linux; elsewhere when built with
+    \c <valgrind/valgrind.h>); set \c QORE_PCRE2_NO_JIT=0 to force JIT on under Valgrind or \c QORE_PCRE2_NO_JIT=1 to
+    disable it explicitly (see @ref environment_variables;
+    <a href="https://github.com/qoretechnologies/qore/issues/8475">issue 8475</a>).
+
+    @par Checked Method Overrides (\@override)
+    Instance methods can be marked with \c \@override to require at parse time that an accessible inherited variant
+    with an exact matching resolved parameter signature exists, catching stale overrides that would otherwise silently
+    become separate overloads (see @ref override_methods;
+    <a href="https://github.com/qoretechnologies/qore/issues/8386">issue 8386</a>).
+
+    @par Relocated Installations Find Their Modules
+    On UNIX systems, an installation moved or copied to another prefix loads its modules and expands
+    <tt>${QORE_PREFIX}</tt> from that prefix, recognized by the install marker that <tt>cmake --install</tt> writes
+    beside \c libqore (see @ref module_relocated_install;
+    <a href="https://github.com/qoretechnologies/qore/issues/8434">issue 8434</a>).
+
     @par Strict List and Hash Element Reads
     @ref <list>::at() "<list>::at()" and @ref <hash>::at() "<hash>::at()" raise \c LIST-INDEX-ERROR or
     \c HASH-KEY-ERROR for a missing element instead of returning @ref nothing, and @ref <list>::get() "<list>::get()"
@@ -1709,6 +1750,11 @@
     Binary modules capture and apply the same context with the new \c QoreCallContext and \c QoreCallContextHelper
     classes (\c qore/QoreCallContext.h; additive in module API 2.4; see @ref interruptible_io_call_context;
     <a href="https://github.com/qoretechnologies/qore/issues/8158">issue 8158</a>).
+
+    @par Locale-Independent Float Text in the C++ API
+    Binary modules that write a data format append a float as \c "%.*g" writes it in the C locale, whatever numeric
+    locale is set, with \c q_concat_float_g() (\c QORE_HAS_CONCAT_FLOAT_G;
+    <a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>).
 
     @par Waiting in an Asynchronous I/O Callback
     @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
@@ -2249,6 +2295,11 @@
     whoever configures a datasource decides what its options may do; see @ref sandbox_datasource_options
     (<a href="https://github.com/qoretechnologies/qore/issues/5741">issue 5741</a>).
 
+    @par Sandbox Policy for Raw Datasources
+    Hosts can configure @ref Qore::SandboxManager::setRawDatasourcePolicy() "SandboxManager::setRawDatasourcePolicy()"
+    and libraries can query @ref Qore::SandboxManager::isRawDatasourceCreationAllowed() "isRawDatasourceCreationAllowed()"
+    before creating a datasource for a caller (see @ref sandbox_raw_datasources).
+
     @par DBI Drivers Can Identify Options That Choose the Connection Destination
     Drivers that declare @ref Qore::SQL::DBI_CAP_DESTINATION_OPTIONS "DBI_CAP_DESTINATION_OPTIONS" mark the options
     that choose a connection target with \c QDBI_OPT_DESTINATION so that %Qore checks their setters when opening the
@@ -2376,6 +2427,12 @@
     \c qore_cancel_scope_enter() (\c QoreCancelScopeHelper) bounds module code with a cancellation scope; see
     @ref cancel_scopes and @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
 
+    @par C++ API: Pending Class Types
+    A binary module that creates classes at run time can use the type of a class that is still being created in its
+    signatures and member declarations with the new \c QorePendingClass (\c qore/QorePendingClass.h), global or
+    scoped to a %Program, whose types are the class's types once the module binds them to it
+    (<a href="https://github.com/qoretechnologies/qore/issues/7703">issue 7703</a>).
+
     @par C++ API: Declarations Report Their Program
     \c TypedHashDecl::getProgram() and \c QoreEnumDecl::getProgram() return the %Program that owns a declaration, and
     \c qore_register_program_cleanup_callback() lets a module release data it caches for a %Program's declarations
@@ -2490,6 +2547,18 @@
     @ref Qore::get_startup_environment() "get_startup_environment()" and the C++ functions
     \c qore_get_startup_environment() and \c qore_get_startup_environment_value() return the environment as it was
     when the library was initialized, which later changes do not affect (issue #8215).
+
+    @par C++ API: Variants That Their Module Can Make Uncallable
+    With @ref CONDITIONAL_ACCESS "QCF_CONDITIONAL_ACCESS", a module can tell the run-time overload search which
+    builtin methods or constructors are callable. If every matching variant is refused, the best match runs so the
+    module can report its error. The SDK advertises this interface with \c _QORE_HAS_QCF_CONDITIONAL_ACCESS
+    (<a href="https://github.com/qoretechnologies/qore/issues/8285">issue 8285</a>).
+
+    @par C++ API: Modules With Isolated Library Dependencies
+    A binary module that declares \c QORE_MODULE_ISOLATED_DEPENDENCIES is loaded on Linux with glibc so that it and its
+    libraries bind to their own dependencies and not to another version of a library that another module loaded, and
+    \c qore_module_dependencies_isolated() tells it whether it was (\c _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES;
+    <a href="https://github.com/qoretechnologies/qore/issues/8402">issue 8402</a>).
 
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
@@ -2617,6 +2686,8 @@
       - see @ref dataprovider_v3_12 for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
+      - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible
+        @ref datasourceprovider_raw_datasources "host-configured providers", a snapshot identifying the host's choice
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
@@ -2627,6 +2698,7 @@
     - @ref debugcmdlineintro "DebugCmdLine" module
       - conditional breakpoints, logpoints, exception filters, the \c eval command and the commands of other
         debuggers, and JSON output for coding agents (see @ref debugging_qdbg)
+      - the \c watch command for data breakpoints (see @ref debugging_data_breakpoints)
       - \c qdbg-server listens on \c 127.0.0.1 by default and can require a token (see @ref debugging_remote)
       - see @ref dcl_v0_1_3 for all changes
 
@@ -2636,6 +2708,7 @@
     - @ref debugprogramcontrolintro "DebugProgramControl" module
       - stopped threads read and set variables and evaluate expressions; breakpoints have conditions, hit conditions
         and log messages
+      - data breakpoints, which all clients share (see @ref debugging_data_breakpoints)
       - see @ref dc_v0_1_3 for all changes
 
     - @ref debugutilintro "DebugUtil" module
@@ -2930,6 +3003,8 @@
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
+      - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",
+        including one-click unsubscribe fields and file uploads
       - JSON and YAML bodies in another encoding are converted to UTF-8 before they are parsed
       - the Swagger module can be loaded first by code without terminal I/O
         (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
@@ -3043,8 +3118,8 @@
       - see @ref util_3_0 for all changes
 
     - @ref vscdebugadapterintro "VscDebugAdapter" module
-      - variables shown as trees, expression evaluation, conditional breakpoints, logpoints, column breakpoints and
-        step-in targets in Visual Studio Code (see @ref debugging_vscode)
+      - variables shown as trees, expression evaluation, conditional breakpoints, logpoints, column breakpoints, data
+        breakpoints and step-in targets in Visual Studio Code (see @ref debugging_vscode)
       - see @ref vda_v0_3 for all changes
 
     - @ref websocketclientintro "WebSocketClient" module
@@ -3113,7 +3188,8 @@
     - @ref tokenizerintro "tokenizer": <a href="https://huggingface.co/">HuggingFace</a>-compatible text
       tokenization with Unicode normalization, UTF-8 byte offsets and decoder sequences
     - @ref yamlintro "yaml": YAML parsing and serialization, formerly an external module, with its companion
-      modules; the standard modules require it
+      modules. The standard modules require it. See @ref yaml_bundled_3_0 for changes to the quoting and reading of
+      YAML mapping keys
 
     @subsection qore_3_0_0_new_user_modules New User Modules
     - @ref a2aclientintro "A2aClient": client API for A2A (Agent-to-Agent) agents
@@ -3176,7 +3252,9 @@
     - @ref connectdataproviderintro "ConnectDataProvider": data provider and connection APIs for Connect RPC
     - @ref constantcontactdataproviderintro "ConstantContactDataProvider": data provider for Constant Contact
     - @ref constantcontactrestclientintro "ConstantContactRestClient": REST client for the Constant Contact API
-    - @ref convertapidataproviderintro "ConvertApiDataProvider": data provider for ConvertAPI file conversion
+    - @ref convertapidataproviderintro "ConvertApiDataProvider" converts files through ConvertAPI. Its
+      @ref ConvertApiDataProvider::ConvertApiConvertHtmlToPdfDataProvider "HTML-to-PDF action" can turn HTML form
+      controls into fillable PDF fields with \c ConvertFormFields
     - @ref convertapirestclientintro "ConvertApiRestClient": REST client for the ConvertAPI file conversion API
     - @ref customeriodataproviderintro "CustomerIoDataProvider": data provider for Customer.io marketing automation
     - @ref customeriorestclientintro "CustomerIoRestClient": REST client for the Customer.io App and Track APIs
@@ -3310,7 +3388,8 @@
     - @ref onedriverestclientintro "OneDriveRestClient": REST client for Microsoft OneDrive
     - @ref onerecordclientintro "OneRecordClient": IATA ONE Record client for air cargo data sharing
     - @ref onerecordserverhandlerintro "OneRecordServerHandler": IATA ONE Record server handler
-    - @ref openapi3intro "OpenApi3": OpenAPI 3.x schemas for REST APIs
+    - @ref openapi3intro "OpenApi3" generates OpenAPI 3.x schemas for REST APIs and lets a
+      @ref openapi3_schema_block "schema block" specify an HTTP success status with <tt>\@status</tt>
     - @ref openapi3dataproviderintro "OpenApi3DataProvider": data provider API for OpenAPI 3.0 / 3.1 schemas
     - @ref opensearchdataproviderintro "OpenSearchDataProvider": data provider and vector store for OpenSearch
     - @ref opensearchloggerappenderintro "OpenSearchLoggerAppender": logger appender for OpenSearch
@@ -3363,7 +3442,8 @@
     - @ref sharepointdataproviderintro "SharePointDataProvider": data provider for Microsoft SharePoint
     - @ref shippodataproviderintro "ShippoDataProvider": data provider for Shippo shipping
     - @ref shipporestclientintro "ShippoRestClient": REST client for the Shippo API
-    - @ref shipstationdataproviderintro "ShipStationDataProvider": data provider for ShipStation shipping
+    - @ref shipstationdataproviderintro "ShipStationDataProvider" provides shipping actions whose find operations
+      expose each provider's search options, including order number for orders
     - @ref shipstationrestclientintro "ShipStationRestClient": REST client for the ShipStation API
     - @ref smartsheetdataproviderintro "SmartSheetDataProvider": data provider for Smartsheet
     - @ref smartsheetrestclientintro "SmartSheetRestClient": REST client for the Smartsheet API
@@ -3392,8 +3472,9 @@
     - @ref unleasheddataproviderintro "UnleashedDataProvider": data provider for Unleashed inventory management
     - @ref unleashedrestclientintro "UnleashedRestClient": REST client for the Unleashed API
     - @ref unstructureddataproviderintro "UnstructuredDataProvider": Unstructured.io document, workflow and
-      @ref unstructureddataproviderextract "structured data extraction" actions with processing
-      locality and billing metadata (issue #8146)
+      @ref unstructureddataproviderextract "structured data extraction" actions with processing locality and billing
+      metadata (issue #8146). Its @ref unstructureddataproviderpartition "partitioning action" can expand typographic
+      ligatures in the extracted text (issue #8370)
     - @ref unstructuredrestclientintro "UnstructuredRestClient": REST client for the Unstructured.io APIs
     - @ref urldownloaderintro "UrlDownloader": URL downloads with progress, time limits and cancellation; the
       engine of \c qget
@@ -3424,6 +3505,50 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
+      @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
+      embedding application or a module sets with \c setlocale()
+      (<a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>)
+
+    - @ref integer_overflow "integer arithmetic wraps at 64 bits and shift counts are taken modulo 64". A
+      @ref range_operator "range", @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" or a list slice can end at the smallest or
+      the largest integer instead of running out of memory, and @ref <int>::toBase() "<int>::toBase()" converts the
+      smallest integer instead of crashing (<a href="https://github.com/qoretechnologies/qore/issues/8330">issue 8330</a>)
+
+    - @ref Qore::Option::HAVE_DETERMINISTIC_GC "HAVE_DETERMINISTIC_GC" is @ref False with <tt>qore -g</tt>, so code can
+      tell that cycles are not collected; @ref Qore::get_qore_option_hash() "the option lists" report it, and
+      @ref Qore::Option::HAVE_SIGNAL_HANDLING "HAVE_SIGNAL_HANDLING" with <tt>qore -b</tt>, as the constants do
+      (<a href="https://github.com/qoretechnologies/qore/issues/8357">issue 8357</a>)
+
+    - security fix: the runtime imports of the system API
+      (@ref Qore::Program::importSystemClasses() "Program::importSystemClasses()" and the other
+      <tt>importSystem*()</tt> methods) honour the @ref locked_parse_options "lock of the parse options" and change
+      nothing when they are refused (<a href="https://github.com/qoretechnologies/qore/issues/8325">issue 8325</a>)
+
+    - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
+      \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)
+
+    - \c "%n" and \c "%N" in @ref Qore::sprintf() "sprintf()" write a negative float NaN as \c "-nan.0" like the
+      other string conversions (it was \c "nan"), and its float conversions write a NaN with its sign on every platform
+      (<a href="https://github.com/qoretechnologies/qore/issues/8393">issue 8393</a>)
+
+    - an HTTP header with a float NaN or infinity value is sent as one line; the \c ".0" of the value was sent
+      after the line end (<a href="https://github.com/qoretechnologies/qore/issues/8393">issue 8393</a>)
+
+    - \c qdbg-remote and \c qdbg-vsc-adapter end a wait for an answer of their debug server at once when the
+      connection ends, and <tt>-w -1</tt> waits for answers without a time limit (see @ref debugging_remote and
+      @ref debugging_vscode)
+
+    - the \c INVALID-DATE message of a string that @ref Qore::date(string) "date(string)" or
+      @ref Qore::TimeZone::date(string) "TimeZone::date(string)" cannot read quotes an escaped prefix of at most 64
+      bytes and the length of the string, instead of the whole string unescaped
+      (<a href="https://github.com/qoretechnologies/qore/issues/8401">issue 8401</a>)
+
+    - @ref Qore::parse_base64_string() "parse_base64_string()", @ref Qore::parse_base64_url_string()
+      "parse_base64_url_string()", and the base64 stream decoders (@ref Qore::get_base64_decoder()
+      "get_base64_decoder()") reject embedded NUL bytes before accepted padding with \c BASE64-PARSE-ERROR instead of
+      ignoring trailing bytes (<a href="https://github.com/qoretechnologies/qore/issues/8446">issue 8446</a>)
 
     - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
       its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
@@ -3575,6 +3700,13 @@
       reads of binary integers return the end of a named pipe whose last writer has closed it instead of
       sometimes waiting forever
       (@ref file_fifo_end; <a href="https://github.com/qoretechnologies/qore/issues/8008">issue 8008</a>)
+    - on macOS, a read with a timeout of a second file of a named pipe returns the end once another file of the
+      process has read it, instead of raising \c FILE-READ-TIMEOUT
+      (@ref file_fifo_end; <a href="https://github.com/qoretechnologies/qore/issues/8413">issue 8413</a>)
+    - @ref httpserverintro "HttpServer" module: a persistent session gets only the requests of its connection that are
+      routed to its own handler; the other requests go to their own handlers, on threads of their own (see
+      @ref HttpServer::AbstractHttpRequestHandler::setPersistent() "AbstractHttpRequestHandler::setPersistent()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>)
     - an appender whose @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" object was deleted no longer
       uses its freed queue: the appender processes its events synchronously, and the queue's consumers return
       (<a href="https://github.com/qoretechnologies/qore/issues/7881">issue 7881</a>)
@@ -3620,6 +3752,10 @@
     - <tt>cmake --install --prefix</tt> installs every file below the given prefix, and the installed
       \c QoreConfig.cmake and \c aot-link.conf name the paths of that prefix; most files went to the prefix given at
       configure time (<a href="https://github.com/qoretechnologies/qore/issues/7849">issue 7849</a>)
+    - in a relocated @ref qore_cmake "%Qore CMake installation" on macOS and ELF systems, \c qore and \c qcc find
+      their shared library relative to the executable when install RPATH is enabled and install directories are
+      relative, and the SDK warns if its metadata probe fails
+      (<a href="https://github.com/qoretechnologies/qore/issues/8426">issue 8426</a>)
     - the \c "discordws" data provider of a @ref DiscordRestClient::DiscordRestConnection "DiscordRestConnection",
       which previously could not be created, can be created and its target is fixed to the connection's gateway and
       token: a \c token, \c wsclient or \c wsclient_options option that would replace them raises
@@ -3793,9 +3929,9 @@
       worker's task is released no longer reaches the worker's next task, also in a Program family released before
       (see @ref Qore::save_thread_data() "save_thread_data()";
       <a href="https://github.com/qoretechnologies/qore/issues/7398">issue 7398</a>)
-    - a cycle of references between local variables (\c reference r = \a; a = \r;) is freed when the function that made
-      it returns, and no longer leaks; a cycle that a closure that captured one of its variables can still reach is
-      freed with the closure
+    - a cycle of references between local variables (<tt>reference r = \\a; a = \\r;</tt>) is freed when the function
+      that made it returns, and no longer leaks; a cycle that a closure that captured one of its variables can still
+      reach is freed with the closure
       (<a href="https://github.com/qoretechnologies/qore/issues/7329">issue 7329</a>)
     - @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()", @ref Qore::HTTPClient::getProxyURL() "getProxyURL()"
       and @ref Qore::HTTPClient::getSafeProxyURL() "getSafeProxyURL()" give unambiguous URLs for IPv6 hosts and UNIX
@@ -4181,9 +4317,9 @@
       (issues #6667 and #6873)
     - a member of a class inherited with @ref private_inheritance "private:internal" is assigned with the type of its
       own declaration in a class that also has a member of the same name from another base class (issue #6670)
-    - \c self.<member> and \c $.<member> for a member that a class reaches only through a base class that one of
-      its base classes inherits with @ref private_inheritance "private:internal" are refused when parsing, as the
-      name alone is, instead of raising \c INVALID-MEMBER at run time (issue #6669)
+    - <tt>self.&lt;member&gt;</tt> and <tt>$.&lt;member&gt;</tt> for a member that a class reaches only through a
+      base class that one of its base classes inherits with @ref private_inheritance "private:internal" are refused
+      when parsing, as the name alone is, instead of raising \c INVALID-MEMBER at run time (issue #6669)
     - a private member is accessible only in the class that declares it and its subclasses, as a private method is,
       not in another base class of a subclass (issue #6760)
     - a member that a class imported into another Program inherits keeps the class that declares it, so that an
@@ -4209,6 +4345,9 @@
       (see @ref http1_7, @ref swagger_2_6 and @ref restschemavalidator_2_5; issue #6603)
     - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" preserves the user name and optional
       password when formatting a bind address (issue #7595)
+    - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" no longer encloses a hostname of hex digits
+      only (such as a container ID) in brackets, encloses an IPv6 address with an IPv4 part or a zone ID, and encodes
+      every reserved character in the path of a UNIX domain socket, so that the URL gives the path back (issue #8429)
     - @ref httpserverutilintro "HttpServerUtil" and @ref httpserverintro "HttpServer" modules: a stream handler that
       wants an HTTP/1.x request body with a \c Content-Length as a stream gets it in bounded binary parts, each byte
       once, instead of the whole body twice, held in memory (see @ref http1_7 and @ref httputil1_6; issue #7308)
@@ -4352,8 +4491,10 @@
       the class with the accessible member is listed first (issue #6614)
     - the parse options that a parse gives only part of its code (a module header, a file with
       @ref push-parse-options "%push-parse-options", code parsed before a directive) are no longer visible to other
-      threads, and changes to the Program's options made meanwhile are kept; @ref lock-options "%lock-options" in a
-      file with %push-parse-options keeps its restrictions after the file (issues #6175, #6207)
+      threads. @ref lock-options "%lock-options" in such a file keeps its restrictions after the file (issues #6175, #6207)
+    - @ref Qore::Program::setParseOptions() "Program-wide option changes" made during a scoped parse survive the
+      scope, and @ref Qore::Program::importSystemApi() "system API imports" check and update the Program's own
+      options (issue #8080)
     - the time zone of a @ref Qore::Program "Program" is read and set atomically: setting it with
       @ref Qore::TimeZone::setRegion() "TimeZone::setRegion()" and the other @ref Qore::TimeZone "TimeZone" methods
       while other threads of the Program read it was a data race (issue #6346)
@@ -4411,6 +4552,8 @@
       is computed once (issue #6138)
     - the negative of an absolute date with microseconds (ex: <tt>-1970-01-01T00:00:01.5Z</tt>) is
       \c 1969-12-31T23:59:58.5Z; the microseconds were negated as an unsigned value and gave another date (issue #6103)
+    - parsing a long @ref short_reldates "ISO 8601 duration" with @ref Qore::date(string) "date(string)" responds to
+      @ref thread_cancellation "thread cancellation" while reading the input
     - the decimal fraction of an ISO 8601 duration component (ex: \c P0.0000001Y for
       @ref Qore::date(string) "date(string)") is converted to microseconds without the error of its binary
       approximation, which could lose a microsecond (\c P0.0000001Y gave 3.153599 seconds; issue #6109)

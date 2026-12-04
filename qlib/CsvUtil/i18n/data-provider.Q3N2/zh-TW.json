@@ -52,7 +52,7 @@
           "message": "若為 `true`，則物件將從第一個標頭列解析標頭名稱；在此情況下，若未明確設定 `header_lines`，則會假定為 `1`"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "日期格式"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -308,7 +308,7 @@
           "message": "若為 `true`（預設），會移除未加引號欄位的前後空白；加引號的欄位不會變更"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "數字格式"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -476,7 +476,7 @@
           "message": "若為 `true`，則物件將從第一個標頭列解析標頭名稱；在此情況下，若未明確設定 `header_lines`，則會假定為 `1`"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "日期格式"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -732,7 +732,7 @@
           "message": "若為 `true`（預設），會移除未加引號欄位的前後空白；加引號的欄位不會變更"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "數字格式"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "設定將實際資料鍵名對應到輸出欄位名稱的雜湊，適用於資料欄位名稱不同的情況；不需要包含每個資料或輸出鍵；未出現的鍵將被假定為 1:1 對應"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "日期格式"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "輸出資料中用於分隔欄位的字串（預設值：`,`）"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "時區"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "設定將實際資料鍵名對應到輸出欄位名稱的雜湊，適用於資料欄位名稱不同的情況；不需要包含每個資料或輸出鍵；未出現的鍵將被假定為 1:1 對應"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "日期格式"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "輸出資料中用於分隔欄位的字串（預設值：`,`）"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "時區"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.short_desc": {

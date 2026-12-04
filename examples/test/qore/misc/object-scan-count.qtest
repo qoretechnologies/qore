@@ -203,9 +203,17 @@ class ObjectScanCountTest inherits QUnit::Test {
         assertEq(0, scanCount(h), "the object removed from the hash");
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     # the removal lowered the count of the hash holding the object, so the cycle closed through it later was not
     # collected (in every build)
     testCycleAfterRemoval() {
+        requireGc();
         Counted::destroyed = 0;
         {
             CountedHolder a();

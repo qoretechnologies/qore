@@ -8,7 +8,7 @@
           "message": "連接到 [MongoDB](https://www.mongodb.com) 伺服器或 [MongoDB Atlas](https://www.mongodb.com/atlas) 群集的連接，用於文件儲存、檢索、聚合及 Atlas 向量搜尋。\n\n使用 `mongodb://` URL 連接主機已知的伺服器或複製集，使用 `mongodb+srv://` URL 連接 Atlas，其中主機由 DNS 探測，且 TLS 隱含啟用。Atlas 連接字串的格式為 `mongodb+srv://cluster0.abcde.mongodb.net`。\n\n請以 `username` 與 `password` 選項提供憑證，而非置於 URL 中：憑證將作為連接選項儲存——密碼以密碼形式儲存，並在建立用戶端時進行 URL 編碼，因此包含 `@`、`:` 或 `/` 的密碼無需呼叫者自行編碼即可正常運作。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "MongoDB 連接"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

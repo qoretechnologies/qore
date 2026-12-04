@@ -619,7 +619,9 @@ public:
         A stream the peer reset with an error raises \c QUIC-STREAM-RESET.  A stream that the peer stopped reading
         without an error, such as with STOP_SENDING(H3_NO_ERROR) after a complete early response (RFC 9114 section
         4.1.2), or that has closed, is closed for sending: an empty send with \c end_stream is a no-op, and any other
-        send raises \c QUIC-STREAM-CLOSED.
+        send raises \c QUIC-STREAM-CLOSED.  A send on a closed connection whose stream's staged data is over its limit
+        also raises \c QUIC-STREAM-CLOSED, naming the cause of the close, instead of returning 1: the stream's data
+        record outlives the close and never drains (qore#8432).
     */
     DLLLOCAL int sendStreamData(int64_t stream_id, const void* data, size_t len,
                        bool end_stream, ExceptionSink* xsink, bool ignore_limit = false);
@@ -713,6 +715,14 @@ public:
         @return 0 for an empty half-close (a no-op), otherwise -1 with \c QUIC-STREAM-CLOSED raised
     */
     DLLLOCAL int sendOnClosedStream(int64_t stream_id, size_t len, bool end_stream, ExceptionSink* xsink);
+
+    //! Handles a send on a stream of a closed connection whose staged data is over its limit; see sendStreamData()
+    /** A connection's close closes none of its streams (ngtcp2 calls no stream close callback for it), so the stream's
+        data record outlives it, and never drains (qore#8432).  Must be called with \c mtx_ held.
+
+        @return -1 with \c QUIC-STREAM-CLOSED raised, naming the cause of the connection's close
+    */
+    DLLLOCAL int sendOnClosedConnection(int64_t stream_id, ExceptionSink* xsink);
 
     //! Check whether a streaming body buffer has drained below the backpressure threshold
     /** This method is intentionally nonblocking.  Synchronous public APIs use
@@ -979,6 +989,11 @@ public:
     //! Returns true if ngtcp2 asked this server connection to be dropped silently (see @ref dropped_)
     DLLLOCAL bool isDropped() const {
         return dropped_.load(std::memory_order_acquire);
+    }
+
+    //! Returns true if ngtcp2 returned a fatal error (ngtcp2_err_is_fatal()) on this session (qore#8355)
+    DLLLOCAL bool hasFatalError() const {
+        return fatal_error_.load(std::memory_order_acquire);
     }
 
     //! Reason for which @ref isClosed() returns true.
@@ -1763,6 +1778,7 @@ public:
 private:
 #ifdef DEBUG
     friend class QuicPacketPacingTest;
+    friend class QuicBatchRecvErrorTest;
 #endif
     DLLLOCAL QuicSession();
 
@@ -1887,6 +1903,13 @@ private:
     //! Process incoming packet without locking (caller must hold mtx_)
     DLLLOCAL int readPacketLocked(const uint8_t* data, size_t len,
                                   const ngtcp2_path& path, ExceptionSink* xsink);
+
+    //! Records the local connection close error from a failed ngtcp2_conn_read_pkt() call (caller must hold mtx_)
+    /** Preserves the first terminal local error so writeConnectionClose() sends the actual TLS alert or transport
+        error code instead of NGTCP2_NO_ERROR (ngtcp2_conn_get_ccerr2() returns only the *received* close error;
+        qore#8355).
+    */
+    DLLLOCAL void recordLocalCloseErrorLocked(int rv);
 
     //! Raises the error for a packet that ngtcp2_conn_read_pkt() could not process (caller must hold mtx_)
     /** A certificate refused by the verification raises \c SOCKET-SSL-ERROR, as for a TLS connection over TCP, with
@@ -2243,6 +2266,15 @@ private:
         accepted as a new connection.
     */
     std::atomic<bool> dropped_{false};
+    //! True after ngtcp2 returned a fatal error (ngtcp2_err_is_fatal()) on this session (qore#8355).
+    /** Distinct from @ref dropped_ (which is strictly server RETRY/DROP_CONN without CONNECTION_CLOSE):
+        a fatal error marks the session closed immediately and stops further packet reads while still
+        allowing writeConnectionClose() to attempt sending CONNECTION_CLOSE(INTERNAL_ERROR).
+    */
+    std::atomic<bool> fatal_error_{false};
+    //! Local connection close error recorded on terminal ngtcp2 errors (protected by mtx_; qore#8355)
+    ngtcp2_ccerr local_ccerr_;
+    bool has_local_ccerr_ = false;
     //! True when ngtcp2 asked for a Retry (NGTCP2_ERR_RETRY) on the dropped connection
     std::atomic<bool> retry_requested_{false};
     //! When the last packet was received (timestamp()); reported when an unanswered request is cancelled
@@ -2798,6 +2830,9 @@ private:
     bool test_settings_held_ = false;
     //! DEBUG: whether the held SETTINGS advertised SETTINGS_ENABLE_CONNECT_PROTOCOL
     bool test_held_enable_connect_ = false;
+    //! DEBUG: set by streamCloseCallback on a client session so readPacket/readPacketBatch notifies
+    //! ClientStreamClosed after releasing \c mtx_ on every exit
+    std::atomic<bool> dbg_stream_closed_{false};
     friend void qore_quic_test_hold_client_settings(bool hold);
     friend int64_t qore_quic_test_idle_close_held_client_sessions();
 #endif
@@ -2938,16 +2973,26 @@ public:
     qore_quic_test_note_sent() and qore_quic_test_note_received()), as the packets sent while processing are received
     by other connections of the process, an operation submitted again reads what it was sent in the next pass, and
     macOS delivers a loopback datagram after its send has returned), so that
-    none is taken as received after the advance; then the clock is advanced and the operations are woken again, so
-    that they handle the timers that are due on the new clock at once (see AsyncIoControllerPriv::dbgWakeAllSockets()).
+    none is taken as received after the advance.  Each pass ends with the I/O threads of the controller parked between
+    two steps (see AsyncIoControllerPriv::dbgParkIoThreads()), and a pass is quiet only if, since the threads were
+    parked in the pass before, no connection processed or sent a packet and no operation completed; the clock is
+    advanced while they are parked, so that no step of an operation (for a wake, an event or a timer) sends a packet
+    between the check and the advance that its peer processes on the new clock, where an acknowledgement in it would
+    give an RTT sample as large as the advance (qore#8472).  Then the operations are woken again, so that they handle
+    the timers that are due on the new clock at once (see AsyncIoControllerPriv::dbgWakeAllSockets()).
     A test must make sure that no peer still sends packets that it does not want processed after the advance (a killed
     peer has exited, for example).  A DBG-QUIC-CLOCK-ERROR exception is raised, and the clock is not advanced, if the
-    worker threads are not idle within 30 seconds, if a datagram sent to a socket of the process is not delivered
+    worker threads are not idle within 30 seconds, if the I/O threads do not park within 30 seconds (a step that a
+    test holds), if a datagram sent to a socket of the process is not delivered
     within 30 seconds, or if the connections still process packets after 100 passes.
 
     @return the total advance in milliseconds
 */
 DLLLOCAL int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink);
+
+//! Debug-only: the total advance of the QUIC test clock in milliseconds (see qore_quic_test_advance_clock()), which a
+//! test reads to see whether an advance has happened (qore#8472)
+DLLLOCAL int64_t qore_quic_test_clock_advance_ms();
 
 //! Debug-only: the number of QUIC packets that client and server connections of the process have processed
 DLLLOCAL void qore_quic_test_packets_received(int64_t& client, int64_t& server);
@@ -3060,6 +3105,16 @@ DLLLOCAL void qore_quic_test_forget_receive_fd(int fd);
     was not woken before its timeout
 */
 DLLLOCAL bool qore_quic_test_wait_delivered_woken(int timeout_ms, const std::function<void()>& waiting);
+
+//! Debug-only, for tests: hook called in QuicSession::readPacketBatch() to inspect or inject
+//! ngtcp2_conn_read_pkt() return values (qore#8355). If @p handled is set to true, the hook's return value is used
+//! instead of calling ngtcp2_conn_read_pkt().
+using QuicReadPktTestHook = int (*)(QuicSession* session, int pkt_index, bool& handled);
+DLLLOCAL extern std::atomic<QuicReadPktTestHook> qore_dbg_quic_read_pkt_hook;
+
+//! Debug-only, for tests: exercises recvAndDispatchQuicPackets()'s handleDispatchReadError() helper (qore#8355)
+DLLLOCAL void qore_quic_test_handle_dispatch_read_error(int fd, QuicSession* target, ExceptionSink* xsink,
+    int batch_count);
 
 #endif
 

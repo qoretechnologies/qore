@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
-          "message": "Cohere REST Connection"
+          "source": "Cohere REST connection",
+          "message": "Cohere REST connection"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Cohere REST API",

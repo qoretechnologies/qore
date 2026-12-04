@@ -884,7 +884,10 @@ class FhirRestClientTest inherits QUnit::Test {
 
     connectionSchemeTest() {
         hash<ConnectionSchemeInfo> scheme_info = FhirRestConnection::ConnectionScheme;
-        assertEq("FHIR REST Connection", scheme_info.display_name);
+        assertEq("FHIR REST connection", scheme_info.display_name);
+        foreach string scheme in ("fhir", "fhirs") {
+            assertEq(scheme_info.display_name, ConnectionProvider::ConnectionSchemeCache::getScheme(scheme).display_name);
+        }
         assertTrue(scheme_info.schemes.fhir, "should support fhir");
         assertTrue(scheme_info.schemes.fhirs, "should support fhirs");
         assertEq("fhir", scheme_info.base_scheme_map.http);

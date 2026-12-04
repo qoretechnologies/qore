@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Azure Document Intelligence Connection",
-          "message": "Azure Document Intelligence Connection"
+          "source": "Azure Document Intelligence connection",
+          "message": "Azure Document Intelligence connection"
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to Azure Document Intelligence",

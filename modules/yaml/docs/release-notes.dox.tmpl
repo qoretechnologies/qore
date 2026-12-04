@@ -6,6 +6,10 @@
 
     @section yaml_bundled_3_0 Qore 3.0
 
+    - @ref Qore::YAML::make_yaml() "make_yaml()" and @ref Qore::YAML::YamlStreamWriter "YamlStreamWriter" write
+      floats and arbitrary-precision numbers with a decimal point whatever numeric locale an embedding application or
+      a module has set with \c setlocale() (a decimal comma gave scalars such as \c 1,25.0)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>)
     - plain scalars are resolved as durations by the rule of @ref Qore::date(string) "date(string)", which follows
       ISO 8601: weeks (\c P1W, \c P1W2D), a decimal fraction on the last component (\c P1.5D, \c PT1,5S) and the
       alternative format (\c P0001-02-03T04:05:06, \c P00010203T040506) are durations (they were strings), and a
@@ -13,11 +17,35 @@
       was a partial duration); a duration needs the upper-case designators of ISO 8601, so \c p1d stays a string
     - a \c !duration scalar that is not an ISO 8601 duration raises \c YAML-PARSER-ERROR (it was a zero or partial
       duration)
+    - \c YAML-PARSER-ERROR messages for invalid \c !!timestamp, \c !!float, and \c !!bool scalars now quote at most 64
+      input bytes on a UTF-8 character boundary (with control, quote, backslash, and malformed bytes escaped and a
+      \c "... (N bytes)" length marker when truncated; they previously quoted the complete scalar)
+    - \c !!null scalars now accept only YAML 1.2 core-schema null forms (empty string, \c ~, \c null, \c Null,
+      \c NULL) and \c !sqlnull scalars accept those forms plus the canonical \c sqlnull value emitted by
+      @ref Qore::YAML::make_yaml() "make_yaml()" with @ref Qore::YAML::EmitSqlNull "YAML::EmitSqlNull", raising
+      \c YAML-PARSER-ERROR otherwise (in 2.x both accepted any content); \c !!bool scalars now accept all YAML 1.2
+      core-schema forms (\c true, \c True, \c TRUE, \c false, \c False, \c FALSE) so capitalized tagged booleans that
+      raised \c YAML-PARSER-ERROR in 2.x now parse as booleans; and \c !!binary scalars over \c INT_MAX bytes raise
+      \c YAML-PARSER-ERROR instead of narrowing the length to \c int
+    - \c !!int scalars now parse \c 0x hexadecimal and \c 0o octal integers (previously \c atoll() returned \c 0) and
+      reject trailing bytes, leading or trailing whitespace, empty values, embedded NUL bytes, and out-of-range values
+      with \c YAML-PARSER-ERROR (untagged plain decimal integers out of 64-bit range still resolve as arbitrary-precision
+      numbers); \c !!timestamp, \c !!bool, \c !duration, and \c !number scalars now parse using the explicit scalar
+      length and reject embedded NUL bytes, truncated date fields (such as \c 2026-01-), and trailing garbage with
+      \c YAML-PARSER-ERROR
     - a mapping key with a NUL character, which a hash key cannot hold, raises \c YAML-PARSER-ERROR, which gives the
       key and the byte offset of the NUL character: the key was cut at the NUL character and could replace the value
       of another key
+    - @ref Qore::YAML::make_yaml() "make_yaml()" and @ref Qore::YAML::YamlStreamWriter "YamlStreamWriter"
+      quote mapping keys that YAML 1.1 or 1.2 readers can interpret as non-string scalars or special keys
+    - @ref Qore::YAML::parse_yaml() "parse_yaml()" and @ref Qore::YAML::YamlDocumentIterator "YamlDocumentIterator"
+      now preserve a quoted or explicitly string-tagged <tt>&lt;&lt;</tt> mapping key as a literal key
     - bundled the native YAML module and all twelve user modules with Qore
     - fixed parsing timestamps with more than nine fractional-second digits, which could overflow
+    - \c YAML-PARSER-ERROR and \c YAML-STREAM-EMIT-ERROR messages for unknown scalar tags and unknown alias anchors
+      (as supplied by libyaml or the caller), and \c YAML-EMITTER-ERROR diagnostics, now quote at most 64 input bytes
+      on a UTF-8 character boundary with a \c "... (N bytes)" length marker when truncated (they previously quoted the
+      complete tag, anchor, or type name, or truncated without preserving UTF-8 boundaries)
     - fixed serializing a hash or list member that holds a weak (\c ":=") reference: such a member was refused with
       \c "cannot convert Qore type 'weak hash reference' to YAML", although its target is a hash or list that can be
       serialized

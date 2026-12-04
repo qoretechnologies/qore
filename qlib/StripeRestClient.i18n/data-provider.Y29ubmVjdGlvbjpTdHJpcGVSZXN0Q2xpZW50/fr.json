@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST [Stripe](https://stripe.com) pour les paiements, la facturation et les comptes connectés.\n\nStripe traite les paiements et gère les objets associés – clients, charges, factures, abonnements, remboursements et paiements – de sorte qu'une intégration puisse facturer un client, émettre une facture, reconcilier un paiement ou intégrer un compte connecté sans manipuler les données de carte elle-même.\n\n**Authentification** est un jeton Bearer, qui est soit :\n- une clé secrète ou restreinte depuis le tableau de bord Stripe, définie comme `api_key`, pour une intégration agissant en tant que votre propre compte ; soit\n- un jeton d'accès provenant du flux OAuth2 de Stripe Connect, pour une plateforme agissant en tant qu'intermédiaire pour des comptes ayant autorisé son accès.\n\nUne **clé restreinte** peut être limitée aux ressources dont l'intégration a réellement besoin et est le choix recommandé en production ; une clé secrète accorde un accès complet au compte.\n\n**Limites de débit** : 100 lectures et 100 écritures par seconde en mode production et 25 de chaque en mode test ; Stripe renvoie une réponse HTTP 429 lorsqu'elles sont dépassées.\n\nStripe est une marque déposée de Stripe, Inc."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Stripe REST Connection",
+          "source": "Stripe REST connection",
           "message": "Connexion REST Stripe"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {

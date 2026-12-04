@@ -278,7 +278,7 @@ public class BillwerkRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("BillwerkRestClient",
             "BillwerkRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Billwerk Connection",
+            "display_name": "Billwerk connection",
             "short_desc": "A connection to Billwerk with the REST API",
             "desc": "A connection to Billwerk with the REST API",
             "cls": Class::forName("BillwerkRestConnection"),

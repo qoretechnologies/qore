@@ -45,7 +45,7 @@ public class ChargebeeRecordInvoicePaymentRequestDataType inherits HashDataType 
             },
             "payment_method": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Method",
+                "display_name": "Payment method",
                 "short_desc": "Method of payment",
                 "desc": "The method used for the payment",
                 "allowed_values": (
@@ -57,13 +57,13 @@ public class ChargebeeRecordInvoicePaymentRequestDataType inherits HashDataType 
             },
             "date": {
                 "type": IntOrNothingType,
-                "display_name": "Payment Date",
+                "display_name": "Payment date",
                 "short_desc": "Date of payment",
                 "desc": "The date of the payment (Unix timestamp in seconds)",
             },
             "reference_number": {
                 "type": StringOrNothingType,
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Payment reference number",
                 "desc": "A reference number for the payment (e.g., check number or transaction ID)",
             },

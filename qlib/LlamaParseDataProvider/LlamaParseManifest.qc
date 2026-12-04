@@ -416,11 +416,11 @@ public class LlamaParseManifest {
                         "element_ref_data": RefParseJob,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "How many jobs to return per page",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "The next_page_token of the previous response",
                     },
                     "created_at_on_or_after": <RestSchemaFieldOverlayInfo>{
@@ -515,7 +515,7 @@ public class LlamaParseManifest {
                 "groups": (GroupFiles,),
                 "fields": CommonFields + {
                     "file_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "File Name",
+                        "display_name": "File name",
                         "short_desc": "Return only files with this name",
                         "preselected": True,
                     },
@@ -525,11 +525,11 @@ public class LlamaParseManifest {
                         "element_ref_data": RefFile,
                     },
                     "external_file_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "External File ID",
+                        "display_name": "External file ID",
                         "short_desc": "Return only the file carrying this caller-supplied ID",
                     },
                     "order_by": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "How to order the results",
                         "desc": "How to order the results.  LlamaIndex accepts only these three and "
                             "rejects anything else, including an explicit ascending or descending "
@@ -547,11 +547,11 @@ public class LlamaParseManifest {
                         "element_allowed_values_creatable": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "How many files to return per page",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "The next_page_token of the previous response",
                     },
                 },
@@ -800,11 +800,11 @@ public class LlamaParseManifest {
                         "element_allowed_values_creatable": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "How many jobs to return per page",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "The next_page_token of the previous response",
                     },
                     "created_at_on_or_after": <RestSchemaFieldOverlayInfo>{
@@ -1001,11 +1001,11 @@ public class LlamaParseManifest {
                         "element_ref_data": RefClassifyJob,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "How many jobs to return per page",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "The next_page_token of the previous response",
                     },
                     "created_at_on_or_after": <RestSchemaFieldOverlayInfo>{
@@ -1121,11 +1121,11 @@ public class LlamaParseManifest {
                         "element_ref_data": RefSplitJob,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "How many jobs to return per page",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "The next_page_token of the previous response",
                     },
                     "created_at_on_or_after": <RestSchemaFieldOverlayInfo>{
@@ -1246,11 +1246,11 @@ public class LlamaParseManifest {
                         "ref_data": RefDirectory,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "How many batches to return per page",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "The next_page_token of the previous response",
                     },
                     "created_at_on_or_after": <RestSchemaFieldOverlayInfo>{
@@ -1363,11 +1363,11 @@ public class LlamaParseManifest {
                         "short_desc": "Return only the newest version of each configuration",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "How many configurations to return per page",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "The next_page_token of the previous response",
                     },
                 },
@@ -1472,15 +1472,15 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "include_deleted": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Deleted",
+                        "display_name": "Include deleted",
                         "short_desc": "Include directories that have been deleted",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "How many directories to return per page",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "The next_page_token of the previous response",
                     },
                 },
@@ -1570,7 +1570,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "display_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Display Name",
+                        "display_name": "Display name",
                         "short_desc": "The name the file is shown under in this directory",
                     },
                     "unique_id": <RestSchemaFieldOverlayInfo>{
@@ -1597,7 +1597,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "display_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Display Name",
+                        "display_name": "Display name",
                         "short_desc": "Return only files shown under this name",
                     },
                     "display_name_contains": <RestSchemaFieldOverlayInfo>{
@@ -1611,15 +1611,15 @@ public class LlamaParseManifest {
                         "ref_data": RefFile,
                     },
                     "include_deleted": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Deleted",
+                        "display_name": "Include deleted",
                         "short_desc": "Include files that have been removed from the directory",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "How many files to return per page",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "The next_page_token of the previous response",
                     },
                     "updated_at_on_or_after": <RestSchemaFieldOverlayInfo>{
@@ -1683,7 +1683,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "display_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Display Name",
+                        "display_name": "Display name",
                         "short_desc": "The name the file is shown under",
                     },
                     "target_directory_id": <RestSchemaFieldOverlayInfo>{
@@ -1757,11 +1757,11 @@ public class LlamaParseManifest {
                 "groups": (GroupAccount,),
                 "fields": (CommonFields - "project_id") + {
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "How many projects to return per page",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "The next_page_token of the previous response",
                     },
                 },

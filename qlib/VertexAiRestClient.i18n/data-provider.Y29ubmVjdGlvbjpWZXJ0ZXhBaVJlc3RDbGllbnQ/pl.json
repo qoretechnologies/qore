@@ -8,7 +8,7 @@
           "message": "Połączenie z Google Vertex AI do uzyskiwania dostępu do modeli generatywnych przez regionalne punkty końcowe REST. Uwierzytelnianie odbywa się za pomocą domyślnych poświadczeń aplikacji lub pliku klucza usługi w formacie JSON."
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Google Vertex AI Connection",
+          "source": "Google Vertex AI connection",
           "message": "Połączenie z Google Vertex AI"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {

@@ -156,14 +156,14 @@ public class MistralDataProviderTest inherits QUnit::Test {
         #! The label of the type of each alternative of a tool and of a connector's authorization
         const TypeLabels = {
             "FunctionTool": "Function",
-            "WebSearchTool": "Web Search",
-            "WebSearchPremiumTool": "Web Search Premium",
-            "CodeInterpreterTool": "Code Interpreter",
-            "ImageGenerationTool": "Image Generation",
-            "DocumentLibraryTool": "Document Library",
+            "WebSearchTool": "Web search",
+            "WebSearchPremiumTool": "Web search premium",
+            "CodeInterpreterTool": "Code interpreter",
+            "ImageGenerationTool": "Image generation",
+            "DocumentLibraryTool": "Document library",
             "CustomConnector": "Connector",
-            "*OAuth2TokenAuth": "OAuth2 Token",
-            "*APIKeyAuth": "API Key",
+            "*OAuth2TokenAuth": "OAuth2 token",
+            "*APIKeyAuth": "API key",
         };
 
         #! The actions that take tools, with the other options of a minimal request
@@ -195,6 +195,7 @@ public class MistralDataProviderTest inherits QUnit::Test {
             addTestCase("live: ping + chat-completion (open-mistral-nemo)",
                 \liveMistralTest());
         }
+        addTestCase("English option and choice labels retain identifiers and proper names", \presentationTest());
         addTestCase("complete action contracts", \contractTest());
         addTestCase("pinned provenance and schema drift", \schemaTest());
         addTestCase("an enumeration shows the same labels wherever an action reaches it", \enumLabelTest());
@@ -367,6 +368,21 @@ public class MistralDataProviderTest inherits QUnit::Test {
         assertEq("document_url", fake.last_request.document."type");
         assertEq("# Hello\n\nWorld.", resp.pages[0].markdown);
         assertEq(1, resp.usage_info.pages_processed);
+    }
+
+    private presentationTest() {
+        RestSchemaActionSet actions = MistralSchema::getActionSet();
+        hash<string, AbstractDataField> chat = new MistralChatCompletionRequestDataType().getFields();
+        assertEq("Max tokens", chat.max_tokens.getDisplayName());
+        assertEq("Tool choice", chat.tool_choice.getDisplayName());
+        assertEq("Top-p", chat.top_p.getDisplayName());
+        assertEq(("v1", "v2"), map $1.display_name, MistralRestConnection::ConnectionScheme.options.api.allowed_values);
+        auto endpoints = actions.getOperationEx("create-batch-job").getRequestFields().endpoint.getAllowedValues();
+        assertTrue(endpoints.size() > 0);
+        foreach auto endpoint in (endpoints) {
+            assertEq(endpoint.value, endpoint.display_name);
+        }
+        assertEq("Mistral AI", DataProviderActionCatalog::getApp("MistralAi").display_name);
     }
 
     private contractTest() {

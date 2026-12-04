@@ -60,7 +60,7 @@ class qore_class_private;
     later at parseCommitRuntimeInit.  Eagerly parse-initializing a callee body during constant folding forces
     value-initialization of every constant that body references, which manufactures spurious, commit-order
     (file-glob) dependent "recursive constant reference" cycles. */
-extern thread_local unsigned qore_constant_init_depth;
+extern thread_local constinit unsigned qore_constant_init_depth;
 
 //! returns true if the parser is currently folding a constant value (qore_constant_init_depth != 0)
 static inline bool qore_parse_in_constant_init() {

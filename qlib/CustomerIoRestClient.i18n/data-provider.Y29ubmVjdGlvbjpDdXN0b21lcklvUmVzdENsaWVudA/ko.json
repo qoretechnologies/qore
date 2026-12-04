@@ -8,7 +8,7 @@
           "message": "마케팅 자동화, 메시징 및 고객 참여를 위한 Customer.io REST API에 대한 연결.\n\nCustomer.io는 고객 행동 및 속성 기반으로 타겟팅된 이메일, 푸시 알림, SMS 메시지를 보내는 데 도움을 줍니다.\n\n**APIs:**\n- App API (Bearer 토큰): 데이터 읽기, 브로드캐스트 및 트랜잭션 메시지 트리거\n- Track API (Basic 인증): 고객 생성/업데이트, 이벤트 추적\n\n**제한:**\n- App API: 1초당 10건 (표준)\n- Track API: 1초당 100건"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Customer.io REST Connection",
+          "source": "Customer.io REST connection",
           "message": "Customer.io REST 연결"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

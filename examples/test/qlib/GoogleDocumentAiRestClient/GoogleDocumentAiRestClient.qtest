@@ -23,7 +23,7 @@ public class GoogleDocumentAiRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("google-documentai");
-        assertEq("Google Document AI Connection", info.display_name);
+        assertEq("Google Document AI connection", info.display_name);
         assertTrue(info.schemes."google-documentai");
         assertEq("gcp_project_id", info.required_options);
     }

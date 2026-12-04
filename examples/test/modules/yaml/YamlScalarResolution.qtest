@@ -25,6 +25,12 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         addTestCase("duration scalars", \testDurationScalars());
         addTestCase("core schema parsing", \testCoreSchema());
         addTestCase("timestamp fractional precision", \testTimestampFraction());
+        addTestCase("bounded duration and timestamp parse errors", \testBoundedDateAndDurationErrors());
+        addTestCase("explicit-length tagged scalar parsing (embedded NUL and trailing bytes)",
+            \testExplicitLengthTaggedScalars());
+        addTestCase("bounded unknown tag and unknown anchor parse errors", \testBoundedTagAndAnchorErrors());
+        addTestCase("binary embedded NUL rejection", \testBinaryEmbeddedNul());
+        addTestCase("strict tagged null and bool parsing", \testTaggedNullBoolStrictness());
         set_return_value(main());
     }
 
@@ -347,5 +353,450 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         assertThrows("YAML-PARSER-ERROR", \parse_yaml(), ("v: 0xffffffffffffffffff", core));
         assertThrows("YAML-OPTION-ERROR", \parse_yaml(), ("v: 1", 1 << 10));
         assertThrows("YAML-PARSER-ERROR", \parse_yaml(), ("v: [1", core));
+    }
+
+    private hash<ExceptionInfo> expectYamlParseError(string yaml, string label) {
+        try {
+            auto v = parse_yaml(yaml);
+            fail(sprintf("%s: expected YAML-PARSER-ERROR, got %Y", label, v));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("YAML-PARSER-ERROR", ex.err, label + " err");
+            return ex;
+        }
+    }
+
+    testBoundedDateAndDurationErrors() {
+        # >64-byte invalid !duration: bounded to 64 bytes with length marker, keeping failure reason
+        string long_dur = "P" + strmul("x", 200);
+        hash<ExceptionInfo> ex = expectYamlParseError("v: !duration " + long_dur, "long duration");
+        assertTrue(ex.desc.find("cannot parse duration value 'P" + strmul("x", 63) + "'... (201 bytes): ") == 0,
+            sprintf("long duration prefix: %Y", ex.desc));
+        assertTrue(ex.desc.find("cannot parse ISO 8601 duration string") > 0,
+            sprintf("long duration reason: %Y", ex.desc));
+        assertEq(-1, ex.desc.find(strmul("x", 64)), "long duration does not leak past 64 bytes");
+
+        # exact 64-byte invalid !duration: quoted in full without truncation marker
+        string exact_dur = "P" + strmul("a", 63);
+        ex = expectYamlParseError("v: !duration " + exact_dur, "exact 64-byte duration");
+        assertTrue(ex.desc.find("cannot parse duration value '" + exact_dur + "': ") == 0,
+            sprintf("exact 64-byte duration: %Y", ex.desc));
+        assertEq(-1, ex.desc.find("... (64 bytes)"), "exact 64-byte duration has no truncation marker");
+
+        # 65-byte invalid !duration: truncated at 64 bytes with length marker
+        string dur_65 = "P" + strmul("a", 64);
+        ex = expectYamlParseError("v: !duration " + dur_65, "65-byte duration");
+        assertTrue(ex.desc.find("cannot parse duration value 'P" + strmul("a", 63) + "'... (65 bytes): ") == 0,
+            sprintf("65-byte duration: %Y", ex.desc));
+
+        # >64-byte invalid !!timestamp: bounded to 64 bytes with length marker, keeping failure reason
+        string long_ts = "2026-01-01T00:00:00Z" + strmul("y", 200);
+        ex = expectYamlParseError("v: !!timestamp " + long_ts, "long timestamp");
+        assertEq("cannot parse timestamp value '" + long_ts.substr(0, 64)
+            + "'... (220 bytes): invalid characters after time value", ex.desc, "long timestamp desc");
+
+        # exact 64-byte invalid !!timestamp: quoted in full without truncation marker
+        string exact_ts = "2026-01-01T00:00:00Z" + strmul("b", 44);
+        assertEq(64, exact_ts.size());
+        ex = expectYamlParseError("v: !!timestamp " + exact_ts, "exact 64-byte timestamp");
+        assertEq("cannot parse timestamp value '" + exact_ts + "': invalid characters after time value",
+            ex.desc, "exact 64-byte timestamp desc");
+
+        # 65-byte invalid !!timestamp: truncated at 64 bytes with length marker
+        string ts_65 = "2026-01-01T00:00:00Z" + strmul("b", 45);
+        assertEq(65, ts_65.size());
+        ex = expectYamlParseError("v: !!timestamp " + ts_65, "65-byte timestamp");
+        assertEq("cannot parse timestamp value '" + ts_65.substr(0, 64)
+            + "'... (65 bytes): invalid characters after time value", ex.desc, "65-byte timestamp desc");
+
+        # multi-byte UTF-8 boundary split at byte 64 (2-byte, 3-byte, 4-byte): never split mid-character
+        list<hash<auto>> utf8_cases = (
+            {"name": "2-byte", "ch": "\xc3\xa9", "pad": 63},
+            {"name": "3-byte", "ch": "\xe2\x82\xac", "pad": 62},
+            {"name": "4-byte", "ch": "\xf0\x9f\x98\x80", "pad": 61},
+        );
+        foreach hash<auto> c in (utf8_cases) {
+            # !duration: prefix starts with "P", total pad ASCII bytes before multi-byte char + "z"
+            string d_prefix = "P" + strmul("d", c.pad - 1);
+            string d_val = d_prefix + c.ch + "z";
+            int d_len = d_val.size();
+            ex = expectYamlParseError("v: !duration \"" + d_val + "\"", "utf8 split duration " + c.name);
+            assertTrue(ex.desc.find(sprintf("cannot parse duration value '%s'... (%d bytes): ", d_prefix, d_len)) == 0,
+                sprintf("utf8 split duration %s: %Y", c.name, ex.desc));
+            assertEq(-1, ex.desc.find(c.ch), "utf8 split duration omits split char " + c.name);
+
+            # !!timestamp: prefix starts with "2026-01-01T00:00:00Z" (20 bytes)
+            string t_prefix = "2026-01-01T00:00:00Z" + strmul("t", c.pad - 20);
+            string t_val = t_prefix + c.ch + "z";
+            int t_len = t_val.size();
+            ex = expectYamlParseError("v: !!timestamp \"" + t_val + "\"", "utf8 split timestamp " + c.name);
+            assertEq(sprintf("cannot parse timestamp value '%s'... (%d bytes): invalid characters after time value",
+                t_prefix, t_len), ex.desc, "utf8 split timestamp " + c.name);
+        }
+
+        # multi-byte UTF-8 character that fits completely within 64 bytes is kept intact
+        string fit_dur = "P" + strmul("d", 61) + "\xc3\xa9";
+        assertEq(64, fit_dur.size());
+        ex = expectYamlParseError("v: !duration \"" + fit_dur + "\"", "utf8 fit 64-byte duration");
+        assertTrue(ex.desc.find("cannot parse duration value '" + fit_dur + "': ") == 0,
+            sprintf("utf8 fit 64-byte duration: %Y", ex.desc));
+
+        string fit_ts = "2026-01-01T00:00:00Z" + strmul("t", 42) + "\xc3\xa9";
+        assertEq(64, fit_ts.size());
+        ex = expectYamlParseError("v: !!timestamp \"" + fit_ts + "\"", "utf8 fit 64-byte timestamp");
+        assertEq("cannot parse timestamp value '" + fit_ts + "': invalid characters after time value",
+            ex.desc, "utf8 fit 64-byte timestamp");
+
+        # control characters, quotes, backslashes, and DEL are escaped
+        ex = expectYamlParseError("v: !duration \"P1\\t'\\\\\\x01\\x7f\"", "escaped duration");
+        assertTrue(ex.desc.find("cannot parse duration value 'P1\\x09\\'\\\\\\x01\\x7f': ") == 0,
+            sprintf("escaped duration: %Y", ex.desc));
+
+        ex = expectYamlParseError("v: !!timestamp \"2026-01-01\\t'\\\\\\x01\\x7f\"", "escaped timestamp");
+        assertEq("cannot parse timestamp value '2026-01-01\\x09\\'\\\\\\x01\\x7f': invalid date/time separator character",
+            ex.desc, "escaped timestamp");
+
+        # embedded NUL in !!timestamp is escaped as \x00
+        ex = expectYamlParseError("v: !!timestamp \"2026-01-01X\\0bad\"", "embedded NUL timestamp");
+        assertEq("cannot parse timestamp value '2026-01-01X\\x00bad': invalid date/time separator character",
+            ex.desc, "embedded NUL timestamp");
+
+        # >64-byte invalid !!float, !!bool, and out-of-range octal/hex integers are also bounded
+        string long_flt = "1.2.3" + strmul("f", 195);
+        ex = expectYamlParseError("v: !!float " + long_flt, "long float");
+        assertEq("cannot parse floating-point value '" + long_flt.substr(0, 64) + "'... (200 bytes)",
+            ex.desc, "long float desc");
+        assertEq(-1, ex.desc.find(strmul("f", 64)), "long float does not leak past 64 bytes");
+
+        string long_bool = "maybe" + strmul("b", 195);
+        ex = expectYamlParseError("v: !!bool " + long_bool, "long bool");
+        assertEq("cannot parse boolean value '" + long_bool.substr(0, 64) + "'... (200 bytes)",
+            ex.desc, "long bool desc");
+        assertEq(-1, ex.desc.find(strmul("b", 64)), "long bool does not leak past 64 bytes");
+
+        int core = YAML::ParseCoreSchema;
+        string long_hex = "0x" + strmul("f", 200);
+        try {
+            auto v = parse_yaml("v: " + long_hex, core);
+            fail(sprintf("long hex: expected YAML-PARSER-ERROR, got %Y", v));
+        } catch (hash<ExceptionInfo> hex_ex) {
+            assertEq("YAML-PARSER-ERROR", hex_ex.err, "long hex err");
+            assertEq("integer value '" + long_hex.substr(0, 64) + "'... (202 bytes) is out of range",
+                hex_ex.desc, "long hex desc");
+            assertEq(-1, hex_ex.desc.find(strmul("f", 64)), "long hex does not leak past 64 bytes");
+        }
+
+        string long_oct = "0o" + strmul("7", 200);
+        try {
+            auto v = parse_yaml("v: " + long_oct, core);
+            fail(sprintf("long oct: expected YAML-PARSER-ERROR, got %Y", v));
+        } catch (hash<ExceptionInfo> oct_ex) {
+            assertEq("YAML-PARSER-ERROR", oct_ex.err, "long oct err");
+            assertEq("integer value '" + long_oct.substr(0, 64) + "'... (202 bytes) is out of range",
+                oct_ex.desc, "long oct desc");
+            assertEq(-1, oct_ex.desc.find(strmul("7", 64)), "long oct does not leak past 64 bytes");
+        }
+    }
+
+    testExplicitLengthTaggedScalars() {
+        # qore#8437: !!timestamp must reject embedded NULs at every termination point
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !!timestamp \"2026-01-01\\0junk\"", "label": "ts date + NUL"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00\\0junk\"", "label": "ts hms + NUL"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00.123\\0junk\"", "label": "ts frac + NUL"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00Z\\0junk\"", "label": "ts Z + NUL"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00+02\\0junk\"", "label": "ts tz-h + NUL"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00+02:00\\0junk\"", "label": "ts tz-hm + NUL"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00+02:00:00\\0junk\"", "label": "ts tz-hms + NUL"},
+        )) {
+            hash<ExceptionInfo> ex = expectYamlParseError(tc.yaml, tc.label);
+            assertTrue(ex.desc.find("\\x00") > 0, sprintf("%s escapes NUL: %Y", tc.label, ex.desc));
+        }
+
+        # qore#8437: !!timestamp must reject non-digit year/month/day and truncated separators
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !!timestamp \"20x6-01-01\"", "label": "ts non-digit year"},
+            {"yaml": "v: !!timestamp \"2026-x1-01\"", "label": "ts non-digit month"},
+            {"yaml": "v: !!timestamp \"2026-01-x1\"", "label": "ts non-digit day"},
+            {"yaml": "v: !!timestamp \"2026-\"", "label": "ts truncated after year-"},
+            {"yaml": "v: !!timestamp \"2026-01-\"", "label": "ts truncated after month-"},
+            {"yaml": "v: !!timestamp \"2026-01-01T\"", "label": "ts truncated after T"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:\"", "label": "ts truncated after hour:"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:\"", "label": "ts truncated after min:"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00.\"", "label": "ts truncated after dot"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00+\"", "label": "ts truncated after +"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00+02:\"", "label": "ts truncated after tz-h:"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00+02:00:\"", "label": "ts truncated after tz-m:"},
+        )) {
+            expectYamlParseError(tc.yaml, tc.label);
+        }
+
+        # qore#8437: !duration must reject embedded NULs
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !duration \"P1D\\0x\"", "label": "duration P1D + NUL"},
+            {"yaml": "v: !duration \"PT1H\\0junk\"", "label": "duration PT1H + NUL"},
+        )) {
+            hash<ExceptionInfo> ex = expectYamlParseError(tc.yaml, tc.label);
+            assertTrue(ex.desc.find("\\x00") > 0, sprintf("%s escapes NUL: %Y", tc.label, ex.desc));
+        }
+
+        # qore#8437: !!bool must reject embedded NULs and trailing bytes
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !!bool \"true\\0junk\"", "label": "bool true + NUL"},
+            {"yaml": "v: !!bool \"false\\0x\"", "label": "bool false + NUL"},
+        )) {
+            hash<ExceptionInfo> ex = expectYamlParseError(tc.yaml, tc.label);
+            assertTrue(ex.desc.find("\\x00") > 0, sprintf("%s escapes NUL: %Y", tc.label, ex.desc));
+        }
+        assertEq(True, parse_yaml("v: !!bool true").v);
+        assertEq(False, parse_yaml("v: !!bool false").v);
+
+        # qore#8437: !!int must reject trailing garbage, embedded NULs, empty/whitespace, and overflow
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !!int \"42\\0junk\"", "label": "int + NUL", "want": "\\x00"},
+            {"yaml": "v: !!int \"42abc\"", "label": "int + trailing garbage", "want": "cannot parse integer value '42abc'"},
+            {"yaml": "v: !!int \"\"", "label": "empty int", "want": "cannot parse integer value ''"},
+            {"yaml": "v: !!int \" 42\"", "label": "leading space int", "want": "cannot parse integer value ' 42'"},
+            {"yaml": "v: !!int \"42 \"", "label": "trailing space int", "want": "cannot parse integer value '42 '"},
+            {"yaml": "v: !!int \"-\"", "label": "bare minus int", "want": "cannot parse integer value '-'"},
+            {"yaml": "v: !!int \"0x\"", "label": "bare 0x int", "want": "cannot parse integer value '0x'"},
+            {"yaml": "v: !!int \"0x1G\"", "label": "bad hex digit int", "want": "cannot parse integer value '0x1G'"},
+            {"yaml": "v: !!int \"0o8\"", "label": "bad octal digit int", "want": "cannot parse integer value '0o8'"},
+            {"yaml": "v: !!int \"-0x10\"", "label": "signed hex int", "want": "cannot parse integer value '-0x10'"},
+            {"yaml": "v: !!int \"99999999999999999999999999999\"", "label": "int overflow", "want": "is out of range"},
+            {"yaml": "v: !!int \"0x1FFFFFFFFFFFFFFFF\"", "label": "hex int overflow", "want": "is out of range"},
+            {"yaml": "v: !!int \"0o1000000000000000000000\"", "label": "octal int overflow", "want": "is out of range"},
+        )) {
+            hash<ExceptionInfo> ex = expectYamlParseError(tc.yaml, tc.label);
+            assertTrue(ex.desc.find(tc.want) >= 0, sprintf("%s desc (%Y) contains %Y", tc.label, ex.desc, tc.want));
+        }
+
+        # valid !!int values
+        assertEq(42, parse_yaml("v: !!int 42").v);
+        assertEq(-42, parse_yaml("v: !!int -42").v);
+        assertEq(42, parse_yaml("v: !!int +42").v);
+        assertEq(0, parse_yaml("v: !!int 0").v);
+        assertEq(16, parse_yaml("v: !!int 0x10").v);
+        assertEq(8, parse_yaml("v: !!int 0o10").v);
+        assertEq(MAXINT, parse_yaml("v: !!int 9223372036854775807").v);
+        assertEq(MININT, parse_yaml("v: !!int -9223372036854775808").v);
+
+        # qore#8437: !number must parse with explicit length and reject NULs, trailing bytes, and empty strings
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !number \"1.5\\0junk\"", "label": "number + NUL", "want": "\\x00"},
+            {"yaml": "v: !number \"1.5junk\"", "label": "number + trailing garbage",
+                "want": "cannot parse number value '1.5junk'"},
+            {"yaml": "v: !number \"\"", "label": "empty number", "want": "cannot parse number value ''"},
+            {"yaml": "v: !number \"3.5n{bad}\"", "label": "number bad precision",
+                "want": "cannot parse number value '3.5n{bad}'"},
+            {"yaml": "v: !number \"@inf@junk\"", "label": "number inf + garbage",
+                "want": "cannot parse number value '@inf@junk'"},
+        )) {
+            hash<ExceptionInfo> ex = expectYamlParseError(tc.yaml, tc.label);
+            assertTrue(ex.desc.find(tc.want) >= 0, sprintf("%s desc (%Y) contains %Y", tc.label, ex.desc, tc.want));
+        }
+        # valid !number values including emitter's 3.5n{128} form and round-trip
+        assertEq(3.5n, parse_yaml("v: !number 3.5n{128}").v);
+        assertEq(Type::Number, parse_yaml("v: !number 3.5n{128}").v.type());
+        assertEq(1.5n, parse_yaml("v: !number 1.5").v);
+        assertEq(-2.25n, parse_yaml("v: !number -2.25n").v);
+        number rt_num = 3.5n;
+        assertEq(rt_num, parse_yaml(make_yaml(rt_num)));
+        assertEq(Type::Number, parse_yaml(make_yaml(rt_num)).type());
+    }
+
+    testBoundedTagAndAnchorErrors() {
+        # qore#8440: unknown scalar tag error is bounded to 64 bytes with length marker
+        string long_tag = "!" + strmul("t", 120);
+        hash<ExceptionInfo> ex = expectYamlParseError("v: " + long_tag + " 1", "long unknown tag");
+        assertEq("don't know how to parse scalar tag '" + long_tag.substr(0, 64) + "'... (121 bytes)",
+            ex.desc, "long unknown tag desc");
+        assertEq(-1, ex.desc.find(strmul("t", 64)), "long unknown tag does not leak past 64 bytes");
+
+        string exact_tag = "!" + strmul("t", 63);
+        ex = expectYamlParseError("v: " + exact_tag + " 1", "exact 64-byte unknown tag");
+        assertEq("don't know how to parse scalar tag '" + exact_tag + "'", ex.desc, "exact 64-byte unknown tag desc");
+
+        string tag_65 = "!" + strmul("t", 64);
+        ex = expectYamlParseError("v: " + tag_65 + " 1", "65-byte unknown tag");
+        assertEq("don't know how to parse scalar tag '" + tag_65.substr(0, 64) + "'... (65 bytes)",
+            ex.desc, "65-byte unknown tag desc");
+
+        # qore#8440: unknown alias anchor error is bounded in both parse_yaml() and YamlDocumentIterator
+        string long_anchor = strmul("a", 120);
+        ex = expectYamlParseError("v: *" + long_anchor, "long unknown anchor");
+        assertEq("Reference to unknown anchor '" + long_anchor.substr(0, 64) + "'... (120 bytes) in alias",
+            ex.desc, "long unknown anchor desc");
+        assertEq(-1, ex.desc.find(strmul("a", 65)), "long unknown anchor does not leak past 64 bytes");
+
+        string exact_anchor = strmul("a", 64);
+        ex = expectYamlParseError("v: *" + exact_anchor, "exact 64-byte unknown anchor");
+        assertEq("Reference to unknown anchor '" + exact_anchor + "' in alias",
+            ex.desc, "exact 64-byte unknown anchor desc");
+
+        string anchor_65 = strmul("a", 65);
+        ex = expectYamlParseError("v: *" + anchor_65, "65-byte unknown anchor");
+        assertEq("Reference to unknown anchor '" + anchor_65.substr(0, 64) + "'... (65 bytes) in alias",
+            ex.desc, "65-byte unknown anchor desc");
+
+        # YamlDocumentIterator unknown anchor error is bounded too
+        try {
+            YamlDocumentIterator it("v: *" + long_anchor);
+            it.next();
+            fail("iterator long unknown anchor: expected YAML-PARSER-ERROR");
+        } catch (hash<ExceptionInfo> it_ex) {
+            assertEq("YAML-PARSER-ERROR", it_ex.err, "iterator long unknown anchor err");
+            assertEq("reference to unknown anchor '" + long_anchor.substr(0, 64) + "'... (120 bytes) in alias",
+                it_ex.desc, "iterator long unknown anchor desc");
+            assertEq(-1, it_ex.desc.find(strmul("a", 65)), "iterator long unknown anchor does not leak past 64 bytes");
+        }
+
+        # qore#8440 fu1: YamlStreamWriter::writeAlias() unknown anchor is bounded, UTF-8-safe, and uses explicit length
+        {
+            StringOutputStream sos();
+            YamlStreamWriter w(sos);
+            w.startDocument();
+            try {
+                w.writeAlias(long_anchor);
+                fail("writer long unknown anchor: expected YAML-STREAM-EMIT-ERROR");
+            } catch (hash<ExceptionInfo> w_ex) {
+                assertEq("YAML-STREAM-EMIT-ERROR", w_ex.err, "writer long unknown anchor err");
+                assertEq("unknown anchor '" + long_anchor.substr(0, 64) + "'... (120 bytes)",
+                    w_ex.desc, "writer long unknown anchor desc");
+                assertEq(-1, w_ex.desc.find(strmul("a", 65)), "writer long unknown anchor does not leak past 64 bytes");
+            }
+
+            # embedded NUL in writer alias name is preserved and escaped using explicit byte length
+            try {
+                w.writeAlias("bad\0anchor");
+                fail("writer NUL unknown anchor: expected YAML-STREAM-EMIT-ERROR");
+            } catch (hash<ExceptionInfo> w_ex) {
+                assertEq("YAML-STREAM-EMIT-ERROR", w_ex.err, "writer NUL unknown anchor err");
+                assertEq("unknown anchor 'bad\\x00anchor'", w_ex.desc, "writer NUL unknown anchor desc");
+            }
+
+            # multi-byte UTF-8 character split at byte 64 in writer alias name
+            string utf8_anchor = strmul("u", 62) + "\xe2\x82\xac" + "z";
+            try {
+                w.writeAlias(utf8_anchor);
+                fail("writer utf8 unknown anchor: expected YAML-STREAM-EMIT-ERROR");
+            } catch (hash<ExceptionInfo> w_ex) {
+                assertEq("YAML-STREAM-EMIT-ERROR", w_ex.err, "writer utf8 unknown anchor err");
+                assertEq(sprintf("unknown anchor '%s'... (%d bytes)", strmul("u", 62), utf8_anchor.size()),
+                    w_ex.desc, "writer utf8 unknown anchor desc");
+            }
+        }
+
+        # qore#8440 fu1: QoreYamlEmitter::err() bounds long class names cleanly
+        {
+            Program p(PO_NEW_STYLE);
+            string long_cls = "Cls" + strmul("X", 97);
+            p.parse(sprintf("class %s {} public auto sub make_it() { return new %s(); }", long_cls, long_cls), "t");
+            object o = p.callFunction("make_it");
+            try {
+                string s = make_yaml(o);
+                fail(sprintf("emitter long class: expected YAML-EMITTER-ERROR, got %Y", s));
+            } catch (hash<ExceptionInfo> e_ex) {
+                assertEq("YAML-EMITTER-ERROR", e_ex.err, "emitter long class err");
+                assertEq(sprintf("Cannot convert object of class '%s'... (100 bytes) to YAML", long_cls.substr(0, 64)),
+                    e_ex.desc, "emitter long class desc");
+            }
+        }
+    }
+
+    testBinaryEmbeddedNul() {
+        # !!binary must reject embedded NUL bytes before accepted padding (qore#8446)
+        foreach string yaml in ((
+            "v: !!binary \"QUJD\\0QUJD\"\n",
+            "v: !!binary \"QUJD\\0\"\n",
+            "v: !!binary \"\\0\"\n",
+            "v: !!binary \"QU\\0JD\"\n",
+        )) {
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64 character",
+                \parse_yaml(), yaml);
+        }
+        # valid !!binary still decodes normally
+        assertScalar("!!binary \"QUJD\"", binary("ABC"));
+    }
+
+    testTaggedNullBoolStrictness() {
+        # qore#8443: !!null accepts only YAML 1.2 core-schema null forms; !sqlnull also accepts canonical "sqlnull"
+        foreach string form in (("", "''", "\"\"", "~", "null", "Null", "NULL")) {
+            assertEq(NOTHING, parse_yaml("v: !!null " + form + "\n").v,
+                sprintf("!!null %s -> NOTHING", form));
+            assertEq(Type::NothingType, parse_yaml("v: !!null " + form + "\n").v.type(),
+                sprintf("!!null %s type", form));
+            assertEq(NULL, parse_yaml("v: !sqlnull " + form + "\n").v,
+                sprintf("!sqlnull %s -> NULL", form));
+            assertEq(Type::NullType, parse_yaml("v: !sqlnull " + form + "\n").v.type(),
+                sprintf("!sqlnull %s type", form));
+        }
+        # SQL NULL round trip (both plain EmitSqlNull and Canonical '!sqlnull "sqlnull"') and literal 2.x documents
+        {
+            foreach int flags in ((YAML::EmitSqlNull, YAML::EmitSqlNull | YAML::Canonical)) {
+                string emitted = make_yaml(NULL, flags);
+                auto rt = parse_yaml(emitted);
+                assertEq(NULL, rt, sprintf("SQL NULL round trip flags=%d (%Y) value", flags, emitted));
+                assertEq(Type::NullType, rt.type(), sprintf("SQL NULL round trip flags=%d type", flags));
+
+                string emitted_hash = make_yaml({"v": NULL}, flags);
+                hash<auto> rt_hash = parse_yaml(emitted_hash);
+                assertEq(NULL, rt_hash.v, sprintf("SQL NULL hash round trip flags=%d value", flags));
+                assertEq(Type::NullType, rt_hash.v.type(), sprintf("SQL NULL hash round trip flags=%d type", flags));
+            }
+            string canonical = make_yaml(NULL, YAML::EmitSqlNull | YAML::Canonical);
+            assertTrue(canonical.find("!sqlnull") >= 0, sprintf("Canonical EmitSqlNull emits !sqlnull: %Y", canonical));
+
+            # literal 2.x documents with !sqlnull sqlnull
+            foreach string doc in (("v: !sqlnull sqlnull\n", "v: !sqlnull 'sqlnull'\n", "v: !sqlnull \"sqlnull\"\n")) {
+                auto v = parse_yaml(doc).v;
+                assertEq(NULL, v, sprintf("2.x doc %Y value", doc));
+                assertEq(Type::NullType, v.type(), sprintf("2.x doc %Y type", doc));
+            }
+        }
+        # invalid !!null and !sqlnull payloads must raise bounded YAML-PARSER-ERROR
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !!null \"junk\"\n", "label": "!!null junk", "want": "cannot parse null value 'junk'"},
+            {"yaml": "v: !!null \"sqlnull\"\n", "label": "!!null sqlnull", "want": "cannot parse null value 'sqlnull'"},
+            {"yaml": "v: !!null \"nULL\"\n", "label": "!!null mixed case", "want": "cannot parse null value 'nULL'"},
+            {"yaml": "v: !!null \"null\\0x\"\n", "label": "!!null NUL", "want": "cannot parse null value 'null\\x00x'"},
+            {"yaml": "v: !!null \" \"\n", "label": "!!null space", "want": "cannot parse null value ' '"},
+            {"yaml": "v: !sqlnull \"junk\"\n", "label": "!sqlnull junk", "want": "cannot parse null value 'junk'"},
+            {"yaml": "v: !sqlnull \"SQLNULL\"\n", "label": "!sqlnull uppercase", "want": "cannot parse null value 'SQLNULL'"},
+            {"yaml": "v: !sqlnull \"sqlnull\\0x\"\n", "label": "!sqlnull sqlnull NUL", "want": "cannot parse null value 'sqlnull\\x00x'"},
+            {"yaml": "v: !sqlnull \"nULL\"\n", "label": "!sqlnull mixed case", "want": "cannot parse null value 'nULL'"},
+            {"yaml": "v: !sqlnull \"null\\0x\"\n", "label": "!sqlnull NUL", "want": "cannot parse null value 'null\\x00x'"},
+            {"yaml": "v: !sqlnull \"~x\"\n", "label": "!sqlnull ~x", "want": "cannot parse null value '~x'"},
+        )) {
+            hash<ExceptionInfo> ex = expectYamlParseError(tc.yaml, tc.label);
+            assertEq(tc.want, ex.desc, tc.label + " desc");
+        }
+        # >64-byte invalid !!null / !sqlnull is bounded
+        string long_null = "junk" + strmul("n", 196);
+        hash<ExceptionInfo> ex = expectYamlParseError("v: !!null " + long_null + "\n", "long !!null");
+        assertEq("cannot parse null value '" + long_null.substr(0, 64) + "'... (200 bytes)", ex.desc, "long !!null desc");
+        ex = expectYamlParseError("v: !sqlnull " + long_null + "\n", "long !sqlnull");
+        assertEq("cannot parse null value '" + long_null.substr(0, 64) + "'... (200 bytes)", ex.desc, "long !sqlnull desc");
+
+        # qore#8443: !!bool accepts all YAML 1.2 core-schema boolean forms
+        foreach string form in (("true", "True", "TRUE")) {
+            assertScalar("!!bool " + form, True);
+            assertScalar("!!bool '" + form + "'", True);
+        }
+        foreach string form in (("false", "False", "FALSE")) {
+            assertScalar("!!bool " + form, False);
+            assertScalar("!!bool '" + form + "'", False);
+        }
+        # non-core-schema boolean forms and NUL-suffixed capitalized forms must still be rejected
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !!bool \"tRuE\"\n", "label": "!!bool mixed case"},
+            {"yaml": "v: !!bool \"fAlSe\"\n", "label": "!!bool mixed false"},
+            {"yaml": "v: !!bool \"yes\"\n", "label": "!!bool yes"},
+            {"yaml": "v: !!bool \"no\"\n", "label": "!!bool no"},
+            {"yaml": "v: !!bool \"1\"\n", "label": "!!bool 1"},
+            {"yaml": "v: !!bool \"True\\0x\"\n", "label": "!!bool True + NUL"},
+            {"yaml": "v: !!bool \"FALSE\\0x\"\n", "label": "!!bool FALSE + NUL"},
+        )) {
+            expectYamlParseError(tc.yaml, tc.label);
+        }
     }
 }

@@ -96,13 +96,13 @@ public class Cin7CoreCustomerDataType inherits HashDataType {
             },
             "TaxNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tax Number",
+                "display_name": "Tax number",
                 "short_desc": "Tax ID",
                 "desc": "The customer's tax identification number",
             },
             "CreditLimit": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Credit Limit",
+                "display_name": "Credit limit",
                 "short_desc": "Credit limit",
                 "desc": "The customer's credit limit",
             },
@@ -218,13 +218,13 @@ public class Cin7CoreCreateCustomerRequestDataType inherits HashDataType {
             },
             "TaxNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tax Number",
+                "display_name": "Tax number",
                 "short_desc": "Tax ID",
                 "desc": "The customer's tax identification number",
             },
             "CreditLimit": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Credit Limit",
+                "display_name": "Credit limit",
                 "short_desc": "Credit limit",
                 "desc": "The customer's credit limit",
             },

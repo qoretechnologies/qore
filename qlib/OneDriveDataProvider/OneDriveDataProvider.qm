@@ -149,7 +149,7 @@ module OneDriveDataProvider {
                     "preselected": True,
                 },
                 "orderby": <ActionOptionInfo>{
-                    "display_name": "Order By",
+                    "display_name": "Order by",
                     "short_desc": "Sort field and direction",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Sort order for results (e.g., `name asc`, `size desc`)",

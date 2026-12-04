@@ -80,7 +80,6 @@ class NativeProgramSandboxTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
         string script;
     }
@@ -92,8 +91,6 @@ class NativeProgramSandboxTest inherits QUnit::Test {
         if (!ENV.QORE_LIBDIR && !glob(libqore_dir + "/libqore*") && is_dir(libqore_dir + "/../lib")) {
             libqore_dir = normalize_dir(libqore_dir + "/../lib");
         }
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(dirname(qore_bin) + "/qcc") ? dirname(qore_bin) + "/qcc" : "qcc");
         string dir = normalize_dir(get_script_dir());
         script = dir + "/native-program-sandbox-probe.qr";
         # the library module is in the process-wide module path of the script
@@ -151,7 +148,8 @@ class NativeProgramSandboxTest inherits QUnit::Test {
 
     #! runs the scenarios as an AOT executable
     aotTest() {
-        if (!is_file(qcc_bin)) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (qcc_bin =~ /\// && !is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
         TmpDir tmp("qore-native-program-sandbox-aot-");

@@ -1144,7 +1144,7 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("UnstructuredRestClient",
             "UnstructuredRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Unstructured.io Connection",
+            "display_name": "Unstructured.io connection",
             "short_desc": "A connection to the Unstructured.io REST APIs",
             "desc": "A connection to [Unstructured.io](https://unstructured.io), which turns "
                 "documents into data an AI application can use.\n\n"

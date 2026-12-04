@@ -416,7 +416,7 @@ module CircleDataProvider {
                     "ref_data": "spaces",
                 },
                 "sort": <ActionOptionInfo>{
-                    "display_name": "Sort Order",
+                    "display_name": "Sort order",
                     "short_desc": "Sort order for spaces",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,

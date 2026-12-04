@@ -74,7 +74,7 @@ public class MailgunMailingListDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the list was created",
                 "desc": "The date and time when the list was created",
                 "example_value": "2025-01-01T09:00:00.000Z",

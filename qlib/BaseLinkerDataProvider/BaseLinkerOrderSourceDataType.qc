@@ -13,7 +13,7 @@ public class BaseLinkerOrderSourceDataType inherits HashDataType {
     public {
         const Fields = {
             "source_type": {
-                "display_name": "Source Type",
+                "display_name": "Source type",
                 "short_desc": "Source category",
                 "type": SoftStringType,
                 "required": True,
@@ -26,7 +26,7 @@ public class BaseLinkerOrderSourceDataType inherits HashDataType {
                 "required": True,
             },
             "source_name": {
-                "display_name": "Source Name",
+                "display_name": "Source name",
                 "short_desc": "Display name of the source",
                 "type": SoftStringOrNothingType,
             },

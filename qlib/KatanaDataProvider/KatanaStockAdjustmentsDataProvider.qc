@@ -15,7 +15,7 @@ public class KatanaStockAdjustmentsDataProvider inherits KatanaDataProviderBase 
         const ConstructorOptions = BaseConstructorOptions;
         const SearchOptions = {
             "id": <DataProviderOptionInfo>{
-                "display_name": "Stock Adjustment ID", "short_desc": "Get by ID",
+                "display_name": "Stock adjustment ID", "short_desc": "Get by ID",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Stock adjustment ID to retrieve"},
             "location_id": <DataProviderOptionInfo>{
@@ -23,7 +23,7 @@ public class KatanaStockAdjustmentsDataProvider inherits KatanaDataProviderBase 
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Filter by location ID", "ref_data": "locations"},
             "stock_adjustment_number": <DataProviderOptionInfo>{
-                "display_name": "Adjustment Number",
+                "display_name": "Adjustment number",
                 "short_desc": "Filter by adjustment number",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by stock adjustment number"},

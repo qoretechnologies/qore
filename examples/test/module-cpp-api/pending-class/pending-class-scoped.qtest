@@ -1,0 +1,395 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+# the "pendingprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires pendingprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ./PendingScopedTestUtil.qm
+
+%exec-class PendingClassScopedTest
+
+#! Tests the pending classes scoped to a Program (qore#7703)
+/** Each scenario's Program gets the pending class of ::PendingLocal::Target, the class Holder that uses its types and
+    the class Target, created for the Program and added to its namespace when it is published.  The Programs are
+    deleted and created again with the same paths (as a reloaded Program is): the placeholder classes and their types
+    are released with the Programs, and the compound types made from them (softlist<*Target>,
+    *union<int, *Target>, the unions of localMakeUnions()) do not survive in the caches, where a later placeholder at
+    the same address would find them.  Run under valgrind to check the lifetimes.
+*/
+class PendingClassScopedTest inherits QUnit::Test {
+    public {
+        const NotAvailable = "class '::PendingLocal::Target' is not available yet";
+        const Kinds = ("type", "or_nothing", "softlist", "union");
+    }
+
+    constructor() : QUnit::Test("pending classes scoped to a Program", "1.0", \ARGV) {
+        addTestCase("binding a pending class of a Program", \scopedTest());
+        addTestCase("a class published before the binding", \publishedTest());
+        addTestCase("binding across Programs and with global classes", \crossTest());
+        addTestCase("a Program deleted before the binding", \unboundTest());
+        addTestCase("Programs reloaded", \reloadTest());
+        addTestCase("wildcard types made from the types", \wildcardTest());
+        addTestCase("a pending class used after its Program is deleted", \deletedProgramTest());
+        addTestCase("binding a class that is not published", \unpublishedTest());
+        addTestCase("an import copy of a class that names the types", \importTest());
+        addTestCase("an import copy that outlives the class bound", \importRetiredTest());
+        addTestCase("compound types freed with their Program's declarations leave no copy registered",
+            \derivedFreeTest());
+        addTestCase("a union freed with a class of another Program leaves no copy in the pending class",
+            \foreignDerivedFreeTest());
+        set_return_value(main());
+    }
+
+    scopedTest() {
+        Program p = PendingScopedTestUtil::newProgram();
+        hash<auto> h = p.callFunction("setup", False);
+        assertTrue(h.scoped);
+        assertEq("softlist<*object<Target>>", h.softlist);
+        assertEq("union<int, *object<Target>>", h.union);
+        assertEq(20, p.callFunction("unions", 20));
+        assertFalse(p.callFunction("bound"));
+        assertFalse(p.callFunction("call", "takeOpt", NOTHING));
+        assertEq(0, p.callFunction("bind"));
+        assertTrue(p.callFunction("bound"));
+        # binding again has no effect
+        assertEq(0, p.callFunction("bind"));
+        checkBound(p);
+        delete p;
+    }
+
+    publishedTest() {
+        Program p = PendingScopedTestUtil::newProgram();
+        p.callFunction("setup", True);
+        object t = p.callFunction("make");
+        checkNotAvailable(sub () { p.callFunction("call", "take", t); });
+        checkNotAvailable(sub () { p.callFunction("call", "takeUnion", t); });
+        checkNotAvailable(sub () { p.callFunction("call", "takeList", (t,)); });
+        assertEq(0, p.callFunction("bind"));
+        checkBound(p);
+        # an object of the Program's class survives the Program, as a value of another Program
+        delete p;
+        assertEq("object", type(t));
+    }
+
+    crossTest() {
+        Program a = PendingScopedTestUtil::newProgram();
+        Program b = PendingScopedTestUtil::newProgram();
+        a.callFunction("setup", False);
+        hash<auto> hb = b.callFunction("setup", False);
+        # a class of another Program
+        assertThrows("PENDING-CLASS-ERROR", "which is a class of another Program", \a.callFunction(),
+            ("bindForeign", hb.id, True));
+        assertThrows("PENDING-CLASS-ERROR", "which is a class of another Program", \a.callFunction(),
+            ("bindForeign", hb.id, False));
+        # a class of no Program
+        assertThrows("PENDING-CLASS-ERROR", "which is not a class of a Program", \a.callFunction(),
+            ("bindGlobal", True));
+        assertThrows("PENDING-CLASS-ERROR", "which is not a class of a Program", \a.callFunction(),
+            ("bindGlobal", False));
+        # a global pending class and a class of a Program, before it is published (created for the Program) and once
+        # it is (in a namespace of the Program)
+        assertThrows("PENDING-CLASS-ERROR", "which is a class of a Program", \a.callFunction(),
+            ("globalBindLocal", True));
+        assertThrows("PENDING-CLASS-ERROR", "which is a class of a Program", \a.callFunction(),
+            ("globalBindLocal", False));
+        assertFalse(a.callFunction("bound"));
+        assertEq(0, a.callFunction("bind"));
+        assertThrows("PENDING-CLASS-ERROR", "which is a class of a Program", \a.callFunction(),
+            ("globalBindLocal", True));
+        assertEq(0, b.callFunction("bind"));
+        checkBound(a);
+        checkBound(b);
+        delete b;
+        checkBound(a);
+        delete a;
+    }
+
+    unboundTest() {
+        Program p = PendingScopedTestUtil::newProgram();
+        p.callFunction("setup", False);
+        assertEq(5, p.callFunction("unions", 5));
+        assertFalse(p.callFunction("call", "takeOpt", NOTHING));
+        delete p;
+        Program p2 = PendingScopedTestUtil::newProgram();
+        p2.callFunction("setup", True);
+        object t = p2.callFunction("make");
+        checkNotAvailable(sub () { p2.callFunction("call", "take", t); });
+        delete p2;
+    }
+
+    reloadTest() {
+        int n = (ENV.PENDING_CLASS_RELOADS ?? 1000).toInt();
+        bool counts = Option::HAVE_LIBRARY_DEBUGGING;
+        *hash<auto> before;
+        if (counts) {
+            call_function("dbg_type_retirement_free");
+            before = call_function("dbg_pending_class_counts");
+        }
+        # objects of the Programs' classes that survive their Programs
+        list<object> survivors = ();
+        for (int i = 0; i < n; ++i) {
+            Program p = PendingScopedTestUtil::newProgram();
+            p.callFunction("setup", False);
+            p.callFunction("unions", 2);
+            assertEq(0, p.callFunction("bind"));
+            object t = p.callFunction("make");
+            assertTrue(p.callFunction("call", "take", t));
+            assertEq(2, p.callFunction("call", "takeList", (t, NOTHING)));
+            if (!(i % 100)) {
+                # the compound types are those of this Program's class: no compound type of an earlier placeholder
+                # at the same address is found in the caches
+                checkBound(p);
+                survivors += t;
+            }
+            delete p;
+            if (!(i % 50)) {
+                survivors = ();
+                if (counts) {
+                    call_function("dbg_type_retirement_free");
+                }
+            }
+        }
+        survivors = ();
+        if (!counts) {
+            testSkip("the counts of the placeholder classes are only available in debug builds");
+        }
+        call_function("dbg_type_retirement_free");
+        hash<auto> after = call_function("dbg_pending_class_counts");
+        assertEq(before.scoped, after.scoped);
+        # the placeholders of the Programs are freed, except a few that wait for the threads to pass a quiescent point
+        assertLe(4, after.placeholders - before.placeholders, sprintf("before: %y after: %y", before, after));
+    }
+
+    #! the wildcard types copy the specs of the types: no module can make them, so a debug hook does (qore#7703)
+    wildcardTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the wildcard types are made by a hook of debug builds only");
+        }
+        Program p = PendingScopedTestUtil::newProgram();
+        hash<auto> h = p.callFunction("wildcards");
+        assertTrue(h.before);
+        assertTrue(h.after);
+        delete p;
+    }
+
+    #! the module keeps a reference to the pending class after its Program is deleted: it is refused by checkBind(),
+    #! not bound by bind(), and getProgram() returns nothing; the Program is not read (valgrind)
+    deletedProgramTest() {
+        Program p = PendingScopedTestUtil::newProgram();
+        p.callFunction("setup", False);
+        p.callFunction("keep");
+        Program p2 = PendingScopedTestUtil::newProgram();
+        p2.callFunction("setup", False);
+        assertEq(0, p2.callFunction("bind"));
+        p2.callFunction("keep");
+        delete p;
+        delete p2;
+        # new Programs, which can reuse the addresses of the deleted ones
+        Program p3 = PendingScopedTestUtil::newProgram();
+        p3.callFunction("setup", False);
+        list<hash<auto>> l = PendingProbe::keptChecks();
+        assertEq(2, l.size());
+        foreach hash<auto> h in (l) {
+            assertEq(-1, h.check);
+            assertRegex("its Program has been deleted", h.check_err);
+            assertEq(0, h.bind);
+            assertFalse(h.bind_raised);
+            assertFalse(h.program);
+        }
+        # the first was not bound, the second was
+        assertFalse(l[0].bound);
+        assertTrue(l[1].bound);
+        delete p3;
+    }
+
+    #! a class of the Program passes checkBind() before its publication, but bind() requires it published
+    unpublishedTest() {
+        Program p = PendingScopedTestUtil::newProgram();
+        p.callFunction("setup", False);
+        hash<auto> h = p.callFunction("bindUnpublished");
+        assertEq(0, h.check);
+        assertEq(-1, h.bind);
+        assertRegex("which is not published in a namespace of the Program yet", h.bind_err);
+        assertFalse(h.bound);
+        # published, then bound
+        assertEq(0, p.callFunction("bind"));
+        checkBound(p);
+        delete p;
+    }
+
+    #! a Program that imports a class whose signatures use the types outlives the Program of the pending class
+    importTest() {
+        Program a = PendingScopedTestUtil::newProgram();
+        a.callFunction("setup", False);
+        assertEq(0, a.callFunction("bind"));
+        object t = a.callFunction("make");
+        Program b(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+        a.callFunction("exportTo", b);
+        b.parse("bool sub take(object t) { return call_static_method(\"PendingLocal::Holder\", \"take\", t); } "
+            "bool sub takeOpt() { return call_static_method(\"PendingLocal::Holder\", \"takeOpt\"); }", "importer");
+        assertTrue(b.callFunction("take", t));
+        delete a;
+        # the import copy names the placeholder of the deleted Program, which it keeps, and the class bound, which the
+        # object keeps
+        assertFalse(b.callFunction("takeOpt"));
+        assertTrue(b.callFunction("take", t));
+        delete b;
+        remove t;
+    }
+
+    #! an import copy of a class whose signatures use the types outlives the class bound: the class is retired and
+    #! freed, and the types (whose placeholder the import copy keeps) name its tombstone (valgrind)
+    importRetiredTest() {
+        Program a = PendingScopedTestUtil::newProgram();
+        a.callFunction("setup", False);
+        assertEq(0, a.callFunction("bind"));
+        object t = a.callFunction("make");
+        Program b(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+        a.callFunction("exportTo", b);
+        b.parse("class Other {} "
+            "bool sub take(object t) { return call_static_method(\"PendingLocal::Holder\", \"take\", t); } "
+            "bool sub takeOther() { return call_static_method(\"PendingLocal::Holder\", \"take\", new Other()); }",
+            "importer");
+        assertTrue(b.callFunction("take", t));
+        # an object of another class is refused by the variant matching at run time, as with the class bound alive
+        *hash<ExceptionInfo> alive_err;
+        try {
+            b.callFunction("takeOther");
+        } catch (hash<ExceptionInfo> ex) {
+            alive_err = ex;
+        }
+        assertEq("RUNTIME-OVERLOAD-ERROR", alive_err.err);
+        assertRegex("object<::PendingLocal::Target>", alive_err.desc);
+        delete a;
+        # the last reference to the class bound: it is retired, and freed at the next quiescent point
+        remove t;
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_type_retirement_free");
+        }
+        # the types read the class's tombstone, not the freed class: the variant matching at run time refuses the
+        # object as before
+        *hash<ExceptionInfo> err;
+        try {
+            b.callFunction("takeOther");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("RUNTIME-OVERLOAD-ERROR", err.err);
+        assertRegex("object<::PendingLocal::Target>", err.desc);
+        delete b;
+    }
+
+    #! the unions made from the types of a Program's pending class are mortal derived types: they are freed with the
+    #! Program's declarations by the scans of the retired declarations, which remove their copies from the pending
+    #! classes first; the retirement of the class bound then reads none of them (issue #6419, qore#7703)
+    derivedFreeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the counts of the copies are only available in debug builds");
+        }
+        call_function("dbg_type_retirement_free");
+        hash<auto> before = call_function("dbg_pending_class_counts");
+        hash<auto> info_before = call_function("dbg_type_retirement_info");
+        object t;
+        {
+            Program p = PendingScopedTestUtil::newProgram();
+            p.callFunction("setup", False);
+            assertEq(2, p.callFunction("unions", 2));
+            assertGt(before.copies, call_function("dbg_pending_class_counts").copies,
+                "the unions registered their copies before the binding");
+            assertEq(0, p.callFunction("bind"));
+            # an object of the class bound outlives the Program
+            t = p.callFunction("make");
+            delete p;
+        }
+        # the declarations of the Program are freed, and the unions with them
+        call_function("dbg_type_retirement_free");
+        hash<auto> info_after = call_function("dbg_type_retirement_info");
+        assertGt(info_before."freed derived types", info_after."freed derived types",
+            "the scans freed derived types: " + sprintf("%y", info_after));
+        # the last reference to the class bound: its retirement collects the copies that name it
+        remove t;
+        call_function("dbg_type_retirement_free");
+        hash<auto> after = call_function("dbg_pending_class_counts");
+        assertEq(before.copies, after.copies, "no copy of a freed type is left: " + sprintf("%y", after));
+        assertEq(before.scoped, after.scoped);
+    }
+
+    #! a union of a type of a pending class with a class of another Program is freed with that class while the pending
+    #! class is not bound: the free removes its copies from the pending class first, so that the binding does not write
+    #! to the freed union (issue #6419, qore#7703)
+    foreignDerivedFreeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the counts of the copies are only available in debug builds");
+        }
+        call_function("dbg_type_retirement_free");
+        hash<auto> before = call_function("dbg_pending_class_counts");
+        hash<auto> info_before = call_function("dbg_type_retirement_info");
+        Program p = PendingScopedTestUtil::newProgram();
+        p.callFunction("setup", False);
+        # a union with a type that is not retired: it makes the types that every union of the pending class's types
+        # uses and that live with its placeholder class (the value type of its or-nothing type), so that the copies
+        # counted from here are those of the union with the class of the other Program
+        assertEq(1, p.callFunction("unions", 1));
+        int copies = call_function("dbg_pending_class_counts").copies;
+        {
+            Program b(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            b.parse("class Other {} object sub make() { return new Other(); }", "foreign-union");
+            object o = b.callFunction("make");
+            assertEq(1, p.callFunction("foreignUnion", o));
+            # a copy for each type spec of the union that names the pending class
+            assertGt(copies, call_function("dbg_pending_class_counts").copies, "the union registered its copies");
+            remove o;
+            delete b;
+        }
+        # the class Other is retired with its Program and freed with the union, whose other owner, the placeholder
+        # class of the pending class, is alive
+        call_function("dbg_type_retirement_free");
+        hash<auto> info_after = call_function("dbg_type_retirement_info");
+        assertGt(info_before."freed derived types", info_after."freed derived types",
+            "the scans freed the union: " + sprintf("%y", info_after));
+        assertEq(copies, call_function("dbg_pending_class_counts").copies,
+            "the copies of the freed union are removed with it");
+        # the binding updates the copies of the pending class: none is left of the freed union
+        assertEq(0, p.callFunction("bind"));
+        checkBound(p);
+        delete p;
+        call_function("dbg_type_retirement_free");
+        hash<auto> after = call_function("dbg_pending_class_counts");
+        assertEq(before.copies, after.copies);
+        assertEq(before.scoped, after.scoped);
+    }
+
+    private checkBound(Program p) {
+        object t = p.callFunction("make");
+        assertTrue(p.callFunction("call", "take", t));
+        assertTrue(p.callFunction("call", "takeOpt", t));
+        assertEq(2, p.callFunction("call", "takeList", (t, NOTHING)));
+        assertTrue(p.callFunction("call", "takeUnion", t));
+        hash<auto> c = p.callFunction("checks");
+        foreach string k in (Kinds) {
+            assertEq(c{k + "_target_name"}, c{k + "_name"}, k + " name");
+            assertEq(c{k + "_target_path"}, c{k + "_path"}, k + " path");
+            assertTrue(c{k + "_equal"}, k + " equal");
+            assertEq(c{k + "_target_accepts"}, c{k + "_accepts"}, k + " accepts");
+        }
+        assertEq(c.unions, c.unions_taking_target);
+    }
+
+    #! the object is refused with the documented note
+    private checkNotAvailable(code c) {
+        *hash<ExceptionInfo> err;
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertTrue(exists err, "the object was accepted");
+        assertTrue(err.err == "RUNTIME-TYPE-ERROR" || err.err == "RUNTIME-OVERLOAD-ERROR", err.err + ": " + err.desc);
+        assertRegex(NotAvailable, err.desc);
+    }
+}

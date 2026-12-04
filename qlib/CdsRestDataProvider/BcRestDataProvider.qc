@@ -30,14 +30,14 @@ public class BcRestDataProvider inherits CdsRestDataProviderBase {
         #! Business Central-specific constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "Sets the API version to use",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "Sets the Business Central API version to use",
                 "default_value": CdsRestClient::BusinessCentralProfile.default_api_version,
             },
             "instance_type": <DataProviderOptionInfo>{
-                "display_name": "Instance Type",
+                "display_name": "Instance type",
                 "short_desc": "Business Central instance type",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "Business Central instance type (e.g., 'sandbox', 'production', or environment GUID)",

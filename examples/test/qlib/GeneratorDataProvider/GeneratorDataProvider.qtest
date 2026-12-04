@@ -85,6 +85,9 @@ public class GeneratorDataProviderTest inherits QUnit::Test {
     }
 
     private testGenerateRecordsCustomSchema() {
+        assertEq("Base date",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("DataGenerator", "generate-records")
+                .options{"base_date"}.display_name);
         list<auto> fields = (
             {"name": "order_id", "type": GeneratorFieldType::Int},
             {"name": "product", "type": GeneratorFieldType::String},

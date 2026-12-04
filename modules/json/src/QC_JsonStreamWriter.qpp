@@ -332,9 +332,10 @@ int JsonStreamWriter::numberValue(double n, ExceptionSink* xsink) {
     if (std::isnan(n) || std::isinf(n)) {
         if (writeRaw("null", xsink)) return -1;
     } else {
-        char buf[64];
-        snprintf(buf, sizeof(buf), "%.17g", n);
-        if (writeRaw(buf, xsink)) return -1;
+        // as "%.17g" in the C locale: the decimal point does not depend on the locale (qore#8421)
+        QoreString buf;
+        q_concat_float_g(buf, n, 17);
+        if (writeRaw(buf.c_str(), xsink)) return -1;
     }
 
     markValueWritten();

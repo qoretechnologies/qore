@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Linear-GraphQL-API für die Problemverfolgung und Projektverwaltung"
         },
         "connection.TGluZWFyUmVzdENsaWVudA.scheme.TGluZWFyUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Linear REST Connection",
+          "source": "Linear REST connection",
           "message": "Lineare REST-Verbindung"
         },
         "connection.TGluZWFyUmVzdENsaWVudA.scheme.TGluZWFyUmVzdENvbm5lY3Rpb24.short_desc": {

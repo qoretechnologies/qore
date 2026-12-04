@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires DeepgramRestClient
 %requires HttpServer
@@ -45,7 +46,7 @@ public class DeepgramRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("deepgram");
-        assertEq("Deepgram REST Connection", info.display_name);
+        assertEq("Deepgram REST connection", info.display_name);
         assertTrue(info.schemes.deepgram);
         assertEq("apikey", info.required_options);
         assertEq("v1/projects", info.options.ping_path.default_value);

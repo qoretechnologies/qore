@@ -9,7 +9,7 @@ public class EasyPostUpdateCarrierAccountRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "carrier_account_id": {
-                "display_name": "Carrier Account ID",
+                "display_name": "Carrier account ID",
                 "short_desc": "Carrier account ID (ca_xxx)",
                 "desc": "Carrier account to update",
                 "type": SoftStringType,
@@ -38,7 +38,7 @@ public class EasyPostUpdateCarrierAccountRequestDataType inherits HashDataType {
                 "sensitive": True,
             },
             "test_credentials": {
-                "display_name": "Test Credentials",
+                "display_name": "Test credentials",
                 "short_desc": "Test credentials hash",
                 "desc": "New test credentials. Same schema as `credentials`.",
                 "type": AutoHashOrNothingType,
@@ -143,7 +143,7 @@ public class EasyPostUpdateCarrierAccountDataProvider inherits EasyPostDataProvi
             if (cred_type) {
                 dyn_fields."test_credentials" = new QoreDataField({
                     "name": "test_credentials",
-                    "display_name": "Test Credentials",
+                    "display_name": "Test credentials",
                     "short_desc": sprintf("%s test credentials", ct.readable ?? carrier_type),
                     "desc": sprintf("Test credentials for `%s`", carrier_type),
                     "type": cred_type,

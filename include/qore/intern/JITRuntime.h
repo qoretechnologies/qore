@@ -780,7 +780,17 @@ uint8_t qore_rt_value_is_reference(uint64_t value);
 /** Takes the reference of \a value and returns a reference: a container with a complex type is copied with a plain
     one, as QoreTypeInfo::acceptInputParam() does for an `any` parameter; any other value is returned as it is
 */
-uint64_t qore_rt_strip_any_param(uint64_t value);
+uint64_t qore_rt_strip_any_param(uint64_t value, ExceptionSink* xsink);
+
+//! Takes the reference of \a value and returns a reference: a hash (\a is_list zero) or list given to a parameter of the
+//! plain type hash (list) is bound as binding on the runtime stack binds it, which copies a container with a complex type
+//! (also a hashdecl) with a plain one at every level of nesting; any other value is returned as it is (qore#8015)
+uint64_t qore_rt_strip_plain_container_param(uint64_t value, int32_t is_list, ExceptionSink* xsink);
+
+//! As qore_rt_strip_plain_container_param(), for an entry that borrows its argument (it holds no reference of its own to
+//! it): returns NOTHING if the argument is bound as it is, otherwise the copy with a reference that the entry owns
+//! (qore#8015)
+uint64_t qore_rt_strip_plain_borrowed_param(uint64_t value, int32_t is_list, ExceptionSink* xsink);
 
 //! As qore_rt_load_local(), except that a reference held by the variable is returned itself
 uint64_t qore_rt_load_local_raw(LocalVar* var, ExceptionSink* xsink);
@@ -804,6 +814,8 @@ void qore_rt_object_slot_release(uint64_t value, ExceptionSink* xsink);
 //! Takes the real reference that the native cache of an object local gave the object it held, which the remove
 //! operator moved out of the cache (qore#7791)
 void qore_rt_object_slot_unmark(uint64_t value);
+//! Marks the object of an object parameter of a fast entry with a real reference (qore#8337)
+void qore_rt_object_param_mark(uint64_t value);
 //! Stores a value in the native cache of an object local, marking its object with a real reference
 void qore_rt_object_slot_replace(uint64_t old_value, uint64_t value, ExceptionSink* xsink);
 
@@ -1080,6 +1092,15 @@ uint64_t qore_rt_list_push_in_place_throwing(uint64_t list_bits, uint64_t val_bi
 uint64_t qore_rt_list_push_float_in_place_unchecked(uint64_t list_bits, double value);
 uint64_t qore_rt_list_push_bool_in_place_unchecked(uint64_t list_bits, int64_t value);
 
+//! Append an exact native integer to a proven fresh, assigned list<int>.
+/** @param list_bits borrowed list; the compiler proves exclusive ownership and exact element type
+    @param value full-width signed integer, not NaN-boxed bits
+    @return the unchanged borrowed list bits; the list owns the appended value
+    @note This does not replace copy-on-write or type checks for unproven lists.  AOT native code references it weakly
+    (see design/module-api-version.md).
+*/
+uint64_t qore_rt_list_push_int_in_place_unchecked_v1(uint64_t list_bits, int64_t value);
+
 // --- Statement execution helpers ---
 
 //! Execute a statement (foreach, on_block_exit, context, etc.)
@@ -1273,6 +1294,14 @@ void qore_rt_pop_native_function_context_v1(void* storage);
 //! Enters the declaring class and receiver of a local owning method call. A refusal leaves the caller intact.
 int qore_rt_try_enter_native_method_v1(void* storage, QoreAOTContext* ctx, int32_t slot,
     const void* expected_entry, uint64_t receiver, ExceptionSink* xsink);
+//! JIT: enters the object and class context of a method whose fast entry JIT code calls on a receiver of exactly the
+//! class \a qc; returns 0, leaving the caller intact, for a receiver that the runtime call must take (qore#8154)
+int qore_rt_try_enter_native_method_jit_v1(void* storage, uint64_t receiver, const QoreClass* qc,
+    const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink);
+//! JIT: as qore_rt_try_enter_native_method_jit_v1() for a call of a method of the current object (m() in a method of the
+//! same object) whose target cannot be overridden: the receiver is the current object, of any class (qore#8168)
+int qore_rt_try_enter_native_method_self_jit_v1(void* storage, const QoreClass* qc,
+    const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink);
 void qore_rt_leave_native_method_v1(void* storage);
 //! Storage reserved by callers of the v1 method entry in their native frame.
 constexpr size_t QORE_RT_NATIVE_METHOD_STATE_SIZE = 320;

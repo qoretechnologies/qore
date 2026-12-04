@@ -637,7 +637,10 @@ auto val = q.pop(20000);
     (<tt>"P1D1Y"</tt>, <tt>"P1D1D"</tt>), a fraction on a component that is not the last one, a decimal sign
     without digits, a value that does not fit in a 32-bit signed integer, or any other text.  Conversions that do not
     raise exceptions, such as assigning a string to a \c softdate, keep the components read before the text they
-    cannot read.
+    cannot read.  A duration string can be of any length (a number can have any number of leading zeroes or fraction
+    digits, and white space can follow it), so @ref Qore::date(string) "date(string)" checks for
+    @ref thread_cancellation "cancellation" while it reads a long string, and raises \c THREAD-CANCELLED (not
+    \c INVALID-DATE) in a cancelled thread.
 
     Here are some examples (using qore's -X command-line option to evaluate and expression and print out the result):
     @code{.py}

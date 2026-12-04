@@ -38,7 +38,7 @@ public class SquareCreateOrderRequestDataType inherits HashDataType {
             },
             "line_items": {
                 "type": AutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Order line items",
                 "desc": "List of line items, each with: name (string), quantity (string, "
                     "e.g. '1'), base_price_money (hash with amount in cents and currency, "

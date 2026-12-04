@@ -38,7 +38,7 @@ public class QoreSearchReplaceProcessor inherits AbstractDataProvider {
         #! Constructor options
         const hash<string, hash<DataProviderOptionInfo>> ConstructorOptions = {
             "field": <DataProviderOptionInfo>{
-                "display_name": "Field Name",
+                "display_name": "Field name",
                 "short_desc": "Field to apply search and replace on",
                 "desc": "The name of the record field to apply the search and replace operation on; "
                     "the field must contain a string value; "

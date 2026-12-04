@@ -8,7 +8,7 @@
           "message": "Una conexión a [Bitbucket Cloud](https://bitbucket.org) para repositorios, confirmaciones, solicitudes de extracción, despliegues y búsqueda de código.\n\n**Autenticación** es cualquiera de estas tres credenciales:\n- un **token de acceso** en `token` - un token de acceso para repositorios, proyectos o espacios de trabajo, creado en **Configuración > Tokens de acceso**. La opción más específica, y la que se recomienda;\n- una **contraseña de aplicación** en `username` y `password`, enviada como autenticación básica. El nombre de usuario es el nombre de usuario de la cuenta de Atlassian, **no** la dirección de correo electrónico;\n- el flujo de autorización OAuth2, con `oauth2_client_id` y `oauth2_client_secret` de un consumidor OAuth creado en la configuración del espacio de trabajo.\n\nEsta conexión apunta a Bitbucket **Cloud**. Bitbucket Data Center es un producto diferente con una API distinta y no está soportado.\n\nBitbucket es una marca registrada de Atlassian Pty Ltd."
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Bitbucket REST Connection",
+          "source": "Bitbucket REST connection",
           "message": "Conexión REST de Bitbucket"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.cGFzc3dvcmQ.desc": {

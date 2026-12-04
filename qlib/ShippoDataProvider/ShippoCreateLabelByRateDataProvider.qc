@@ -130,7 +130,7 @@ public class ShippoCreateLabelByRateRequestDataType inherits HashDataType {
             },
             "label_file_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Label File Type",
+                "display_name": "Label file type",
                 "short_desc": "Label format",
                 "desc": "The file format for the shipping label",
                 "attr": {"preselected": True},

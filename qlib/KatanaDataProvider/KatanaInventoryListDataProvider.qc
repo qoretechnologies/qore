@@ -23,7 +23,7 @@ public class KatanaInventoryListDataProvider inherits KatanaDataProviderBase {
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Filter by location ID", "ref_data": "locations"},
             "include_archived": <DataProviderOptionInfo>{
-                "display_name": "Include Archived",
+                "display_name": "Include archived",
                 "short_desc": "Include archived inventory rows",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, include archived inventory rows in the response"},

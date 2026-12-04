@@ -46,14 +46,14 @@ public class UnleashedProductsDataProvider inherits UnleashedDataProviderBase {
         #! Search options for products
         const SearchOptions = {
             "productCode": <DataProviderOptionInfo>{
-                "display_name": "Product Code",
+                "display_name": "Product code",
                 "short_desc": "Filter by product code",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter products by code (partial match from start)",
                 "preselected": True,
             },
             "productDescription": <DataProviderOptionInfo>{
-                "display_name": "Product Description",
+                "display_name": "Product description",
                 "short_desc": "Filter by product description",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter products by description (partial match from start)",
@@ -90,7 +90,7 @@ public class UnleashedProductsDataProvider inherits UnleashedDataProviderBase {
                 "desc": "Whether to exclude component products",
             },
             "pageSize": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Number of results per page (max 200, default 200)",

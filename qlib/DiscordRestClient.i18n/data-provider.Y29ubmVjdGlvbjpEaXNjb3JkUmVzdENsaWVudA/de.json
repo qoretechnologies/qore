@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Discord-REST-API"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Discord REST Connection",
+          "source": "Discord REST connection",
           "message": "Discord-REST-Verbindung"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.option.YXBp.desc": {

@@ -8,7 +8,7 @@
           "message": "[Weaviate](https://weaviate.io) への接続 — ハイブリッド検索（ベクトル＋キーワード）、マルチテナント、多数のベクトル化モジュールをサポートするオープンソースのベクトルデータベース。\n\n認証：オプションの Bearer トークン（Weaviate Cloud Services / WCD）または匿名（ローカルデプロイ）。\n\nこの接続は、プレーン HTTP には `weaviate://` URL スキーム、TLS 背後のサーバーには `weaviates://` を使用します"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Weaviate Vector DB Connection",
+          "source": "Weaviate vector DB connection",
           "message": "Weaviate ベクター DB 接続"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

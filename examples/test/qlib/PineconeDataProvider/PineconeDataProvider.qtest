@@ -152,6 +152,8 @@ public class PineconeDataProviderTest inherits QUnit::Test {
     }
 
     private schemaTest() {
+        assertEq("REST client",
+            PineconeDataProvider::PineconeDataProvider::ConstructorOptions{"restclient"}.display_name);
         hash<string, hash<PineconeSchemaProvenanceInfo>> prov = {
             "control": PineconeSchema::ControlProvenance,
             "data": PineconeSchema::DataProvenance,

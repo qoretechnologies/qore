@@ -15,7 +15,7 @@ public class KatanaTaxRatesDataProvider inherits KatanaDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
         const SearchOptions = {
             "id": <DataProviderOptionInfo>{
-                "display_name": "Tax Rate ID", "short_desc": "Get by ID",
+                "display_name": "Tax rate ID", "short_desc": "Get by ID",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Tax rate ID to retrieve"},
             "name": <DataProviderOptionInfo>{
@@ -23,12 +23,12 @@ public class KatanaTaxRatesDataProvider inherits KatanaDataProviderBase {
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by tax rate name"},
             "is_default_sales": <DataProviderOptionInfo>{
-                "display_name": "Is Default Sales",
+                "display_name": "Is default sales",
                 "short_desc": "Filter default sales tax",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, only return the default sales tax rate"},
             "is_default_purchases": <DataProviderOptionInfo>{
-                "display_name": "Is Default Purchases",
+                "display_name": "Is default purchases",
                 "short_desc": "Filter default purchase tax",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, only return the default purchase tax rate"},

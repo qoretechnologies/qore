@@ -181,6 +181,7 @@ public:
 
 #include "qore/intern/ThreadLocalVariableData.h"
 #include "qore/intern/ThreadClosureVariableStack.h"
+#include "qore/intern/QoreDataBreakpoint.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
@@ -263,6 +264,10 @@ public:
     DLLLOCAL void del(ExceptionSink* xsink) {
         // the records of the frames that were running when a debugger attached leave the thread's count (#6602)
         dbgDropAttachFrames(0);
+        // the watches of the thread's local variables end with its data (qore#5565)
+        if (dbg_data_watches.load(std::memory_order_relaxed)) {
+            dbgDropDataWatches();
+        }
         lvstack.del(xsink);
         cvstack.del(xsink);
         delete this;
@@ -388,6 +393,19 @@ public:
         return breakFlag;
     }
 
+    //! the number of the data breakpoints of the thread's local variables in the Program that are in scope, enabled
+    //! or not (qore#5565)
+    /** Changed by the Program's registry of data breakpoints under its lock, also from other threads; the thread
+        compares them at its events and ends them when their frames end, and its data ends them before it is deleted
+        (dbgDropDataWatches())
+    */
+    std::atomic<unsigned> dbg_data_watches{0};
+
+    //! true if the thread wrote watched global variables or members at the events of the Program that its set of
+    //! writes could not hold since its last event of the Program, which then compares all its data breakpoints of
+    //! global variables and members (qore#5565); read and written only by the thread
+    bool dbg_writes_overflow = false;
+
     //! Makes the function exit event of a frame running native code that returns (issue #6602)
     /** Called by qore_jit_debug_frame_return() while the frame is the top of the call stack (\a top); the frame
         makes its exit event if it was running when the debugger attached
@@ -445,6 +463,31 @@ private:
     //! the function exit event, without the check of the frames that were running when the debugger attached
     DLLLOCAL void dbgFunctionExitIntern(const StatementBlock* statement, QoreValue& returnValue,
             ExceptionSink* xsink);
+
+    //! compares the data breakpoints that the thread checks at an event, and stops if a watched value changed
+    /** Called at a debugger event of the thread (not stopped, not detached) when the Program has data breakpoints
+        (qore#5565); the stop calls QoreDebugProgram::onDataBreakpoint()
+
+        @param statement the statement of the event
+    */
+    DLLLOCAL void dbgDataBreakpoints(const AbstractStatement* statement, ExceptionSink* xsink);
+
+    //! takes the snapshots of the data breakpoints that the thread checks after a stop, without stopping (qore#5565)
+    /** Called when a callback of the debugger returns: the values that the debugger set while the thread was stopped
+        (in the thread, as the commands of a stopped thread run in it) do not stop the thread; the data breakpoints
+        are compared before each stop of the debugger events that compare them
+    */
+    DLLLOCAL void dbgDataBreakpointsResync(ExceptionSink* xsink);
+
+    //! ends the data breakpoints of the thread's local variables when its data is deleted (qore#5565)
+    DLLLOCAL void dbgDropDataWatches();
+
+    //! tells the debugger that data breakpoints of the thread's local variables ended with the scope of their
+    //! variables (qore#5565); see QoreDebugProgram::onDataBreakpointExpired()
+    /** Called in the thread with no lock held when a frame exit or a comparison ended them; the exceptions of the
+        debugger's callback are ignored, as the debugged code does not stop there
+    */
+    DLLLOCAL void dbgDataBreakpointsExpired(const std::vector<unsigned>& ids);
 
     // not implemented
     DLLLOCAL ThreadLocalProgramData(const ThreadLocalProgramData& old) = delete;
@@ -2708,7 +2751,7 @@ private:
     //! the next hold of the thread
     QoreForkCountedHold* next = nullptr;
     //! the last hold of the thread
-    DLLLOCAL static thread_local QoreForkCountedHold* top;
+    DLLLOCAL static thread_local constinit QoreForkCountedHold* top;
 
     QoreForkCountedHold(const QoreForkCountedHold&) = delete;
     QoreForkCountedHold& operator=(const QoreForkCountedHold&) = delete;
@@ -2852,8 +2895,18 @@ struct QoreParseCreatorSandbox {
     QoreParseCreatorSandbox& operator=(const QoreParseCreatorSandbox&) = delete;
 };
 
+class qore_pending_class_private;
+
 class qore_program_private : public qore_program_private_base {
 public:
+    //! the pending classes scoped to the Program, which it references (qore#7703); guarded by the lock of the registry
+    //! of the pending classes (lib/QorePendingClass.cpp), and released when the Program has released its declarations
+    //! and code (qore_program_release_pending_classes())
+    std::vector<qore_pending_class_private*> pending_classes;
+    //! true once the pending classes are released: no more can be created for the Program, nor bound; guarded as
+    //! pending_classes
+    bool pending_classes_closed = false;
+
     //! the del closures of the local modules that a compiled script embeds, in the order that the compiler gave them
     /** A module comes before the modules that it requires, as the closure of a module can use those (see qore#6015)
     */
@@ -3059,7 +3112,7 @@ public:
 
     //! the restrictions resolved by the innermost CallerCreationRestrictionsHelper of the thread that no Program has
     //! used yet, or nullptr
-    DLLLOCAL static thread_local const CallerCreationRestrictions* precomputed_cr;
+    DLLLOCAL static thread_local constinit const CallerCreationRestrictions* precomputed_cr;
 
     //! refuses a parse of code in the Program for calling code with restrictions that the Program does not have
     /** Code parsed in a Program while restricted code is on the call stack (by module or host code that parses code
@@ -4429,7 +4482,9 @@ public:
             } catch (std::bad_alloc&) {
                 // the entry cannot be counted (out of memory): the reference is kept, and the Program is left
                 // allocated with its data, which the thread still uses; it is never cleared (a leak, not a teardown
-                // under the thread)
+                // under the thread); the caller then returns without deleting the Program, so a delete of the
+                // Program is a silent no-op in this case (QoreProgram::waitForTerminationAndDeref()): the Program
+                // leaks, with no exception raised
                 return true;
             }
         }
@@ -4470,12 +4525,19 @@ public:
     }
 
     //! Appends the TIDs of the threads in this Program to \a tids (qore#6750); takes plock
+    /** The threads counted in the Program (tidmap) and those in it with a fast entry, whose records are checked with
+        plock held as getThreadList() checks them (qore#5702): a thread that calls into the Program is in it with a
+        fast entry.  A snapshot: a thread that enters the Program afterwards is not in it (the caller hides it), and
+        each one is confirmed by the caller with a walk of its stack.  Only the readers of the Program's threads pay
+        the check of the records, not the entries into the Program
+    */
     DLLLOCAL void getThreadTids(std::vector<int>& tids) {
         AutoLocker al(plock);
         tids.reserve(tids.size() + tidmap.size());
         for (auto& i : tidmap) {
             tids.push_back(i.first);
         }
+        fastEntryTidsIntern(tids);
     }
 
     // gets a list of all thread IDs using this Program
@@ -6327,6 +6389,12 @@ public:
                 && checkReparseOptionChange("Program::setParseOptions()", xsink)) {
             return -1;
         }
+        // a change of the Program's own options, also when the calling thread parses code of the Program with
+        // scoped options (a file with %push-parse-options, a module header: code that runs in the parse, such as the
+        // initialization of a module that the code requires): the frame's code sees it, except for the options that
+        // the frame sets or disables itself, and it outlives the frame, as a change made by another thread
+        // (qore#8080)
+        SharedParseOptionsWrite spw;
         if (changeIfNotLocked(po, true)) {
             return raiseLockedOptions(po, xsink);
         }
@@ -6371,6 +6439,12 @@ public:
                 && checkReparseOptionChange("Program::disableParseOptions()", xsink)) {
             return -1;
         }
+        // a change of the Program's own options, also when the calling thread parses code of the Program with
+        // scoped options (a file with %push-parse-options, a module header: code that runs in the parse, such as the
+        // initialization of a module that the code requires): the frame's code sees it, except for the options that
+        // the frame sets or disables itself, and it outlives the frame, as a change made by another thread
+        // (qore#8080)
+        SharedParseOptionsWrite spw;
         if (changeIfNotLocked(po, false)) {
             return raiseLockedOptions(po, xsink);
         }
@@ -6433,6 +6507,9 @@ public:
                 || checkSetParseOptions(po & ~current));
             if (!refused) {
                 //printd(5, "qore_program_private::replaceParseOptions() this: %p pgm: %p replacing po: %lld with po: %lld\n", this, pgm, pwo.parse_options, po);
+                // a change of the Program's own options, also during a parse with scoped options (see
+                // setParseOptions(); qore#8080)
+                SharedParseOptionsWrite spw;
                 replaceParseOptionsIntern(po);
             }
         }
@@ -7541,6 +7618,19 @@ public:
         return committedFeatureList.find(f) != committedFeatureList.end();
     }
 
+    //! lifts \a options, the options that keep system definitions from the Program (PO_NO_INHERIT_SYSTEM_*), for a
+    //! runtime import of the definitions; returns -1 with an exception raised if the import is refused
+    /** The import is refused if the definitions of one of the options were imported already (the option is not set),
+        or if the lock of the parse options refuses to lift one of them, as Program::disableParseOptions() does: an
+        option that the lock keeps (qore_program_private_base::locked_restrictions: one inherited from the parent or
+        given to a child when it is created, one taken from restricted code that creates an independent or evaluation
+        Program, or one held when the Program is locked) is a restriction of the Program (qore#8325).  The checks and
+        the change are one step, before anything is imported: no option is lifted and no definition is imported if one
+        of them is refused.  The parse lock of the Program must be held (ProgramRuntimeParseContextHelper); the write
+        lock of the options is taken after it, as when a parse starts.
+    */
+    DLLLOCAL int liftImportSystemOptions(const QoreParseOptions& options, ExceptionSink* xsink);
+
     DLLLOCAL void runtimeImportSystemClassesIntern(const qore_program_private& spgm, ExceptionSink* xsink);
     DLLLOCAL void runtimeImportSystemConstantsIntern(const qore_program_private& spgm, ExceptionSink* xsink);
     DLLLOCAL void runtimeImportSystemFunctionsIntern(const qore_program_private& spgm, ExceptionSink* xsink);
@@ -8488,19 +8578,21 @@ public:
             return;
         }
 
-        QoreStringNode* desc = new QoreStringNode;
+        // the description is owned until the exception takes it, as the steps before can fail (qore#8452)
+        SimpleRefHolder<QoreStringNode> desc(new QoreStringNode);
         while (true) {
             va_list args;
             va_start(args, fmt);
             int rc = desc->vsprintf(fmt, args);
             va_end(args);
-            if (!rc)
+            if (!rc) {
                 break;
+            }
         }
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->diagnostics.push_back(QoreDiagnostic(false, warn, code, loc, desc->c_str()));
         }
-        QoreException *ne = new ParseException(loc, warn, desc);
+        QoreException *ne = new ParseException(loc, warn, desc.release());
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->markDiagnostic(*ne);
         }
@@ -8508,19 +8600,20 @@ public:
     }
 
     DLLLOCAL static void makeParseWarning(QoreProgram* pgm, const QoreProgramLocation& loc, int code,
-            const char* warn, QoreStringNode* desc) {
+            const char* warn, QoreStringNode* n_desc) {
+        // the description is owned until the exception takes it, as the steps before can fail (qore#8452)
+        SimpleRefHolder<QoreStringNode> desc(n_desc);
         //printd(5, "QoreProgram::makeParseWarning(code: %d, warn: '%s', desc: '%s') priv->pwo.warn_mask: %d "
         //    "priv->warnSink: %p %s\n", code, warn, desc->c_str(), priv->pwo.warn_mask, priv->warnSink,
         //    priv->warnSink && (code & priv->pwo.warn_mask) ? "OK" : "SKIPPED");
         if (!pgm || !pgm->priv->warnSink || !(code & pgm->priv->pwo.getWarnMask())) {
-            desc->deref();
             return;
         }
 
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->diagnostics.push_back(QoreDiagnostic(false, warn, code, loc, desc->c_str()));
         }
-        QoreException *ne = new ParseException(loc, warn, desc);
+        QoreException *ne = new ParseException(loc, warn, desc.release());
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->markDiagnostic(*ne);
         }
@@ -8529,16 +8622,17 @@ public:
 
     //! Raises a parse warning and attaches structured metadata when diagnostic collection is enabled
     DLLLOCAL static void makeParseWarning(QoreProgram* pgm, const QoreProgramLocation& loc, int code,
-            const char* warn, QoreStringNode* desc, const QoreDiagnosticMetadata& metadata) {
+            const char* warn, QoreStringNode* n_desc, const QoreDiagnosticMetadata& metadata) {
+        // the description is owned until the exception takes it, as the steps before can fail (qore#8452)
+        SimpleRefHolder<QoreStringNode> desc(n_desc);
         if (!pgm || !pgm->priv->warnSink || !(code & pgm->priv->pwo.getWarnMask())) {
-            desc->deref();
             return;
         }
 
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->diagnostics.push_back(QoreDiagnostic(false, warn, code, loc, desc->c_str(), &metadata));
         }
-        QoreException* ne = new ParseException(loc, warn, desc);
+        QoreException* ne = new ParseException(loc, warn, desc.release());
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->markDiagnostic(*ne);
         }
@@ -8689,6 +8783,17 @@ public:
     DLLLOCAL void onFunctionExit(const StatementBlock* statement, QoreValue& returnValue, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink);
     DLLLOCAL void onException(const AbstractStatement* statement, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink);
     DLLLOCAL void onExit(const StatementBlock* statement, QoreValue& returnValue, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink);
+    //! the stop of a thread for data breakpoints whose watched values changed (qore#5565)
+    DLLLOCAL void onDataBreakpoint(const AbstractStatement* statement, const QoreListNode* hits,
+            DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink);
+    //! data breakpoints of local variables that ended with the scope of their variables (qore#5565)
+    DLLLOCAL void onDataBreakpointExpired(const QoreListNode* ids, ExceptionSink* xsink);
+    //! gives the debugger the changes of watched values made by writers that cannot be stopped (qore#5565)
+    DLLLOCAL void onDataBreakpointForeignChange(const AbstractStatement* statement, const QoreListNode* hits,
+            ExceptionSink* xsink);
+
+    //! the data breakpoints of the Program (qore#5565); cleared when the Program leaves its debugger
+    QoreDataWatchRegistry data_watches;
 
     //! raises the debugger's exit event of Program::run() with the value it returns, which the debugger can replace;
     //! called in the Program's context, after its top-level code or exec class has run (#3401)
@@ -9553,6 +9658,8 @@ public:
                 qore_program_map.erase(i);
             });
         }
+        // the data breakpoints end with the debugger (qore#5565)
+        pgm->priv->data_watches.clear();
         // released without the lock: the Program's teardown can run user code
         pgm->deref();
         // onDetach will not be executed as program is removed
@@ -9573,8 +9680,10 @@ public:
                 });
             }
         }
-        // released without the lock: a Program's teardown can run user code
+        // released without the lock: a Program's teardown can run user code; the data breakpoints end with the
+        // debugger (qore#5565)
         for (QoreProgram* p : removed) {
+            p->priv->data_watches.clear();
             p->deref();
         }
     }
@@ -9695,6 +9804,99 @@ public:
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
         dpgm->onWarning(pgm, err, desc, info, xsink);
+    }
+
+    //! stops the thread for data breakpoints whose watched values changed (qore#5565)
+    DLLLOCAL void onDataBreakpoint(QoreProgram* pgm, const AbstractStatement* statement, const QoreListNode* hits,
+            DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
+        CallbackRef cr(dpgm, xsink);
+        AutoQoreCounterDec ad(&debug_program_counter);
+        dpgm->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink);
+    }
+
+    //! tells the debugger that data breakpoints of local variables ended with the scope of their variables
+    //! (qore#5565)
+    DLLLOCAL void onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink) {
+        CallbackRef cr(dpgm, xsink);
+        AutoQoreCounterDec ad(&debug_program_counter);
+        dpgm->onDataBreakpointExpired(pgm, ids, xsink);
+    }
+
+    //! tells the debugger that writers that cannot be stopped changed values watched by data breakpoints
+    //! (qore#5565)
+    DLLLOCAL void onDataBreakpointForeignChange(QoreProgram* pgm, const AbstractStatement* statement,
+            const QoreListNode* hits, ExceptionSink* xsink) {
+        CallbackRef cr(dpgm, xsink);
+        AutoQoreCounterDec ad(&debug_program_counter);
+        dpgm->onDataBreakpointForeignChange(pgm, statement, hits, xsink);
+    }
+
+    //! adds a data breakpoint to a Program that the debugger debugs; returns its ID, or 0 for an error (qore#5565)
+    DLLLOCAL unsigned addDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink) {
+        if (checkDataBreakpointProgram(pgm, xsink)) {
+            return 0;
+        }
+        unsigned id = pgm->priv->data_watches.add(pgm, target, xsink);
+        // the Program can leave the debugger meanwhile, which clears its data breakpoints before or after this one
+        // was added
+        if (id && !isDebugTarget(pgm)) {
+            ExceptionSink rsink;
+            pgm->priv->data_watches.remove(id, &rsink);
+            rsink.clear();
+            xsink->raiseException("DATA-BREAKPOINT-ERROR", "the program was removed from the debugger while the data "
+                "breakpoint was added");
+            return 0;
+        }
+        return id;
+    }
+
+    //! checks a data breakpoint of a Program that the debugger debugs without adding it (qore#5565)
+    DLLLOCAL QoreHashNode* checkDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink) {
+        if (checkDataBreakpointProgram(pgm, xsink)) {
+            return nullptr;
+        }
+        QoreHashNode* rv = nullptr;
+        pgm->priv->data_watches.add(pgm, target, xsink, &rv);
+        return rv;
+    }
+
+    //! removes a data breakpoint of a Program that the debugger debugs (qore#5565)
+    DLLLOCAL int removeDataBreakpoint(QoreProgram* pgm, unsigned id, ExceptionSink* xsink) {
+        if (checkDataBreakpointProgram(pgm, xsink)) {
+            return -1;
+        }
+        return pgm->priv->data_watches.remove(id, xsink);
+    }
+
+    //! enables or disables a data breakpoint of a Program that the debugger debugs (qore#5565)
+    DLLLOCAL int setDataBreakpointEnabled(QoreProgram* pgm, unsigned id, bool enabled, ExceptionSink* xsink) {
+        if (checkDataBreakpointProgram(pgm, xsink)) {
+            return -1;
+        }
+        return pgm->priv->data_watches.setEnabled(id, enabled, xsink);
+    }
+
+    //! returns the data breakpoints of a Program that the debugger debugs (qore#5565)
+    DLLLOCAL QoreListNode* getDataBreakpoints(QoreProgram* pgm, ExceptionSink* xsink) {
+        if (checkDataBreakpointProgram(pgm, xsink)) {
+            return nullptr;
+        }
+        return pgm->priv->data_watches.getList(xsink);
+    }
+
+    //! returns true if the Program is a debug target of the debugger
+    DLLLOCAL bool isDebugTarget(QoreProgram* pgm) {
+        QoreAutoRWReadLocker al(&tlock);
+        return qore_program_map.find(pgm) != qore_program_map.end();
+    }
+
+    //! raises DATA-BREAKPOINT-ERROR and returns -1 if the Program is not a debug target of the debugger
+    DLLLOCAL int checkDataBreakpointProgram(QoreProgram* pgm, ExceptionSink* xsink) {
+        if (!isDebugTarget(pgm)) {
+            xsink->raiseException("DATA-BREAKPOINT-ERROR", "the program is not a debug target of this debugger");
+            return -1;
+        }
+        return 0;
     }
 
     DLLLOCAL bool attachThread(QoreProgram* pgm, int tid) {

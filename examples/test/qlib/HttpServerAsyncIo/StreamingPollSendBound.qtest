@@ -62,6 +62,10 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         addTestCase("HTTP/3: a client that progresses slowly receives a response that takes longer than the timeout",
             \testH3SlowProgress());
         addTestCase("HTTP/3: a client that takes nothing is cut off by the operation's timeout", \testH3Stalled());
+        addTestCase("HTTP/3: a response that waits for its client ends when the connection closes",
+            \testH3ConnectionClosed());
+        addTestCase("HTTP/3: the QUIC test clock is not advanced while a step of an operation runs",
+            \testH3ClockWaitsForStep());
         set_return_value(main());
     }
 
@@ -790,6 +794,115 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         assertGe(OpTimeout, h.ms, "not before the timeout");
         assertLt(LongRateWindow, h.ms, "before the rate could end it");
         assertTrue(exists h.client.err, sprintf("the client did not receive the response: %y", h.client));
+    }
+
+    #! the connection closes (its idle timer fires on the QUIC test clock) while the response waits for a client that
+    #! takes nothing: the response ends as for a client that disconnected, without an error and without waiting for its
+    #! operation's timeout (qore#8432)
+    /** A QUIC connection's close closes none of its streams, so the stream's send buffer is still full when the
+        response sends again; that send must not be taken as backpressure on a connection that can never drain it
+    */
+    testH3ConnectionClosed() {
+        runH3WaitingResponse(sub (DelegatingPollOperation dop, Queue done) {
+            # past the idle timeout of the connection on both sides: the connection closes
+            call_function("dbg_quic_advance_clock", 3600 * 1000);
+        });
+    }
+
+    #! the QUIC test clock is not advanced while a step of an operation runs (qore#8472)
+    /** A step that ran between the clock's check that no packet is in flight and its advance could send a packet that
+        its peer processes on the new clock, where an acknowledgement in it gives an RTT sample as large as the
+        advance; the connection is then not closed by its idle timer, and the response of testH3ConnectionClosed()
+        ended with its operation's timeout.  The step of the response for the wake of the clock's first pass is held
+        here (the "continue-poll" debug hold, armed for the response's operation): the advance must wait for it.
+    */
+    testH3ClockWaitsForStep() {
+        runH3WaitingResponse(sub (DelegatingPollOperation dop, Queue done) {
+            int before = call_function("dbg_quic_clock_advance_ms");
+            Counter reached(1);
+            Counter release(1);
+            call_function("dbg_http_hold_at", "continue-poll", reached, release, dop);
+            Queue advanced();
+            background sub () {
+                try {
+                    advanced.push(call_function("dbg_quic_advance_clock", 3600 * 1000));
+                } catch (hash<ExceptionInfo> ex) {
+                    advanced.push(ex);
+                }
+            }();
+            # the release is given whatever happens, so that the step goes on
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            assertEq(0, reached.waitForZero(60s), "a step of the response is held");
+            assertEq(before, call_function("dbg_quic_clock_advance_ms"),
+                "the clock is not advanced while the step runs");
+            release.dec();
+            auto rv = advanced.get(60s);
+            assertEq(before + 3600 * 1000, rv, "the clock is advanced once the step has run");
+        });
+    }
+
+    #! runs @p check while an HTTP/3 response waits for a client that acknowledges nothing, with its stream's send
+    #! buffer full; the check closes the connection, which ends the response without an error
+    private runH3WaitingResponse(code check) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library");
+        }
+        Socket udp();
+        udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        int port = udp.getSocketInfo(False).port;
+        Http3ServerPollOperation op(udp, 1s);
+        on_exit op.abort();
+
+        Queue result();
+        background sub () {
+            try {
+                HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "protocol": "h3",
+                    "accept_all_certs": True,
+                    "request_timeout": 60s,
+                    "connect_timeout": 15s,
+                    "max_request_retries": 0,
+                });
+                on_exit delete mgr;
+                hash<auto> r = mgr.request("https://127.0.0.1:" + port, "GET", "/", NOTHING, NOTHING);
+                result.push({"status_code": r.status_code, "size": r.body ? r.body.size() : 0});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        *hash<auto> err = runUntilGoal(op);
+        if (err) {
+            throw "TEST-ERROR", sprintf("the request was not read: %y", err);
+        }
+        # the client acknowledges nothing of the streams of its session, the one session of the server socket
+        call_function("dbg_quic_hold_stream_data", udp.getQuicSessionId(), -1);
+        on_exit call_function("dbg_quic_release_stream_data");
+        # reports the response's wait for the client once the stream's send buffer is full
+        Counter full(1);
+        call_function("dbg_http_hold_at", "quic-streaming-response-full", full, new Counter(0));
+        # a point that was not reached does not stay armed for the cases that follow
+        on_exit call_function("dbg_http_hold_clear");
+        op.startSendStreamingResponse(200, NOTHING, new BinaryInputStream(binary(strmul("x", 8 * 1024 * 1024))));
+        Queue done();
+        DelegatingPollOperation dop(op, sub (hash<SocketPollResultInfo> r) { done.push(r); });
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": udp,
+            "spop": dop,
+            "owner": "send",
+            # the hang guard: the response must end with the connection, long before this
+            "to": 120s,
+        });
+        assertEq(0, full.waitForZero(60s), "the response waits for the client with its send buffer full");
+        check(dop, done);
+        hash<SocketPollResultInfo> r = done.get(130s);
+        assertNothing(r.ex, sprintf("the response ended without an error: %y", r.ex));
+        assertNothing(op.getError(), "the operation has no error");
+        hash<auto> client = result.get(60s);
+        assertTrue(exists client.err, sprintf("the client did not receive the response: %y", client));
     }
 
     #! a healthy client receives the whole response

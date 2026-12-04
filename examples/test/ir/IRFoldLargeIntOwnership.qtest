@@ -1,0 +1,214 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT and AOT code generation of native fold loops and the ownership of their results
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class IRFoldLargeIntOwnershipTest
+
+#! Tests that native code releases the large int result of a fold that it computes in a loop of its own (qore#8367)
+/** With NaN boxing, an int outside the 48-bit immediate range is a heap node.  Native code computes the sums,
+    products, minimums and maximums of a <tt>list<int></tt> (@ref Qore::foldl "foldl" and @ref Qore::foldr "foldr")
+    and the fused folds of a map (<tt>foldl $1 + $2, (map $1 * c, l)</tt> and the like) in a loop of its own, or with
+    a runtime helper, and boxes the result; it never released a boxed result, so each evaluation with a large result
+    leaked a heap int, whatever the result was assigned to.  The cases also use a large result in each way that takes
+    or releases a reference of its own: a local that a loop assigns again, a conditional, a hash, a list and an
+    argument.
+
+    The test checks the results in every execution mode and in a compiled executable, and counts the heap ints that
+    many evaluations of each fold leave behind (dbg_get_live_bigint_count(), which needs library debugging), which
+    must be none.
+*/
+class IRFoldLargeIntOwnershipTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string fixture;
+
+        #! the runs: label, execution mode, and whether native code runs (ExecModeHarness::TraceEnv, which compiles
+        #! each function at its first call) or only the IR interpreter (ExecModeHarness::IRTierEnv)
+        const Runs = (
+            ("ast", "ast", False),
+            ("ir", "ir", False),
+            ("jit", "jit", True),
+            ("tiered", "tiered", True),
+        );
+
+        #! an integer outside the 48-bit immediate range
+        const Big = 1 << 50;
+
+        #! the cases of the fixture in its order, with their results
+        const Results = {
+            "int-foldl-sum": Big + 1,
+            "auto-foldl-sum": Big + 1,
+            "ret-foldl-sum": Big + 1,
+            "int-foldr-sum": Big + 1,
+            "int-foldl-prod": Big * 3,
+            "auto-foldr-prod": Big * 3,
+            "int-foldl-min": Big + 2,
+            "int-foldl-max": Big + 5,
+            "int-fused-sum-offset": Big + 3,
+            "auto-fused-sum-scale": Big * 2 + 2,
+            "int-fused-sum-square": (1 << 60) + 1,
+            "ret-fused-prod-scale": Big * 4,
+            "int-foldr-min": Big + 2,
+            "int-foldr-max": Big + 5,
+            "loop-foldl-sum": Big + 1,
+            "cond-foldl-sum": Big + 1,
+            "hash-foldl-sum": Big + 1,
+            "list-foldl-sum": Big + 1,
+            "arg-foldl-sum": Big + 1,
+            "empty-foldl-sum": -1,
+        };
+    }
+
+    constructor() : QUnit::Test("IRFoldLargeIntOwnership", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        fixture = get_script_dir() + DirSep + "IRFoldLargeIntOwnershipScenario.qr";
+
+        foreach list<auto> run in (Runs) {
+            string label = run[0];
+            string mode = run[1];
+            bool native = run[2];
+            addTestCase("large fold results: " + label, sub () {
+                hash<ExecModeHarness::ModeRunResult> r = runMode(mode, native);
+                checkRun(label, r, expected());
+                if (native) {
+                    ExecModeHarness::check_native(r);
+                }
+            });
+            addTestCase("large fold results do not leak: " + label, sub () {
+                checkDebugging();
+                checkLeaks(label, runMode(mode, native, "live"));
+            });
+        }
+        addTestCase("large fold results: compiled executable", \testCompiled());
+        addTestCase("leak output parsing", \testLeakOutputParsing());
+
+        set_return_value(main());
+    }
+
+    #! the output of the fixture without an argument
+    private static string expected() {
+        string rv;
+        for (int round = 0; round < 3; ++round) {
+            foreach hash<auto> i in (Results.pairIterator()) {
+                rv += sprintf("%s[%d]: %d\n", i.key, round, i.value);
+            }
+        }
+        return rv;
+    }
+
+    #! runs the fixture in an execution mode, with native code (compiled at the first call of each function) or with
+    #! only the IR interpreter
+    private hash<ExecModeHarness::ModeRunResult> runMode(string mode, bool native, *string arg) {
+        return ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s%s",
+            shellQuote(libqore_dir), shellQuote(qore_bin), mode, shellQuote(fixture), arg ? " " + arg : ""), NOTHING,
+            native ? ExecModeHarness::TraceEnv : ExecModeHarness::IRTierEnv);
+    }
+
+    #! checks the exit status, stderr and stdout of a run of the fixture
+    private checkRun(string label, hash<ExecModeHarness::ModeRunResult> r, string expected_stdout) {
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, sprintf("%s: exit status; stderr: %s", label, r.stderr));
+        assertEq("", r.stderr, label + ": stderr");
+        assertEq(expected_stdout, r.stdout, label + ": stdout");
+    }
+
+    #! skips the test case without library debugging, which the heap int count needs
+    private checkDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_get_live_bigint_count() requires library debugging");
+        }
+    }
+
+    #! checks a run of the fixture in "live" mode: every case must leave no heap int behind
+    private checkLeaks(string label, hash<ExecModeHarness::ModeRunResult> r) {
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, sprintf("%s: exit status; stderr: %s", label, r.stderr));
+        assertEq("", r.stderr, label + ": stderr");
+        hash<string, int> counts;
+        try {
+            counts = parseLeakOutput(r.stdout);
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("%s: %s: %s", label, ex.err, ex.desc));
+            return;
+        }
+        foreach hash<auto> i in (counts.pairIterator()) {
+            assertEq(0, i.value, sprintf("%s: %s left heap ints behind", label, i.key));
+        }
+    }
+
+    #! parses the output of "live" mode: case -> heap ints left behind
+    /** @throw LEAK-OUTPUT-ERROR the output does not have one well-formed line for each case, in order
+    */
+    private static hash<string, int> parseLeakOutput(string output) {
+        list<string> lines = output.split("\n");
+        # the text after the last newline is an empty element
+        if (lines && lines.last() == "") {
+            pop lines;
+        }
+        list<string> names = keys Results;
+        if (lines.size() != names.size()) {
+            throw "LEAK-OUTPUT-ERROR", sprintf("expected one line for each of %y; got: %y", names, output);
+        }
+        hash<string, int> rv;
+        foreach string line in (lines) {
+            *list<*string> m = (line =~ x/^([a-z-]+): (-?[0-9]+)$/);
+            if (!m || m[0] != names[$#]) {
+                throw "LEAK-OUTPUT-ERROR", sprintf("line %d: expected the count of %y; got: %y", $# + 1,
+                    names[$#], line);
+            }
+            rv{m[0]} = m[1].toInt();
+        }
+        return rv;
+    }
+
+    testCompiled() {
+        TmpDir tmp("qore-ir-fold-large-int-ownership-");
+        string exe = tmp.path + DirSep + "fold-ownership";
+        hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -o %s %s",
+            shellQuote(libqore_dir), shellQuote(TestInterpreter::require_qcc_compiler()), shellQuote(exe), shellQuote(fixture)));
+        assertEq(0, c.rc, sprintf("qcc: exit status; stderr: %s", c.stderr));
+        assertTrue(is_file(exe), "qcc made the executable: " + c.stderr);
+        if (!is_file(exe)) {
+            return;
+        }
+        string cmd = sprintf("LD_LIBRARY_PATH=%s %s", shellQuote(libqore_dir), shellQuote(exe));
+        checkRun("executable", ExecModeHarness::run_command(cmd), expected());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            checkLeaks("executable", ExecModeHarness::run_command(cmd + " live"));
+        }
+    }
+
+    #! the leak checks reject output that does not give the count of every case
+    testLeakOutputParsing() {
+        list<string> names = keys Results;
+        string good = foldl $1 + $2, (map sprintf("%s: %d\n", $1, $# == 1 ? 2 : 0), names);
+        hash<string, int> counts = parseLeakOutput(good);
+        assertEq(names.size(), counts.size());
+        assertEq(2, counts{names[1]});
+        assertEq(0, counts{names[0]});
+        assertThrows("LEAK-OUTPUT-ERROR", "expected one line", \parseLeakOutput(), (names[0] + ": 0\n",));
+        string bad_count = replace(good, names[2] + ": 0", names[2] + ": x");
+        assertThrows("LEAK-OUTPUT-ERROR", "line 3", \parseLeakOutput(), (bad_count,));
+        string swapped = names[1] + ": 0\n" + names[0] + ": 0\n" + (foldl $1 + $2,
+            (map sprintf("%s: 0\n", $1), names[2..]));
+        assertThrows("LEAK-OUTPUT-ERROR", "line 1", \parseLeakOutput(), (swapped,));
+    }
+
+    private static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

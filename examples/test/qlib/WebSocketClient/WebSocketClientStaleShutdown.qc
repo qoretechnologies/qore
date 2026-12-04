@@ -561,11 +561,12 @@ class LifecycleWsClient inherits WebSocketClient {
         return WebSocketClient::readHandshakeResponse();
     }
 
-    private hash<auto> connectHttp1WebSocketViaHcio(hash<auto> hdr, *reference<hash<auto>> info, *bool reconnect) {
+    private hash<auto> connectHttp1WebSocketViaHcio(hash<auto> hdr, *reference<hash<auto>> info, *bool reconnect,
+            *int deadline) {
         if (report_h1_upgrade) {
             events.push("h1-upgrade");
         }
-        return WebSocketClient::connectHttp1WebSocketViaHcio(hdr, \info, reconnect);
+        return WebSocketClient::connectHttp1WebSocketViaHcio(hdr, \info, reconnect, deadline);
     }
 
     private cancelHandshakeForDestroy() {

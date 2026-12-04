@@ -38,13 +38,13 @@ public class TableauWebhookEventDataType inherits HashDataType {
             },
             "event_type": {
                 "type": StringOrNothingType,
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The webhook event type",
                 "desc": "The webhook event type string",
             },
             "resource_name": {
                 "type": StringOrNothingType,
-                "display_name": "Resource Name",
+                "display_name": "Resource name",
                 "short_desc": "The name of the affected resource",
                 "desc": "The name of the affected resource",
             },
@@ -62,7 +62,7 @@ public class TableauWebhookEventDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the event occurred",
                 "desc": "When the event occurred",
             },

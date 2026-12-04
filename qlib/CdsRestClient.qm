@@ -1266,7 +1266,7 @@ public class DynamicsRestConnection inherits CdsRestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("CdsRestClient",
             "DynamicsRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Microsoft Dynamics REST Server",
+            "display_name": "Microsoft Dynamics REST server",
             "short_desc": "A connection to a Microsoft Dynamics REST server",
             "cls": Class::forName("DynamicsRestConnection"),
             "options": CdsRestConnection::ConnectionScheme.options + {
@@ -1425,7 +1425,7 @@ public class BusinessCentralRestConnection inherits CdsRestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("CdsRestClient",
             "BusinessCentralRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Microsoft Business Central REST Server",
+            "display_name": "Microsoft Business Central REST server",
             "short_desc": "A connection to a Microsoft Dynamics 365 Business Central REST server",
             "desc": "A connection to a Microsoft Dynamics 365 Business Central REST server for ERP data access",
             "cls": Class::forName("BusinessCentralRestConnection"),

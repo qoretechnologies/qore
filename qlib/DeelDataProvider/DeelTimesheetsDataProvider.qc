@@ -71,13 +71,13 @@ public class DeelTimesheetsDataProvider inherits DeelDataProviderBase {
                 ),
             },
             "date_from": <DataProviderOptionInfo>{
-                "display_name": "Date From",
+                "display_name": "Date from",
                 "short_desc": "Start of date range",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter timesheets from this date (YYYY-MM-DD format)",
             },
             "date_to": <DataProviderOptionInfo>{
-                "display_name": "Date To",
+                "display_name": "Date to",
                 "short_desc": "End of date range",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter timesheets up to this date (YYYY-MM-DD format)",

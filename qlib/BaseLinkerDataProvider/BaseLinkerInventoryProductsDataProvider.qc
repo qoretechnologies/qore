@@ -85,19 +85,19 @@ public class BaseLinkerInventoryProductsDataProvider inherits BaseLinkerDataProv
                 "desc": "Only return products matching this SKU.",
             },
             "filter_name": <DataProviderOptionInfo>{
-                "display_name": "Filter Name",
+                "display_name": "Filter name",
                 "short_desc": "Filter by product name (substring match)",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Only return products whose name contains this substring.",
             },
             "filter_price_from": <DataProviderOptionInfo>{
-                "display_name": "Filter Price From",
+                "display_name": "Filter price from",
                 "short_desc": "Minimum price",
                 "type": AbstractDataProviderType::get(SoftFloatOrNothingType),
                 "desc": "Return products priced at or above this value.",
             },
             "filter_price_to": <DataProviderOptionInfo>{
-                "display_name": "Filter Price To",
+                "display_name": "Filter price to",
                 "short_desc": "Maximum price",
                 "type": AbstractDataProviderType::get(SoftFloatOrNothingType),
                 "desc": "Return products priced at or below this value.",
@@ -115,7 +115,7 @@ public class BaseLinkerInventoryProductsDataProvider inherits BaseLinkerDataProv
                 "desc": "Return products with stock at or below this value.",
             },
             "filter_sort": <DataProviderOptionInfo>{
-                "display_name": "Sort Order",
+                "display_name": "Sort order",
                 "short_desc": "Result ordering expression",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Result sort expression accepted by BaseLinker "

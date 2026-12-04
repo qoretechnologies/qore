@@ -98,7 +98,7 @@ public class ChargebeeInvoiceDataType inherits HashDataType {
             },
             "price_type": {
                 "type": StringOrNothingType,
-                "display_name": "Price Type",
+                "display_name": "Price type",
                 "short_desc": "Tax inclusion in price",
                 "desc": "Whether prices are tax-inclusive or tax-exclusive",
                 "allowed_values": (
@@ -122,13 +122,13 @@ public class ChargebeeInvoiceDataType inherits HashDataType {
             },
             "due_date": {
                 "type": IntOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Payment due date",
                 "desc": "Unix timestamp (in seconds) when payment is due",
             },
             "currency_code": {
                 "type": StringOrNothingType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Invoice currency",
                 "desc": "The ISO 4217 currency code for the invoice",
             },
@@ -240,19 +240,19 @@ public class ChargebeeInvoiceDataType inherits HashDataType {
             },
             "created_at": {
                 "type": IntOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Unix timestamp (in seconds) when the invoice was created",
             },
             "updated_at": {
                 "type": IntOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "Unix timestamp (in seconds) when the invoice was last updated",
             },
             "resource_version": {
                 "type": IntOrNothingType,
-                "display_name": "Resource Version",
+                "display_name": "Resource version",
                 "short_desc": "Version number for concurrency control",
                 "desc": "An incrementing version number used for concurrency control",
             },
@@ -264,19 +264,19 @@ public class ChargebeeInvoiceDataType inherits HashDataType {
             },
             "billing_address": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Billing Address",
+                "display_name": "Billing address",
                 "short_desc": "Invoice billing address",
                 "desc": "The billing address on the invoice",
             },
             "shipping_address": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Shipping Address",
+                "display_name": "Shipping address",
                 "short_desc": "Invoice shipping address",
                 "desc": "The shipping address on the invoice",
             },
             "line_items": {
                 "type": new ListDataType("LineItems", AutoHashType, True),
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Invoice line items",
                 "desc": "The list of line items on the invoice",
             },

@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST Mailgun do wysyłania i zarządzania e-mailami.\n\n**Aby uzyskać klucz interfejsu API:**\n1. Zaloguj się do swojego konta Mailgun pod adresem https://app.mailgun.com\n2. Przejdź do sekcji Bezpieczeństwo interfejsu API w ustawieniach\n3. Utwórz nowy klucz interfejsu API lub skopiuj istniejący klucz prywatny\n\n**Wybór regionu:**\n- **US**: Dla kont hostowanych w USA (api.mailgun.net)\n- **EU**: Dla kont hostowanych w UE z wymogami dystrybucji danych w UE (api.eu.mailgun.net)"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mailgun REST Connection",
+          "source": "Mailgun REST connection",
           "message": "Połączenie REST Mailgun"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Insightly CRM pro správu kontaktů, organizací, příležitostí, projektů, úkolů, zájemců a dalších dat CRM.\n\n**Získání API klíče:**\n1. Přihlaste se do svého účtu Insightly\n2. Klikněte na ikonu svého profilu v pravém horním rohu\n3. Přejděte na **Nastavení uživatele**\n4. Najděte sekci **API** a zkopírujte svůj API klíč\n\n**Pod/Region:**\nVáš pod určuje adresu koncového bodu API. Je viditelný v adrese URL Insightly (např. `na1.insightly.com` znamená pod `na1`). Pokud není zadán, bude připojení výchozí na `na1`.\n\n**Omezení rychlosti:** 10 požadavků/sekundu s denními kapacitami podle vašeho plánu. Informace o omezení rychlosti jsou obsaženy v hlavičkách `X-RateLimit-Limit` a `X-RateLimit-Remaining` odpovědi."
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Insightly CRM REST Connection",
+          "source": "Insightly CRM REST connection",
           "message": "Připojení k REST API Insightly CRM"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

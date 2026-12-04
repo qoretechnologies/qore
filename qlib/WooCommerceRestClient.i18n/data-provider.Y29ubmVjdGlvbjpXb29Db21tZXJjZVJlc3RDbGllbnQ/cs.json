@@ -8,7 +8,7 @@
           "message": "Připojení k REST API WooCommerce v3 pro správu e-shopu.\n\nWooCommerce je nejpopulárnější open-source platforma pro e-commerce postavená na WordPressu. Tato integrace umožňuje spravovat objednávky, produkty, zákazníky, kupóny, webhooky, sestavy, dopravu, daně a nastavení obchodu.\n\n**Autentizace:**\n- Používá HTTP Basic Auth s klíčem spotřebitele a tajným klíčem\n- Generujte přístupové údaje v administraci WordPressu: WooCommerce > Nastavení > Pokročilé > REST API\n\n**Stránkování:**\n- Stránkování podle stránky s parametry `page` a `per_page` (maximálně `100` na stránku)\n- Celkový počet k dispozici v hlavičkách odpovědi `X-WP-Total` a `X-WP-TotalPages`"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "WooCommerce REST Connection",
+          "source": "WooCommerce REST connection",
           "message": "Připojení k REST API WooCommerce"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

@@ -58,7 +58,7 @@ public class ExaRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("exa");
-        assertEq("Exa Connection", info.display_name);
+        assertEq("Exa connection", info.display_name);
         # the API key is mandatory and is a credential
         assertEq("apikey", info.required_options);
         assertTrue(info.options.apikey.sensitive);

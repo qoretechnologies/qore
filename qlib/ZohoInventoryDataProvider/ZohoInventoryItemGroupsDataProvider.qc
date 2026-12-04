@@ -50,7 +50,7 @@ public class ZohoInventoryItemGroupsDataProvider inherits ZohoInventoryDataProvi
                 "required": True,
             },
             "group_name": <DataProviderOptionInfo>{
-                "display_name": "Group Name",
+                "display_name": "Group name",
                 "short_desc": "Filter by group name",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter item groups by name",

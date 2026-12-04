@@ -146,7 +146,7 @@ class NestedNsOutOfLineMethodTest inherits QUnit::Test {
     }
 
     private testQcc() {
-        string qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string path = writeScript("modern", Modern);
         string exe = tmp.path + "/modern";
         int rc;

@@ -129,7 +129,7 @@ public class UnleashedCreateCreditNoteLineRequestDataType inherits HashDataType 
             },
             "UnitPrice": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Unit Price",
+                "display_name": "Unit price",
                 "short_desc": "Unit price",
                 "desc": "The unit price for this line",
                 "preselected": True,

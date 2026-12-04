@@ -262,13 +262,27 @@ set(QORE_CATALOG_DIR ${CMAKE_INSTALL_FULL_DATADIR}/qore/i18n CACHE PATH
 
 # The install destinations of the modules and catalogs, relative to the install prefix where the absolute directories
 # above are below the configured prefix, so that "cmake --install --prefix <dir>" relocates the installation; a
-# directory configured outside the prefix stays absolute (qore#7849).  The absolute directories stay the paths compiled
-# into the library and written to QoreConfig.cmake: a relocated installation runs with QORE_MODULE_DIR and QORE_LIBDIR.
+# directory configured outside the prefix stays absolute (qore#7849).  On Unix, libqore uses these prefix-relative
+# paths to resolve standard module directories from its loaded library location when relocated, while keeping any
+# directory configured outside the prefix absolute (qore#8434).
 include(${CMAKE_SOURCE_DIR}/cmake/QoreInstallRelativeDir.cmake)
+qore_install_relative_dir(QORE_INSTALL_LIBDIR "${CMAKE_INSTALL_FULL_LIBDIR}")
 qore_install_relative_dir(QORE_INSTALL_MODULE_DIR "${MODULE_DIR}")
 qore_install_relative_dir(QORE_INSTALL_MODULE_VER_DIR "${MODULE_VER_DIR}")
+qore_install_relative_dir(QORE_INSTALL_USER_MODULE_DIR "${USER_MODULE_DIR}")
 qore_install_relative_dir(QORE_INSTALL_USER_MODULE_VER_DIR "${USER_MODULE_VER_DIR}")
 qore_install_relative_dir(QORE_CATALOG_INSTALL_DIR "${QORE_CATALOG_DIR}")
+# The install marker (qore#8434): "cmake --install" (and every package built with it) writes it beside the installed
+# libqore; libqore takes the directories of a relocated installation from its location only when the marker beside the
+# real path of the loaded library names this version and library directory (see qore_relocated_dirs.h).  A build tree
+# never has it: the file is generated under another name, in a directory that holds no library, and renamed when it
+# is installed.
+set(QORE_LIBQORE_SOVERSION 20)
+set(QORE_INSTALL_MARKER_NAME "libqore-${QORE_LIBQORE_SOVERSION}.install")
+file(WRITE "${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker.in"
+    "qore-install 1 ${VERSION} ${QORE_INSTALL_LIBDIR}\n")
+configure_file("${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker.in"
+    "${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker" COPYONLY)
 # the install directory of the binary modules of the source tree (the macros of QoreMacros.cmake); an external module
 # gets the absolute one from QoreConfig.cmake
 set(QORE_MODULES_DIR "${QORE_INSTALL_MODULE_DIR}")
@@ -644,6 +658,7 @@ if(DEFINED QORE_LLVM_LIBRARY_FINGERPRINT AND
         NOT QORE_LLVM_LIBRARY_FINGERPRINT STREQUAL "${_qore_llvm_lib_fingerprint}")
     unset(QORE_LLVM_SYSTEM_LIBRARY CACHE)
     unset(LLVM_LIBRARIES CACHE)
+    unset(QORE_LLVM_HAVE_UNCONDBRINST CACHE)
 endif()
 set(QORE_LLVM_LIBRARY_FINGERPRINT "${_qore_llvm_lib_fingerprint}"
     CACHE INTERNAL "LLVM dir+version the cached LLVM library was resolved for")
@@ -1250,7 +1265,9 @@ if (NOT NGHTTP2_FOUND_SYSTEM)
     set(_SAVE_NG2_ENABLE_DOC ${ENABLE_DOC})
     set(_SAVE_NG2_PIC ${CMAKE_POSITION_INDEPENDENT_CODE})
     set(_QORE_NGHTTP2_DISABLE_FIND_PACKAGE_DEFINED)
-    set(_QORE_NGHTTP2_DISABLED_FIND_PACKAGES Jansson Libevent Jemalloc)
+    # nghttp2 looks for ngtcp2 and nghttp3 only for its HTTP/3 applications, which a lib-only build does not build;
+    # a cached path of an ngtcp2 or nghttp3 that is no longer installed would otherwise fail the configuration
+    set(_QORE_NGHTTP2_DISABLED_FIND_PACKAGES Jansson Libevent Jemalloc Libngtcp2 Libnghttp3)
     foreach(_qore_pkg IN LISTS _QORE_NGHTTP2_DISABLED_FIND_PACKAGES)
         set(_qore_var "CMAKE_DISABLE_FIND_PACKAGE_${_qore_pkg}")
         if (DEFINED ${_qore_var})
@@ -1636,9 +1653,45 @@ int main() {
 }"
 HAVE_USELOCALE)
 
+# LLVM 23 split BranchInst into UncondBrInst / CondBrInst and deprecated
+# BranchInst::Create(BasicBlock*, BasicBlock*) and BranchInst::isUnconditional()
+# (qore#8387).  Detect llvm::UncondBrInst by compiling against the resolved LLVM
+# headers rather than guessing a major version; use STATIC_LIBRARY so the probe
+# does not need to link libLLVM (LLVM headers reference DisableABIBreakingChecks).
+include(CMakePushCheckState)
+cmake_push_check_state()
+list(APPEND CMAKE_REQUIRED_INCLUDES ${LLVM_INCLUDE_DIRS})
+set(_qore_saved_try_compile_type "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+check_cxx_source_compiles("#include <llvm/IR/Instructions.h>
+#include <llvm/Support/Casting.h>
+int main() {
+    llvm::BasicBlock* bb = nullptr;
+    llvm::Instruction* inst = nullptr;
+    using CreateTy = decltype(llvm::UncondBrInst::Create(bb, bb));
+    using CastTy = decltype(llvm::dyn_cast_or_null<llvm::UncondBrInst>(inst));
+    using SuccTy = decltype(llvm::dyn_cast_or_null<llvm::UncondBrInst>(inst)->getSuccessor(0));
+    (void)sizeof(CreateTy);
+    (void)sizeof(CastTy);
+    (void)sizeof(SuccTy);
+    return 0;
+}"
+QORE_LLVM_HAVE_UNCONDBRINST)
+if(_qore_saved_try_compile_type)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_qore_saved_try_compile_type}")
+else()
+    unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
+endif()
+unset(_qore_saved_try_compile_type)
+cmake_pop_check_state()
+
 # net/if_dl.h is not self-contained
 include(CheckIncludeFiles)
 check_include_files("sys/types.h;sys/socket.h;net/if_dl.h" HAVE_NET_IF_DL_H)
+
+# optional Valgrind client-request header for automatic PCRE2 JIT disabling under Valgrind (qore#8475)
+include(CheckIncludeFile)
+check_include_file(valgrind/valgrind.h HAVE_VALGRIND_VALGRIND_H)
 
 # the debug hook dbg_reset_socket() reads the receive window that the peer of a TCP socket last advertised: the
 # tcpi_snd_wnd member of struct tcp_info (Linux) or of struct tcp_connection_info (macOS)
@@ -1863,6 +1916,7 @@ set(LIBQORE_CPP_SRC
     lib/WeakListReferenceNode.cpp
     lib/WeakHashReferenceNode.cpp
     lib/QoreProgram.cpp
+    lib/QoreDataBreakpoint.cpp
     lib/QoreProgramHelper.cpp
     lib/ProgramThreadHub.cpp
     lib/QoreNamespace.cpp
@@ -1903,6 +1957,7 @@ set(LIBQORE_CPP_SRC
     lib/QoreParseListNode.cpp
     lib/QoreListNode.cpp
     lib/qore-main.cpp
+    lib/QoreModuleIsolation.cpp
     lib/QoreGetOpt.cpp
     lib/QoreFtpClient.cpp
     lib/DBI.cpp
@@ -1959,6 +2014,7 @@ set(LIBQORE_CPP_SRC
     lib/ReferenceHelper.cpp
     lib/QoreTypeInfo.cpp
     lib/QoreTypeTombstone.cpp
+    lib/QorePendingClass.cpp
     lib/QoreTypeSpecMatchRegistry.cpp
     lib/QoreIRExprRegistry.cpp
     lib/JITRuntime.cpp
@@ -2239,6 +2295,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/ThreadClosureVariableStack.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/ThreadLocalVariableData.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreProgram.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreDataBreakpoint.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreProgramHelper.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/ProgramThreadHub.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreNamespace.cpp\"
@@ -2331,6 +2388,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/ReferenceHelper.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreTypeInfo.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreTypeTombstone.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QorePendingClass.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreTypeSpecMatchRegistry.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreIRExprRegistry.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreDeleteOperatorNode.cpp\"
@@ -2719,6 +2777,7 @@ if (SINGLE_COMPILATION_UNIT)
     # Files that must be compiled separately from the SCU:
     # - qore-main.cpp: includes platform dynamic-loader headers such as
     #   <link.h> that define ELF macros conflicting with LLVM headers in the SCU
+    # - QoreModuleIsolation.cpp: includes <link.h>, for the same reason (qore#8402)
     # - qore_git_revision.cpp: so git hash changes only recompile this tiny file
     # - qore_aot_runtime_identity.cpp: so AOT runtime identity changes only recompile this tiny file
     # - AllocTracking.cpp: defines global malloc/free symbols
@@ -2736,7 +2795,7 @@ if (SINGLE_COMPILATION_UNIT)
     #   shares with the other calls, and so their code
     # - QoreIRInterpreter.cpp: compiled with -fsemantic-interposition, while the rest of libqore is compiled with
     #   -fno-semantic-interposition (qore#7936, see the symbol binding below and design/libqore-symbol-binding.md)
-    set(LIBQORE_EXTRA_SRC lib/qore-main.cpp lib/qore_git_revision.cpp lib/qore_aot_runtime_identity.cpp
+    set(LIBQORE_EXTRA_SRC lib/qore-main.cpp lib/QoreModuleIsolation.cpp lib/qore_git_revision.cpp lib/qore_aot_runtime_identity.cpp
         lib/JITRuntimeGivenArgs.cpp lib/QoreIRInterpreterGivenArgs.cpp lib/QoreIRTakeOver.cpp
         lib/QoreClassGivenArgs.cpp lib/JITRuntimeTakeOver.cpp lib/QoreIRToLLVMOwnedEntries.cpp
         lib/QoreAOTStringRuntime.cpp lib/QoreIRInterpreter.cpp)
@@ -2814,6 +2873,12 @@ target_compile_definitions(libqore PRIVATE MODULE_VER_DIR="${MODULE_VER_DIR}")
 target_compile_definitions(libqore PRIVATE USER_MODULE_DIR="${USER_MODULE_DIR}")
 target_compile_definitions(libqore PRIVATE USER_MODULE_VER_DIR="${USER_MODULE_VER_DIR}")
 target_compile_definitions(libqore PRIVATE QORE_INSTALL_PREFIX="${CMAKE_INSTALL_PREFIX}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_MARKER_NAME="${QORE_INSTALL_MARKER_NAME}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_LIBDIR="${QORE_INSTALL_LIBDIR}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_MODULE_DIR="${QORE_INSTALL_MODULE_DIR}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_MODULE_VER_DIR="${QORE_INSTALL_MODULE_VER_DIR}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_USER_MODULE_DIR="${QORE_INSTALL_USER_MODULE_DIR}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_USER_MODULE_VER_DIR="${QORE_INSTALL_USER_MODULE_VER_DIR}")
 option(ENABLE_ASYNC_IO_TRACE "Enable async I/O controller trace instrumentation" OFF)
 if (ENABLE_ASYNC_IO_TRACE)
     target_compile_definitions(libqore PRIVATE DEBUG_ASYNC_IO)
@@ -2825,6 +2890,20 @@ endif (WIN32 OR MINGW OR MSYS)
 
 # Include CMAKE_BINARY_DIR first so QPP-generated files take precedence over autotools-generated ones
 target_include_directories(libqore PUBLIC ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}/include ${BZIP2_INCLUDE_DIR} ${ICONV_INCLUDE_DIR} ${MPFR_INCLUDE_DIRS} ${GMP_INCLUDE_DIRS} ${LIBQORE_OPTIONAL_INCLUDE_DIRS} ${OPENSSL_INCLUDE_DIR} ${PCRE2_INCLUDE_DIRS} ${ZLIB_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
+
+# the scan of the executable for copy relocations (lib/QoreModuleIsolation.cpp) declines isolation on an architecture
+# whose copy relocation type it does not know; that case is compiled here as well on Linux, so that it keeps building
+# where it cannot be built natively (qore#8402)
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(qore-module-isolation-unlisted-arch-check OBJECT lib/QoreModuleIsolation.cpp)
+    target_compile_definitions(qore-module-isolation-unlisted-arch-check PRIVATE QORE_ISO_UNLISTED_ARCH_CHECK
+        $<TARGET_PROPERTY:libqore,COMPILE_DEFINITIONS>)
+    target_include_directories(qore-module-isolation-unlisted-arch-check PRIVATE
+        $<TARGET_PROPERTY:libqore,INCLUDE_DIRECTORIES>)
+    target_compile_options(qore-module-isolation-unlisted-arch-check PRIVATE
+        $<TARGET_PROPERTY:libqore,COMPILE_OPTIONS>)
+    add_dependencies(qore-module-isolation-unlisted-arch-check libqore)
+endif ()
 
 set(QORE_LIBS ${BZIP2_LIBRARIES} ${CMAKE_DL_LIBS} ${CMAKE_THREAD_LIBS_INIT} ${ICONV_LIBRARY} ${LIBQORE_LIBS} ${LIBQORE_OPTIONAL_LIBS} ${MPFR_LIBRARIES} ${GMP_LIBRARIES} ${OPENSSL_LIBRARIES} ${PCRE2_LDFLAGS} ${ZLIB_LIBRARIES})
 
@@ -2963,13 +3042,13 @@ endif (WIN32 OR MINGW OR MSYS)
 
 set_target_properties(libqore PROPERTIES OUTPUT_NAME qore)
 if (APPLE)
-    set_target_properties(libqore PROPERTIES VERSION 20)
-    set_target_properties(libqore PROPERTIES SOVERSION 20)
+    set_target_properties(libqore PROPERTIES VERSION ${QORE_LIBQORE_SOVERSION})
+    set_target_properties(libqore PROPERTIES SOVERSION ${QORE_LIBQORE_SOVERSION})
     # Keep libqore's install name consistent between build and install to avoid dyld loading duplicates.
     set_target_properties(libqore PROPERTIES INSTALL_NAME_DIR "@rpath")
 else (APPLE)
-    set_target_properties(libqore PROPERTIES VERSION 20.0.0)
-    set_target_properties(libqore PROPERTIES SOVERSION 20)
+    set_target_properties(libqore PROPERTIES VERSION ${QORE_LIBQORE_SOVERSION}.0.0)
+    set_target_properties(libqore PROPERTIES SOVERSION ${QORE_LIBQORE_SOVERSION})
 endif (APPLE)
 
 if (ADDRESS_SANITIZER)
@@ -3117,6 +3196,13 @@ endif()
 add_executable(qore ${QORE_CPP_SRC})
 add_dependencies(qore qore-aot-link-config)
 target_link_libraries(qore libqore)
+# the objects of the executable are compiled position-independent as for a shared library (-fPIC, not -fPIE), so
+# that they reach libqore's data (ex: QCS_DEFAULT) through the GOT instead of copy relocations, which put copies of
+# the data in the executable: a binary module loaded with its dependencies isolated binds to libqore's own data,
+# which a copy would leave unwritten, and Qore does not isolate modules in an executable with such copies (qore#8402)
+if (UNIX AND NOT APPLE AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
+    target_compile_options(qore PRIVATE -fPIC)
+endif()
 add_executable(qore-substring-view-test EXCLUDE_FROM_ALL
     examples/test/qore/strings/substring_view_index.cpp)
 target_include_directories(qore-substring-view-test PRIVATE
@@ -3167,6 +3253,11 @@ add_executable(qore-aot-dot-target-test examples/test/ir/aot_dot_target.cpp)
 target_include_directories(qore-aot-dot-target-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-aot-dot-target-test PRIVATE libqore)
+# the in-place int push helpers of native code (#5578); see examples/test/ir/IRNativeIntListPush.qtest
+add_executable(qore-native-int-list-push-test examples/test/ir/native_int_list_push.cpp)
+target_include_directories(qore-native-int-list-push-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-native-int-list-push-test PRIVATE libqore)
 add_executable(qore-user-signature-link-test examples/test/ir/user_signature_link.cpp)
 target_include_directories(qore-user-signature-link-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
@@ -3489,6 +3580,11 @@ if (QORE_QCC_TEST_HOOKS)
     target_compile_definitions(qcc PRIVATE QORE_QCC_TEST_HOOKS=1)
 endif()
 add_dependencies(qcc qore-aot-link-config)
+# position-independent as the objects of the qore executable (see above), so that qcc, which loads binary modules
+# too, has no copy relocations of the data of the libraries, and modules are isolated in it (qore#8402)
+if (UNIX AND NOT APPLE AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
+    target_compile_options(qcc PRIVATE -fPIC)
+endif()
 target_include_directories(qcc PRIVATE ${ZSTD_INCLUDE_DIRS} ${ZSTD_INCLUDE_DIR})
 target_link_libraries(qcc libqore ${ZLIB_LIBRARIES} ${QORE_ZSTD_LIBS} ${CMAKE_DL_LIBS})
 target_compile_definitions(qcc PRIVATE
@@ -3500,7 +3596,6 @@ file(RELATIVE_PATH _QORE_QCC_SOURCE_INCLUDE "${CMAKE_BINARY_DIR}" "${CMAKE_SOURC
 file(WRITE "${CMAKE_BINARY_DIR}/qcc-build-paths.conf" "qcc-build-paths-v1\n${_QORE_QCC_SOURCE_INCLUDE}\n")
 # see _QORE_AOT_SANITIZE_FLAGS
 target_compile_definitions(qcc PRIVATE QORE_QCC_SANITIZE_FLAGS="${_QORE_AOT_SANITIZE_FLAGS}")
-set_target_properties(qcc PROPERTIES INSTALL_RPATH ${CMAKE_INSTALL_FULL_LIBDIR})
 
 # qcc format-version fingerprint.  Purpose: decouple qmod rebuilds from
 # libqore.so / qcc binary mtime.  Without this, any libqore source
@@ -3836,8 +3931,22 @@ add_custom_target(qcc-format-source-qmod-clean DEPENDS ${QCC_FORMAT_SOURCE_QMOD_
 # byproduct named in DEPENDS by themselves, and the build requires 3.14
 add_dependencies(qcc-format-source-qmod-clean qcc-format-version)
 
-# Ensure the installed qore binary can resolve @rpath/libqore.20.dylib.
-set_target_properties(qore PROPERTIES INSTALL_RPATH ${CMAKE_INSTALL_FULL_LIBDIR})
+# qore and qcc must find the libqore installed beside them, also after cmake --install --prefix.
+# An explicitly absolute destination stays fixed when the prefix changes.
+set(_qore_executable_rpath "${CMAKE_INSTALL_FULL_LIBDIR}")
+if (NOT IS_ABSOLUTE "${CMAKE_INSTALL_BINDIR}" AND NOT IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}"
+        AND (APPLE OR CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF"))
+    file(RELATIVE_PATH _qore_relative_libdir "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+    if (APPLE)
+        set(_qore_executable_rpath "@loader_path")
+    else()
+        set(_qore_executable_rpath "$ORIGIN")
+    endif()
+    if (NOT _qore_relative_libdir STREQUAL "")
+        string(APPEND _qore_executable_rpath "/${_qore_relative_libdir}")
+    endif()
+endif()
+set_target_properties(qore qcc PROPERTIES INSTALL_RPATH "${_qore_executable_rpath}")
 
 # configuration files
 # Qore::CFLAGS names the flags libqore was compiled with.  CMake passes the macOS deployment target to every
@@ -3889,6 +3998,14 @@ install(TARGETS qore qcc qpp libqore
             COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP}
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
             COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
+# the install marker beside the library (see QORE_INSTALL_MARKER_NAME above; packages ship it with libqore); not on
+# Windows, where the library does not relocate
+if (NOT WIN32)
+    install(FILES ${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            RENAME ${QORE_INSTALL_MARKER_NAME}
+            COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
+endif()
 install(FILES ${QCC_FORMAT_STAMP}
         DESTINATION ${CMAKE_INSTALL_BINDIR}
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
@@ -4845,13 +4962,13 @@ add_custom_target(install-qore-bootstrap
 
 add_custom_target(qore-qlib-aot)
 if (QORE_BUILD_AOT_MODULES)
-    get_property(_qore_user_modules GLOBAL PROPERTY QORE_USER_MODULE_TARGETS)
-    get_property(_qore_external_user_modules GLOBAL PROPERTY QORE_EXTERNAL_USER_MODULE_TARGETS)
-    foreach(_qore_qlib_aot_module ${_qore_user_modules} ${_qore_external_user_modules})
-        if (TARGET ${_qore_qlib_aot_module}-qmod)
-            add_dependencies(qore-qlib-aot ${_qore_qlib_aot_module}-qmod)
-        endif()
-    endforeach()
+    # every target that builds a file that the component installs: each module's .qmod and its optional-module
+    # variants, as QORE_USER_MODULE_AOT_RULES() registers them (qore#8499); read here, so this must follow every
+    # qore_user_module() and qore_external_user_module() call
+    get_property(_qore_qlib_aot_targets GLOBAL PROPERTY QORE_QMOD_INSTALL_COMPONENT_TARGETS)
+    if (_qore_qlib_aot_targets)
+        add_dependencies(qore-qlib-aot ${_qore_qlib_aot_targets})
+    endif()
 endif()
 add_custom_target(install-qore-qlib-aot
     COMMAND ${CMAKE_COMMAND}

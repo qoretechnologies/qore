@@ -142,10 +142,7 @@ class BackgroundLvaluePathTest inherits QUnit::Test {
     }
 
     private checkQcc() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string tmp = make_tmp_dir();
         on_exit remove_tree(tmp);
         foreach int opt in ((0, 3)) {

@@ -8,7 +8,7 @@
           "message": "Shippo REST API를 통한 배송, 라벨 생성 및 주문 관리 연결.\n\nShippo는 단일 통합을 통해 여러 운송사(USPS, UPS, FedEx, DHL 및 85개 이상)에 연결할 수 있는 다중 운송사 배송 API입니다.\n\n**기능:**\n- 운송사 간 배송 요금 비교\n- 배송 라벨 생성\n- 배송 추적\n- 주소 검증\n- 주문 관리\n\n**인증:**\n다음 중 하나로 인증할 수 있습니다:\n- **API 토큰**: 서버 간 통합에 권장\n- **OAuth2**: 사용자 권한 접근용"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Shippo REST Connection",
+          "source": "Shippo REST connection",
           "message": "Shippo REST 연결"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

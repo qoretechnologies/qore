@@ -32,7 +32,7 @@ public const NewPostWatchConstructorOptions = LinkedInOrganizationsDataProviderB
         "ref_data": "organizations",
     }),
     "poll_interval": <DataProviderOptionInfo>{
-        "display_name": "Poll Interval",
+        "display_name": "Poll interval",
         "short_desc": "Polling interval in seconds",
         "type": AbstractDataProviderType::get(SoftIntOrNothingType),
         "desc": "Polling interval in seconds (minimum `" + MinPollInterval + "`, default `"

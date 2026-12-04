@@ -82,15 +82,12 @@ const ParamTypes = (
 class AOTMixedModuleSignatureHashTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
     }
 
     constructor() : QUnit::Test("AOTMixedModuleSignatureHashTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("a class has one signature hash whether its dependency is AOT or source", \signatureHashTest());
@@ -117,6 +114,7 @@ class AOTMixedModuleSignatureHashTest inherits QUnit::Test {
     private compile(string name, string src_dir, string out_dir, list<string> dirs) {
         mkdir(out_dir, 0755, True);
         string qmod = out_dir + "/" + name + ".qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -m -o %s %s/%s.qm", env, modulePath(dirs), qcc_bin, qmod,
             src_dir, name));
         assertTrue(is_file(qmod), sprintf("compiled %s.qmod: %s", name, out));

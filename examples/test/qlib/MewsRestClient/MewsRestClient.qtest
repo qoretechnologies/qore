@@ -99,6 +99,8 @@ public class Main inherits QUnit::Test {
     }
 
     connectionTest() {
+        assertEq("Mews REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("mewsrest").display_name);
         checkModule();
         hash<auto> fake_opts = {
             "access_token": "x",

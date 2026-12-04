@@ -865,6 +865,11 @@ try {
     #! remote_file_disposition DELETE or MOVE deletes or moves the remote file, so the event declares a change
     #! (qore#7454)
     private eventMutatesStateTest() {
+        assertEq("File path",
+            FtpPoller::FtpPollerFileEventInfoDataType.getFields(){"filepath"}.getDisplayName());
+        assertEq("Sort type",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("FTP", "ftp-file-event")
+                .options{"sort_type"}.display_name);
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(FtpPoller::AppName,
             "ftp-file-event");
         assertEq(DPAT_EVENT, action.action_code);

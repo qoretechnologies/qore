@@ -92,13 +92,13 @@ public class LinearCommentDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the comment was created",
                 "desc": "The date and time when the comment was created",
             },
             "updatedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the comment was last updated",
                 "desc": "The date and time when the comment was last updated",
             },

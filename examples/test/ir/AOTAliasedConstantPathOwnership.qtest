@@ -59,15 +59,13 @@
 class AOTAliasedConstantPathOwnershipTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
+        *string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTAliasedConstantPathOwnershipTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("a constant held by a shorter-named container stays serializable across units",
             \testContainmentAlias());
@@ -84,6 +82,13 @@ class AOTAliasedConstantPathOwnershipTest inherits QUnit::Test {
             \testPreloadedAliasesDoNotOwnRecompiledValues());
 
         set_return_value(main());
+    }
+
+    globalSetUp() {
+        qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc is unavailable for the selected interpreter " + qore_bin);
+        }
     }
 
     #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of

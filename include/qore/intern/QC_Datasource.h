@@ -45,6 +45,7 @@
 
 #ifdef _QORE_LIB_INTERN
 #include "qore/intern/ManagedDatasource.h"
+#include "qore/intern/qore_ds_private.h"
 
 DLLEXPORT extern qore_classid_t CID_DATASOURCE;
 DLLLOCAL extern QoreClass* QC_DATASOURCE;
@@ -57,15 +58,46 @@ DLLEXPORT extern qore_classid_t CID_DATASOURCECREATORSNAPSHOT;
 DLLLOCAL extern QoreClass* QC_DATASOURCECREATORSNAPSHOT;
 DLLLOCAL QoreClass* initDatasourceCreatorSnapshotClass(QoreNamespace& ns);
 
+DLLEXPORT extern qore_classid_t CID_DATASOURCECREATORPROOF;
+DLLLOCAL extern QoreClass* QC_DATASOURCECREATORPROOF;
+DLLLOCAL QoreClass* initDatasourceCreatorProofClass(QoreNamespace& ns);
+
+//! The private data of a DatasourceCreatorProof object (qore#8320)
+/** Immutable: the record of the code that created it, whose raw datasource policy and functional domains the
+    datasources and pools that it creates have
+*/
+class DatasourceCreatorProof : public AbstractPrivateData {
+public:
+    DLLLOCAL DatasourceCreatorProof() : creator(qore_ds_option_setter::getCaller()) {
+    }
+
+    //! returns the record of the code that created the proof
+    DLLLOCAL const std::shared_ptr<const qore_ds_option_setter>& getCreator() const {
+        return creator;
+    }
+
+private:
+    //! the record of the code that created the proof
+    const std::shared_ptr<const qore_ds_option_setter> creator;
+};
+
 //! The private data of a DatasourceCreatorSnapshot object (qore#7910)
-/** Immutable after construction: the configuration of the datasources that it creates and the functional domains of
-    the code that created it, which the records of the code that chose their connections have
+/** Immutable after construction: the configuration of the datasources that it creates and the record of the code
+    that created it, whose functional domains and raw datasource policy (qore#8320) the records of the code that chose
+    their connections have
 */
 class DatasourceCreatorSnapshot : public AbstractPrivateData {
 public:
     //! creates the snapshot with the given configuration (a datasource string or hash, whose reference it takes)
-    DLLLOCAL DatasourceCreatorSnapshot(QoreValue config, const QoreParseOptions& domains)
-            : config(config), domains(domains) {
+    DLLLOCAL DatasourceCreatorSnapshot(QoreValue config)
+            : config(config), creator(qore_ds_option_setter::getCaller()) {
+    }
+
+    //! creates the snapshot with the given configuration (whose reference it takes) and the record of the code that
+    //! chose it: that of a DatasourceCreatorProof (qore#8361)
+    DLLLOCAL DatasourceCreatorSnapshot(QoreValue config, const std::shared_ptr<const qore_ds_option_setter>& creator)
+            : config(config), creator(creator) {
+        assert(creator);
     }
 
     //! returns the configuration (not referenced)
@@ -75,7 +107,12 @@ public:
 
     //! returns the functional domains of the code that created the snapshot
     DLLLOCAL const QoreParseOptions& getDomains() const {
-        return domains;
+        return creator->getCallerDomainRestrictions();
+    }
+
+    //! returns the record of the code that created the snapshot (qore#8320)
+    DLLLOCAL const std::shared_ptr<const qore_ds_option_setter>& getCreator() const {
+        return creator;
     }
 
     //! releases the configuration with the caller's exception sink when the last reference is released
@@ -103,7 +140,8 @@ protected:
 
 private:
     QoreValue config;
-    const QoreParseOptions domains;
+    //! the record of the code that created the snapshot
+    const std::shared_ptr<const qore_ds_option_setter> creator;
 };
 
 // mutation observer hashdecls; see design/datasource-mutation-observer.md

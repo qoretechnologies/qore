@@ -1022,11 +1022,11 @@ static QoreValue qore_buffer_compute_arithmetic_value(QoreValue left, QoreValue 
     int64 r = right.getAsBigInt();
     switch (op) {
         case QoreBufferBinaryOperation::Add:
-            return l + r;
+            return qore_int_add(l, r);
         case QoreBufferBinaryOperation::Subtract:
-            return l - r;
+            return qore_int_sub(l, r);
         case QoreBufferBinaryOperation::Multiply:
-            return l * r;
+            return qore_int_mul(l, r);
         case QoreBufferBinaryOperation::Divide:
             if (!r) {
                 xsink->raiseException("DIVISION-BY-ZERO", "division by zero found in buffer integer expression");
@@ -2673,7 +2673,7 @@ QoreValue QoreBufferNode::sum(ExceptionSink* xsink) const {
             rv += qore_buffer_node_private(this).getBoolBit(i) ? 1 : 0;
         } else {
             ValueHolder value(getReferencedEntry(i), xsink);
-            rv += value->getAsBigInt();
+            rv = qore_int_add(rv, value->getAsBigInt());
         }
     }
     return rv;

@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires json
+%requires ConnectionProvider
 %requires QUnit
 %requires HttpServer
 %requires Logger
@@ -276,6 +277,10 @@ class A2aClientTest inherits QUnit::Test {
     }
 
     connectionSchemeTest() {
+        foreach string scheme in ("a2a", "a2as") {
+            assertEq("A2A connection",
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).display_name);
+        }
         # Test A2A connection scheme info
         hash<auto> scheme_info = A2aConnection::ConnectionScheme;
 

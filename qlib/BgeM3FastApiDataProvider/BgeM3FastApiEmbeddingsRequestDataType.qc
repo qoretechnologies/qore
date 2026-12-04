@@ -57,7 +57,7 @@ public class BgeM3FastApiEmbeddingsRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "batch_size": {
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "Sidecar internal batch size",
                 "desc": "Maximum number of texts the sidecar processes per internal "
                     "encoder batch.  When unset, the sidecar's own default (`256`) is "

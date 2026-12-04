@@ -748,6 +748,54 @@ DLLLOCAL void inc_container_obj(const AbstractQoreNode* n, int dt);
 
 DLLLOCAL AbstractQoreNode* missing_openssl_feature(const char* f, ExceptionSink* xsink);
 
+//! Returns the sum of two integers
+/** Integer arithmetic wraps (64-bit two's complement), as in native code: the compiler builtin gives the wrapped
+    result where a signed overflow is undefined in C++ (qore#8330); with GCC it compiles as cheaply as the signed
+    operation, which the operation computed as unsigned did not in the IR interpreter
+*/
+static inline int64 qore_int_add(int64 l, int64 r) {
+    int64 rv;
+    __builtin_add_overflow(l, r, &rv);
+    return rv;
+}
+
+//! Returns the difference of two integers; integer arithmetic wraps (see qore_int_add())
+static inline int64 qore_int_sub(int64 l, int64 r) {
+    int64 rv;
+    __builtin_sub_overflow(l, r, &rv);
+    return rv;
+}
+
+//! Returns the product of two integers; integer arithmetic wraps (see qore_int_add())
+static inline int64 qore_int_mul(int64 l, int64 r) {
+    int64 rv;
+    __builtin_mul_overflow(l, r, &rv);
+    return rv;
+}
+
+//! Returns the negation of an integer; integer arithmetic wraps: the negation of the smallest integer is itself
+static inline int64 qore_int_neg(int64 i) {
+    return static_cast<int64>(0 - static_cast<uint64_t>(i));
+}
+
+//! Returns the absolute value of an integer; integer arithmetic wraps: that of the smallest integer is itself
+static inline int64 qore_int_abs(int64 i) {
+    return i < 0 ? qore_int_neg(i) : i;
+}
+
+//! Returns an integer shifted left
+/** A shift uses the low six bits of its count, as in native code (the count modulo 64, also for a negative count):
+    C++ leaves a shift by a count that is negative or not less than 64 undefined (qore#8330)
+*/
+static inline int64 qore_int_shl(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) << (static_cast<uint64_t>(r) & 63));
+}
+
+//! Returns an integer shifted right arithmetically (the sign is kept); the count is used as by qore_int_shl()
+static inline int64 qore_int_shr(int64 l, int64 r) {
+    return l >> (static_cast<uint64_t>(r) & 63);
+}
+
 //! Returns the quotient of an integer division by a divisor that is not zero
 /** Integer arithmetic wraps: the quotient of the smallest integer and -1 is the smallest integer, where the CPU's
     division instruction traps (SIGFPE)
@@ -1485,8 +1533,56 @@ DLLLOCAL extern QoreClass* QC_PSEUDONOTHING;
 
 DLLLOCAL bool node_has_effect(const AbstractQoreNode* n);
 
+//! Installs the C locale on the calling thread for the lifetime of the object, where uselocale() is available
+/** uselocale() is per-thread, so unlike setlocale() this cannot disturb any other thread; the C library and MPFR
+    functions that format or parse numbers with the decimal point of the locale use \c '.' while it is installed,
+    whatever locale an embedding application or a module has set (issue 1556, qore#8421).
+*/
+class QoreClassicLocaleHelper {
+public:
+    DLLLOCAL QoreClassicLocaleHelper();
+    DLLLOCAL ~QoreClassicLocaleHelper();
+
+    DLLLOCAL QoreClassicLocaleHelper(const QoreClassicLocaleHelper&) = delete;
+    DLLLOCAL QoreClassicLocaleHelper& operator=(const QoreClassicLocaleHelper&) = delete;
+
+private:
+    //! the locale of the thread before, as a locale_t, or nullptr if none was installed
+    void* prev = nullptr;
+};
+
 DLLLOCAL QoreString* q_fix_decimal(QoreString* str, size_t offset);
 DLLLOCAL QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset);
+
+//! concatenates the string representation of a float to the given string
+/** The value is written with \c "%.9g", a NaN as \c "nan" or \c "-nan" by its sign bit: the C library of macOS writes
+    a negative NaN without its sign, so the C library's output for a NaN would differ by platform.  As with
+    q_fix_decimal(), \c ".0" is concatenated to a value without a decimal point or an exponent.
+
+    @param str the string to concatenate the value to
+    @param f the value to render
+
+    @return \a str
+*/
+DLLLOCAL QoreString& q_concat_float(QoreString& str, double f);
+
+//! concatenates a float formatted with a printf format that has a single floating-point conversion to the string
+/** A NaN is written as \c "nan" or \c "-nan" by its sign bit, as glibc writes it: the C library of macOS writes a
+    negative NaN without its sign.  The conversion must be a lowercase one (\c f, \c g, \c e or \c a; asserted in
+    debug builds), as the NaN is written in lowercase.  The format must have no flags or width; the decimal point is
+    not fixed (see
+    q_fix_decimal())
+
+    @param str the string to concatenate the value to
+    @param fmt the printf format with a single floating-point conversion, ex: \c "%f"
+    @param f the value to render
+
+    @return \a str
+*/
+DLLLOCAL QoreString& q_concat_float_printf(QoreString& str, const char* fmt, double f);
+
+//! returns a new string with the string representation of a float as written by q_concat_float()
+DLLLOCAL QoreStringNode* q_float_to_string_node(double f);
 
 //! returns true if the given format offset selects one of the YAML output formats (\c "%y" and \c "%Y")
 static inline bool q_yaml_format(int foff) {
@@ -1783,6 +1879,12 @@ DLLLOCAL void qore_base64_raise_premature_end(ExceptionSink* xsink, size_t offse
 //! raises the BASE64-PARSE-ERROR exception of parse_base64_string() (\a url false) or parse_base64_url_string()
 //! (\a url true) for an invalid character
 DLLLOCAL void qore_base64_raise_invalid_char(ExceptionSink* xsink, char c, bool url);
+//! runtime install prefix (resolved from the loaded libqore image when relocated on Unix; falls back to QORE_INSTALL_PREFIX)
+DLLLOCAL extern const char* qore_install_prefix;
+//! internal size_t-length base64 decoder (avoids int narrowing for large QoreString inputs)
+DLLLOCAL BinaryNode* qore_parse_base64(const char* buf, size_t len, ExceptionSink* xsink);
+//! internal size_t-length base64url decoder (avoids int narrowing for large QoreString inputs)
+DLLLOCAL BinaryNode* qore_parse_base64_url(const char* buf, size_t len, ExceptionSink* xsink);
 DLLLOCAL BinaryNode* parseHex(const QoreProgramLocation* loc, const char* buf, int len);
 //! Writes the value as text to the C stdio stream, up to the first NUL character, as print() and printf() do
 /** The text is written whole, also when the stream's descriptor is nonblocking (see qore_stdio_write()); errors
@@ -1817,6 +1919,31 @@ DLLLOCAL int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsin
     the message of the exception
 */
 DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor = false);
+
+//! Reopens each of the standard descriptors 0, 1 and 2 that the process has closed on the null device (qore#8347)
+/** Called when a sandbox manager is given to a Program (Program::setSandboxManager(),
+    QoreProgram::setSandboxManager()): a process with a standard descriptor closed gives its number to the next
+    descriptor that it creates, by any API (a socket, a pipe, a file, a descriptor that a module creates), which would
+    then be a standard stream of the process for every Program and for the programs that the process starts.  The
+    descriptors are checked in ascending order, so that the open of the null device takes the number of the descriptor
+    checked, also when several are closed; a reopened descriptor is not close-on-exec, as a standard descriptor is
+    not.  A descriptor that another thread creates meanwhile can take the number instead, which leaves it open as well.
+    Does nothing on Windows.
+
+    @param failed_fd set to the standard descriptor that could not be checked or reopened if -1 is returned
+
+    @return 0 if the standard descriptors are open, -1 if one could not be checked or reopened (errno is set); the
+    descriptors reopened before the failure stay open on the null device
+*/
+DLLLOCAL int qore_refill_standard_descriptors(int& failed_fd);
+
+#ifdef DEBUG
+//! Makes the open of the null device in qore_refill_standard_descriptors() fail with ENFILE in this thread (debug
+//! builds, tests; qore#8347)
+/** @return the previous setting
+*/
+DLLLOCAL bool qore_dbg_set_standard_refill_fails(bool fail);
+#endif
 
 //! The most bytes read or written with one read(2) or write(2) call of a File, a file stream, or the standard streams
 /** macOS refuses a read or write of more than \c INT_MAX bytes with \c EINVAL, and Linux reads or writes at most
@@ -1853,6 +1980,25 @@ DLLLOCAL bool qore_dbg_program_cache_wait_held(int count, int64 timeout_ms);
 
 //! Debug-only: reports that a read or write of the descriptor starts waiting for it (see dbg_fd_wait_notify())
 DLLLOCAL void qore_dbg_fd_wait(int fd);
+
+//! Debug-only: reports that a read of a File starts waiting for its descriptor (see dbg_fd_wait_notify()), and holds
+//! it there if dbg_hold_fd_wait() is armed for the descriptor; on Darwin, a wait for a named pipe has been registered
+//! then (see qore_fifo_wait_register())
+DLLLOCAL void qore_dbg_file_read_wait(int fd);
+
+//! Debug-only: holds a read of a File right after a read of its nonblocking descriptor found no data (EAGAIN), before
+//! it forgets the end of a named pipe recorded before that read and waits, if dbg_hold_fd_wait() is armed for the
+//! descriptor
+DLLLOCAL void qore_dbg_file_read_no_data(int fd);
+
+//! Debug-only: holds a read of a File right after its read of a named pipe returned the end and it noted the sequence
+//! number of that end, before the end is recorded for the other Files of the pipe (qore#8473), if dbg_hold_fd_wait()
+//! is armed for the descriptor
+DLLLOCAL void qore_dbg_file_read_end(int fd);
+
+//! Debug-only: holds a read of lines, characters or binary integers of a File right before its read(2), after it
+//! noted the sequence of the ends of named pipes, if dbg_hold_file_read_start() is armed for the descriptor
+DLLLOCAL void qore_dbg_file_read_start(int fd);
 
 //! Debug-only: called by a read of a File that found its descriptor readable, right before the read (see
 //! dbg_hold_file_read_ready())
@@ -1946,6 +2092,10 @@ DLLLOCAL extern std::atomic<uint64_t> qore_env_lookup_count;
 //! qore_object_private::getReferencedPrivateData() and tryGetReferencedPrivateData()), for tests
 //! (dbg_object_raised_private_data_lookups(); qore#8116)
 DLLLOCAL extern std::atomic<uint64_t> qore_raised_private_data_lookup_count;
+
+//! the number of exceptions that escaped a variant callable check (QoreClass::setVariantCallableCheck()) and that the
+//! variant search caught, for tests (dbg_variant_callable_check_exceptions(); qore#8463)
+DLLLOCAL extern std::atomic<uint64_t> qore_variant_callable_check_exception_count;
 #endif
 
 //! the number of resolutions of the type of an AOT instanceof (qore_rt_instanceof_by_type_path()), for tests
@@ -3027,6 +3177,10 @@ DLLLOCAL extern QoreString YamlNullString;
 
 DLLLOCAL extern bool q_disable_gc;
 
+//! Returns the value of an option of the library for this process: an option that also depends on how the library
+//! was initialized (garbage collection, signal handling) is false when it is disabled (qore#8357)
+DLLLOCAL bool qore_option_runtime_value(const qore_option_s& o);
+
 DLLLOCAL QoreValue qore_parse_get_define_value(const QoreProgramLocation* loc, const char* str, QoreString& arg,
     bool& ok);
 
@@ -3313,7 +3467,7 @@ DLLLOCAL void qore_thread_local_storage_destroy();
 /** Set with InheritAllUserCodeHelper; the namespace copy constructors, which copy only public user code otherwise,
     check it when a Program is created
 */
-DLLLOCAL extern thread_local bool q_inherit_all_user_code;
+DLLLOCAL extern thread_local constinit bool q_inherit_all_user_code;
 
 //! Makes a Program created in its scope inherit all user code of its parent, also the non-public code
 class InheritAllUserCodeHelper {

@@ -151,27 +151,27 @@ public class ShippoCreateOrderRequestDataType inherits HashDataType {
         const Fields = {
             "to_address": {
                 "type": new ShippoAddressInputDataType(),
-                "display_name": "Shipping Address",
+                "display_name": "Shipping address",
                 "short_desc": "Customer shipping address",
                 "desc": "The destination address for the order",
                 "required": True,
             },
             "from_address": {
                 "type": new ShippoAddressInputDataType(AutoHashOrNothingType),
-                "display_name": "From Address",
+                "display_name": "From address",
                 "short_desc": "Sender address",
                 "desc": "The origin address for the order (optional)",
             },
             "order_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "Your order number",
                 "desc": "Your internal order number or reference",
                 "attr": {"preselected": True},
             },
             "order_status": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Order Status",
+                "display_name": "Order status",
                 "short_desc": "Order status",
                 "desc": "The current status of the order",
                 "allowed_values": (
@@ -192,7 +192,7 @@ public class ShippoCreateOrderRequestDataType inherits HashDataType {
             },
             "line_items": {
                 "type": new ListDataType("line_items", new ShippoLineItemDataType(), True),
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Order items",
                 "desc": "Array of line items in the order",
                 "attr": {"preselected": True},
@@ -229,7 +229,7 @@ public class ShippoCreateOrderRequestDataType inherits HashDataType {
             },
             "total_tax": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Total Tax",
+                "display_name": "Total tax",
                 "short_desc": "Tax amount",
                 "desc": "The total tax amount for the order",
             },
@@ -248,7 +248,7 @@ public class ShippoCreateOrderRequestDataType inherits HashDataType {
             },
             "weight_unit": {
                 "type": SoftStringType,
-                "display_name": "Weight Unit",
+                "display_name": "Weight unit",
                 "short_desc": "Weight unit",
                 "desc": "The unit of measurement for weight (g, oz, lb, kg)",
                 "required": True,

@@ -9,21 +9,21 @@ public class EasyPostCreateInsuranceRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "to_address": {
-                "display_name": "To Address",
+                "display_name": "To address",
                 "short_desc": "Destination address",
                 "desc": "Destination address (or `{id: adr_xxx}`)",
                 "type": new EasyPostAddressInputType(AutoHashOrNothingType),
                 "preselected": True,
             },
             "from_address": {
-                "display_name": "From Address",
+                "display_name": "From address",
                 "short_desc": "Origin address",
                 "desc": "Origin address (or `{id: adr_xxx}`)",
                 "type": new EasyPostAddressInputType(AutoHashOrNothingType),
                 "preselected": True,
             },
             "tracking_code": {
-                "display_name": "Tracking Code",
+                "display_name": "Tracking code",
                 "short_desc": "Carrier tracking code",
                 "desc": "Carrier tracking code for the shipment being insured",
                 "type": SoftStringType,

@@ -82,6 +82,8 @@ module RestHandler {
     URL form encoding is supported as well for message bodies according to
     <a href="https://tools.ietf.org/html/rfc1738">RFC 1738 2.2</a> with
     <tt>&quot;Content-Type: application/x-www-form-urlencoded&quot;</tt>.
+    The default validator also accepts <tt>multipart/form-data</tt> request bodies
+    (see @ref resthandler_multipart_forms).
 
     For standard REST web service development, the @ref jsonintro "json"
     module will be required to support JSON serialization.
@@ -411,6 +413,14 @@ Content-Length: 16
     internally with the @ref HttpServer::parse_uri_query() "parse_uri_query" function.\n\n
     If no URI query argument were provided in the request, then the <tt>ah</tt> parameter is populated by the
     deserialized message body, if it is deserialized to a hash.
+
+    @anchor resthandler_multipart_forms
+    @par Multipart forms
+    With the default schema validator, a <tt>multipart/form-data</tt> request supplies a hash of named part bodies
+    in <tt>cx.body</tt>. Text parts are decoded according to their content type. Binary file contents remain bytes.
+    A repeated name supplies a list in the order received. URI query arguments take precedence over form fields of
+    the same name in the action arguments. The server and listener request body size limits apply before form
+    decoding. See @ref HttpServer::HttpServer::setMaxRequestBodySize() "HttpServer::setMaxRequestBodySize()".
 
     @par REST Message Body
     The REST request message body is automatically deserialized and made available as <tt>cx.body</tt> in REST action

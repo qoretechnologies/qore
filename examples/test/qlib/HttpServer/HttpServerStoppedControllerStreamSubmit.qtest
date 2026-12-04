@@ -478,7 +478,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         # the handler registers B's stream; the stopped controller refuses it: the connection is closed, and the
         # stream ends
         ServerSentEventConnection conn = sse.registered.get(HangTimeout);
-        assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
+        assertEq(0, bl.getDispatchCounter().waitForZero(HangTimeout), "the count of request B ends");
         string err;
         try {
             b.readHTTPHeader(HangTimeout);
@@ -561,7 +561,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         if (first == "waiting") {
             assertEq("returned", stop_events.get(HangTimeout), "the stop returns when the submission was made");
         }
-        assertEq(0, al.dispatch_counter.waitForZero(HangTimeout), "the count of request A ends");
+        assertEq(0, al.getDispatchCounter().waitForZero(HangTimeout), "the count of request A ends");
         # the completions of the operations have run
         AsyncIoController::flushCallbacks();
 
@@ -1070,7 +1070,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         assertEq("done", done.get(HangTimeout), what);
         # B's submission resumes after the action, and is refused: its connection is closed, and no operation is left
         closedCheck(b, "the connection of request B is closed");
-        assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
+        assertEq(0, bl.getDispatchCounter().waitForZero(HangTimeout), "the count of request B ends");
         AsyncIoController::flushCallbacks();
         assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
         noFailureCheck(s);
@@ -1269,7 +1269,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         }();
         assertEq("stopped", stop_done.get(HangTimeout), "the stop returns");
         # B's submission resumes after the stop, and is refused: its connection is closed, and no operation is left
-        assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
+        assertEq(0, bl.getDispatchCounter().waitForZero(HangTimeout), "the count of request B ends");
         AsyncIoController::flushCallbacks();
         assertEq((False,), refused.size() ? (refused.get(),) : (), "B's submission was refused");
         closedCheck(b, "the connection of request B is closed");

@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API Square pre platby, objednávky, faktúry, zákazníkov, zásoby a rezervácie"
         },
         "connection.U3F1YXJlUmVzdENsaWVudA.scheme.U3F1YXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Square REST Connection",
+          "source": "Square REST connection",
           "message": "Spojenie s REST API Square"
         },
         "connection.U3F1YXJlUmVzdENsaWVudA.scheme.U3F1YXJlUmVzdENvbm5lY3Rpb24.short_desc": {

@@ -31,7 +31,7 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
         #! Base constructor options for EasyPost data providers
         const BaseConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The async REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {
@@ -40,7 +40,7 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
                 "desc": "The async `RestClientIo` REST client object to use for API calls",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options for creating an EasyPost REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,
@@ -48,7 +48,7 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
                 "desc": "Options for creating an EasyPost REST client if one is not provided directly",
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "EasyPost API key",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The EasyPost API key for authentication (used as Basic Auth username)",

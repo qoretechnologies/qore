@@ -2761,7 +2761,7 @@ public class AwsS3CompatibleRestConnection inherits AwsS3RestConnectionBase {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("AwsRestClient",
             "AwsS3CompatibleRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "S3-Compatible Storage",
+            "display_name": "S3-compatible storage",
             "short_desc": "A connection to S3-compatible object storage such as MinIO or Ceph",
             "desc": "A connection to object storage that speaks the Amazon S3 protocol but is not Amazon S3, "
                 "such as [MinIO](https://min.io) or [Ceph](https://ceph.io).\n\n"

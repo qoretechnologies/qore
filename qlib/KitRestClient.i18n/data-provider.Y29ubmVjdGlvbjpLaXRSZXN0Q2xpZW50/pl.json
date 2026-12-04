@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST API Kit do marketingu e-mailowego, w tym subskrybentów, tagów, pól niestandardowych, rozsyłek, formularzy, sekwencji i zakupów"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Kit REST Connection",
+          "source": "Kit REST connection",
           "message": "Połączenie REST Kit"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

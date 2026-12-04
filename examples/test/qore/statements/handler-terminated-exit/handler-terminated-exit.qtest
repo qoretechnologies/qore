@@ -48,14 +48,12 @@ r2: [\"ix\", \"ox\", \"~r2-z\", \"~r2-rv\"]
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script;
     }
 
     constructor() : QUnit::Test("HandlerTerminatedExitTest", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         script = get_script_dir() + "/HandlerTerminatedExit.q";
         foreach string mode in (ExecModeHarness::ExecModes) {
             addTestCase(mode + ": the exits after a handler that throws", \modeTest(), (mode,));
@@ -75,6 +73,7 @@ r2: [\"ix\", \"ox\", \"~r2-z\", \"~r2-rv\"]
     aotTest(int opt) {
         TmpDir tmp("qore-handler-terminated-exit-");
         string exe = tmp.path + DirSep + "handler-terminated-exit";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
             script));
         assertTrue(is_file(exe), "compiled the executable: " + out);

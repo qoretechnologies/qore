@@ -116,6 +116,8 @@ auto sub open_pool(string host) {
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         p.loadModule("dbitargetprobe");
         p.parse("%modern\n" + Source, "datasource-sandbox-targets");
+        # the sandboxed code chooses its targets: only the network and filesystem policy is tested here (qore#8320)
+        sm.setRawDatasourcePolicy(True);
         p.setSandboxManager(sm);
         return p;
     }

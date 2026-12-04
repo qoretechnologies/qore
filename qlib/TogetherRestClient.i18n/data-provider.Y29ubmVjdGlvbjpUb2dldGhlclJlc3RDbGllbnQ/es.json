@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de [Together AI](https://www.together.ai).\n\nTogether ofrece modelos de chat de código abierto (Llama, Qwen, DeepSeek, Mixtral), embeddings (`BAAI/bge-*`, `togethercomputer/m2-bert-*`) y generación de imágenes (FLUX, Stable Diffusion XL) a través de una API compatible con OpenAI.\n\nRequiere una clave de API para autenticación Bearer. Obtén tu clave de API desde la [Consola de Together AI](https://api.together.ai/settings/api-keys)."
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Together AI REST Connection",
+          "source": "Together AI REST connection",
           "message": "Conexión REST de Together AI"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
@@ -24,7 +24,7 @@
           "message": "Nombre del modelo de chat de Together"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
+          "source": "v1",
           "message": "V1"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {

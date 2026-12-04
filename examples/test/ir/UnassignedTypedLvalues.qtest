@@ -32,7 +32,6 @@ class UnassignedTypedLvaluesTest inherits QUnit::Test {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
         string dir = get_script_dir() + "/UnassignedTypedLvalues/";
         hash<string, string> ast_out;
     }
@@ -104,6 +103,7 @@ class UnassignedTypedLvaluesTest inherits QUnit::Test {
             foreach string level in ("-O0", "-O3") {
                 TmpDir tmp("qore-unassigned-typed-lvalues-");
                 string exe = tmp.path + "/probe";
+                string qcc_bin = TestInterpreter::require_qcc_compiler();
                 run((qcc_bin, level, "-o", exe, dir + probe));
                 assertEq(expected, run((exe, "-b", "--enable-debug")), probe + " qcc " + level);
             }
@@ -120,6 +120,7 @@ class UnassignedTypedLvaluesTest inherits QUnit::Test {
             assertRegex("%strict-parse-errors", r.out, mode);
         }
         TmpDir tmp("qore-unassigned-typed-lvalues-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<ExecModeHarness::ModeRunResult> r = runFailing((qcc_bin, "-O0", "-o", tmp.path + "/strict",
             dir + "strict.q"));
         assertNeq(0, r.rc, "qcc");

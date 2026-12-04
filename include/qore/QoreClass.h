@@ -185,6 +185,29 @@ enum class QoreMemberWriteOp {
 using q_member_write_gate_t = QoreValue (*)(QoreObject* self, AbstractPrivateData* data, const char* member,
     QoreValue value, QoreMemberWriteOp operation, ExceptionSink* xsink);
 
+//! A callback that tells whether an external builtin variant with QCF_CONDITIONAL_ACCESS can be called now
+/** @param qc the class that the variant's method belongs to (the class that registered the callback)
+    @param ptr the module data registered with the variant (the \c ptr argument of QoreClass::addMethod(),
+    addConstMethod(), addStaticMethod() or addConstructor())
+
+    @return true if the variant can be called now; false if the run-time variant search is to take another variant
+
+    @note called by the run-time variant search for every variant with QCF_CONDITIONAL_ACCESS that it considers, from
+    any thread and concurrently, without any %Qore lock held: it must be thread safe and cheap (such as a read of a
+    cached flag), must not call %Qore code, and must not raise an exception.  If an exception escapes a function without
+    an exception specification, %Qore catches it and takes the variant as one that cannot be called now (a debug build
+    of %Qore reports the first such exception of the process, of any class, on stderr, with the method's name and the
+    exception's message); a function declared \c noexcept that throws terminates the process (std::terminate()) before
+    %Qore can catch anything.  The type has no exception specification, so that the header is the same from C++11 on (an
+    exception specification is not part of a type alias before C++17) and the setter has the same symbol for modules
+    built with any standard
+
+    @see QoreClass::setVariantCallableCheck()
+
+    @since %Qore 3.0
+*/
+using q_external_variant_callable_t = bool (*)(const QoreClass& qc, const void* ptr);
+
 //! A callback that reads a declared member whose value is held in external storage
 /** @param self the object; borrowed for the duration of the call
     @param data the object's private data for the class that declared the member; referenced for the duration of
@@ -1059,6 +1082,42 @@ public:
     */
     DLLEXPORT bool hasMemberWriteGate() const;
 
+    //! Registers the check of the external builtin variants of the class with QCF_CONDITIONAL_ACCESS
+    /** The run-time variant search calls the check for each variant of the class with QCF_CONDITIONAL_ACCESS that it
+        considers, with the variant's \c ptr (see QoreClass::addMethod(), addConstMethod(), addStaticMethod() and
+        addConstructor() with a \c ptr argument); a variant that the check refuses is not selected while another
+        variant matches the call, and is called only if no other variant matches it, so that the module raises its own
+        error.  Because the check runs at each run-time search, a variant becomes selectable as soon as the check
+        accepts it.  The parse-time searches leave a call that they would commit to a variant with the flag to the
+        run-time search.  Variants without the flag are never checked and pay nothing for it.
+
+        @param f the check; nullptr removes it, and then every variant of the class with the flag can be called
+
+        @note the check is called from any thread, concurrently, without any %Qore lock held: it must be thread safe
+        and cheap, must not call %Qore code, and must not raise an exception (one that escapes a check without an
+        exception specification is caught, and the variant is taken as one that cannot be called now; a check
+        declared \c noexcept that throws terminates the process; see @ref q_external_variant_callable_t).  A variant is
+        checked with the check of the class that it was added to: the variants of a subclass with the subclass's
+        check, and the variants that a copy of the class shares with the class with the class's check (a copy made
+        after the check was registered has it too, for the variants added to the copy).  Register it before the class
+        is used, normally when the class is created; registering it later is safe, but a search running concurrently
+        may still use the previous check
+
+        @par Example
+        @code{.cpp}
+        static bool java_member_callable(const QoreClass& qc, const void* ptr) {
+            return static_cast<const JavaMember*>(ptr)->isAccessibleNow();
+        }
+        // ...
+        qc->addMethod(member, "add", exec_java_method, Public, QCF_CONDITIONAL_ACCESS, QDOM_DEFAULT,
+            bigIntTypeInfo, {bigIntTypeInfo}, {QoreValue()}, {"l"});
+        qc->setVariantCallableCheck(java_member_callable);
+        @endcode
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT void setVariantCallableCheck(q_external_variant_callable_t f);
+
     //! returns true if the class implements a "memberGate" method
     DLLEXPORT bool hasMemberGate() const;
 
@@ -1349,7 +1408,9 @@ public:
     DLLEXPORT const QoreTypeInfo* getOrNothingTypeInfo() const;
 
     //! adds a member
-    /** @deprecated use addMember(const char*, ClassAccess, const QoreTypeInfo*, QoreValue, ExceptionSink*), which
+    /** The class takes the reference of \a initial_value also if the addition is refused, and releases it then.
+
+        @deprecated use addMember(const char*, ClassAccess, const QoreTypeInfo*, QoreValue, ExceptionSink*), which
         reports a refused addition to the caller; this form reports it on the standard error output
     */
     DLLEXPORT void addMember(const char* mem, ClassAccess access, const QoreTypeInfo* n_typeInfo, QoreValue initial_value = QoreValue());
@@ -1363,7 +1424,8 @@ public:
         @param mem the name of the member; must not already be declared in the class
         @param access the access of the member
         @param n_typeInfo the type of the member
-        @param initial_value the initial value of the member
+        @param initial_value the initial value of the member; the class takes its reference in every case, and
+        releases it if the member is not added
         @param xsink for the exception if the member cannot be added
 
         @return 0 if the member was added, -1 if not (an exception was raised)

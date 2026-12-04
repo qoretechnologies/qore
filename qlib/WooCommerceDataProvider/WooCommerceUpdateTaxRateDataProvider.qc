@@ -30,7 +30,7 @@ public class WooCommerceUpdateTaxRateRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "id": {
-                "display_name": "Tax Rate ID",
+                "display_name": "Tax rate ID",
                 "type": IntType,
                 "desc": "The unique identifier for the tax rate to update",
                 "required": True,
@@ -86,7 +86,7 @@ public class WooCommerceUpdateTaxRateRequestDataType inherits HashDataType {
                 "desc": "The priority of this tax rate",
             },
             "order": {
-                "display_name": "Display Order",
+                "display_name": "Display order",
                 "type": IntOrNothingType,
                 "desc": "Display order of this tax rate",
             },
@@ -101,7 +101,7 @@ public class WooCommerceUpdateTaxRateRequestDataType inherits HashDataType {
                 "desc": "If `True`, the tax rate applies to shipping",
             },
             "tax_class": {
-                "display_name": "Tax Class",
+                "display_name": "Tax class",
                 "type": StringOrNothingType,
                 "desc": "The tax class this rate belongs to",
                 "example_value": "standard",

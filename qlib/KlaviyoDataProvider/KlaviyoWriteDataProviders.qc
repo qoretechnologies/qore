@@ -470,7 +470,7 @@ public class KlaviyoSubscribeProfileDataProvider inherits KlaviyoHandWrittenData
             },
             "phoneNumber": {
                 "name": "phoneNumber",
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The phone number consenting, in E.164 format",
                 "desc": "The phone number consenting, in E.164 format, ex: `+15005550006`.\n\nRequired for "
                     "the SMS channel unless `profileId` names a profile that already carries one.",
@@ -667,7 +667,7 @@ public class KlaviyoUnsubscribeProfileDataProvider inherits KlaviyoHandWrittenDa
             },
             "phoneNumber": {
                 "name": "phoneNumber",
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The phone number to unsubscribe, in E.164 format",
                 "desc": "The phone number to unsubscribe, in E.164 format.\n\nSupplying it withdraws SMS "
                     "consent.",

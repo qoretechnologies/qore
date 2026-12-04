@@ -28,6 +28,7 @@
 #include <qore/OutputStream.h>
 #include <qore/QoreColumnarResult.h>
 #include <qore/QoreSandboxManager.h>
+#include <qore/QoreSocketObject.h>
 #include <qore/QoreTypeSafeReferenceHelper.h>
 #include <qore/QoreColumnarResult.h>
 
@@ -1552,19 +1553,33 @@ hash<auto> cpp_api_file_detach_fd(object file) [dom=FILESYSTEM] {
     when it is destroyed.  A descriptor that is not open on \a path is neither written to nor closed, as it is not
     the descriptor the caller owns: the File closed it, and its number may have been reused.
 
+    A descriptor that shares a standard stream's file is compared with that stream's descriptor (\a ref_fd), not with
+    a path such as \c /dev/stderr: on macOS, \c /dev/stderr is a link to \c /dev/fd/2 on the \c fdesc file system,
+    whose stat(2) reports the device of that file system instead of the device of the file that descriptor 2 is open
+    on (and for a pipe another inode as well), so it never matches the fstat(2) of a descriptor open on that file.
+
     @param fd the descriptor returned by cpp_api_file_detach_fd()
-    @param path the path of the file the descriptor was opened on
+    @param path the path of the file the descriptor was opened on; not used if \a ref_fd is given
     @param data the data to write
+    @param ref_fd a descriptor open on the file that \a fd must be open on, checked with fstat(2) instead of \a path
 
-    @return a hash with \c same_file: @ref True if \a fd is open on \a path, \c written: the number of bytes
-    written (-1 if nothing was written or the write failed), and \c close_rc: the return value of close(2) (-1 if
-    the descriptor was not closed or the close failed)
+    @return a hash with \c same_file: @ref True if \a fd is open on the file of \a ref_fd if given, otherwise on
+    \a path, \c written: the number of bytes written (-1 if nothing was written or the write failed), and
+    \c close_rc: the return value of close(2) (-1 if the descriptor was not closed or the close failed)
 
-    @throw STAT-ERROR \a path cannot be checked
+    @throw STAT-ERROR \a ref_fd or \a path cannot be checked
 */
-hash<auto> cpp_api_fd_write_and_close(int fd, string path, string data) [dom=FILESYSTEM] {
+hash<auto> cpp_api_fd_write_and_close(int fd, string path, string data, *int ref_fd) [dom=FILESYSTEM] {
     struct stat path_st;
-    if (::stat(path->c_str(), &path_st)) {
+    if (!get_param_value(args, 3).isNothing()) {
+        if (ref_fd < 0 || ref_fd > INT_MAX) {
+            return xsink->raiseException("STAT-ERROR", "cannot check descriptor %lld: not a valid descriptor number",
+                ref_fd);
+        }
+        if (::fstat(static_cast<int>(ref_fd), &path_st)) {
+            return xsink->raiseErrnoException("STAT-ERROR", errno, "fstat(%lld) failed", ref_fd);
+        }
+    } else if (::stat(path->c_str(), &path_st)) {
         return xsink->raiseErrnoException("STAT-ERROR", errno, "stat('%s') failed", path->c_str());
     }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
@@ -1581,6 +1596,26 @@ hash<auto> cpp_api_fd_write_and_close(int fd, string path, string data) [dom=FIL
     rv->setKeyValue("written", written, xsink);
     rv->setKeyValue("close_rc", close_rc, xsink);
     return rv.release();
+}
+
+//! returns the descriptor of a Socket object (QoreSocketObject::getPollableDescriptor()), which Qore code cannot get
+/** Lets tests check the number of the descriptor that a socket was given
+
+    @param sock a Socket object
+
+    @return the descriptor of the socket, or -1 if it is not open
+
+    @throw OBJECT-INCOMPATIBLE \a sock is not a Socket object
+*/
+int cpp_api_socket_descriptor(object sock) [dom=NETWORK] {
+    // raises an exception if it returns nullptr
+    ReferenceHolder<QoreSocketObject> s(static_cast<QoreSocketObject*>(sock->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!s) {
+        assert(*xsink);
+        return QoreValue();
+    }
+    return s->getPollableDescriptor();
 }
 
 //! returns whether the dynamic linker finds a symbol in the objects loaded into the process
@@ -3223,6 +3258,23 @@ hash<auto> cpp_api_softstring_list_push(reference r, bool fail = False) [flags=R
     rv->setKeyValue("failed", failed, xsink);
     rv->setKeyValue("refs", static_cast<int64>(node->reference_count()), xsink);
     return rv.release();
+}
+
+//! Changes the scoped options of the parse in progress of a Program as native code that the parse runs can
+/** For the test of the imports of the system API during a parse (qore#8080): called while the current thread parses
+    a file of \a program with \c %push-parse-options, QoreProgram::parseSetParseOptions() and
+    QoreProgram::parseDisableParseOptions() change the options of the file, not those of the Program
+
+    @param program the Program whose parse is in progress in this thread
+    @param po the options to change
+    @param set True to set the options, False to disable them
+*/
+nothing cpp_api_parse_change_options(Program[QoreProgram] program, int po, bool set) {
+    if (set) {
+        program->parseSetParseOptions(QoreParseOptions(po));
+    } else {
+        program->parseDisableParseOptions(QoreParseOptions(po));
+    }
 }
 
 ///@}

@@ -2624,7 +2624,7 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("Pop3Client",
             "Pop3Connection", "en", <ConnectionSchemeInfo>{
-            "display_name": "POP3 Connection",
+            "display_name": "POP3 connection",
             "short_desc": "A connection to a POP3 server",
             "desc": "A connection to a POP3 server for receiving emails",
             "cls": Class::forName("Pop3Connection"),

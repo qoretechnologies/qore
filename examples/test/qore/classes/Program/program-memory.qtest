@@ -223,8 +223,7 @@ public namespace ProgramMemoryAOT {
 
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "QORE_LIBDIR=%s LD_LIBRARY_PATH=%s %s -m --strip-source -o %s %s 2>&1",
             shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(qcc_bin),

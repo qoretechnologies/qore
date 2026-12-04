@@ -1,0 +1,230 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# the locals and temporaries whose slots the JIT's lowering simplifies (qore#8317): values released on every path
+# (exceptions, early returns, break and continue, try/catch/rethrow, on_exit, on_error and on_success handlers, loops),
+# with the order of the destructors in the log; the output in JIT and tiered execution is that of the AST
+
+%allow-debugger
+
+string log;
+
+class D {
+    private {
+        string n;
+    }
+    constructor(string n) {
+        self.n = n;
+    }
+    destructor() {
+        log += "~" + n + ";";
+    }
+    string get() {
+        return n;
+    }
+}
+
+int sub may_throw(int i) {
+    if (i < 0) {
+        throw "NEG", sprintf("negative %d", i);
+    }
+    return i + 1;
+}
+
+# locals and temporaries released by an exception
+string sub f_exc(int i) {
+    D a("a" + i);
+    auto b = new D("b" + i);
+    try {
+        D c("c" + i);
+        int x = may_throw(i - 2);
+        string s = c.get() + x;
+        return a.get() + b.get() + s;
+    } catch (hash<ExceptionInfo> ex) {
+        D d("d" + i);
+        return ex.err + ":" + d.get() + ":" + (new D("t" + i)).get();
+    }
+}
+
+# an exception that leaves the function, with untyped locals assigned before it
+auto sub f_throw_out(int i) {
+    auto a = new D("o" + i);
+    auto s = "s" + i;
+    auto l = (i, s, a);
+    may_throw(-i - 1);
+    return l;
+}
+
+# early returns
+string sub f_early(int i) {
+    D a("e" + i);
+    if (i % 2) {
+        D b("eb" + i);
+        return b.get();
+    }
+    D c("ec" + i);
+    if (i == 2) {
+        return a.get();
+    }
+    return a.get() + c.get();
+}
+
+# break and continue in each kind of loop
+int sub f_loop(int n) {
+    int sum = 0;
+    for (int i = 0; i < n + 6; ++i) {
+        D t("l" + i);
+        if (i == 2) {
+            continue;
+        }
+        if (i == 5) {
+            break;
+        }
+        auto v = t.get();
+        sum += v.size();
+    }
+    foreach auto x in (range(n + 5)) {
+        *D u;
+        if (x % 3) {
+            u = new D("u" + x);
+        }
+        if (x == 1) {
+            continue;
+        }
+        if (x == 4) {
+            break;
+        }
+        sum += x;
+    }
+    int k = n + 3;
+    while (k-- > 0) {
+        D w("w" + k);
+        if (k == 1) {
+            continue;
+        }
+        sum += k;
+    }
+    do {
+        D w("dw" + k);
+        string s = w.get();
+        if (k == 2) {
+            break;
+        }
+        sum += s.size();
+    } while (++k < 4);
+    return sum;
+}
+
+# rethrow from a nested catch block
+string sub f_rethrow(int i) {
+    D a("r" + i);
+    try {
+        try {
+            D b("rb" + i);
+            may_throw(-i);
+            D c("rn" + i);
+        } catch (hash<ExceptionInfo> ex) {
+            D c("rc" + i);
+            if (i) {
+                rethrow;
+            }
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ":" + a.get();
+    }
+    return "none:" + a.get();
+}
+
+# on_exit, on_error and on_success handlers
+string sub f_handlers(int i) {
+    D a("h" + i);
+    on_exit {
+        log += "exit" + i + ";";
+    }
+    on_error {
+        log += "error" + i + ";";
+    }
+    on_success {
+        log += "success" + i + ";";
+    }
+    D b("hb" + i);
+    if (i % 2) {
+        throw "ODD", sprintf("%d", i);
+    }
+    return a.get() + b.get();
+}
+
+# locals reassigned in a loop, and an untyped local whose type changes
+string sub f_reassign(int n) {
+    auto v = new D("x");
+    for (int i = 0; i < n; ++i) {
+        v = new D("x" + i);
+    }
+    string s;
+    s = v.get();
+    s += "!";
+    auto a = n;
+    auto b = "s" + n;
+    auto c = (1, 2, n);
+    auto h = {"a": a, "b": b};
+    a = c;
+    b = h;
+    return s + sprintf("%y %y %y", a, b, c);
+}
+
+# a local of a block that is left by an exception in a loop
+string sub f_loop_exc(int n) {
+    string r;
+    for (int i = 0; i < 4; ++i) {
+        D t("le" + i);
+        try {
+            D u("lu" + i);
+            may_throw(n - i);
+            r += u.get();
+        } catch (hash<ExceptionInfo> ex) {
+            r += "E" + i;
+            if (i == 3) {
+                break;
+            }
+            continue;
+        }
+        r += t.get();
+    }
+    return r;
+}
+
+# local variables that get_local_vars() reads
+string sub f_local_vars(int i) {
+    D a("v" + i);
+    int x = i * 2;
+    string s = "s" + x;
+    hash<auto> vars = get_local_vars(0);
+    return sprintf("%s:%d:%s:%s", vars.a.value.get(), vars.x.value, vars.s.value, sort(keys vars).join(","));
+}
+
+# each function is called often enough to be compiled in tiered execution
+for (int round = 0; round < 3; ++round) {
+    for (int i = 0; i < 4; ++i) {
+        log = "";
+        string r = sprintf("%d.%d", round, i);
+        r += " exc=" + f_exc(i);
+        try {
+            f_throw_out(i);
+        } catch (hash<ExceptionInfo> ex) {
+            r += " throw_out=" + ex.desc;
+        }
+        r += " early=" + f_early(i);
+        r += " loop=" + f_loop(i);
+        r += " rethrow=" + f_rethrow(i);
+        try {
+            r += " handlers=" + f_handlers(i);
+        } catch (hash<ExceptionInfo> ex) {
+            r += " handlers=" + ex.err;
+        }
+        r += " reassign=" + f_reassign(i);
+        r += " loop_exc=" + f_loop_exc(i);
+        r += " local_vars=" + f_local_vars(i);
+        printf("%s log=%s\n", r, log);
+    }
+}

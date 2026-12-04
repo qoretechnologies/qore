@@ -41,21 +41,21 @@ public class DiscordDataProvider inherits DiscordDataProviderBase {
         #! Constructor options
         const ConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The DiscordRestClientIo to use for the connection",
                 "type": AbstractDataProviderType::get(new Type("RestClient::AbstractRestClient")),
                 "desc": "The `DiscordRestClientIo` object to use for the connection; a synchronous "
                     "`DiscordRestClient` is also accepted, and a `DiscordRestClientIo` is created with its options",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options for the DiscordRestClientIo constructor",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the `DiscordRestClientIo` constructor; only used if a `DiscordRestClientIo` "
                     "object is created for a call",
             },
             "oauth2_client_id": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client ID",
+                "display_name": "OAuth2 client ID",
                 "short_desc": "Sets the OAuth2 client ID",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The OAuth2 client ID",

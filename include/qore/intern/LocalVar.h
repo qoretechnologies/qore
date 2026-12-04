@@ -45,6 +45,7 @@
 
 #include <atomic>
 #include <memory>
+#include <vector>
 
 // defined inline in "qore/intern/QoreTypeInfo.h"
 DLLLOCAL QORE_INTERN_ALWAYS_INLINE void q_apply_no_narrow_container_type(const QoreTypeInfo* ti, QoreValue& val,
@@ -765,6 +766,10 @@ private:
 
 //! Parses a statement block: the local variables declared in it are created anew each time it runs, and the effects of
 //! its on_exit, on_success and on_error blocks are applied to the assignment state when its parse ends (qore#5937)
+/** The helpers of the blocks being parsed on a thread form a stack through their own members, which the thread refers
+    to with a pointer: the thread has no object with a destructor for them, as code can parse while the static objects
+    of the process are destroyed after the thread-local objects of the thread that calls exit() (qore#8424)
+*/
 class ParseStatementBlockScopeHelper {
 public:
     DLLLOCAL ParseStatementBlockScopeHelper();
@@ -773,7 +778,22 @@ public:
     ParseStatementBlockScopeHelper(const ParseStatementBlockScopeHelper&) = delete;
     ParseStatementBlockScopeHelper& operator=(const ParseStatementBlockScopeHelper&) = delete;
 
+    //! records the effect of an on_exit, on_success or on_error block of the block on a local variable
+    DLLLOCAL void addExitEffect(LocalVar* lvar, bool assigned, bool cleared) {
+        exit_effects.push_back({lvar, assigned, cleared});
+    }
+
 private:
+    //! the effect of an on_exit, on_success or on_error block on a local variable
+    struct exit_effect_t {
+        LocalVar* lvar;
+        bool assigned;
+        bool cleared;
+    };
+    //! the effects of the on_exit, on_success and on_error blocks of the block
+    std::vector<exit_effect_t> exit_effects;
+    //! the helper of the enclosing block being parsed on the thread, if any
+    ParseStatementBlockScopeHelper* prev;
     bool old_in_expression;
 };
 

@@ -88,7 +88,7 @@
           "message": "하나 이상의 문서가 포함된 YAML 파일의 파일 시스템 경로입니다. 문서는 `---` 구분 기호로 구분됩니다."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "파일 경로"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -292,7 +292,7 @@
           "message": "YAML 문서 스트림을 쓸 파일 시스템 경로입니다. 문서는 `---` 구분 기호로 구분됩니다."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "파일 경로"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.short_desc": {

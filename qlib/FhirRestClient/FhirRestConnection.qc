@@ -35,7 +35,7 @@ public class FhirRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("FhirRestClient",
             "FhirRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "FHIR REST Connection",
+            "display_name": "FHIR REST connection",
             "short_desc": "A connection to a FHIR REST server",
             "desc": "A connection to a FHIR REST server using JSON resources",
             "cls": Class::forName("FhirRestClient::FhirRestConnection"),

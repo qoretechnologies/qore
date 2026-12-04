@@ -124,10 +124,10 @@ public:
 };
 
 // the following defines the virtual functions that are common to all builtin variants
-#define COMMON_BUILTIN_VARIANT_FUNCTIONS DLLLOCAL virtual int64 getFunctionality() const {\
+#define COMMON_BUILTIN_VARIANT_FUNCTIONS DLLLOCAL virtual int64 getFunctionality() const override {\
         const QoreClass* cls = getClass(); return functionality | (cls ? cls->getDomain() : 0);\
     } \
-    DLLLOCAL virtual AbstractFunctionSignature* getSignature() const { return const_cast<BuiltinSignature*>(&signature); } \
+    DLLLOCAL virtual AbstractFunctionSignature* getSignature() const override { return const_cast<BuiltinSignature*>(&signature); } \
     DLLLOCAL QoreCallMatch matchCallArguments(const QoreCallMatchInput& input) const override { \
         return qore_match_default_call(this, &signature, input); \
     } \
@@ -137,7 +137,7 @@ public:
         return ceh.prepareCallArguments(func, variant, const_cast<BuiltinSignature*>(&signature), is_copy, cctx, \
             self, runtime_resolved); \
     } \
-    DLLLOCAL virtual const QoreTypeInfo* parseGetReturnTypeInfo(int& err) const { return signature.getReturnTypeInfo(); }
+    DLLLOCAL virtual const QoreTypeInfo* parseGetReturnTypeInfo(int& err) const override { return signature.getReturnTypeInfo(); }
 
 class QoreTypeDeclRefs;
 
@@ -215,7 +215,7 @@ public:
     // the following defines the pure virtual functions that are common to all builtin variants
     COMMON_BUILTIN_VARIANT_FUNCTIONS
 
-    DLLLOCAL virtual QoreValue evalFunction(ExceptionSink* xsink, CodeEvaluationHelper& ceh) const {
+    DLLLOCAL virtual QoreValue evalFunction(ExceptionSink* xsink, CodeEvaluationHelper& ceh) const override {
         CodeContextHelper cch(xsink, CT_BUILTIN, ceh.getName());
         return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
             return func(ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
@@ -273,7 +273,7 @@ public:
     // the following defines the pure virtual functions that are common to all builtin variants
     COMMON_BUILTIN_VARIANT_FUNCTIONS
 
-    DLLLOCAL virtual QoreValue evalFunction(ExceptionSink* xsink, CodeEvaluationHelper& ceh) const {
+    DLLLOCAL virtual QoreValue evalFunction(ExceptionSink* xsink, CodeEvaluationHelper& ceh) const override {
         CodeContextHelper cch(xsink, CT_BUILTIN, ceh.getName());
         return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
             return func(ptr, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);

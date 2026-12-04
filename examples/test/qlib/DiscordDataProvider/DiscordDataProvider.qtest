@@ -61,6 +61,8 @@ public class Main inherits QUnit::Test {
     }
 
     discordSanityTests() {
+        assertEq("REST client",
+            (new DiscordDataProviderFactory()).getProviderInfo().constructor_options{"restclient"}.display_name);
         checkModule();
 
         try {

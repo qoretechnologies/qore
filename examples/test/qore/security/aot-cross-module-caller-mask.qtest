@@ -158,15 +158,7 @@ printf(\"direct=%y\\n\", boolean(MaskLib::callerMask() & PO_NO_PROCESS_CONTROL))
     constructor() : QUnit::Test("AOT cross-module caller capability mask", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE;
-        if (!qcc_bin) {
-            foreach string dir in ((libqore_dir, dirname(qore_bin))) {
-                if (is_file(dir + DirSep + "qcc")) {
-                    qcc_bin = dir + DirSep + "qcc";
-                    break;
-                }
-            }
-        }
+        qcc_bin = TestInterpreter::qcc_compiler();
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
         foreach string d in (("source", "aot")) {
             mkdir(tmp.path + DirSep + d);

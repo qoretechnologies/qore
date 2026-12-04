@@ -9,13 +9,13 @@ public class KatanaCustomFieldEntryDataType inherits HashDataType {
         const Fields = {
             "field_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Field Name",
+                "display_name": "Field name",
                 "short_desc": "Custom field name",
                 "desc": "Name of the custom field",
             },
             "field_value": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Field Value",
+                "display_name": "Field value",
                 "short_desc": "Custom field value",
                 "desc": "Value of the custom field",
             },

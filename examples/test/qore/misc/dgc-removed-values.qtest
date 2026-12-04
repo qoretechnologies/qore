@@ -76,7 +76,15 @@ class DgcRemovedValuesTest inherits QUnit::Test {
         assertEq(hubs + 1, Hub::destroyed, "the hub destroyed");
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     removedCycle() {
+        requireGc();
         int entries = Entry::destroyed;
         {
             Entry e(new Hub());
@@ -96,6 +104,7 @@ class DgcRemovedValuesTest inherits QUnit::Test {
     }
 
     removedCycleHeld() {
+        requireGc();
         int entries = Entry::destroyed;
         {
             Entry e(new Hub());
@@ -114,6 +123,7 @@ class DgcRemovedValuesTest inherits QUnit::Test {
     }
 
     removedListCycle() {
+        requireGc();
         int entries = Entry::destroyed;
         {
             Entry e(new Hub());

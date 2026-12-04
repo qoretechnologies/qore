@@ -215,7 +215,7 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "example_value": "3",
             },
             "time_range": {
-                "display_name": "Time Range",
+                "display_name": "Time range",
                 "short_desc": "How far back the search reaches",
                 "desc": "How far back the search reaches, relative to now.  Use `start_date` and "
                     "`end_date` instead for a fixed window.",
@@ -387,7 +387,7 @@ public class TavilySearchResultDataType inherits HashDataType {
             "score": {"display_name": "Score",
                 "desc": "How relevant Tavily judged this result, from 0 to 1.",
                 "type": AbstractDataProviderTypeMap."*float"},
-            "published_date": {"display_name": "Published Date",
+            "published_date": {"display_name": "Published date",
                 "desc": "When the page was published; returned for the `news` topic.",
                 "type": AbstractDataProviderTypeMap."*string"},
             "favicon": {"display_name": "Favicon",
@@ -428,7 +428,7 @@ public class TavilySearchResponseDataType inherits HashDataType {
             "follow_up_questions": {"display_name": "Follow-Up Questions",
                 "desc": "Questions Tavily suggests asking next.",
                 "type": AbstractDataProviderTypeMap."*list"},
-            "response_time": {"display_name": "Response Time",
+            "response_time": {"display_name": "Response time",
                 "desc": "How long the request took, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
             "usage": {"display_name": "Credit Usage",
@@ -581,7 +581,7 @@ public class TavilyExtractResponseDataType inherits HashDataType {
                     "even when the request succeeded.",
                 "type": new ListDataType("TavilyFailedResultList",
                     new TavilyFailedResultDataType(), True)},
-            "response_time": {"display_name": "Response Time",
+            "response_time": {"display_name": "Response time",
                 "desc": "How long the request took, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
             "usage": {"display_name": "Credit Usage",
@@ -764,7 +764,7 @@ public class TavilyCrawlResponseDataType inherits HashDataType {
                 "desc": "The pages that were read, each with its content.",
                 "type": new ListDataType("TavilyCrawlResultList",
                     new TavilyCrawlResultDataType(), True)},
-            "response_time": {"display_name": "Response Time",
+            "response_time": {"display_name": "Response time",
                 "desc": "How long the crawl took, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
             "usage": {"display_name": "Credit Usage",
@@ -882,7 +882,7 @@ public class TavilyMapResponseDataType inherits HashDataType {
             "results": {"display_name": "URLs",
                 "desc": "The URLs that were discovered.",
                 "type": AbstractDataProviderTypeMap."*list"},
-            "response_time": {"display_name": "Response Time",
+            "response_time": {"display_name": "Response time",
                 "desc": "How long the map took, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
             "usage": {"display_name": "Credit Usage",
@@ -904,7 +904,7 @@ public class TavilyResearchFileDataType inherits HashDataType {
     public {
         const Fields = {
             "name": {
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "The file name, including its extension",
                 "desc": "The file name, including its extension.  Tavily accepts `.txt`, `.md` "
                     "and `.json`.",
@@ -965,7 +965,7 @@ public class TavilyResearchRequestDataType inherits HashDataType {
                 "allowed_values": TavilyOutputLengthValues,
             },
             "output_schema": {
-                "display_name": "Output Schema",
+                "display_name": "Output schema",
                 "short_desc": "A JSON Schema describing the answer you want back",
                 "desc": "A JSON Schema describing the answer you want back, which makes `content` "
                     "structured data rather than prose - the difference between a report someone "
@@ -1031,7 +1031,7 @@ public class TavilyResearchTaskDataType inherits HashDataType {
             "created_at": {"display_name": "Created",
                 "desc": "When the task was created.",
                 "type": AbstractDataProviderTypeMap."*string"},
-            "response_time": {"display_name": "Response Time",
+            "response_time": {"display_name": "Response time",
                 "desc": "How long the request to start the task took, in seconds - not how long "
                     "the research itself takes.",
                 "type": AbstractDataProviderTypeMap."*float"},
@@ -1113,7 +1113,7 @@ public class TavilyResearchReportDataType inherits HashDataType {
             "created_at": {"display_name": "Created",
                 "desc": "When the task was created.",
                 "type": AbstractDataProviderTypeMap."*string"},
-            "response_time": {"display_name": "Response Time",
+            "response_time": {"display_name": "Response time",
                 "desc": "How long the task has taken so far, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
         };
@@ -1309,13 +1309,13 @@ public class TavilyLogEntryDataType inherits HashDataType {
             "depth": {"display_name": "Depth",
                 "desc": "The search or extraction depth, or the research model, that was used.",
                 "type": AbstractDataProviderTypeMap."*string"},
-            "response_time": {"display_name": "Response Time",
+            "response_time": {"display_name": "Response time",
                 "desc": "How long the request took, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
             "credits": {"display_name": "Credits",
                 "desc": "What the request cost.",
                 "type": AbstractDataProviderTypeMap."*softfloat"},
-            "api_key": {"display_name": "API Key",
+            "api_key": {"display_name": "API key",
                 "desc": "The key that made the request, masked to its last four characters.",
                 "type": AbstractDataProviderTypeMap."*string"},
             "request_id": {"display_name": "Request ID",
@@ -1340,7 +1340,7 @@ public class TavilyLogsResponseDataType inherits HashDataType {
             "count": {"display_name": "Entry Count",
                 "desc": "How many entries were returned.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "response_time": {"display_name": "Response Time",
+            "response_time": {"display_name": "Response time",
                 "desc": "How long the request took, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
             "request_id": {"display_name": "Request ID",

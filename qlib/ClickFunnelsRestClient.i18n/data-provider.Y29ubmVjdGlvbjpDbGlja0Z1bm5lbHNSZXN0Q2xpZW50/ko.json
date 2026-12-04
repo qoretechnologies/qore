@@ -8,7 +8,7 @@
           "message": "연락처, 주문, 제품, 퍼널, 코스, 양식 및 충족을 관리하기 위한 ClickFunnels REST API에 연결\n\n**인증**은 ClickFunnels 플랫폼 애플리케이션을 사용하는 OAuth2(API URL이 인증한 워크스페이스로 설정됨) 또는 대체 수단인 팀 하위 도메인과 **API 토큰**으로 수행합니다."
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "ClickFunnels REST Connection",
+          "source": "ClickFunnels REST connection",
           "message": "ClickFunnels REST 연결"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

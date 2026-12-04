@@ -256,7 +256,6 @@ class HandlerFunctionRequestBase inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string env;
         int part;
     }
@@ -265,7 +264,6 @@ class HandlerFunctionRequestBase inherits QUnit::Test {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         addPartCase(1, "requests in handlers compiled as functions of their own (group 1), qcc -O0",
             \testQcc(), (0, 0));
@@ -406,6 +404,7 @@ class HandlerFunctionRequestBase inherits QUnit::Test {
         }
         string exe = join_paths(dir.path, sprintf("handler-function-requests-%d-O%d", group, opt));
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_AOT_DUMP_IR=1 %s -O%d -o %s %s 2>&1", env, qcc_bin, opt, exe,
             prog.path), \rc);
         assertEq(0, rc, sprintf("qcc -O%d: %s", opt, out.substr(-2000)));

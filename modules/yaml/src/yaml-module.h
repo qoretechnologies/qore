@@ -190,23 +190,26 @@ public:
                 val.concat("...");
             }
 
-            return err("unknown error initializing yaml scalar output event for yaml type '%s'; value has invalid "
-                "UTF-8 encoding: '<%s>'", tag, val.c_str());
+            QoreString quoted_tag(QCS_UTF8);
+            if (tag) {
+                DateTime::formatErrorInput(quoted_tag, tag, strlen(tag));
+            } else {
+                quoted_tag.concat("'(null)'");
+            }
+            return err("unknown error initializing yaml scalar output event for yaml type %s; value has invalid "
+                "UTF-8 encoding: '<%s>'", quoted_tag.c_str(), val.c_str());
         }
 
-        size_t len = str.length();
-        size_t orig_len = len;
-        if (len > YAML_MAX_ERR_STR_LEN) {
-            len = YAML_MAX_ERR_STR_LEN;
+        QoreString quoted_tag(QCS_UTF8);
+        if (tag) {
+            DateTime::formatErrorInput(quoted_tag, tag, strlen(tag));
+        } else {
+            quoted_tag.concat("'(null)'");
         }
-
-        val.concat(str, 0, YAML_MAX_ERR_STR_LEN, &xsink2);
-        assert(!xsink2);
-        if (len != orig_len) {
-            val.concat("...");
-        }
-        return err("unknown error initializing yaml scalar output event for yaml type '%s', value '%s'", tag,
-            val.c_str());
+        QoreString quoted_val(QCS_UTF8);
+        DateTime::formatErrorInput(quoted_val, str.c_str(), str.size());
+        return err("unknown error initializing yaml scalar output event for yaml type %s, value %s",
+            quoted_tag.c_str(), quoted_val.c_str());
     }
 
     DLLLOCAL int emitScalar(const QoreString& value, const char* tag, const char* anchor = nullptr,
@@ -315,7 +318,10 @@ public:
                     return -1;
                 }
             }
-            if (emitScalar(hi.getKey(), YAML_STR_TAG)) {
+            const char* key = hi.getKey();
+            bool quote = yaml_key_needs_quotes(key, strlen(key), xsink);
+            if (*xsink || emitScalar(key, YAML_STR_TAG, nullptr, true, true,
+                    quote ? YAML_DOUBLE_QUOTED_SCALAR_STYLE : YAML_ANY_SCALAR_STYLE)) {
                 return -1;
             }
             if (emit(hi.get())) {
@@ -379,7 +385,13 @@ protected:
             }
         }
         if (desc->strlen() > 255) {
-            desc->terminate(255);
+            size_t cut = 255;
+            const unsigned char* s = reinterpret_cast<const unsigned char*>(desc->c_str());
+            // back up to the start of any multi-byte UTF-8 sequence split at byte 255
+            while (cut > 0 && (s[cut] & 0xc0) == 0x80) {
+                --cut;
+            }
+            desc->terminate(cut);
             desc->concat("...");
         }
 
@@ -391,7 +403,9 @@ protected:
     DLLLOCAL int emit(const char* event_str, const char* tag = nullptr) {
         if (!yaml_emitter_emit(&emitter, &event)) {
             if (tag) {
-                return err("error emitting yaml %s %s event", event_str, tag);
+                QoreString quoted_tag(QCS_UTF8);
+                DateTime::formatErrorInput(quoted_tag, tag, strlen(tag));
+                return err("error emitting yaml %s %s event", event_str, quoted_tag.c_str());
             }
             return err("error emitting yaml %s event", event_str);
         }
@@ -473,7 +487,7 @@ public:
         yaml_parser_delete(&parser);
 
         for (auto& i : alias_map) {
-            i.second.discard(nullptr);
+            i.second.value.discard(nullptr);
         }
     }
 
@@ -485,7 +499,11 @@ protected:
     //! true if plain scalars are resolved with the YAML 1.2 core schema only
     bool core_schema;
 
-    typedef std::map<std::string, QoreValue> alias_map_t;
+    struct AnchoredNode {
+        QoreValue value;
+        bool merge_key;
+    };
+    typedef std::map<std::string, AnchoredNode> alias_map_t;
     alias_map_t alias_map;
 
     DLLLOCAL void discardEvent() {
@@ -529,9 +547,9 @@ protected:
 
     DLLLOCAL QoreListNode* parseSeq();
     DLLLOCAL QoreHashNode* parseMap();
-    DLLLOCAL QoreValue parseAlias();
+    DLLLOCAL QoreValue parseAlias(bool* merge_key);
     DLLLOCAL QoreValue parseScalar(bool favor_string = false);
-    DLLLOCAL QoreValue parseNode(bool favor_string = false);
+    DLLLOCAL QoreValue parseNode(bool favor_string = false, bool* merge_key = nullptr);
 };
 
 // Include new class headers
