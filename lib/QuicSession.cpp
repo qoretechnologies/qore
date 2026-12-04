@@ -528,12 +528,17 @@ static std::atomic<bool> quic_test_clock_used{false};
 //! clock, never taken back: a pass of qore_quic_test_advance_clock() is quiet only if no datagram was sent in it
 static std::atomic<int64_t> quic_test_send_count{0};
 
+//! Serializes the advances of the QUIC test clock: an advance parks the I/O threads of the controller, which one
+//! caller at a time does (see AsyncIoControllerPriv::dbgParkIoThreads())
+static std::mutex quic_test_advance_m;
+
 int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
     if (ms < 0) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "the QUIC test clock only goes forward; got %lld ms",
             (long long)ms);
         return -1;
     }
+    std::lock_guard<std::mutex> advance_guard(quic_test_advance_m);
     ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
     if (*xsink || !ctl_obj) {
         return -1;
@@ -594,6 +599,9 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
     };
     QuietState prev;
     bool quiet = false;
+    // false for a pass after one whose workers were busy when the I/O threads were parked: it waits for them without
+    // waking the operations again, which would give the workers new steps
+    bool wake = true;
     for (int pass = 0; pass < 100 && !quiet; ++pass) {
         int64_t completed;
         if (!ctrl->dbgWaitWorkersIdle(30000, completed)) {
@@ -601,7 +609,10 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
                 "become idle within 30 seconds; the QUIC test clock was not advanced");
             return -1;
         }
-        ctrl->dbgWakeAllSockets();
+        if (wake) {
+            ctrl->dbgWakeAllSockets();
+        }
+        wake = true;
         if (wait_io()) {
             return -1;
         }
@@ -613,6 +624,10 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
         if (wait_io()) {
             return -1;
         }
+#ifdef DEBUG
+        // a test holds the advance here, with the worker threads idle and before the I/O threads are parked
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClockBeforePark);
+#endif
         // the steps that the I/O threads started (for the wakes above, for an event or a timer) have run when they
         // are parked
         if (!ctrl->dbgParkIoThreads(30000)) {
@@ -620,18 +635,35 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
                 "between two steps within 30 seconds; the QUIC test clock was not advanced");
             return -1;
         }
-        // the I/O threads are unparked whatever happens below
+        // the I/O threads are unparked whatever happens below, once
         struct Unpark {
             AsyncIoControllerPriv* ctrl;
+            bool parked = true;
+
+            void unpark() {
+                if (parked) {
+                    parked = false;
+                    ctrl->dbgUnparkIoThreads();
+                }
+            }
+
             ~Unpark() {
-                ctrl->dbgUnparkIoThreads();
+                unpark();
             }
         } unpark{*ctrl};
-        // a step that an I/O thread ran on a worker thread (an operation implemented in Qore) ends without them
-        if (!ctrl->dbgWaitWorkersIdle(30000, completed)) {
-            xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the worker threads of the async I/O controller did not "
-                "become idle within 30 seconds; the QUIC test clock was not advanced");
-            return -1;
+#ifdef DEBUG
+        // a test holds the advance here, with the I/O threads parked
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClockParked);
+#endif
+        // a step of an operation implemented in Qore or a callback that the I/O threads gave a worker thread (in
+        // Phase 2 of their iteration, which waitForProcessing() does not wait for) is not waited for here: one that
+        // waits for the I/O threads (a synchronous QUIC call of a socket, AsyncIoController::waitForProcessing())
+        // would wait until they are unparked; the threads are unparked, and the next pass waits for the workers
+        // before it parks the threads again, without waking the operations
+        if (!ctrl->dbgWaitWorkersIdle(0, completed)) {
+            unpark.unpark();
+            wake = false;
+            continue;
         }
         QuietState now;
         qore_quic_test_packets_received(now.client, now.server);
@@ -639,22 +671,23 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
         now.sent = quic_test_send_count.load(std::memory_order_acquire);
         std::vector<int> undelivered;
         bool in_flight = quic_test_undelivered(undelivered);
-        // quiet: since the threads were last parked, every operation ran again, and no connection processed or sent
-        // a packet, and no operation completed; and no datagram is on its way or waits in a socket
+        // quiet: the worker threads are idle; since the threads were last parked, every operation ran again, and no
+        // connection processed or sent a packet, and no operation completed; and no datagram is on its way or waits
+        // in a socket
         quiet = now == prev && !in_flight && !quic_test_pending_input();
         prev = now;
         if (quiet) {
             int64_t total = quic_test_clock_offset_ns.fetch_add(ms * 1000000LL, std::memory_order_acq_rel)
                 + ms * 1000000LL;
-            ctrl->dbgUnparkIoThreads();
+            unpark.unpark();
             // the operations of the connections handle the timers that are due on the new clock now
             ctrl->dbgWakeAllSockets();
             return total / 1000000LL;
         }
         // waits until the datagrams that are still on their way have been read by the connections they were sent to;
         // the I/O threads read a datagram when it is in its socket, so the next pass sees what it caused
+        unpark.unpark();
         if (in_flight) {
-            ctrl->dbgUnparkIoThreads();
             if (!quic_test_wait_delivered(30000)) {
                 xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "datagrams sent to sockets of the process were not "
                     "read within 30 seconds (%s); the QUIC test clock was not advanced",
