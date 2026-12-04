@@ -23,8 +23,16 @@
 #include <fstream>
 #include <limits>
 #include <locale>
+#include <ostream>
+#include <random>
+#include <streambuf>
 #include <string>
 #include <vector>
+
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #if defined(QORE_DF_HAVE_USELOCALE) && defined(__APPLE__)
 // newlocale() and uselocale() are declared here on Darwin
@@ -138,7 +146,7 @@ static size_t formatCsvDate(char (&buf)[CsvDateBufSize], int64_t micros) {
 //! duration in seconds, as pivot() labels it (ex: \c "PT90S", \c "PT1.5S", \c "-PT0.000001S") (qore#8502)
 /** The text is formatted in a buffer on the stack, so that no memory is allocated for a cell.
 */
-static void writeCsvDate(std::ofstream& file, int64_t micros, bool duration) {
+static void writeCsvDate(std::ostream& file, int64_t micros, bool duration) {
     if (duration) {
         char buf[DataFrameDurationBufSize];
         file.write(buf, dataFrameFormatDuration(buf, micros));
@@ -873,11 +881,294 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     return df;
 }
 
+//! The output file of writeCSV(): a temporary file in the directory of the target, renamed over it (qore#8509)
+/** The file is written through a stream buffer of its own, which writes to the descriptor and keeps the \c errno of a
+    failed write, so that every write error (\c ENOSPC, \c EFBIG, \c EIO, ...) is raised with its text.
+
+    The target is replaced only by commit(): the temporary file is created with \c O_EXCL under a random name in the
+    directory of the target, so that rename() replaces the target atomically on the same file system; it is
+    written, flushed, synced with fsync() and closed, and every step is checked.  Until commit() succeeds, the
+    destructor closes and removes the temporary file, whatever the error (an exception, a write error, a
+    cancellation), so the target is left unchanged and no temporary file is left.
+
+    - a symbolic link at the path is followed: the file that it points to (at the end of a chain of links, also a
+      dangling one) is replaced and the link is kept, as open() with truncation wrote through it before; the
+      temporary file is made in the directory of that file
+    - the permission bits of an existing file are given to the new file; a new file gets the mode 0666 less the
+      umask, as with open(); the owner and the group of the new file are those that the process gives a new file
+      (an existing file of another owner gets the process's owner)
+    - an existing file that the process cannot open for writing is not replaced, as before, although rename() could
+      replace it; a file in a directory that the process cannot write is not replaced either, as the temporary file
+      cannot be made there
+    - an existing target that is not a regular file (a device such as \c /dev/null, a FIFO) cannot be replaced by a
+      rename, so it is written to directly, as before
+    - the file is synced before the rename, so that a crash after writeCSV() returns does not leave an empty or a
+      partial file where the rename was persisted before the data; the rename itself is not synced (the directory
+      is not), so after a crash the path has either the old or the new file
+*/
+class CsvOutputFile : public std::streambuf {
+public:
+    DLLLOCAL CsvOutputFile() : buf(BufSize) {
+        setp(buf.data(), buf.data() + buf.size());
+    }
+
+    DLLLOCAL ~CsvOutputFile() override {
+        if (fd != -1) {
+            ::close(fd);
+        }
+        if (!tmp_path.empty()) {
+            ::unlink(tmp_path.c_str());
+        }
+    }
+
+    CsvOutputFile(const CsvOutputFile&) = delete;
+    CsvOutputFile& operator=(const CsvOutputFile&) = delete;
+
+    //! Opens the output file for the target path; the sandbox of the calling program has allowed writing the path
+    /** @param sm the sandbox manager of the calling program, if any
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLLOCAL int open(const std::string& path, QoreSandboxManager* sm, ExceptionSink* xsink) {
+        if (resolveTarget(path, xsink)) {
+            return -1;
+        }
+        // the file at the end of the links was checked by the sandbox, which follows links; it is checked again by
+        // its own path, which is the path that is replaced
+        if (sm && target != path && !sm->checkFilesystemAccess(target.c_str(), QSEC_WRITE | QSEC_CREATE, xsink)) {
+            return -1;
+        }
+
+        struct stat st;
+        bool exists = !::stat(target.c_str(), &st);
+        if (!exists && errno != ENOENT) {
+            return raiseError(xsink, "cannot open file '%s' for writing", errno);
+        }
+        if (exists && !S_ISREG(st.st_mode)) {
+            // a device, a FIFO or another file that a rename cannot replace is written to directly; a directory
+            // fails here with EISDIR
+            fd = ::open(target.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOCTTY);
+            if (fd == -1) {
+                return raiseError(xsink, "cannot open file '%s' for writing", errno);
+            }
+            return 0;
+        }
+        if (exists) {
+            // a file that the process cannot write is not replaced; it is opened without truncation to check the
+            // same permissions (also ACLs) that open() with truncation checked before, and closed at once
+            int wfd = ::open(target.c_str(), O_WRONLY | O_CLOEXEC | O_NOCTTY);
+            if (wfd == -1) {
+                return raiseError(xsink, "cannot open file '%s' for writing", errno);
+            }
+            ::close(wfd);
+        }
+
+        // the temporary file is made in the directory of the target, so that the rename is atomic
+        std::string dir, base;
+        size_t slash = target.rfind('/');
+        if (slash == std::string::npos) {
+            dir = ".";
+            base = target;
+        } else {
+            dir = slash ? target.substr(0, slash) : std::string("/");
+            base = target.substr(slash + 1);
+        }
+        // the name is kept short enough for the longest name of a file system (255 bytes)
+        if (base.size() > 128) {
+            base.resize(128);
+        }
+
+        std::mt19937_64 rng;
+        try {
+            std::random_device rd;
+            std::seed_seq seq{rd(), rd(), rd(), rd(), rd(), rd(), rd(), rd()};
+            rng.seed(seq);
+        } catch (const std::exception& e) {
+            xsink->raiseException("DATAFRAME-IO-ERROR", "cannot make a temporary file name for '%s': %s",
+                target.c_str(), e.what());
+            return -1;
+        }
+        static const char chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        // the mode of a new file is 0666 less the umask, as with open(); that of an existing file is set below
+        mode_t create_mode = exists ? (st.st_mode & 0777) : 0666;
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            std::string name = dir + "/." + base + ".tmp-";
+            for (int i = 0; i < 12; ++i) {
+                name += chars[rng() % (sizeof(chars) - 1)];
+            }
+            // the temporary file is created, written and removed (renamed), all under the policy of the sandbox
+            if (sm && !sm->checkFilesystemAccess(name.c_str(), QSEC_CREATE | QSEC_WRITE | QSEC_DELETE, xsink)) {
+                return -1;
+            }
+            fd = ::open(name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOCTTY, create_mode);
+            if (fd != -1) {
+                tmp_path = std::move(name);
+                break;
+            }
+            if (errno != EEXIST) {
+                int err = errno;
+                xsink->raiseException("DATAFRAME-IO-ERROR", "cannot create a temporary file in the directory of '%s' "
+                    "to write it: %s", target.c_str(), strerror(err));
+                return -1;
+            }
+        }
+        if (fd == -1) {
+            xsink->raiseException("DATAFRAME-IO-ERROR", "cannot create a temporary file in the directory of '%s' to "
+                "write it: every name tried exists", target.c_str());
+            return -1;
+        }
+        // the permission bits of the existing file, which the umask may have cleared on creation
+        if (exists && ::fchmod(fd, st.st_mode & 07777)) {
+            return raiseError(xsink, "cannot set the mode of the temporary file for '%s'", errno);
+        }
+        return 0;
+    }
+
+    //! Raises the error of a failed write, if any
+    /** @return 0 if no write failed, -1 if an exception was raised
+    */
+    DLLLOCAL int check(ExceptionSink* xsink) const {
+        if (write_err) {
+            return raiseError(xsink, "error writing file '%s'", write_err);
+        }
+        return 0;
+    }
+
+    //! Writes the rest of the file, syncs and closes it, and renames it over the target
+    /** @return 0 for success, -1 if an exception was raised, and the target is then unchanged
+    */
+    DLLLOCAL int commit(ExceptionSink* xsink) {
+        if (flushBuf()) {
+            return check(xsink);
+        }
+        if (!tmp_path.empty() && ::fsync(fd)) {
+            return raiseError(xsink, "error writing file '%s'", errno);
+        }
+        int rc = ::close(fd);
+        fd = -1;
+        if (rc) {
+            return raiseError(xsink, "error closing file '%s'", errno);
+        }
+        if (!tmp_path.empty()) {
+            if (::rename(tmp_path.c_str(), target.c_str())) {
+                return raiseError(xsink, "cannot replace file '%s'", errno);
+            }
+            tmp_path.clear();
+        }
+        return 0;
+    }
+
+protected:
+    DLLLOCAL int_type overflow(int_type ch) override {
+        if (flushBuf()) {
+            return traits_type::eof();
+        }
+        if (!traits_type::eq_int_type(ch, traits_type::eof())) {
+            *pptr() = traits_type::to_char_type(ch);
+            pbump(1);
+        }
+        return traits_type::not_eof(ch);
+    }
+
+    DLLLOCAL int sync() override {
+        return flushBuf();
+    }
+
+private:
+    static constexpr size_t BufSize = 65536;
+    //! the buffer of the stream
+    std::vector<char> buf;
+    //! the path that is replaced: the path given, or the file at the end of its links
+    std::string target;
+    //! the path of the temporary file while it exists, empty for a target that is written to directly
+    std::string tmp_path;
+    //! the descriptor of the file
+    int fd = -1;
+    //! the errno of the first failed write
+    int write_err = 0;
+
+    //! Writes the buffer to the file
+    /** @return 0 for success, -1 if a write failed (write_err has its errno)
+    */
+    DLLLOCAL int flushBuf() {
+        if (write_err) {
+            return -1;
+        }
+        const char* p = pbase();
+        size_t len = pptr() - pbase();
+        while (len) {
+            ssize_t rc = ::write(fd, p, len);
+            if (rc < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                write_err = errno;
+                return -1;
+            }
+            p += rc;
+            len -= static_cast<size_t>(rc);
+        }
+        setp(buf.data(), buf.data() + buf.size());
+        return 0;
+    }
+
+    //! Sets the target: the path, or the file that a symbolic link at the path points to, at the end of its links
+    /** A link is resolved with readlink() and not realpath(), so that a dangling link gives the file that it points
+        to, which is created, as open() creates it.
+    */
+    DLLLOCAL int resolveTarget(const std::string& path, ExceptionSink* xsink) {
+        target = path;
+        // as many links as the system follows in a path (SYMLOOP_MAX is 32 on macOS, 40 on Linux)
+        for (int links = 0; ; ++links) {
+            struct stat st;
+            if (::lstat(target.c_str(), &st)) {
+                if (errno == ENOENT) {
+                    return 0;
+                }
+                return raiseError(xsink, "cannot open file '%s' for writing", errno);
+            }
+            if (!S_ISLNK(st.st_mode)) {
+                return 0;
+            }
+            if (links == 40) {
+                return raiseError(xsink, "cannot open file '%s' for writing", ELOOP);
+            }
+            std::vector<char> lbuf(st.st_size > 0 ? static_cast<size_t>(st.st_size) + 1 : PATH_MAX);
+            ssize_t len = ::readlink(target.c_str(), lbuf.data(), lbuf.size());
+            if (len < 0) {
+                return raiseError(xsink, "cannot open file '%s' for writing", errno);
+            }
+            if (static_cast<size_t>(len) == lbuf.size()) {
+                // the link changed since lstat(); it is not followed
+                return raiseError(xsink, "cannot open file '%s' for writing", ENAMETOOLONG);
+            }
+            std::string link(lbuf.data(), static_cast<size_t>(len));
+            if (link.empty() || link[0] == '/') {
+                target = std::move(link);
+            } else {
+                size_t slash = target.rfind('/');
+                target = slash == std::string::npos ? link : target.substr(0, slash + 1) + link;
+            }
+        }
+    }
+
+    //! Raises DATAFRAME-IO-ERROR with a message that names the target in place of its "%s", and the text of errno
+    /** @return -1
+    */
+    DLLLOCAL int raiseError(ExceptionSink* xsink, const char* msg, int err) const {
+        std::string desc(msg);
+        size_t pos = desc.find("%s");
+        assert(pos != std::string::npos);
+        desc.replace(pos, 2, target);
+        xsink->raiseException("DATAFRAME-IO-ERROR", "%s: %s", desc.c_str(), strerror(err));
+        return -1;
+    }
+};
+
 //! Writes the text of a string field, which is in the default encoding, quoted if it must be
 /** @param only_field true if the field is the only field of its row: an empty field is then quoted, as readCSV()
     skips an empty line (qore#8491)
 */
-static void writeCsvText(std::ofstream& file, const std::string& s, char sep, bool only_field) {
+static void writeCsvText(std::ostream& file, const std::string& s, char sep, bool only_field) {
     if (s.find(sep) != std::string::npos
             || s.find('"') != std::string::npos
             || s.find('\n') != std::string::npos) {
@@ -900,7 +1191,7 @@ static void writeCsvText(std::ofstream& file, const std::string& s, char sep, bo
 //! Writes the text of a UTF-8 string in the default encoding of the CSV file
 /** @return 0 for success, -1 if a DATAFRAME-ENCODING-ERROR exception was raised
 */
-static int writeCsvUtf8Text(std::ofstream& file, const std::string& utf8, char sep, bool only_field,
+static int writeCsvUtf8Text(std::ostream& file, const std::string& utf8, char sep, bool only_field,
         ExceptionSink* xsink) {
     if (QCS_DEFAULT == QCS_UTF8) {
         writeCsvText(file, utf8, sep, only_field);
@@ -952,7 +1243,7 @@ static int checkCsvAutoValue(QoreValue v, const std::string& col, ExceptionSink*
 
     @return 0 for success, -1 if an exception was raised
 */
-static int writeCsvAutoValue(std::ofstream& file, QoreValue v, char sep, bool only_field, const std::string& col,
+static int writeCsvAutoValue(std::ostream& file, QoreValue v, char sep, bool only_field, const std::string& col,
         ExceptionSink* xsink) {
     switch (v.getType()) {
         case NT_NOTHING:
@@ -1038,15 +1329,16 @@ void QoreDataFrame::writeCSV(const std::string& path,
         }
     }
 
-    std::ofstream file(path);
+    // the file is written to a temporary file that replaces the target only when it was written completely, so that
+    // the target is left unchanged by any error (qore#8509)
+    CsvOutputFile out;
+    if (out.open(path, smh.get(), xsink)) {
+        return;
+    }
+    std::ostream file(&out);
     // numbers are written in the classic locale: a global C++ locale that an embedding application or a module has
     // set with std::locale::global() must not change their decimal point or group their digits (qore#8471)
     file.imbue(std::locale::classic());
-    if (!file.is_open()) {
-        xsink->raiseException("DATAFRAME-IO-ERROR",
-            "cannot open file '%s' for writing: %s", path.c_str(), strerror(errno));
-        return;
-    }
 
     // Write header
     for (size_t c = 0; c < columns.size(); ++c) {
@@ -1062,6 +1354,10 @@ void QoreDataFrame::writeCSV(const std::string& path,
 
     // Write rows
     for (int64_t r = 0; r < n_rows; ++r) {
+        // a write error is raised as soon as it is found; a cancellation leaves the target unchanged
+        if (!(r % 100) && (out.check(xsink) || (r && qore_check_cancel(xsink, "writing CSV file")))) {
+            return;
+        }
         for (size_t c = 0; c < columns.size(); ++c) {
             if (c > 0) {
                 file << sep;
@@ -1087,10 +1383,8 @@ void QoreDataFrame::writeCSV(const std::string& path,
                     // a CSV file is in the default encoding, as are the column names in its header, and a string
                     // cell is in UTF-8
                     if (writeCsvUtf8Text(file, cd.str_data[r], sep, only_field, xsink)) {
-                        // no partial file is left; the encoding of a string is not checked before the file is
-                        // opened, as that would convert every string twice
-                        file.close();
-                        std::remove(path.c_str());
+                        // the temporary file is removed and the target is unchanged; the encoding of a string is
+                        // not checked before the file is opened, as that would convert every string twice
                         return;
                     }
                     break;
@@ -1104,9 +1398,7 @@ void QoreDataFrame::writeCSV(const std::string& path,
                 }
                 case ColumnType::AUTO:
                     if (writeCsvAutoValue(file, cd.auto_data[r], sep, only_field, columns[c].name, xsink)) {
-                        // no partial file is left (an encoding error)
-                        file.close();
-                        std::remove(path.c_str());
+                        // the temporary file is removed and the target is unchanged (an encoding error)
                         return;
                     }
                     break;
@@ -1115,7 +1407,9 @@ void QoreDataFrame::writeCSV(const std::string& path,
         file << "\n";
     }
 
-    file.close();
+    // the rest of the file is written, synced and closed, and it replaces the target
+    file.flush();
+    out.commit(xsink);
 }
 
 } // namespace QoreDataFrameNS
