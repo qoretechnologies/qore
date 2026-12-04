@@ -467,6 +467,8 @@ private:
     }
     //! set by startDrain(); read on every read cycle, so only the drain itself pays for the session check
     std::atomic<bool> drain_requested{false};
+    //! true once abort() has taken the inner operation to abort it without op_lock (qore#8496); under op_lock
+    bool current_op_taken = false;
 
     //! Returns true if a drain was started and is complete; called on the I/O thread at the end of a read cycle
     DLLLOCAL bool isDrainComplete() const {

@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2016 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2016 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -94,6 +94,27 @@ public:
             if (chktid != -1) {
                 xsink->raiseException("STREAM-THREAD-ERROR", "this %s object is assigned to TID %d; unassignment may " \
                     "be processed from that thread (accessed from TID %d)", getName(), chktid, q_gettid());
+            }
+        }
+    }
+
+    /**
+      * @brief Releases the assignment of the stream to the thread @p claim_tid; can be called from any thread
+      *
+      * For an object that assigned the stream to thread @p claim_tid with @ref reassignThread() in that thread and that
+      * does not use the stream there any more, such as an I/O operation that is aborted from another thread after its
+      * I/O thread stopped running it
+      * @param claim_tid the id of the thread that the stream was assigned to with @ref reassignThread()
+      * @param xsink the exception sink
+      * @throws STREAM-THREAD-ERROR if the stream is assigned to another thread
+      */
+    DLLLOCAL void unassignThreadOf(int claim_tid, ExceptionSink* xsink) {
+        int chktid = claim_tid;
+        if (!tid.compare_exchange_strong(chktid, -1, std::memory_order_release, std::memory_order_relaxed)) {
+            // do not raise an exception if already unassigned
+            if (chktid != -1) {
+                xsink->raiseException("STREAM-THREAD-ERROR", "this %s object is assigned to TID %d; it cannot be " \
+                    "released for TID %d (accessed from TID %d)", getName(), chktid, claim_tid, q_gettid());
             }
         }
     }

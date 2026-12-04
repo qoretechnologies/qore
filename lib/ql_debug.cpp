@@ -45129,13 +45129,15 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     client stream to drain, as the send loops of the HTTP/3 client connections do (qore#8432);
     \c "quic-streaming-response-full": a streamed HTTP/3 response sent by a poll operation found the stream's send
     buffer full and is about to wait for the client's acknowledgements (the I/O thread: to be armed only with a release
-    Counter of 0, so that it only reports it; qore#8432)
+    Counter of 0, so that it only reports it; qore#8432); \c "server-abort-inner": an HTTP/2 or HTTP/3 server poll
+    operation's abort() closed the operation and released its lock, and is about to abort its inner operations, which
+    waits for the I/O thread of the socket (the aborting thread, armed for the server operation; qore#8496)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read" and
-    \c "stream-end-dispatched", \c "stream-end-close" and \c "continue-poll" points (the object is compared, not
-    referenced)
+    \c "stream-end-dispatched", \c "stream-end-close" and \c "continue-poll" points, and the server poll operation
+    of the \c "server-abort-inner" point (the object is compared, not referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, or the point is already armed
 */
@@ -45202,6 +45204,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientDrainWait);
     } else if (!strcmp(name->c_str(), "quic-streaming-response-full")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicStreamingResponseFull);
+    } else if (!strcmp(name->c_str(), "server-abort-inner")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ServerAbortInner);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();

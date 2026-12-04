@@ -633,6 +633,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! is about to wait for the client's acknowledgements (the I/O thread; armed with a release Counter of 0, the point
     //! only reports it; qore#8432)
     QuicStreamingResponseFull,
+    //! an HTTP/2 or HTTP/3 server poll operation's abort() closed the operation, took its inner operations and
+    //! released its lock, and is about to abort them, which waits for the I/O thread of the socket (the aborting
+    //! thread; armed for the server operation's object; qore#8496)
+    ServerAbortInner,
     //! the number of hold points
     Count,
 };
