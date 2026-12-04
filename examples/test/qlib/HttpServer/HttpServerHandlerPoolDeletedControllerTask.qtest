@@ -28,9 +28,9 @@
     deleted, cannot call the controller: the task of an HTTP/1.1 request ends the request's dispatch, that of an
     HTTP/2 or HTTP/3 request cancels the request's preparation, the terminal work of the server (submitted with
     submitToHandlerPoolOrGiveBack()) runs without the controller, the drainer of a WebSocket connection finishes the
-    connection's operation without processing its frames, and other code submitted with submitToHandlerPool() is
-    dropped (qore#8088).  The end of such a task is not an unhandled exception of the pool's thread, which the
-    process reported on stderr.
+    connection's operation without processing its frames (or fails the connection when the operation has not ended),
+    and other code submitted with submitToHandlerPool() is dropped (qore#8088).  The end of such a task is not an
+    unhandled exception of the pool's thread, which the process reported on stderr.
 
     Each case of HttpServerHandlerPoolOutlivesController.qtest that runs such a task is run in a child process in each
     execution mode; the child checks that the task's accounting ends (the request's count ends or its preparation is
@@ -71,6 +71,10 @@ class HttpServerHandlerPoolDeletedControllerTaskTest inherits QUnit::Test {
                 "without processing its frames",
             "a queued WebSocket drainer that the pool cancels after the controller was deleted finishes its operation "
                 "once without processing its frames",
+            "a queued WebSocket drainer that runs after the controller was deleted, without a result, fails the "
+                "connection without processing its frames",
+            "a queued WebSocket drainer that the pool cancels after the controller was deleted, without a result, "
+                "fails the connection without processing its frames",
         );
 
         #! the execution modes of the children

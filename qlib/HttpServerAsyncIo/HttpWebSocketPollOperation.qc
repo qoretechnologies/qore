@@ -560,7 +560,10 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         without one, the operation has not ended, and its frames were lost: the connection is failed with close code
         1011 (\c WSCC_InternalServerError, which also answers a close frame of the peer that was dropped), as a
         connection of another protocol whose request cannot be dispatched is closed, and the connection is woken to
-        send the close frame.
+        send the close frame.  The close frame is queued in the critical section that releases the claim: a frame
+        that arrives once the claim is released gets a drainer of its own, and by then no data frame follows the
+        close and the server's close is the one of the failure (a close frame of the peer that this drainer processes
+        is answered with it); the failure is logged and the connection woken after the lock.
     */
     private abortDrain() {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -572,16 +575,24 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         # the connection to fail, if the operation has not ended
         auto conn;
         auto log_handler;
+        # an error of the close frame's queueing, if any
+        *hash<ExceptionInfo> close_err;
         {
             AutoLock al(dispatch_mutex);
+            if (!exists pending_completion && !completed && exists wsc) {
+                conn = wsc;
+                log_handler = handler;
+                # the close frame is queued before the claim is released (see above)
+                try {
+                    sendClose(WSCC_InternalServerError, "the received messages could not be processed");
+                } catch (hash<ExceptionInfo> ex) {
+                    close_err = ex;
+                }
+            }
             dispatching = False;
             result = remove pending_completion;
             handed = pending_cleanup_work;
             pending_cleanup_work = ();
-            if (!exists result && !completed) {
-                conn = wsc;
-                log_handler = handler;
-            }
             dropReceivedFramesLocked();
         }
         if (exists result) {
@@ -589,23 +600,27 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             return;
         }
         if (exists conn) {
-            failConnection(\conn, log_handler);
+            failConnection(\conn, log_handler, close_err);
         }
     }
 
-    #! Fails the connection of a drainer whose task could not process its frames (see @ref abortDrain())
+    #! Logs the failure of the connection of a drainer whose task could not process its frames, and wakes the
+    #! connection to send the close frame that @ref abortDrain() queued
     /** @param conn the drainer's reference to the connection, which is released
         @param log_handler the connection's handler, which logs the failure
+        @param close_err the error of the close frame's queueing, if any
     */
-    private failConnection(reference<auto> conn, auto log_handler) {
-        try {
-            if (log_handler) {
-                try {
-                    log_handler.logError("WebSocket connection failed: its received frames could not be processed");
-                } catch () {
+    private static failConnection(reference<auto> conn, auto log_handler, *hash<ExceptionInfo> close_err) {
+        if (log_handler) {
+            try {
+                log_handler.logError("WebSocket connection failed: its received frames could not be processed");
+                if (close_err) {
+                    log_handler.logError("WebSocket connection failure error: %s", get_exception_string(close_err));
                 }
+            } catch () {
             }
-            sendClose(WSCC_InternalServerError, "the received messages could not be processed");
+        }
+        try {
             conn.notifyIo();
         } catch (hash<ExceptionInfo> ex) {
             if (log_handler) {

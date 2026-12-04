@@ -306,7 +306,13 @@ class DrainerConnection {
 
 #! The handler of a DrainerConnection
 class DrainerHandler {
+    public {
+        #! receives each error logged
+        Queue errors();
+    }
+
     logError(string fmt, ...) {
+        errors.push(vsprintf(fmt, argv));
     }
 
     int getMaxMessageSize() {
@@ -527,7 +533,10 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         foreach bool cancel in (False, True) {
             addTestCase(sprintf("a queued WebSocket drainer that %s after the controller was deleted finishes its "
                 "operation once without processing its frames", cancel ? "the pool cancels" : "runs"),
-                \deletedControllerDrainerTest(), cancel);
+                \deletedControllerDrainerTest(), (cancel, True));
+            addTestCase(sprintf("a queued WebSocket drainer that %s after the controller was deleted, without a result, "
+                "fails the connection without processing its frames", cancel ? "the pool cancels" : "runs"),
+                \deletedControllerDrainerTest(), (cancel, False));
         }
         addTestCase("h2: a request whose dispatch context cannot be saved cancels its preparation once",
             \http2SaveFailureTest());
@@ -1358,14 +1367,17 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
     #! the drainer of a WebSocket connection, queued after request B with the result of the connection's operation
     #! handed over to it, runs or is canceled after the controller was deleted: it is the only code that can finish
     #! the operation, so it drops the received frame, which runs user code, and finishes the operation: the handler
-    #! thread's done counter and the done callback are signaled once (qore#7011)
-    deletedControllerDrainerTest(bool cancel) {
+    #! thread's done counter and the done callback are signaled once (qore#7011); without a result (\a with_result
+    #! False), the operation has not ended: the drainer drops the frame and fails the connection, whose close frame
+    #! (1011) the client receives, and the operation then ends normally
+    deletedControllerDrainerTest(bool cancel, bool with_result) {
         StopHandler h();
         *hash<ExceptionInfo> stop_err;
         *Counter stop_done;
         Counter done(1);
         Queue done_callback();
         DrainerConnection conn();
+        DrainerHandler handler();
         # the operation and the sockets of the connection, kept until the end of the case
         *HttpWebSocketPollOperation op;
         Socket listen_sock();
@@ -1385,7 +1397,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         hash<auto> s = startScenario(h, \stop_err, \stop_done, sub (ThreadPool pool, PoolController ctl) {
             op = new HttpWebSocketPollOperation(server);
             op.setCompletionContext(ctl, "drainer-connection", "websocket", new NoTarget());
-            op.setConnection(conn, new DrainerHandler());
+            op.setConnection(conn, handler);
             op.setDone(done);
             op.setDoneCallback(sub () {
                 done_callback.push("done");
@@ -1399,7 +1411,9 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             }
             # a drainer is queued after request B, and the I/O controller hands the result of the operation over to it
             op.onPollComplete();
-            op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+            if (with_result) {
+                op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+            }
             delete ctl;
         }, False);
         TestServer srv = s.srv;
@@ -1413,6 +1427,47 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertTrue(op.hasReceivedFrames(), "the frame was received before the drainer was queued");
         assertEq(1, done.getCount(), "the operation is not finished while the drainer is queued");
 
+        if (!with_result) {
+            if (cancel) {
+                delete pool;
+            } else {
+                qore_test_thread_pool_hold_dispatch(pool, False);
+                pool.stopWait();
+            }
+            assertEq(0, bl.getDispatchCounter().waitForZero(HangTimeout), "the count of request B ends");
+            assertEq(1, done.getCount(), "the operation has not ended");
+            assertEq("WebSocket connection failed: its received frames could not be processed",
+                handler.errors.get(HangTimeout), "the failure of the connection is logged");
+            assertEq(0, handler.errors.size(), "nothing else is logged");
+            assertFalse(op.hasReceivedFrames(), "the frame is dropped");
+            assertEq(0, conn.messages.size(), "no frame is processed: it would run user code");
+            assertEq(0, h.handled.size(), "the handler of request B does not run");
+            # the I/O thread's part: the operation sends the close frame of the failure, which the client receives
+            *hash<SocketPollInfo> info;
+            while (True) {
+                info = op.continuePoll();
+                if (!info || !(info.events & SOCK_POLLOUT)) {
+                    break;
+                }
+                assertTrue(boolean(Socket::poll((info,), HangTimeout.durationMilliseconds())), "the frame can be sent");
+            }
+            binary header = client.recvBinary(2, HangTimeout);
+            assertEq(0x88, get_byte(header, 0), "the client receives a close frame");
+            binary payload = client.recvBinary(get_byte(header, 1), HangTimeout);
+            assertEq(1011, (get_byte(payload, 0) << 8) | get_byte(payload, 1), "the close code is 1011");
+            # the client answers the close frame; the operation then ends, and with no controller, its end is
+            # signaled where it is reported
+            client.send(<88820000000003f3>);
+            while (info) {
+                assertTrue(boolean(Socket::poll((info,), HangTimeout.durationMilliseconds())), "the close frame arrives");
+                info = op.continuePoll();
+            }
+            op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+            assertEq(0, done.getCount(), "the operation ends");
+            assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
+            assertEq(0, done_callback.size(), "the done callback runs once");
+            return;
+        }
         if (cancel) {
             # the pool, which outlived the controller, is deleted: it cancels the tasks in its own thread
             delete pool;
