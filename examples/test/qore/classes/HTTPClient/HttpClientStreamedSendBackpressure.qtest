@@ -338,6 +338,10 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
         assertEq(0, reached.waitForZero(HangGuard), "the send timed out waiting for drain");
 
         # close ONLY the stream while the session stays attached: the handler answers 413 without reading the body
+        assertThrows("DBG-ARGUMENT-ERROR", "can only report", \call_function(),
+            ("dbg_http_hold_at", "client-stream-closed", new Counter(1), new Counter(1)));
+        assertThrows("DBG-ARGUMENT-ERROR", "can only report", \call_function(),
+            ("dbg_http_hold_at", "connection-closed", new Counter(1), new Counter(1)));
         Counter stream_closed(1);
         call_function("dbg_http_hold_at", "client-stream-closed", stream_closed, new Counter(0));
         handler.release.push("answer");

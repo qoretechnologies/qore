@@ -44963,8 +44963,11 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     if (*xsink) {
         return QoreValue();
     }
-    // a thread at this point holds the manager's lock of the creations, so it must never be held there
-    if (point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait) && release->getCount()) {
+    // report-only points run on the I/O thread or under a lock and must never block
+    if ((point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed))
+            && release->getCount()) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): point '%s' can only report: its release "
             "Counter must be 0", name->c_str());
         return QoreValue();
