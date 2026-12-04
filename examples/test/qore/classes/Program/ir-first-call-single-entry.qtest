@@ -35,6 +35,10 @@ public class Target {
 }
 public Target sub mk() { return new Target(); }
 int sub fcode(code<int(string)> c) { return c(\"ab\"); }
+# a call of the static method in the Program of its class
+code sub tmkc(code n) { n(); return sub () {}; }
+int sub sco(code c) { return Target::scode(c); }
+int sub sce(code n) { return Target::scode(tmkc(n)); }
 # the function and the class that a caller calls directly, which run in this Program
 sub export_to(Program p) { p.importFunction(\"fcode\"); p.importClass(\"Target\"); }
 ";
@@ -126,6 +130,8 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
         addTestCase("a call of a capability from a restricted Program enters once", \capabilityTest());
         addTestCase("a direct call of a function or a static method whose arguments do not match enters once",
             \directMismatchTest());
+        addTestCase("a call of a static method in its Program whose arguments do not match enters once",
+            \staticMismatchTest());
         set_return_value(main());
     }
 
@@ -282,7 +288,8 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
                 caller.setExecMode(caller_mode);
                 target.callFunction("export_to", caller);
                 caller.parse(DirectCallerCode, "caller");
-                # each call site runs once with an argument that its parameter accepts, so that it can run inline
+                # the function and the static method run once, so that they have IR: each call site can then run them
+                # inline from its first call
                 int evaluated = 0;
                 code n = sub () { ++evaluated; };
                 assertEq(2, caller.callFunction("fc", ok), label + ": warm-up");
@@ -309,7 +316,8 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
                             e.exits - b.exits);
                     }
                 }
-                # each argument that runs code ran once for each call
+                # a sanity check of the rows: each argument that runs code ran once for each call (the second entry
+                # of the generic call path did not evaluate the arguments again)
                 assertEq(6, evaluated, label + ": arguments evaluated");
                 if (caller_mode == EM_AST) {
                     # the outcome of the AST interpreter, which the other callers give
@@ -323,6 +331,62 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
                 } else {
                     assertEq(ref, actual, label);
                 }
+            }
+        }
+%endif
+    }
+
+    #! a call of a static method in the Program of its class whose argument its parameter does not accept, which the
+    #! interpreter runs inline, raises the error of the AST interpreter in place (qore#8395); the generic call path,
+    #! which the call took before, entered the Program again, which the statistics do not show for an entry into the
+    #! Program that the thread runs in, so the rows check that the outcome and the entries are the AST interpreter's
+    #! (a call from the host enters the Program once, and the call of the static method once more)
+    staticMismatchTest() {
+%ifndef QoreDebug
+        testSkip("Program entry statistics need a debug build");
+%else
+        hash<string, list<string>> ref;
+        foreach ExecMode mode in (CallerModes) {
+            string label = sprintf("mode %s", mode);
+            Program target(PO_MODERN);
+            target.setExecMode(mode);
+            target.parse(TargetCode, "target");
+            ProgramControl pc = ProgramControl::resolveProgramId(target.getProgramId());
+            # the static method runs once, so that it has IR
+            assertEq(2, target.callFunction("sco", int sub (string s) { return s.size(); }), label + ": warm-up");
+            int evaluated = 0;
+            code n = sub () { ++evaluated; };
+            hash<string, list<auto>> calls = {
+                "static method": ("sco", sub () {}),
+                "static method, an argument that runs code": ("sce", n),
+            };
+            hash<string, list<string>> actual;
+            foreach hash<auto> c in (calls.pairIterator()) {
+                for (int i = 0; i < 3; ++i) {
+                    hash<auto> b = dbg_get_program_entry_stats(pc);
+                    string err = "none";
+                    try {
+                        target.callFunction(c.value[0], c.value[1]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = describeError(ex);
+                    }
+                    hash<auto> e = dbg_get_program_entry_stats(pc);
+                    actual{c.key} += sprintf("%s entries=%d exits=%d", err, e.entries - b.entries,
+                        e.exits - b.exits);
+                }
+            }
+            # a sanity check of the rows: the argument that runs code ran once for each call
+            assertEq(3, evaluated, label + ": arguments evaluated");
+            if (mode == EM_AST) {
+                # the outcome of the AST interpreter, which the other modes give
+                ref = actual;
+                foreach hash<auto> i in (actual.pairIterator()) {
+                    foreach string r in (i.value) {
+                        assertRegex("(?s)^RUNTIME-OVERLOAD-ERROR: .* entries=2 exits=2$", r, label + ": " + i.key);
+                    }
+                }
+            } else {
+                assertEq(ref, actual, label);
             }
         }
 %endif
