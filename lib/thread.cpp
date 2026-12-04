@@ -7889,8 +7889,12 @@ SingleArgvContextHelper::SingleArgvContextHelper(QoreValue val, ExceptionSink* n
     old_argv = td->current_implicit_arg;
     QoreListNode* argv;
     if (!val.isNothing()) {
-        argv = new QoreListNode(autoTypeInfo);
-        argv->push(val, n_xsink);
+        // the holders release the value and the list when the list cannot be made or cannot grow (std::bad_alloc),
+        // which fails the constructor (qore#8468)
+        ValueHolder holder(val, n_xsink);
+        ReferenceHolder<QoreListNode> argv_holder(new QoreListNode(autoTypeInfo), n_xsink);
+        argv_holder->push(holder.release(), n_xsink);
+        argv = argv_holder.release();
     } else {
         argv = nullptr;
     }
@@ -7929,7 +7933,14 @@ const QoreListNode* thread_push_two_implicit_args(QoreValue val0, QoreValue val1
     // the current arguments are never a list whose free has started (see thread_pop_implicit_args()): native code
     // saves them with a reference of its own (qore_rt_push_implicit_args2())
     assert(!old_argv || old_argv->reference_count());
-    QoreListNode* argv = thread_take_implicit_argv(td);
+    QoreListNode* argv;
+    {
+        // the holders release the values if the list cannot be made (qore#8468)
+        ValueHolder h0(val0, xsink), h1(val1, xsink);
+        argv = thread_take_implicit_argv(td);
+        h0.release();
+        h1.release();
+    }
     qore_list_private* p = qore_list_private::get(*argv);
     // the list keeps its declared element type (auto), as the AST interpreter's argument list keeps it (qore#7914): the
     // pushes do not fold the types of the values into the list's type.  Only a new list can fail to grow (a spare
@@ -7964,12 +7975,17 @@ const QoreListNode* thread_push_single_implicit_arg(QoreValue val, bool canonica
         td->current_implicit_arg = nullptr;
         return old_argv;
     }
+    // the holder releases the value if the list cannot be made or cannot grow (qore#8468)
+    ValueHolder holder(val, xsink);
     QoreListNode* argv = thread_take_implicit_argv(td);
+    // only a new list can fail to grow (a spare list has its storage): its MEMORY-ALLOCATION-ERROR (qore#7466) stays
+    // raised, as for thread_push_two_implicit_args(), so that the push is always restored by its pop
     if (canonical) {
-        qore_list_private::pushCanonical(*argv, val, xsink);
+        // the list owns the value whatever the outcome
+        qore_list_private::pushCanonicalRaising(*argv, holder.release(), xsink);
     } else {
         // preserves the complex type of the value (ex: hash<string, bool>)
-        qore_list_private::get(*argv)->pushIntern(val);
+        qore_list_private::get(*argv)->pushHeld(holder, xsink);
     }
     td->current_implicit_arg = argv;
     return old_argv;

@@ -4222,57 +4222,68 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
         object_pgm = getProgram();
     }
     QoreObject* self = new QoreObject(object_class, object_pgm);
-    if (instantiated_type) {
-        self->setInstantiatedTypeInfo(instantiated_type);
-    }
-
-    ReferenceHolder<BCEAList> bceal(scl ? new BCEAList : nullptr, xsink);
-
-    printd(5, "qore_class_private::execConstructor() class: %p %s::constructor() o: %p variant: %p\n", cls,
-        name.c_str(), self, variant);
-
-    // if we made at least one assignment, then scan the object for recursive references after all assignments
-    bool need_scan = false;
-
+    // the object is released as after an exception when a failure that is not one, such as a std::bad_alloc while
+    // its members or the arguments of its constructor are made, ends the construction; the failure goes on to the
+    // caller, which converts it (qore#8468)
     bool constructor_completed = false;
-
-    // instantiate members first
-    initMembers(*self, need_scan, xsink);
-
-    // scan object for recursive references after all member assignments
-    if (need_scan) {
-        LValueHelper lvh(*self, xsink);
-    }
-
-    if (!qore_constructor_has_event(xsink)) {
-        // it's possible for constructor = 0 and variant != 0, when a class is instantiated to initialize a constant
-        // and the matched variant is pending
-        if (!constructor && !variant) {
-            if (scl) { // execute superconstructors if any
-                // the constructors of the base classes run in the class's Program with its runtime parse options, as
-                // a constructor of the class would run them (qore#7513)
-                std::optional<QoreImplicitConstructorProgramHelper> icph;
-                QoreImplicitConstructorProgramHelper::enter(icph, *cls, rc, xsink);
-                if (!*xsink) {
-                    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, this);
-                    // the class has no constructor, so its call site is the location of no frame: the constructors
-                    // of the base classes are located where their calls are given, as in a class with a constructor
-                    QoreHideCallSiteHelper hide_call_site(true);
-
-                    scl->execConstructors(self, *bceal, rc, xsink);
-                }
-            }
-        } else {
-            if (!constructor) {
-                hm_method_t::const_iterator i = hm.find("constructor");
-                assert(i != hm.end());
-                constructor_completed = i->second->priv->evalConstructorWithPolicy<Lexical>(policy, variant, self,
-                    args, *bceal, rc, xsink, tmp_args);
-            } else
-                constructor_completed = constructor->priv->evalConstructorWithPolicy<Lexical>(policy, variant, self,
-                    args, *bceal, rc, xsink, tmp_args);
-            printd(5, "qore_class_private::execConstructor() class: %p %s done\n", cls, name.c_str());
+    try {
+        if (instantiated_type) {
+            self->setInstantiatedTypeInfo(instantiated_type);
         }
+
+        ReferenceHolder<BCEAList> bceal(scl ? new BCEAList : nullptr, xsink);
+
+        printd(5, "qore_class_private::execConstructor() class: %p %s::constructor() o: %p variant: %p\n", cls,
+            name.c_str(), self, variant);
+
+        // if we made at least one assignment, then scan the object for recursive references after all assignments
+        bool need_scan = false;
+
+        // instantiate members first
+        initMembers(*self, need_scan, xsink);
+
+        // scan object for recursive references after all member assignments
+        if (need_scan) {
+            LValueHelper lvh(*self, xsink);
+        }
+
+        if (!qore_constructor_has_event(xsink)) {
+            // it's possible for constructor = 0 and variant != 0, when a class is instantiated to initialize a constant
+            // and the matched variant is pending
+            if (!constructor && !variant) {
+                if (scl) { // execute superconstructors if any
+                    // the constructors of the base classes run in the class's Program with its runtime parse
+                    // options, as a constructor of the class would run them (qore#7513)
+                    std::optional<QoreImplicitConstructorProgramHelper> icph;
+                    QoreImplicitConstructorProgramHelper::enter(icph, *cls, rc, xsink);
+                    if (!*xsink) {
+                        CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, this);
+                        // the class has no constructor, so its call site is the location of no frame: the constructors
+                        // of the base classes are located where their calls are given, as in a class with a constructor
+                        QoreHideCallSiteHelper hide_call_site(true);
+
+                        scl->execConstructors(self, *bceal, rc, xsink);
+                    }
+                }
+            } else {
+                if (!constructor) {
+                    hm_method_t::const_iterator i = hm.find("constructor");
+                    assert(i != hm.end());
+                    constructor_completed = i->second->priv->evalConstructorWithPolicy<Lexical>(policy, variant, self,
+                        args, *bceal, rc, xsink, tmp_args);
+                } else {
+                    constructor_completed = constructor->priv->evalConstructorWithPolicy<Lexical>(policy, variant,
+                        self, args, *bceal, rc, xsink, tmp_args);
+                }
+                printd(5, "qore_class_private::execConstructor() class: %p %s done\n", cls, name.c_str());
+            }
+        }
+    } catch (...) {
+        // constructor_completed is false here: a failure in the call of the constructor, also one in the release of
+        // its arguments after its code ran, leaves the object as a partial construction is left (obliterated, with no
+        // destructor run)
+        qore_release_failed_construction(self, constructor_completed, xsink);
+        throw;
     }
 
     if (qore_constructor_has_event(xsink)) {
@@ -11737,7 +11748,16 @@ QoreObject* QoreClass::execSystemConstructor(int code, ...) const {
     QoreObject* o = new QoreObject(this, nullptr);
 
     va_start(args, code);
-    priv->execSystemConstructor(o, code, args);
+    try {
+        priv->execSystemConstructor(o, code, args);
+    } catch (...) {
+        // a constructor that fails with a C++ exception (std::bad_alloc) leaves the object as a partial construction
+        // (qore#8468)
+        va_end(args);
+        ExceptionSink xsink;
+        qore_release_failed_construction(o, false, &xsink);
+        throw;
+    }
     va_end(args);
 
     printd(5, "QoreClass::execSystemConstructor() %s::execSystemConstructor() returning %p\n", priv->name.c_str(), o);
