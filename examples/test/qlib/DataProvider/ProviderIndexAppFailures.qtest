@@ -489,17 +489,12 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         f.write(manifest_data);
         f.close();
         routing.metadata_cache_sha256 = manifest_sha256;
-        # the members of the checksum payload, in its order
-        hash<auto> payload = routing{"factorymap", "appmap", "schememap", "version"};
-        foreach string key in (("data_sha256", "data_size", "canonical_yaml", "metadata_cache_version",
-                "metadata_cache_sha256", "altmap")) {
-            if (exists routing{key}) {
-                payload{key} = routing{key};
-            }
-        }
-        routing.routing_sha256 = digest("sha256", make_yaml(payload, BlockStyle)).toHex();
+        # the checksum of the routing index covers the bytes of the file before its last line, which holds it
+        remove routing.routing_sha256;
+        string yaml = make_yaml(routing, BlockStyle);
+        yaml += sprintf("routing_sha256: \"%s\"\n", digest("sha256", yaml).toHex());
         f.open2(dir + DirSep + "qore-routing-index.yaml", O_CREAT | O_TRUNC | O_WRONLY);
-        f.write(make_yaml(routing, BlockStyle));
+        f.write(yaml);
         f.close();
     }
 

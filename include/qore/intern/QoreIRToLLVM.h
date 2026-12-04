@@ -1097,9 +1097,8 @@ private:
     // qore_rt_invoke_expr returns +1 ref; these allocas track the results so they
     // can be decref'd at exit (matching the IR interpreter's cleanup vector).
     std::vector<llvm::Value*> invoke_result_allocas;
-    //! the entry of each of invoke_result_allocas in invoke_cleanup_table, if it has one, in registration order: the
-    //! release sequences release the temporaries from getTempReleaseInlineTemps() on with calls of
-    //! qore_rt_cleanup_release_frame_slots() with tables of their entries (qore#5962, qore#8350)
+    //! the entry of each of invoke_result_allocas in invoke_cleanup_table, if it has one: a long release sequence is
+    //! emitted as one call of qore_rt_cleanup_release_frame_slots() with a table of the entries (qore#5962)
     std::unordered_map<llvm::Value*, unsigned> invoke_cleanup_slot;
     //! the entry of each of invoke_result_allocas that is not a persistent cleanup in exit_temp_cleanup_table, if it
     //! has one: an exit that holds the values of the returns that an exception interrupts runs the array in the
@@ -1170,45 +1169,34 @@ private:
         @return the number of releases removed
     */
     size_t removeEmptySlotReleases(llvm::Function* llvm_func);
-    //! the tables of the calls of exit_cleanup_calls that release only some entries of their run: those whose slots
-    //! may hold a value (gateExitCleanupCalls()) or that are not released inline (inlineExitCleanupCalls()), and those
-    //! of the calls of the release sequences (emitTempReleaseTable()), made by finalizeCleanupFrame() with the other
-    //! tables
+    //! the tables of the calls of exit_cleanup_calls that release only the entries of their run whose slots may hold a
+    //! value (gateExitCleanupCalls()), made by finalizeCleanupFrame() with the other tables
     std::vector<CleanupFrameTable> exit_cleanup_subtables;
 
-    //! Decides the form of the calls of exit_cleanup_calls once the function is lowered: the inline release of the
-    //! entries of the temporaries registered first, and the calls, gated, for the others
-    /** The calls are emitted at the exits of every function whose tables are active, which bounds the code of a
+    //! Decides the form of the calls of exit_cleanup_calls once the function is lowered: gated, or replaced with the
+    //! inline release of their entries
+    /** The calls are emitted at the exits of a function with 32 or more temporaries, which bounds the code of a
         function with many exits (qore#5989).  At an exit, a call reads every entry of its table, about 8
         instructions for an empty slot, also at a return taken before any temporary holds a value; the inline
         sequence of a promoted slot folds away there (qore#7905), but it makes the slots SSA values merged at every
         exit, with a call site for each release, whose register allocation makes the compile time grow with exits x
-        temporaries (qore#8197).
+        temporaries (qore#8197).  So by default (getExitCleanupInlineCap() is 0) the calls stay and
+        gateExitCleanupCalls() removes, guards and narrows them (kept=gated), as it does for the calls that a
+        function keeps for their releases (budget, big-fn).
 
-        So the temporaries registered first are released inline at every exit, up to getExitCleanupInlineCap()
-        inline releases over all the exits and not from getTempReleaseInlineTemps() on (those that the release
-        sequences release with tables, which are slots of the cleanup frame), and the calls release the others,
-        with tables of their own (exit_cleanup_subtables), after which the inline sequence releases the older ones, in the order of the inline
-        sequence over all of them (qore#8350).  The split is by registration order, the same at every exit, so that a
-        slot is either released inline everywhere, and stays an SSA value, or by the calls, which make it a slot of
-        the cleanup frame; a temporary or an exit more adds inline releases up to the cap and entries of the tables
-        after it, without a step where the form of the function changes.  gateExitCleanupCalls() removes, guards and
-        narrows the calls that stay, as it does for all the calls of a function that keeps them (gated, budget,
-        big-fn).
+        The calls are replaced with the inline sequences only when their releases are at most
+        getExitCleanupInlineCap(), they are the only code that reads invoke_cleanup_table and
+        exit_temp_cleanup_table (no qore_rt_cleanup_release_frame_slots() call of an exception edge does), the
+        inline sequences do not exceed getCleanupPhiBudget() (0: no limit), the function is no initializer (of a
+        constant, a static or global variable or a module), which runs once, and the function is optimized: a
+        function compiled without optimization (getBigFunctionThreshold()) keeps every instruction of the inline
+        sequences, and their blocks must not make it one.  The tables are then not made, and SROA promotes the
+        slots.
 
-        The calls stay for all their releases (kept) when the cap is 0 (gated), other code than the calls reads
-        invoke_cleanup_table or exit_temp_cleanup_table (other-reads), the inline sequences would exceed
-        getCleanupPhiBudget()
-        (budget; 0: no limit), the function is an initializer (of a constant, a static or global variable or a
-        module), which runs once (init), or the function is not optimized: a function compiled without optimization
-        (getBigFunctionThreshold()) keeps every instruction of the inline sequences (optnone), and their blocks must
-        not make it one (big-fn).  When no call stays, the tables are not made, and SROA promotes the slots.
-
-        QORE_IR_OPT_STATS prints the choice for each function (temp-exit-cleanup): the inline releases (inline) and
-        the number of the temporaries released inline (split), the releases of the release sequences (seq-inline,
-        seq-table: emitTempReleaseSequence()), the reason that a function keeps the calls: gated, budget, init,
-        other-reads, optnone, big-fn, slot (a slot that is no entry-block alloca of the function) or cancelled, and
-        what the gating did (gated, removed, flagged, narrowed, frame-writes) or why it did not (gate-fail).
+        QORE_IR_OPT_STATS prints the choice for each function (temp-exit-cleanup), with the reason that a function
+        keeps the calls: gated, budget, init, other-reads, optnone, big-fn (the inline sequences would make it
+        optnone), slot (a slot that is no entry-block alloca of the function) or cancelled, and what the gating did
+        (gated, removed, flagged, narrowed, frame-writes) or why it did not (gate-fail).
     */
     void inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func);
 
@@ -1258,13 +1246,8 @@ private:
     ExitCleanupGating gateExitCleanupCalls(llvm::Function* llvm_func, const std::vector<ExitCleanupCall>& calls,
         size_t big_fn_threshold);
 
-    //! The default of getExitCleanupInlineCap(): the hot functions of the perf rows (at most 108 releases at their
-    //! exits, temporaries x exits) and mid-size functions (about 20 temporaries x 10 exits) keep their inline
-    //! sequences (qore#8350)
-    static constexpr size_t DefaultExitCleanupInlineCap = 256;
     //! Returns the most inline releases of the calls of a function that inlineExitCleanupCalls() puts in their place
-    //! (QORE_JIT_EXIT_CLEANUP_INLINE_CAP; DefaultExitCleanupInlineCap by default; 0 gates every call); the same in
-    //! every mode
+    //! instead of gating them (QORE_JIT_EXIT_CLEANUP_INLINE_CAP; 0, the default, gates every call)
     static size_t getExitCleanupInlineCap();
 
     //! Returns the number of LLVM blocks from which a function is compiled without optimization
@@ -1294,10 +1277,6 @@ private:
     bool exit_temp_cleanup_array_overflow = false;
     // the slots of invoke_result_allocas that are not persistent cleanups
     size_t exit_temp_cleanup_count = 0;
-    //! the inline releases and the entries of the tables that the release sequences of the function made, for
-    //! QORE_IR_OPT_STATS
-    size_t temp_release_inline_releases = 0;
-    size_t temp_release_table_releases = 0;
     // Map from value ID to invoke-result alloca (for clearing at Return)
     std::unordered_map<uint32_t, llvm::Value*> invoke_alloca_map;
     //! the values that the Return instructions of the function return (qore#5941)
@@ -3217,35 +3196,11 @@ private:
     // destructor
     bool orderExceptionTemps(size_t start, bool observable_only, std::vector<llvm::Value*>& temps,
             size_t* receivers = nullptr);
-    //! Emits, at the insertion point, the release of \a temps from \a begin to \a end in their order
-    /** The temporaries that isTableReleasedTemp() gives are released with one call with a table of their entries for
-        each run of them in the sequence (emitTempReleaseTable()), as each release inline would make the code of a
-        large statement large (qore#5962), and the others inline: a temporary more adds an inline release or an entry
-        of a table, so the code of a function grows with its temporaries without a step where the form changes, and a
-        temporary is released either inline or by tables in every sequence of the function (qore#8350)
-    */
+    //! Emits, at the insertion point, the release of \a temps from \a begin to \a end in their order: one call with a
+    //! table of their entries in invoke_cleanup_table for a long sequence, as each release inline would make the code of
+    //! a large statement large (qore#5962)
     void emitTempReleaseSequence(llvm::Module& module, const std::vector<llvm::Value*>& temps, size_t begin,
             size_t end);
-    //! Emits, at the insertion point, one call of qore_rt_cleanup_release_frame_slots() that releases \a temps from
-    //! \a begin to \a end in their order, with a table of their entries of its own (exit_cleanup_subtables), which
-    //! makes only their slots slots of the cleanup frame; each of them must have an entry in invoke_cleanup_table
-    void emitTempReleaseTable(llvm::Module& module, const std::vector<llvm::Value*>& temps, size_t begin, size_t end);
-    //! Returns true if the release sequences release the temporary of the slot \a alloca_ptr with a table: one
-    //! registered from getTempReleaseInlineTemps() on (its entry in invoke_cleanup_table, which is in registration
-    //! order), when the table is active and has the entries of every temporary registered
-    bool isTableReleasedTemp(llvm::Value* alloca_ptr) const;
-    //! The default of getTempReleaseInlineTemps()
-    static constexpr size_t DefaultTempReleaseInlineTemps = 32;
-    //! Returns the number of the temporaries of a function, the first registered, that its release sequences (of the
-    //! statements and the exception edges) release inline; they release the others with tables
-    //! (QORE_JIT_TEMP_RELEASE_INLINE_TEMPS; DefaultTempReleaseInlineTemps by default)
-    /** The same in every mode (JIT, the size reference mode and AOT), so that the code does not depend on the mode.
-        A table makes the slots of its temporaries slots of the cleanup frame, which costs the hot path of the function
-        a load and a store for each, so the number covers the temporaries of the hot functions of the perf rows; the
-        exits release no temporary inline that the sequences release with a table (inlineExitCleanupCalls()), so that
-        the slots of a function in the frame are those of the temporaries from one split on (qore#8350)
-    */
-    static size_t getTempReleaseInlineTemps();
     //! Emits a block that releases \a temps from \a begin to \a end in their order and continues with \a next
     llvm::BasicBlock* emitExceptionTempRelease(llvm::Module& module, llvm::Function* llvm_func,
             const std::vector<llvm::Value*>& temps, size_t begin, size_t end, llvm::BasicBlock* next);
