@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore and qcc and its executables in child processes
+# test-platform: macos - the AOT code generation of the return type filter of qcc executables
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class AOTScalarReturnGuardTest
+
+/*  AOT code returns an immediate int, float or bool from a function of exactly that builtin return type as it is,
+    without the return filter (qore_rt_coerce_return_by_type_path_aot()), which accepts it unchanged (#5578 port of
+    b30b138ea2; QORE_DISABLE_AOT_SCALAR_RETURN_GUARD); a wide int, a value of another type, a reference and a soft,
+    optional, timeout or enum return type keep the filter.  The fixture's results, with the cleanup of the locals and
+    the RUNTIME-TYPE-ERROR of an invalid value, must equal the AST interpreter's in qcc executables.
+*/
+class AOTScalarReturnGuardTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        string source = get_script_dir() + "/AOTScalarReturnGuard.qr";
+        const Expected = "scalar-return-guard: ok\n";
+        const Eligible = ("returnInt", "returnFloat", "returnBool");
+        const Others = ("returnSoftInt", "returnSoftFloat", "returnSoftBool", "returnOptionalInt", "returnTimeout",
+            "returnEnum");
+    }
+
+    constructor() : Test("AOT exact scalar return guard", "1.0", \ARGV) {
+        addTestCase("AST reference", \checkAst());
+        addTestCase("qcc executables", \checkQcc());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command, checks that it succeeds and returns its standard output
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + (map quote($1), args).join(" "));
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+
+    #! returns the body of the normal entry of a function in the LLVM IR
+    private string body(string ir, string name) {
+        *list<*string> found = regex_extract(ir,
+            "(?s)\ndefine [^\n]*@" + name + "_[^\n]*\\(ptr %ctx, ptr [^)]*%xsink\\)[^\n]*\n(.*?)\n\\}");
+        assertTrue(!!found, name + " normal LLVM entry");
+        return found[0] ?? "";
+    }
+
+    private checkAst() {
+        assertEq(Expected, run((qore, "--exec-mode=ast", source)));
+    }
+
+    private checkQcc() {
+        TmpDir dir("qore-scalar-return-guard-");
+        foreach string prefix in (("", "QORE_DISABLE_AOT_SCALAR_RETURN_GUARD=1 ", "QORE_AOT_EH=1 ",
+                "QORE_AOT_NO_DEBUG_INFO=1 ", "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {
+            bool guarded = !prefix.startsWith("QORE_DISABLE_AOT_SCALAR_RETURN_GUARD");
+            foreach string level in (("-O0", "-O3")) {
+                string executable = dir.path + "/fixture";
+                string ir = run((qcc, level, "--strip-source", "-o", executable, source),
+                    prefix + "QORE_DUMP_LLVM_IR=1 ");
+                foreach string name in (Eligible) {
+                    string b = body(ir, name);
+                    assertEq(guarded, b.find("scalar_return_value") >= 0, prefix + level + name + " guard");
+                    # the filter stays for every other value
+                    assertRegex("qore_rt_coerce_return_by_type_path_aot", b, prefix + level + name + " filter");
+                }
+                foreach string name in (Others) {
+                    assertEq(-1, body(ir, name).find("scalar_return_value"), prefix + level + name + " no guard");
+                }
+                assertEq(Expected, run((executable,)), prefix + level);
+            }
+        }
+    }
+}
