@@ -1652,8 +1652,9 @@ public bool sub is_websocket_extended_connect(hash<auto> cx, hash<auto> hdr) {
     @param host the hostname to use in case the bind string is only a port number; if none is passed or the value
     passed is equal to the return value of @ref Qore::gethostname(), then \c "localhost" is used
 
-    An IPv6 address (a host with a \c ":") is enclosed in brackets in the URL.  The path of a UNIX domain socket is
-    given as \c "socket=" and the path with every reserved character URL-encoded, as the HTTP client gives it.
+    An IPv6 address (a host with a \c ":") is enclosed in brackets in the URL.  A bind address that is an absolute
+    path is the path of a UNIX domain socket as it is (it is not parsed as a URL); its URL has \c "socket=" and the path
+    with every reserved character URL-encoded, as the HTTP client gives it.
 
     For a wildcard bind address (\c "0.0.0.0" or \c "::") without \a host, the first address of a network
     interface that is not a loopback address is used, or the loopback address if there is none.
@@ -1666,7 +1667,9 @@ public bool sub is_websocket_extended_connect(hash<auto> cx, hash<auto> hdr) {
 public string sub http_get_url_from_bind(softstring bind, *string host) {
     # the hostname and the network interfaces only for a caller that could read them itself (qore#7586)
     bool host_info = SandboxManager::callerMayReadExternalInfo();
-    hash<UrlInfo> h = parse_url(bind);
+    # an absolute path is that of a UNIX domain socket as it is: it is not parsed as a URL, where a '@', ':', '?' or
+    # '#' in it would be read as user information, a port, a query or a fragment (qore#8429)
+    hash<UrlInfo> h = bind =~ /^\// ? <UrlInfo>{"path": bind} : parse_url(bind);
     # if there is only a port number, it will appear in the "host" key
     if (h.size() == 1 && h.host && int(h.host) == h.host) {
         h.port = int(h.host);
