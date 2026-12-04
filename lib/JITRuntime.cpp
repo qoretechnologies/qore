@@ -28100,6 +28100,44 @@ static uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method_n
     // For non-objects, use pseudo-class lookup
     return toBits(pseudo_classes_eval(base, method_name, *arg_list, xsink));
 }
+
+// the call of dot_eval_fallback_with_args() for an object, with the method that the interpreter's inline call
+// resolution found and the Program entry of its lookup (qore#8395); see dot_eval_resolved_method_with_args()
+static uint64_t dot_eval_resolved_method_with_args(QoreObject* self, const char* method_name,
+        const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
+    // declared after the arguments: an entry that the call does not adopt is released before them, whose release can
+    // run code, which must not find the entry pending
+    QoreMethodDispatchEntryReleaser entry_release;
+    entry_release.set(entry);
+    if (*xsink) {
+        return toBits(QoreValue());
+    }
+    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+        return toBits(QoreValue());
+    }
+    RuntimeConfig& rc = rc_get_current_ref();
+    const qore_class_private* priv = qore_class_private::get(*self->getClass());
+#ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
+    // a write to a parameter of the method then releases its argument, as in the AST interpreter
+    if (arg_cleanups) {
+        return toBits(priv->evalResolvedMethodGivenArgs(self, method_name, method, entry, *arg_list, class_ctx, rc,
+            xsink));
+    }
+#endif
+    return toBits(priv->evalResolvedMethod(self, method_name, method, entry, *arg_list, class_ctx, rc, xsink));
+}
+#endif
+
+#ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
+// documented in QoreJITIncludes.h
+DLLLOCAL uint64_t dot_eval_resolved_method_with_args_consume(QoreObject* self, const char* method_name,
+        const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
+    return dot_eval_resolved_method_with_args(self, method_name, method, entry, class_ctx, args, arg_cleanups, nargs,
+        xsink);
+}
 #endif
 
 #ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
@@ -28126,6 +28164,14 @@ DLLLOCAL uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method
         const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
     return dot_eval_fallback_with_args(base, method_name, args, nullptr, nargs,
         xsink, explicit_type_param_instantiation);
+}
+
+// documented in QoreJITIncludes.h
+DLLLOCAL uint64_t dot_eval_resolved_method_with_args(QoreObject* self, const char* method_name,
+        const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+        int nargs, ExceptionSink* xsink) {
+    return dot_eval_resolved_method_with_args(self, method_name, method, entry, class_ctx, args, nullptr, nargs,
+        xsink);
 }
 
 // Exported wrapper for unresolved/abstract method calls from JIT LLVM code.
