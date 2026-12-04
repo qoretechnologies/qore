@@ -227,6 +227,10 @@ public class FrameCheckStackBase inherits QUnit::Test {
                 (JitMaxIrInstructions * entries + Entries - 1) / Entries);
         }
         hash<ExecModeHarness::ModeRunResult> r = runFixture(env, (file, "jit", "call") + stacks);
+        # the premise: big() is compiled to native code; a function that the JIT's budgets keep on the IR tier gets no
+        # thunk, and the trace says why (qore#8411, #8461)
+        list<string> compiled = select r.trace, $1 =~ /^\[BG-JIT\] compiled 'big@/;
+        assertFalse(compiled.empty(), "JIT: big() was compiled to native code: " + r.trace.join("\n"));
         checkCalls("JIT", r.out, r.rc, stacks);
     }
 
