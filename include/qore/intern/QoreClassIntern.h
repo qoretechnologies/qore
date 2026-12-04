@@ -4211,6 +4211,12 @@ public:
         //! warning (qore#95)
         deprecated : 1 = false
         ;
+    //! the placeholder class of a pending class, whose types are the types of the pending class until it is bound
+    //! (qore#7703; see qore/intern/QorePendingClassIntern.h)
+    /** Set when it is created, before it is shared, and never changed: not a bit-field, so that it is a memory location
+        of its own, which the type checks of other threads read while the bit-fields above are written
+    */
+    bool pending_placeholder = false;
     //! true for an original builtin declaration that a binary module added to a Program's namespace at run time
     //! (qore#7540)
     /** It is owned by that Program's namespace, not by a module or the static system namespace, so it is mortal: the

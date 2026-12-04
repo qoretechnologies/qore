@@ -81,6 +81,7 @@
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/QoreQueueIntern.h"
+#include "qore/intern/QorePendingClassIntern.h"
 #include <typeinfo>
 #include <utility>
 #include <vector>
@@ -1513,6 +1514,8 @@ qore_program_private::~qore_program_private() {
     qore_counter_ops(debug_program_counter).waitForZero();
     // a Program destroyed without being cleared still holds its sandbox managers
     releaseSandboxManagers(nullptr);
+    // and the pending classes scoped to it (qore#7703)
+    qore_program_release_pending_classes(this);
     deleteAllBreakpoints();
     // a hook that was not run (the Program was destroyed without being cleared) is never run
     qore_drop_exit_hooks(pgm);
@@ -4765,6 +4768,10 @@ void qore_program_private::del(ExceptionSink* xsink) {
     // no code of this Program runs any more and its background compiles are drained: the native code that only it
     // owns is removed from the JIT (qore#5772)
     QoreJIT::instance().releaseCodeOwner(pgm);
+
+    // the pending classes scoped to the Program, whose types its declarations and code named: a declaration that
+    // survived the namespace references the placeholder classes that it names (qore#7703)
+    qore_program_release_pending_classes(this);
 
     //printd(5, "QoreProgram::~QoreProgram() this: %p deleting root ns %p\n", this, RootNS);
 

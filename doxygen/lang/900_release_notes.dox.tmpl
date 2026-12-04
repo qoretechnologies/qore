@@ -2427,6 +2427,12 @@
     \c qore_cancel_scope_enter() (\c QoreCancelScopeHelper) bounds module code with a cancellation scope; see
     @ref cancel_scopes and @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
 
+    @par C++ API: Pending Class Types
+    A binary module that creates classes at run time can use the type of a class that is still being created in its
+    signatures and member declarations with the new \c QorePendingClass (\c qore/QorePendingClass.h), global or
+    scoped to a %Program, whose types are the class's types once the module binds them to it
+    (<a href="https://github.com/qoretechnologies/qore/issues/7703">issue 7703</a>).
+
     @par C++ API: Declarations Report Their Program
     \c TypedHashDecl::getProgram() and \c QoreEnumDecl::getProgram() return the %Program that owns a declaration, and
     \c qore_register_program_cleanup_callback() lets a module release data it caches for a %Program's declarations

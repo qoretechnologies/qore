@@ -90,6 +90,7 @@
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QorePendingClassIntern.h"
 
 static bool qore_is_non_optional_soft_type(const QoreTypeInfo* ti) {
     return ti == softBigIntTypeInfo
@@ -3908,6 +3909,44 @@ static void add_variant_call_signature(QoreString& desc, const AbstractQoreFunct
     desc.concat(signature.c_str());
 }
 
+//! Returns true if \a v is an object, or a list with an object element
+static bool qore_arg_has_object(const QoreValue& v) {
+    qore_type_t t = v.getType();
+    if (t == NT_OBJECT || t == NT_WEAKREF) {
+        return true;
+    }
+    if (t == NT_LIST) {
+        ConstListIterator i(v.get<const QoreListNode>());
+        while (i.next()) {
+            qore_type_t et = i.getValue().getType();
+            if (et == NT_OBJECT || et == NT_WEAKREF) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+//! Returns the path of the class of an unbound pending class that the type of a parameter of \a variant names whose
+//! argument in \a args is an object (or a list with one), or nullptr (qore#7703; see QorePendingClass.h)
+/** For the description of a RUNTIME-OVERLOAD-ERROR: no object of such a class can exist yet
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD const char* qore_variant_unbound_pending_class_path(
+        const AbstractQoreFunctionVariant* variant, const QoreListNode* args) {
+    if (!args) {
+        return nullptr;
+    }
+    const AbstractFunctionSignature* sig = variant->getSignature();
+    for (unsigned i = 0, e = std::min<size_t>(args->size(), sig->numParams()); i < e; ++i) {
+        if (qore_arg_has_object(args->retrieveEntry(i))) {
+            if (const char* path = qore_type_unbound_pending_class_path(sig->getParamTypeInfo(i))) {
+                return path;
+            }
+        }
+    }
+    return nullptr;
+}
+
 static bool make_explicit_signature_type_args_inst(const AbstractQoreFunctionVariant* variant,
         const type_vec_t* explicit_type_args, QoreTypeParamInstantiation& type_param_inst) {
     type_param_inst.clear();
@@ -5486,6 +5525,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
 
     if (!variant && !(variant_filter & QRFV_ONLY_USER)) {
         QoreStringNode* desc = new QoreStringNode("no variant matching '");
+        const char* pending_path = nullptr;
         if (arg_names) {
             do_named_runtime_call_str(*desc, this, args, *arg_names, receiver_type_info, true);
         } else {
@@ -5530,8 +5570,15 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
                             explicit_type_param_inst);
                     add_variant_call_signature(*desc, *i, aqf->className(), getName(), (*i)->getSignature(),
                         receiver_type_info, display_inst, true);
+                    if (!NAMED && !pending_path) {
+                        pending_path = qore_variant_unbound_pending_class_path(*i, args);
+                    }
                 }
             }
+        }
+        // an object refused by the type of an unbound pending class (qore#7703)
+        if (pending_path) {
+            desc->sprintf("; class '%s' is not available yet", pending_path);
         }
         xsink->raiseException("RUNTIME-OVERLOAD-ERROR", desc);
     } else if (variant) {

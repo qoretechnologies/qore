@@ -52,6 +52,7 @@
 #include "qore/intern/FastRouteGuard.h"
 #include "qore/intern/QC_SandboxSerializable.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QorePendingClassIntern.h"
 
 #include <algorithm>
 #include <atomic>
@@ -2562,6 +2563,12 @@ qore_class_private::~qore_class_private() {
         n = next;
     }
     releaseMethodsAndData(false);
+
+    // the placeholder class of a pending class: the records that name its types are removed before they are freed
+    // (qore#7703)
+    if (pending_placeholder) {
+        qore_pending_placeholder_destroyed(this);
+    }
 
     // the next class allocated can reuse these addresses and this class's
     qore_purge_derived_types(cls, owns_typeinfo ? typeInfo : nullptr,
