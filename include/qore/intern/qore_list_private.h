@@ -349,23 +349,29 @@ struct qore_list_private {
         return mergeWithoutTypeConversion(rv, *l->priv);
     }
 
+    //! returns a copy of the list with the value added; takes over the reference of the value
     DLLLOCAL QoreListNode* concatenateElement(QoreValue e, ExceptionSink* xsink) const {
+        // the holder releases the value if the copy cannot be made (std::bad_alloc; qore#8468)
+        ValueHolder holder(e, xsink);
         // issue #3429: maintain types unless we have a plain list; convert to list<auto> if the types are not compatible
         ReferenceHolder<QoreListNode> rv(copyCheckNewElementType(e.getTypeInfo()), xsink);
-        if (rv->priv->pushWithoutTypeConversion(e, xsink)) {
+        if (rv->priv->pushWithoutTypeConversion(holder.release(), xsink)) {
             return nullptr;
         }
         return rv.release();
     }
 
+    //! returns a copy of the list with the value added before its elements; takes over the reference of the value
     DLLLOCAL QoreListNode* prependElement(QoreValue e, ExceptionSink* xsink) const {
+        // the holder releases the value if the new list cannot be made (std::bad_alloc; qore#8468)
+        ValueHolder holder(e, xsink);
         // issue #3429: maintain types unless we have a plain list; convert to list<auto> if the types are not compatible
         // the type of the new list is that of this list with the new element added, as for concatenateElement()
         // (qore#5936: the list type was given as the element type of the new list, which then had no type in common
         // with the element, so element + list<int> gave list<auto>)
         ReferenceHolder<QoreListNode> rv(new QoreListNode, xsink);
         rv->priv->complexTypeInfo = getListTypeForNewElementType(complexTypeInfo, length, e.getTypeInfo());
-        if (rv->priv->pushWithoutTypeConversion(e, xsink)) {
+        if (rv->priv->pushWithoutTypeConversion(holder.release(), xsink)) {
             return nullptr;
         }
         // add the rest of the list elements
@@ -486,13 +492,14 @@ struct qore_list_private {
         return 0;
     }
 
-    // assumes types are compatible; performs type stripping if necessary
+    // assumes types are compatible; performs type stripping if necessary; takes over the reference of the value
     DLLLOCAL int pushWithoutTypeConversion(QoreValue val, ExceptionSink* xsink) {
         if (!complexTypeInfo) {
             return pushStrip(val, xsink);
         }
-        pushIntern(val);
-        return 0;
+        // the storage is grown while the holder owns the value: a std::bad_alloc releases it (qore#8468)
+        ValueHolder holder(val, xsink);
+        return pushHeld(holder, nullptr);
     }
 
     DLLLOCAL int pushStrip(QoreValue val, ExceptionSink* xsink) {
@@ -500,8 +507,8 @@ struct qore_list_private {
         if (stripVal(holder, xsink)) {
             return -1;
         }
-        pushIntern(holder.release());
-        return 0;
+        // the storage is grown while the holder owns the value: a std::bad_alloc releases it (qore#8468)
+        return pushHeld(holder, nullptr);
     }
 
     DLLLOCAL int push(QoreValue val, ExceptionSink* xsink) {
@@ -514,8 +521,8 @@ struct qore_list_private {
         if (checkVal(holder, nullptr, xsink, policy)) {
             return -1;
         }
-        pushIntern(holder.release());
-        return 0;
+        // the storage is grown while the holder owns the value: a std::bad_alloc releases it (qore#8468)
+        return pushHeld(holder, nullptr);
     }
 
     //! Public-list mutation checks with a source-bound conversion entry.
@@ -601,8 +608,8 @@ struct qore_list_private {
         if (checkVal(holder, vtype, xsink)) {
             return -1;
         }
-        pushIntern(holder.release());
-        return 0;
+        // the storage is grown while the holder owns the value: a std::bad_alloc releases it (qore#8468)
+        return pushHeld(holder, nullptr);
     }
 
     //! pushes a value as push() above, raising MEMORY-ALLOCATION-ERROR in \a xsink if the list cannot grow, which
@@ -651,6 +658,9 @@ struct qore_list_private {
 
     // fast merge without type conversion; performs type stripping if necessary
     DLLLOCAL static QoreListNode* mergeWithoutTypeConversion(ReferenceHolder<QoreListNode>& rv, const qore_list_private& list) {
+        // the storage is grown before the values are referenced: a std::bad_alloc leaves no value owned by nobody
+        // (qore#8468)
+        rv->priv->reserve(rv->priv->length + list.length);
         for (size_t i = 0; i < list.length; ++i) {
             QoreValue v = list.entry[i];
             if (!rv->priv->complexTypeInfo) {
@@ -704,8 +714,20 @@ struct qore_list_private {
         }
     }
 
+    //! stores a value that the caller owns at the end of the list; growing the storage can fail with std::bad_alloc
+    /** The caller must then still own the value: it calls reserve() or reserveForPush() before it takes the reference
+        that it pushes, or pushes a value without a reference count (qore#8468)
+    */
     DLLLOCAL void pushIntern(QoreValue val) {
         initEntry(length, val);
+    }
+
+    //! grows the storage for one more entry, if needed, so that pushIntern() does not grow it; memory that cannot be
+    //! allocated fails with std::bad_alloc and leaves the list unchanged (qore#8468)
+    DLLLOCAL void reserveForPush() {
+        if (__builtin_expect(length + 1 >= allocated, 0)) {
+            growOrRaise(length + 1, nullptr);
+        }
     }
 
     //! pushes the value of the holder; memory that cannot be allocated raises MEMORY-ALLOCATION-ERROR in \a xsink (if

@@ -606,8 +606,12 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
            return nullptr;
         }
 
-        l = new QoreListNode(autoTypeInfo);
-        l->priv->pushIntern(holder.getReferencedValue());
+        // the storage is allocated before the value is referenced: a std::bad_alloc releases the new list, and leaves
+        // no reference owned by nobody (qore#8468)
+        ReferenceHolder<QoreListNode> new_list(new QoreListNode(autoTypeInfo), xsink);
+        new_list->priv->reserve(1);
+        new_list->priv->pushIntern(holder.getReferencedValue());
+        l = new_list.release();
         holder = init = l;
     }
 
@@ -960,12 +964,15 @@ QoreListNode* QoreListNode::copy() const {
 }
 
 QoreListNode* QoreListNode::copyListFrom(size_t index) const {
-    QoreListNode* nl = priv->getCopy();
+    ReferenceHolder<QoreListNode> nl(priv->getCopy(), nullptr);
+    // the storage is allocated before the values are referenced: a std::bad_alloc releases the new list, and leaves no
+    // reference owned by nobody (qore#8468)
+    nl->priv->reserve(index < priv->length ? priv->length - index : 0);
     for (size_t i = index; i < priv->length; ++i) {
         nl->priv->pushIntern(priv->entry[i].refSelf());
     }
 
-    return nl;
+    return nl.release();
 }
 
 QoreListNode* QoreListNode::splice(ptrdiff_t offset) {
