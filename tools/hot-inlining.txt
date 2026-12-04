@@ -94,10 +94,6 @@ Var::getLValueIntern get_no_narrow_lvalue_type
 # the end of a call frame (qore#5565): popFrameBoundary() is inlined explicitly; the release of the locals that a frame
 # left on the stack is out of line (ThreadLocalVariableData::uninstantiateCold(), qore#8342)
 thread_pop_frame_boundary ThreadLocalVariableData::popFrameBoundary
-# the release of a local variable at the end of its scope (qore#5565): VarValueBase::del() through delInline(), which
-# LocalVarValue::uninstantiate() calls; thread_uninstantiate_lvar() is inlined into LocalVar::uninstantiate() or not
-LocalVar::uninstantiate VarValueBase::del
-thread_uninstantiate_lvar VarValueBase::del
 # the local variables of a block, in the block's run (qore#8410: the destructor was dropped by GCC when the unit grew
 # elsewhere, a call in each iteration of a loop whose body has no local variables; +26 instructions per iteration of
 # the ast rows)
