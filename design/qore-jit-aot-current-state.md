@@ -1549,39 +1549,54 @@ optimization passes, before `sinkFrameSlotAddresses()` (the two JIT compile path
 `optimizeModule()`'s callers in `QoreJIT.cpp`, and `emitObjectFile()` of qcc), at
 every optimization level: in the call's place in the entry block, after the
 allocas that the inliner moved there, so the stack frame has the layout of the
-alloca. The frame of an inlined callee is a call in the body of its caller, which
-becomes an alloca at the start of the entry block without the lifetime markers
-that the inliner gives the allocas that it moves (lifetime markers are only for
-allocas, and LLVM 22 rejects others): its slots are not shared with those of the
-other inlined frames, so a function that inlines several callees that have a frame
-takes the sum of their sizes on the stack, not the largest. The declaration is
-`nomerge`, so that SimplifyCFG never sinks two calls into one whose size is a phi;
-a call whose size is not a constant fails an assertion and, in a release build,
-the function is refused. TailCallElim marks a call `tail` only if it cannot reach
-an alloca of its caller, and it does not see the call as one, so it marks the
-memset of the frame and could mark the calls given the frame or made after it
-escapes; the lowering clears those markers with the walk of TailCallElim
-(`AllocaDerivedValueTracker`) on the new alloca, so a sibling call never runs
-after the stack frame that holds the slots is released. The optimized code differs
-from that of the alloca only in accesses to the frame: dead-store elimination
-drops a store that the caller cannot see after a return or an unwind only into an
-alloca, and GVN and EarlyCSE forward the zeros of the memset across calls only
-into an alloca that has not escaped yet, so with the intrinsic some `store i64 0`
-to slots before an exit stay, the slots that the stack-overflow path releases are
-loaded and released although they still hold the zeros of the memset, and the
-memset is not shortened to the slots that are read (`noalias` on the call does not
-change this). The machine code of the bench loops of the #8317 rows is identical
-apart from the large top-level code of `q` and `o`;
-`ir/JITCleanupFrameIntrinsic.qtest` checks that the optimized IR of the JIT and of
-qcc with and without the intrinsic differs only in frame accesses. A module that
-still declares `qore.frame.new` at code generation (a call would be an unresolved
-symbol) is refused (`checkCleanupFramesLowered()`, before `addIRModule()` and in
-`codegenModuleToObjectOnce()`): the JIT keeps the function on the IR tier and qcc
-fails. `QORE_JIT_DISABLE_FRAME_INTRINSIC` makes the alloca at once in the JIT and
-in qcc, for diagnosis only. `QORE_IR_OPT_STATS` prints `cleanup-frame ...
-frame=intrinsic|alloca` at the finalization and `cleanup-frame-lowered
-function=... slots=... untailed=...` for each lowered frame. The compile cost and
-the LLVM limits that matter here are in
+alloca. The frame of an inlined callee would be a call in the body of its caller,
+which would become an alloca at the start of the entry block without the lifetime
+markers that the inliner gives the allocas that it moves (lifetime markers are
+only for allocas, and LLVM 22 rejects others), so that several inlined frames
+would take the sum of their sizes on the stack, not the largest. Nothing in the
+code forbids inlining a function that has a frame (the fast entries of batch
+callees are `inlinehint`), but none is inlined: the frame is only made for a
+function whose cleanup goes through the runtime's tables (more than
+`DefaultExitCleanupInlineCap` releases at its exits, handler, iterator or
+reload-chain tables), and LLVM's cost of inlining even the smallest generated
+function is far above its threshold (325 for `inlinehint` at O3): 1400 for a fast
+entry that returns `("t" + n).size()`, which has no frame, and 1885 for one that
+returns the sum of the sizes of two such strings with a frame of 6 slots
+(`QORE_JIT_EXIT_CLEANUP_INLINE_CAP=0`; LLVM's inline remarks on the module of qcc
+with its allocas moved to the entry block, as in the JIT); a fast entry of qcc
+with a debugger entry (`emitAOTDebugFastEntry()`) has an alloca outside its entry
+block, which LLVM never inlines. The frames made and lowered (the `cleanup-frame`
+and `cleanup-frame-lowered` lines of `QORE_IR_OPT_STATS`) are in the same
+functions for the cgrows bench scripts in the JIT and with qcc -O3 and for the
+Util, Mime, FsUtil and HttpServerUtil modules with qcc -O3 (234 frames), and in
+small programs whose every function has a frame
+(`QORE_JIT_EXIT_CLEANUP_INLINE_CAP=0`). The declaration is `nomerge`, so that
+SimplifyCFG never sinks two calls into one whose size is a phi; a call whose size
+is not a constant fails an assertion and, in a release build, the function is
+refused. TailCallElim marks a call `tail` only if it cannot reach an alloca of its
+caller, and it does not see the call as one, so it marks the memset of the frame
+and could mark the calls given the frame or made after it escapes; the lowering
+clears those markers with the walk of TailCallElim (`AllocaDerivedValueTracker`)
+on the new alloca, so a sibling call never runs after the stack frame that holds
+the slots is released. The optimized code differs from that of the alloca only in
+accesses to the frame: dead-store elimination drops a store that the caller cannot
+see after a return or an unwind only into an alloca, and GVN and EarlyCSE forward
+the zeros of the memset across calls only into an alloca that has not escaped yet,
+so with the intrinsic some `store i64 0` to slots before an exit stay, the slots
+that the stack-overflow path releases are loaded and released although they still
+hold the zeros of the memset, and the memset is not shortened to the slots that
+are read (`noalias` on the call does not change this). The machine code of the
+bench loops of the #8317 rows is identical apart from the large top-level code of
+`q` and `o`; `ir/JITCleanupFrameIntrinsic.qtest` checks that the optimized IR of
+the JIT and of qcc with and without the intrinsic differs only in frame accesses.
+A module that still declares `qore.frame.new` at code generation (a call would be
+an unresolved symbol) is refused (`checkCleanupFramesLowered()`, before
+`addIRModule()` and in `codegenModuleToObjectOnce()`): the JIT keeps the function
+on the IR tier and qcc fails. `QORE_JIT_DISABLE_FRAME_INTRINSIC` makes the alloca
+at once in the JIT and in qcc, for diagnosis only. `QORE_IR_OPT_STATS` prints
+`cleanup-frame ... frame=intrinsic|alloca` at the finalization and
+`cleanup-frame-lowered function=... slots=... untailed=...` for each lowered
+frame. The compile cost and the LLVM limits that matter here are in
 [`jit-compile-cost-budget.md`](jit-compile-cost-budget.md#the-cleanup-frame).
 
 Two details matter for correctness. The runtime helper releases slots in LIFO
