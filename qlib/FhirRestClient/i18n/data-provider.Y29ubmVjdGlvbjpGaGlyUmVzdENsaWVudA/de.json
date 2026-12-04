@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einem FHIR-REST-Server mit JSON-Ressourcen"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "FHIR REST Connection",
+          "source": "FHIR REST connection",
           "message": "FHIR-REST-Verbindung"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.desc": {

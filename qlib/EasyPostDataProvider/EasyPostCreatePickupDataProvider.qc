@@ -31,7 +31,7 @@ public class EasyPostCreatePickupRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "address": {
-                "display_name": "Pickup Address",
+                "display_name": "Pickup address",
                 "short_desc": "Pickup address (or {id: adr_xxx})",
                 "desc": "Pickup address - full address or address reference",
                 "type": new EasyPostAddressInputType(),
@@ -55,21 +55,21 @@ public class EasyPostCreatePickupRequestDataType inherits HashDataType {
                 "ref_data": "batches",
             },
             "min_datetime": {
-                "display_name": "Min Datetime",
+                "display_name": "Min datetime",
                 "short_desc": "Earliest pickup datetime",
                 "desc": "Earliest acceptable pickup datetime (ISO 8601)",
                 "type": SoftDateType,
                 "required": True,
             },
             "max_datetime": {
-                "display_name": "Max Datetime",
+                "display_name": "Max datetime",
                 "short_desc": "Latest pickup datetime",
                 "desc": "Latest acceptable pickup datetime (ISO 8601)",
                 "type": SoftDateType,
                 "required": True,
             },
             "is_account_address": {
-                "display_name": "Is Account Address",
+                "display_name": "Is account address",
                 "short_desc": "Pickup at the account address",
                 "desc": "Set to `True` if the pickup address matches the EasyPost account address",
                 "type": SoftBoolOrNothingType,
@@ -87,7 +87,7 @@ public class EasyPostCreatePickupRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "carrier_accounts": {
-                "display_name": "Carrier Accounts",
+                "display_name": "Carrier accounts",
                 "short_desc": "Carrier account IDs",
                 "desc": "Carrier account IDs to use for rating the pickup",
                 "type": new ListDataType("EasyPostPickupReqCarrierAccountList", SoftStringType, True),

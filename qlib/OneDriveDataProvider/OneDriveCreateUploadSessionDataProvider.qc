@@ -29,7 +29,7 @@ public class OneDriveCreateUploadSessionRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "filename": {
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "The name of the file to upload",
                 "desc": "The name of the file to upload (e.g., `large-file.zip`)",
                 "type": AbstractDataProviderTypeMap."string",

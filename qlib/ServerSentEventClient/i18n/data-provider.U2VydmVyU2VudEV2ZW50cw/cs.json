@@ -60,7 +60,7 @@
           "message": "Nepoužívat žádnou serializaci dat"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aGVhZGVycw.display_name": {
-          "source": "Request Headers",
+          "source": "Request headers",
           "message": "Hlavičky požadavku"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aGVhZGVycw.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Hlavičky HTTP, které se mají přidat do počátečního požadavku na připojení"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aHR0cF92ZXJzaW9u.display_name": {
-          "source": "HTTP Version",
+          "source": "HTTP version",
           "message": "Verze HTTP"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aHR0cF92ZXJzaW9u.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Vyžadovat HTTP/3 (QUIC), selhat, pokud není k dispozici (vyžaduje se TLS)"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bGFzdF9ldmVudF9pZA.display_name": {
-          "source": "Last Event ID",
+          "source": "Last event ID",
           "message": "ID poslední události"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bGFzdF9ldmVudF9pZA.short_desc": {
@@ -188,7 +188,7 @@
           "message": "Metoda HTTP, která se má použít pro požadavek na připojení SSE; výchozí: GET. Použijte POST pro rozhraní API, která vyžadují tělo požadavku (např. streamovací API OpenAI, Anthropic)"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Ym9keQ.display_name": {
-          "source": "Request Body",
+          "source": "Request body",
           "message": "Tělo požadavku"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Ym9keQ.short_desc": {

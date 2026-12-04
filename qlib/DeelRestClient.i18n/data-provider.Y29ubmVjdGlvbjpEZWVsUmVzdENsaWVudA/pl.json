@@ -8,7 +8,7 @@
           "message": "Połączenie z Deel REST API do zarządzania globalnym zespołem.\n\nDeel to globalna platforma HR do zatrudniania, zarządzania i płatności kontraktów oraz pracowników na całym świecie. Integracja obsługuje umowy, dzienniki czasu, korekty faktur, pracowników, urlopy, jednostki prawne, faktury oraz wydarzenia.\n\n**Uwierzytelnianie** odbywa się przez OAuth2 (kod autoryzacji z tokenami odświeżania) z aplikacją zarejestrowaną w Developer Center Deel lub, jako rozwiązanie zapasowe, przez **token API**."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Deel REST Connection",
+          "source": "Deel REST connection",
           "message": "Połączenie Deel REST"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

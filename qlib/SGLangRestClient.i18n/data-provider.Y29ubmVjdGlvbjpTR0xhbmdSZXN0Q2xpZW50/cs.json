@@ -8,7 +8,7 @@
           "message": "Připojení k serveru modelu [SGLang](https://github.com/sgl-project/sglang).\n\nSGLang poskytuje kompatibilní rozhraní OpenAI na adrese `/v1/*` plus nativní koncové body SGLang (`/generate` pro omezené dekódování, `/get_server_info`, `/flush_cache`).\n\nCílový instancí poskytuje právě jeden model; volba `model` je povinná. Pokud nasazení vyžaduje ověření, nastavte `apikey`.\n\nPřipojení používá schéma `sglang://` pro běžný HTTP a `sglangs://` pro servery za TLS."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SGLang REST Connection",
+          "source": "SGLang REST connection",
           "message": "Připojení SGLang REST"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {

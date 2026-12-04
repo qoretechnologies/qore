@@ -49,7 +49,7 @@
 
 #ifdef DEBUG
 //! the number of completion action locks that the calling thread holds (debug builds); see AsyncActionLocker
-DLLLOCAL extern thread_local int qore_dbg_async_action_locks_held;
+DLLLOCAL extern thread_local constinit int qore_dbg_async_action_locks_held;
 #endif
 
 //! Holds the lock of a completion action
@@ -116,8 +116,8 @@ public:
         if (frame_state) {
             // After installFrameState(): body bytes flow into the frame
             // decoder instead of the channel.  Serialized with the install
-            // via mtx, so no pre-swap dispatch can leak into the channel
-            // after the install returns, and no post-swap dispatch can be
+            // via mtx, so no earlier dispatch can leak into the channel
+            // after the install returns, and no later dispatch can be
             // ordered before the residual drain.
             // the messages decoded from the data are taken from a Queue of their own, which reports the data of
             // each message as it is taken (see installFrameState())
@@ -353,7 +353,7 @@ public:
             }
         }
         frame_state = std::move(fs);
-        // The stream can already have ended before the swap (complete() ran
+        // The stream can already have ended before the install (complete() ran
         // while the channel path was still active, so it closed the channel
         // instead of pushing the decoder's sentinel).  Deliver the sentinel
         // now, or the consumer waits for a close that never arrives; a stream
@@ -1056,98 +1056,5 @@ inline void ChannelAction::installQueueStateIntern(T* new_action, QoreValue init
         sse_state->complete(xsink);
     }
 }
-
-//! Feeds body bytes into a WebSocketStreamFrameState for H2/H3 client WS tunnels
-/** Used to swap in after the extended-CONNECT handshake completes so that
-    subsequent DATA chunks are decoded into complete WebSocket messages in
-    pure C++ (no O(N²) Qore binary concatenation) and pushed as typed
-    hashes to the caller-supplied msg_queue.
-
-    The action pulls the `body` binary out of each output hash delivered by
-    the H2/H3 client poll operation and hands it to
-    WebSocketStreamFrameState::feedData().  Control-frame responses
-    (auto-pong, close-echo on error) are emitted via the send callback the
-    frame state was constructed with.
-
-    @since %Qore 3.0
-*/
-class DLLLOCAL FrameStateAction : public AbstractAsyncAction {
-public:
-    //! Creates a frame-state action owning a freshly-built WebSocketStreamFrameState
-    /** @param frame_state the WebSocketStreamFrameState (ownership transferred)
-    */
-    DLLLOCAL explicit FrameStateAction(std::unique_ptr<WebSocketStreamFrameState> frame_state)
-        : frame_state(std::move(frame_state)) {
-        assert(this->frame_state);
-    }
-
-    //! Receives a body data chunk and feeds it into the frame state
-    /** The data of each message is reported as the message is taken from the queue (see setConsumeHook()).
-    */
-    DLLLOCAL void execute(QoreValue output, ExceptionSink* xsink) override {
-        if (output.getType() == NT_HASH) {
-            QoreValue body_val = output.get<QoreHashNode>()->getKeyValue("body");
-            if (body_val.getType() == NT_BINARY) {
-                const BinaryNode* data = body_val.get<const BinaryNode>();
-                if (frame_state && data->size() > 0) {
-                    frame_state->feedData(data->getPtr(), data->size());
-                }
-            }
-        }
-        output.discard(xsink);
-    }
-
-    DLLLOCAL bool isStreaming() const override { return true; }
-
-    //! Pushes a NOTHING sentinel so the msg_queue consumer sees stream end
-    DLLLOCAL void complete(ExceptionSink* xsink) override {
-        if (frame_state) {
-            frame_state->pushCloseSentinel();
-        }
-    }
-
-    //! Pushes an error hash and a NOTHING sentinel to the msg_queue
-    DLLLOCAL void executeError(const char* err, const char* desc,
-            ExceptionSink* xsink) override {
-        if (!frame_state) {
-            return;
-        }
-        Queue* q = frame_state->getMsgQueue();
-        if (q) {
-            ReferenceHolder<QoreHashNode> err_hash(new QoreHashNode(autoTypeInfo), xsink);
-            err_hash->setKeyValue("err", new QoreStringNode(err), xsink);
-            err_hash->setKeyValue("desc", new QoreStringNode(desc), xsink);
-            q->pushAndTakeRef(err_hash.release());
-            q->pushAndTakeRef(QoreValue());  // sentinel
-        }
-    }
-
-    DLLLOCAL void cleanup(ExceptionSink* xsink) override {
-        // unique_ptr destructor derefs the msg_queue (frame state holds one ref)
-        frame_state.reset();
-    }
-
-    //! Feeds residual body bytes (drained from the pre-swap Channel) into the frame state
-    /** Used by the swap path after replacing a ChannelAction with a
-        FrameStateAction: any bytes still buffered in the old Channel must be
-        funneled through the frame decoder before new DATA chunks start
-        arriving via execute().
-    */
-    DLLLOCAL void feedResidual(const void* data, size_t len) {
-        if (frame_state && data && len) {
-            frame_state->feedData(data, len);
-        }
-    }
-
-    //! Has the flow-control credit of the data granted as the messages made from it are taken from the queue
-    /** @return false if the action has no frame state (after cleanup()): nothing reports the data then
-    */
-    DLLLOCAL bool setConsumeHook(std::shared_ptr<QoreConsumeHook> hook) {
-        return frame_state && frame_state->setConsumeHook(std::move(hook));
-    }
-
-private:
-    std::unique_ptr<WebSocketStreamFrameState> frame_state;
-};
 
 #endif // _QORE_INTERN_ASYNCCOMPLETIONACTION_H

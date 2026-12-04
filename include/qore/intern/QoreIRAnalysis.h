@@ -32,6 +32,19 @@ using QoreIRBlockVisitor = std::function<void(QoreIRBasicBlock*)>;
 bool qore_ir_visit_value_operands(const QoreIRInstruction& inst, const QoreIRValueVisitor& visitor,
     size_t* check_count = nullptr, const char* operation = nullptr);
 
+//! Keeps in \a params (LocalVar*, as void*; the parameters that the caller of the function found fit) those whose every
+//! use is a read that cannot tell a container with a complex type from a plain one (qore#8015, step 2b)
+/** The values loaded from a parameter (LoadLocal) may be used only as the container of a list size or element read, a
+    hash key read, keys, elements, exists, a truth test, a size or empty test (and first or last of a list) by a pseudo
+    method with an intrinsic, a foreach source, or released without being read; a use in a Phi, a call, a return, a store,
+    a copy, a cast, a type test, a generic method call or any other instruction, or as another operand than the first,
+    removes the parameter.  Deny by default: the walk visits every operand of every instruction, the dedicated fields
+    (qore_ir_visit_value_operands()), the incoming values of a Phi and the lists of values that a fold's exit releases.
+    @return false when cancellation was requested (the parameters are then all removed)
+*/
+DLLLOCAL bool qore_ir_collect_insensitive_read_params(const QoreIRFunction& func,
+        std::unordered_set<const void*>& params);
+
 //! Marks a sole-consumer load, generic += and store back to the same auto local (qore#6279).
 DLLLOCAL void qore_ir_mark_auto_string_appends(QoreIRFunction& func);
 
@@ -545,13 +558,61 @@ struct QoreIRLocalAssignment {
     std::unordered_set<const QoreIRInstruction*> unassigned_loads;
     //! false if the analysis was cancelled: every local is unsafe, and no load is known to observe an assignment
     bool complete = false;
+    //! the steps of the analysis: the instructions that it visited and the words and elements of the sets of locals
+    //! that it processed, for the tests of its scaling (qore#8329)
+    size_t work_units = 0;
+    //! the number of sets of locals of the blocks that were stored as sorted lists, not bitsets
+    size_t list_set_stores = 0;
+    //! the most memory that the stored sets of locals of the blocks took (the sums of the capacities of the storage
+    //! of each kind of set, at their peaks), for the tests of its scaling
+    size_t set_storage_bytes = 0;
+};
+
+//! How qore_ir_analyze_local_assignment() stores the sets of locals of the blocks; the results do not depend on it
+enum class QoreIRLocalSetStorage : uint8_t {
+    //! each set as a bitset or a sorted list, whichever takes less memory
+    Auto,
+    //! bitsets (for tests)
+    Dense,
+    //! sorted lists (for tests)
+    Sparse,
 };
 
 //! Analyzes the definite assignment of the local variables of a function, as qore_ir_get_native_unsafe_locals()
 //! does, and also finds each load that may observe a variable that is not assigned: a variable that a load observes
 //! before its assignment is unsafe for all its loads, but its other loads can still observe an assignment
 DLLLOCAL QoreIRLocalAssignment qore_ir_analyze_local_assignment(
-    const QoreIRFunction& ir_func, const std::unordered_set<const void*>& initially_assigned);
+    const QoreIRFunction& ir_func, const std::unordered_set<const void*>& initially_assigned,
+    QoreIRLocalSetStorage storage = QoreIRLocalSetStorage::Auto);
+
+//! The dataflow of the locals proven assigned with which qore_ir_optimize() refines the facts of the loads of a
+//! function's local ints, floats and bools (see qore_ir_capture_local_value_facts())
+struct QoreIRLocalValueFactsAnalysis {
+    //! the function of the dataflow
+    const QoreIRFunction* func = nullptr;
+    //! the (unique) name of the function of the dataflow
+    std::string name;
+    //! the loads (LoadLocal) of the native scalar locals (int, float and bool locals that are not references or
+    //! closure-bound), in the order of the blocks and their instructions: the local of each with whether it is proven
+    //! assigned there
+    std::vector<std::pair<const LocalVar*, bool>> loads;
+    //! the number of native scalar locals of the dataflow
+    size_t locals = 0;
+    //! the number of blocks of the function when the dataflow ran
+    size_t blocks = 0;
+    //! the number of instructions of the function when the dataflow ran
+    size_t instructions = 0;
+    //! false if the dataflow was cancelled: \a loads holds only the loads before the point of cancellation
+    bool complete = false;
+    //! the steps of the dataflow: the instructions that it visited and the words of the sets of locals that it
+    //! processed, for the tests of its scaling (qore#8353)
+    size_t work_units = 0;
+};
+
+//! While \a capture is not null, qore_ir_optimize() appends the dataflow of the locals proven assigned of each
+//! function that it optimizes on the calling thread to it; a debug-build hook for the tests of the dataflow and of
+//! its scaling (does nothing without DEBUG)
+DLLLOCAL void qore_ir_capture_local_value_facts(std::vector<QoreIRLocalValueFactsAnalysis>* capture);
 
 //! Run conservative, semantics-preserving optimizations on a lowered function.
 //! @param func function to optimize in place

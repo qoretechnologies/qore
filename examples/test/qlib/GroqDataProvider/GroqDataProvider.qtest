@@ -311,6 +311,8 @@ public class GroqDataProviderTest inherits QUnit::Test {
     }
 
     private requestSchemaTest() {
+        assertEq("Tool type",
+            GroqChatToolDataType.getFields(){"type"}.getDisplayName());
         GroqDataProvider::GroqChatCompletionRequestDataType t();
         hash<auto> fields = t.getFields();
         assertTrue(exists fields.messages);

@@ -449,6 +449,9 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Due date",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("GoHighLevel", "create-task")
+                .options{"dueDate"}.display_name);
         checkJson();
         # Test contact data type
         GoHighLevelDataProvider::GoHighLevelContactDataType contactType();
@@ -596,6 +599,8 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
 
     #! Connection tests - verify REST connection
     connectionTests() {
+        assertEq("GoHighLevel REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("gohighlevelres").display_name);
         checkJson();
         # Verify the scheme is registered
         hash<auto> scheme = ConnectionSchemeCache::getScheme("gohighlevelres");

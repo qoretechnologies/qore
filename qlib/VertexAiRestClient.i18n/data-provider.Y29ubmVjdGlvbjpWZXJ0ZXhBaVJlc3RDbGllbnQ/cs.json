@@ -8,7 +8,7 @@
           "message": "Připojení k Google Vertex AI pro přístup k generativním modelům prostřednictvím regionálních REST koncových bodů. Autentizace probíhá prostřednictvím výchozích přihlašovacích údajů aplikace nebo explicitního souboru s klíčem službového účtu ve formátu JSON."
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Google Vertex AI Connection",
+          "source": "Google Vertex AI connection",
           "message": "Připojení k Google Vertex AI"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {

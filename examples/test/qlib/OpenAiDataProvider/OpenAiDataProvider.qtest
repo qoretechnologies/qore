@@ -1176,6 +1176,8 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
     }
 
     conversationProviderTreeTest() {
+        assertEq("Object type",
+            OpenAiRunDataType.getFields(){"object"}.getDisplayName());
         checkModule();
         FakeOpenAiRestClient rest();
         OpenAiDataProvider prov(rest);

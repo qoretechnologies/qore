@@ -24,7 +24,6 @@
 class AOTConstantImportStaleTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
     }
@@ -32,8 +31,6 @@ class AOTConstantImportStaleTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTConstantImportStaleTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         string module_dir = libqore_dir + "/modules/reflection";
         if (ENV.QORE_MODULE_DIR) {
             module_dir += ":" + ENV.QORE_MODULE_DIR;
@@ -70,6 +67,7 @@ class AOTConstantImportStaleTest inherits QUnit::Test {
     private string scenario(TmpDir tmp, string provider_v1, string provider_v2, string consumer, reference<bool> linked) {
         string dir = tmp.path;
         mkdir(dir + "/lib");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile = sprintf("%s %s -c -L %s/lib --parse-option=PO_MODERN", env, qcc_bin, dir);
         write(dir + "/pv.qc", "%new-style\n" + provider_v1);
         write(dir + "/cons.qc", "%new-style\n" + consumer);
@@ -181,6 +179,7 @@ class AOTConstantImportStaleTest inherits QUnit::Test {
         mkdir(dir + "/lib");
         write(dir + "/inc.qc", "%new-style\nconst INC = 11;\n");
         write(dir + "/cons.qc", "%new-style\n%include inc.qc\npublic class Cons { public static int get() { return INC; } }\n");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c -L %s/lib --parse-option=PO_MODERN -o %s/lib/cons.qo %s/cons.qc", env,
             qcc_bin, dir, dir, dir));
         if (!is_file(dir + "/lib/cons.qo")) {
@@ -200,6 +199,7 @@ class AOTConstantImportStaleTest inherits QUnit::Test {
         write(dir + "/mods/ConstStaleMod.qm", "%new-style\nmodule ConstStaleMod { version = \"1.0\"; desc = \"m\"; "
             "author = \"t\"; url = \"u\"; }\npublic namespace ConstStaleMod { public const MC = 5; }\n");
         string menv = env + " QORE_MODULE_DIR=" + dir + "/mods:" + libqore_dir + "/modules/reflection";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -m %s/mods/ConstStaleMod.qm -o %s/mods/ConstStaleMod.qmod", menv, qcc_bin, dir,
             dir));
         if (!is_file(dir + "/mods/ConstStaleMod.qmod")) {

@@ -60,7 +60,7 @@ public class WooCommerceCreateProductRequestDataType inherits HashDataType {
                 "allowed_values": ProductStatusAllowedValues,
             },
             "catalog_visibility": {
-                "display_name": "Catalog Visibility",
+                "display_name": "Catalog visibility",
                 "type": StringOrNothingType,
                 "desc": "Catalog visibility: `visible`, `catalog`, `search`, `hidden`",
                 "allowed_values": (
@@ -77,24 +77,24 @@ public class WooCommerceCreateProductRequestDataType inherits HashDataType {
                 "example_value": False,
             },
             "regular_price": {
-                "display_name": "Regular Price",
+                "display_name": "Regular price",
                 "type": StringOrNothingType,
                 "desc": "The regular price of the product",
                 "example_value": "29.99",
             },
             "sale_price": {
-                "display_name": "Sale Price",
+                "display_name": "Sale price",
                 "type": StringOrNothingType,
                 "desc": "The product sale price",
                 "example_value": "19.99",
             },
             "date_on_sale_from": {
-                "display_name": "Date On Sale From",
+                "display_name": "Date on sale from",
                 "type": DateOrNothingType,
                 "desc": "Start date of the sale price",
             },
             "date_on_sale_to": {
-                "display_name": "Date On Sale To",
+                "display_name": "Date on sale to",
                 "type": DateOrNothingType,
                 "desc": "End date of the sale price",
             },
@@ -105,7 +105,7 @@ public class WooCommerceCreateProductRequestDataType inherits HashDataType {
                 "example_value": "A premium quality cotton t-shirt available in multiple sizes.",
             },
             "short_description": {
-                "display_name": "Short Description",
+                "display_name": "Short description",
                 "type": StringOrNothingType,
                 "desc": "The short product description",
                 "example_value": "Premium cotton t-shirt",
@@ -132,19 +132,19 @@ public class WooCommerceCreateProductRequestDataType inherits HashDataType {
                 "desc": "List of image objects (each with a `src` key)",
             },
             "manage_stock": {
-                "display_name": "Manage Stock",
+                "display_name": "Manage stock",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, stock management is enabled at the product level",
                 "example_value": True,
             },
             "stock_quantity": {
-                "display_name": "Stock Quantity",
+                "display_name": "Stock quantity",
                 "type": IntOrNothingType,
                 "desc": "The number of items in stock",
                 "example_value": 100,
             },
             "stock_status": {
-                "display_name": "Stock Status",
+                "display_name": "Stock status",
                 "type": StringOrNothingType,
                 "desc": "Stock status: `instock`, `outofstock`, `onbackorder`",
                 "allowed_values": StockStatusAllowedValues,
@@ -160,18 +160,18 @@ public class WooCommerceCreateProductRequestDataType inherits HashDataType {
                 ),
             },
             "sold_individually": {
-                "display_name": "Sold Individually",
+                "display_name": "Sold individually",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, customers can only buy one of this item per order",
                 "example_value": False,
             },
             "low_stock_amount": {
-                "display_name": "Low Stock Amount",
+                "display_name": "Low stock amount",
                 "type": IntOrNothingType,
                 "desc": "The threshold below which the product is considered low stock",
             },
             "purchase_note": {
-                "display_name": "Purchase Note",
+                "display_name": "Purchase note",
                 "type": StringOrNothingType,
                 "desc": "Note shown to the customer after purchase",
             },
@@ -199,7 +199,7 @@ public class WooCommerceCreateProductRequestDataType inherits HashDataType {
                 "example_value": False,
             },
             "tax_status": {
-                "display_name": "Tax Status",
+                "display_name": "Tax status",
                 "type": StringOrNothingType,
                 "desc": "Tax status: `taxable`, `shipping`, `none`",
                 "allowed_values": (
@@ -209,41 +209,41 @@ public class WooCommerceCreateProductRequestDataType inherits HashDataType {
                 ),
             },
             "tax_class": {
-                "display_name": "Tax Class",
+                "display_name": "Tax class",
                 "type": StringOrNothingType,
                 "desc": "Tax class slug (e.g. `standard`, `reduced-rate`, `zero-rate`)",
             },
             "shipping_class": {
-                "display_name": "Shipping Class",
+                "display_name": "Shipping class",
                 "type": StringOrNothingType,
                 "desc": "Shipping class slug",
             },
             "reviews_allowed": {
-                "display_name": "Reviews Allowed",
+                "display_name": "Reviews allowed",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, customer reviews are allowed",
                 "example_value": True,
             },
             "menu_order": {
-                "display_name": "Menu Order",
+                "display_name": "Menu order",
                 "type": IntOrNothingType,
                 "desc": "Menu sort order for the product",
                 "example_value": 0,
             },
             "upsell_ids": {
-                "display_name": "Upsell Product IDs",
+                "display_name": "Upsell product IDs",
                 "type": new ListDataType("UpsellIdList", SoftIntType, True),
                 "desc": "List of upsell product IDs",
                 "ref_data": "products",
             },
             "cross_sell_ids": {
-                "display_name": "Cross-sell Product IDs",
+                "display_name": "Cross-sell product IDs",
                 "type": new ListDataType("CrossSellIdList", SoftIntType, True),
                 "desc": "List of cross-sell product IDs",
                 "ref_data": "products",
             },
             "parent_id": {
-                "display_name": "Parent Product ID",
+                "display_name": "Parent product ID",
                 "type": IntOrNothingType,
                 "desc": "Parent product ID (for grouped/variation products)",
                 "ref_data": "products",
@@ -255,13 +255,13 @@ public class WooCommerceCreateProductRequestDataType inherits HashDataType {
                 "example_value": "https://example.com/product",
             },
             "button_text": {
-                "display_name": "Button Text",
+                "display_name": "Button text",
                 "type": StringOrNothingType,
                 "desc": "External product button text — only used when `type` is `external`",
                 "example_value": "Buy on Example.com",
             },
             "grouped_products": {
-                "display_name": "Grouped Products",
+                "display_name": "Grouped products",
                 "type": new ListDataType("GroupedProductIdList", SoftIntType, True),
                 "desc": "List of grouped product IDs — only used when `type` is `grouped`",
                 "ref_data": "products",
@@ -273,7 +273,7 @@ public class WooCommerceCreateProductRequestDataType inherits HashDataType {
                     "attribute used to build variations.",
             },
             "default_attributes": {
-                "display_name": "Default Attributes",
+                "display_name": "Default attributes",
                 "type": new ListDataType("ProductDefaultAttributes",
                     new WooCommerceProductDefaultAttributeDataType(), True),
                 "desc": "Default selected attribute options — only used when `type` is `variable`",
@@ -284,21 +284,21 @@ public class WooCommerceCreateProductRequestDataType inherits HashDataType {
                 "desc": "List of downloadable files — only used when `downloadable` is `True`",
             },
             "download_limit": {
-                "display_name": "Download Limit",
+                "display_name": "Download limit",
                 "type": IntOrNothingType,
                 "desc": "Maximum number of downloads per purchase (`-1` for unlimited) — only used when "
                     "`downloadable` is `True`",
                 "example_value": -1,
             },
             "download_expiry": {
-                "display_name": "Download Expiry",
+                "display_name": "Download expiry",
                 "type": IntOrNothingType,
                 "desc": "Number of days before download access expires (`-1` for never) — only used when "
                     "`downloadable` is `True`",
                 "example_value": -1,
             },
             "meta_data": {
-                "display_name": "Meta Data",
+                "display_name": "Meta data",
                 "type": new ListDataType("MetaData", new WooCommerceMetaDataType(), True),
                 "desc": "List of metadata key-value pairs for the product",
             },

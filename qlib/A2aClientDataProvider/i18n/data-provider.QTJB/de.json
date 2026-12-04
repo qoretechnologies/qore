@@ -232,7 +232,7 @@
           "message": "Optionale Kontext-ID, nach der Tasks gefiltert werden sollen"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVNpemU.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Optionale Seitengröße für Cursor-basierte Paginierung"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVRva2Vu.short_desc": {

@@ -57,7 +57,7 @@ public class AwsTextractDataProviderCommon inherits DataProvider::AbstractDataPr
                 "sensitive": True,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("AwsTextractRestClient::AwsTextractRestClientIo"), NOTHING, {

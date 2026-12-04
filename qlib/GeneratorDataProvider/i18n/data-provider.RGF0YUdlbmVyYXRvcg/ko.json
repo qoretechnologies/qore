@@ -84,7 +84,7 @@
           "message": "필드에 대한 선택적 인간용 설명"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.bmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "필드 이름"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.bmFtZQ.short_desc": {
@@ -152,7 +152,7 @@
           "message": "난수 생성기용 정수 시드입니다. 제공된 경우 동일한 시드는 항상 동일한 레코드 시퀀스를 생성하여 재현 가능한 테스트 데이터를 가능하게 합니다. `random` 전략에서만 유효합니다."
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.YmFzZV9kYXRl.display_name": {
-          "source": "Base Date",
+          "source": "Base date",
           "message": "Base Date"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.YmFzZV9kYXRl.short_desc": {
@@ -244,7 +244,7 @@
           "message": "재현 가능한 출력을 위한 난수 생성기용 정수 시드입니다. `random` 전략에서만 유효합니다."
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.YmFzZV9kYXRl.display_name": {
-          "source": "Base Date",
+          "source": "Base date",
           "message": "Base Date"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.YmFzZV9kYXRl.short_desc": {

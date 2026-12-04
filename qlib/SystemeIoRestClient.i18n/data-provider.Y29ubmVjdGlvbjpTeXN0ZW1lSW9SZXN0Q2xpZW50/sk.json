@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API Systeme.io na správu kontaktov, značiek, kurzov, komunít a odberov.\n\nSysteme.io je jednoznačný online marketingový nástroj na vytváranie predajných fúz, správu emailových kampaní, správu kurzov a komunít a správu afiliátnych programov.\n\n**Ako získať svoj API kľúč:**\n1. Prihláste sa do svojho účtu Systeme.io\n2. Prejdite na **Nastavenia profilu**\n3. Prejdite do sekcie **Verejné API kľúče**\n4. Kliknite na **Vytvoriť** pre vygenerovanie nového kľúča\n5. Okamžite skopírujte kľúč (nemôže byť neskôr získaný)\n\n**Poznámka:** Na účet je možné mať maximálne 3 API kľúče. Kľúče sú zdieľané medzi všetkými integráciami API."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Systeme.io REST Connection",
+          "source": "Systeme.io REST connection",
           "message": "Spojenie s API Systeme.io"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

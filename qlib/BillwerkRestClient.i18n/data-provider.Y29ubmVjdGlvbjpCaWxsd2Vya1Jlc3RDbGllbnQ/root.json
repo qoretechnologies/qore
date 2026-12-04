@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.QmlsbHdlcmtSZXN0Q2xpZW50.scheme.QmlsbHdlcmtSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Billwerk Connection",
-          "message": "Billwerk Connection"
+          "source": "Billwerk connection",
+          "message": "Billwerk connection"
         },
         "connection.QmlsbHdlcmtSZXN0Q2xpZW50.scheme.QmlsbHdlcmtSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to Billwerk with the REST API",

@@ -189,7 +189,17 @@ qore_qmod_cache_setup "${QORE_SRC_DIR}"
 qore_ccache_setup
 # CMake takes a semicolon-separated list. Use only the package prefixes selected above.
 cmake_module_dirs=$(printf '%s' "${EXTRA_MODULE_DIRS%:}" | tr : ';')
-cmake .. \
+# Apple make 3.81 cannot group parallel compiler diagnostics. Configure CMake and its recursive builds
+# with the same GNU make 4 that honors the logged build's MAKEFLAGS, or use Ninja's grouped output.
+if command -v gmake >/dev/null && gmake --output-sync=target --version >/dev/null 2>&1; then
+    generator=(-G "Unix Makefiles" "-DCMAKE_MAKE_PROGRAM=$(command -v gmake)")
+elif command -v ninja >/dev/null; then
+    generator=(-G Ninja)
+else
+    echo "The macOS CI build needs GNU make 4 (gmake) or Ninja for grouped compiler output" >&2
+    exit 1
+fi
+cmake .. "${generator[@]}" \
     "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS-${cmake_module_dirs}}" \
     -DCMAKE_BUILD_TYPE=release \
     -DQORE_QCC_TEST_HOOKS=ON \
@@ -201,17 +211,21 @@ cmake .. \
 
 # Build; the compiler output is kept in build.log for check-build-warnings (see ci-build-log.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-build-log.sh"
-qore_ci_build_logged "${BUILD_DIR}/build.log" make -j${MAKE_JOBS}
+qore_ci_build_logged "${BUILD_DIR}/build.log" cmake --build "${BUILD_DIR}" --parallel "${MAKE_JOBS}"
 qore_ccache_finish
 qore_qmod_cache_finish "${QORE_SRC_DIR}" "${BUILD_DIR}"
 
 echo "=== Running Tests ==="
+# Keep space for test logs and artifacts if several children crash. Set both limits so
+# run_tests.sh and its descendants cannot raise the core file size again.
+ulimit -c 0
 cd "${QORE_SRC_DIR}"
 # every suite runs, also when an earlier one fails, and the job ends with the summary of the failing ones (see
 # ci-suites.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
 
-# ld64 linker flags, BSD archives, canonical /var paths, prefix discovery and the
+# ld64 linker flags, BSD archives, canonical /var paths, prefix discovery, the relocated-install resolver (dylib
+# aliases, Mach-O main-image rejection) and the
 # filesystem races seen on macOS. Linux test-cmake.sh discovers the entire suite.
 qore_ci_suite "build-system tests (examples/test/cmake)" env QORE_QPP_EXECUTABLE="${BUILD_DIR}/qpp" \
     QORE_QCC_EXECUTABLE="${BUILD_DIR}/qcc" QORE_BINARY="${BUILD_DIR}/qore" QORE_TEST_BUILD_DIR="${BUILD_DIR}" \
@@ -225,6 +239,9 @@ qore_ci_suite "build-system tests (examples/test/cmake)" env QORE_QPP_EXECUTABLE
         test_qore_build_flags.QoreBuildFlagsTest.test_build_cache \
         test_package_configs.PackageConfigsTest.test_installed_config_with_empty_prefix \
         test_install_prefix.InstallPrefixTest.test_everything_below_the_prefix \
+        test_install_prefix.InstallPrefixTest.test_libdir_directory_symlink_alias \
+        test_install_prefix.InstallPrefixTest.test_static_embed_keeps_configured_dirs \
+        test_install_prefix.InstallPrefixTest.test_startup_alloc_failure_fails_closed \
         test_package_redirects.PackageRedirectsTest.test_unwritable_parent_fails_before_discovery \
         test_qmod_cache.LockFileCreationRaceTest \
         test_qmod_cache.OpenOrCreateTest.test_link_is_not_followed

@@ -45,9 +45,84 @@ static inline const QoreProgramLocation& get_runtime_location_safe() {
     return loc ? *loc : loc_builtin;
 }
 
+//! The string values that the hashes describing exceptions and call stacks share
+/** An ExceptionInfo or CallStackInfo hash holds a reference to one of these strings instead of a copy of its own: a
+    string value is never changed in place while it has another reference (each operator that changes a string makes
+    it unique first), so a shared value cannot be told apart from a copy.
+
+    The strings exist from init() (called by qore_init() once the default character encoding is set and the builtin
+    hashdecls exist) until del() (called by qore_cleanup()); outside of that time each function returns a new string
+    with the value.
+*/
+class qore_exception_strings {
+public:
+    //! Creates the shared strings; in debug builds, also checks the member initializers of the builtin hashdecls that
+    //! the hashes are built for (see qore_new_call_stack_info_hash())
+    DLLLOCAL static void init();
+
+    //! Releases the shared strings
+    DLLLOCAL static void del();
+
+    //! Returns a reference to the \c "type" value of a CallStackInfo hash for the given call type, or nullptr for
+    //! CT_UNUSED
+    DLLLOCAL static QoreStringNode* getCallType(qore_call_t type);
+
+    //! Returns a reference to a \c "lang" value: the shared string for \c "Qore", a new string otherwise
+    DLLLOCAL static QoreStringNode* getLanguage(const char* lang);
+
+    //! Returns a reference to the \c "type" value of an ExceptionInfo hash: \c "User" or \c "System"
+    DLLLOCAL static QoreStringNode* getExceptionType(bool user);
+};
+
+//! Returns a new CallStackInfo hash with the members that the hashdecl initializes, in the order and with the values
+//! that its initialization gives them, without evaluating the initializers
+/** CallStackInfo initializes \c end_column and \c start_column (to -1), so a hash made with
+    QoreHashNode(hashdeclCallStackInfo, ...) has these two members first, in this order (the order of the hashdecl's
+    members); the hash returned has them with the values given, and the caller adds each other member without looking
+    it up first (debug builds check the hashdecl's initializers in qore_exception_strings::init())
+*/
+DLLLOCAL QoreHashNode* qore_new_call_stack_info_hash(int64 start_column, int64 end_column);
+
+//! Releases a value that the construction of an exception took and cannot keep (qore#8452)
+/** Never throws: an exception raised by a destructor that the release runs is dropped (the failure of the
+    construction is what the caller sees), and a value that holds other values is not released if the memory for the
+    exception sink of its release cannot be allocated; \a v is NOTHING afterwards
+*/
+DLLLOCAL void qore_exception_release_value(QoreValue& v) noexcept;
+
+//! Owns a value given to the construction of an exception until the exception takes it (qore#8452)
+/** For a value given to an exception that a new-expression creates: in C++17 and later, the allocation of the
+    exception is made before the arguments of its constructor are evaluated, so the holder releases the value if the
+    allocation fails, and the constructor, which releases every value given to it if it fails, takes it otherwise
+*/
+class QoreExceptionValueHolder {
+public:
+    DLLLOCAL explicit QoreExceptionValueHolder(QoreValue v) : v(v) {
+    }
+
+    DLLLOCAL ~QoreExceptionValueHolder() {
+        // every value, as an enum value is reference-counted without a node
+        qore_exception_release_value(v);
+    }
+
+    //! Returns the value and gives up its ownership
+    DLLLOCAL QoreValue release() {
+        QoreValue rv = v;
+        v = QoreValue();
+        return rv;
+    }
+
+    QoreExceptionValueHolder(const QoreExceptionValueHolder&) = delete;
+    QoreExceptionValueHolder& operator=(const QoreExceptionValueHolder&) = delete;
+
+private:
+    QoreValue v;
+};
+
 struct QoreExceptionBase {
     qore_call_t type;
-    QoreListNode* callStack = new QoreListNode(autoTypeInfo);
+    //! the call stack; made by the constructor, so that a failure to make it releases the values given (qore#8452)
+    QoreListNode* callStack = nullptr;
     QoreValue err, desc, arg;
     //! the ID of the exception for a debugger, given when a debugger's exception event first reports it, or 0; a
     //! rethrow keeps it (see QoreException::getDebugId())
@@ -69,16 +144,18 @@ struct QoreExceptionBase {
     //! every report of the exception is then marked and has the text of the code's choosing escaped (qore#7139)
     bool sandboxed = false;
 
+    //! Takes the values given; if the construction fails, it releases them and the call stack made so far
     DLLLOCAL QoreExceptionBase(QoreValue n_err, QoreValue n_desc, QoreValue n_arg = QoreValue(),
         qore_call_t n_type = CT_BUILTIN);
 
-    DLLLOCAL QoreExceptionBase(const QoreExceptionBase& old) :
-        type(old.type), callStack(old.callStack->copy()),
-        err(old.err.refSelf()), desc(old.desc.refSelf()),
-        arg(old.arg.refSelf()), debug_id(old.debug_id), diagnostic_pgm_id(old.diagnostic_pgm_id),
-        diagnostic_index(old.diagnostic_index), diagnostic_gen(old.diagnostic_gen),
-        sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed) {
-    }
+    //! Takes the values given, and makes the error string of the exception from \a n_err; if the construction fails,
+    //! it releases the values and the call stack made so far (qore#8452)
+    DLLLOCAL QoreExceptionBase(const char* n_err, QoreValue n_desc, QoreValue n_arg = QoreValue(),
+        qore_call_t n_type = CT_BUILTIN);
+
+    //! Takes references to the values of \a old and copies its call stack; if the copy fails, it releases them
+    //! (qore#8452)
+    DLLLOCAL QoreExceptionBase(const QoreExceptionBase& old);
 
     //! returns true if code that is sandboxed or acts for sandboxed code raised the exception (qore#7139)
     DLLLOCAL bool isSandboxed() const {
@@ -88,6 +165,16 @@ struct QoreExceptionBase {
     DLLLOCAL ~QoreExceptionBase() {
         assert(!callStack);
     }
+
+protected:
+    //! Releases the call stack and the values of an exception whose construction fails, as no destructor releases
+    //! them then (qore#7466, qore#8452)
+    DLLLOCAL void releaseValues();
+
+private:
+    //! Makes the error string from \a n_err if it is given, and the call stack; if this fails, it releases the
+    //! values and the call stack made so far
+    DLLLOCAL void init(const char* n_err);
 };
 
 struct QoreExceptionLocation : QoreProgramLineLocation {
@@ -108,6 +195,18 @@ struct QoreExceptionLocation : QoreProgramLineLocation {
     }
 
     DLLLOCAL QoreExceptionLocation(QoreExceptionLocation&& old) = default;
+
+    //! Takes the location of \a loc, whose strings it takes without allocating (qore#8452)
+    DLLLOCAL void take(QoreExceptionLocation& loc) noexcept {
+        start_line = loc.start_line;
+        end_line = loc.end_line;
+        start_column = loc.start_column;
+        end_column = loc.end_column;
+        file.swap(loc.file);
+        source.swap(loc.source);
+        lang.swap(loc.lang);
+        offset = loc.offset;
+    }
 
     DLLLOCAL QoreExceptionLocation& operator=(const QoreExceptionLocation& other) {
         start_line = other.start_line;
@@ -140,9 +239,17 @@ class QoreException : public QoreExceptionBase, public QoreExceptionLocation {
     //! Selects the constructor that copies an exception without the exceptions chained to it
     enum CopyOneTag { CopyOne };
 
-    DLLLOCAL QoreException(const QoreException& old, CopyOneTag) : QoreExceptionBase(old),
-            QoreExceptionLocation(old) {
+    DLLLOCAL QoreException(const QoreException& old, CopyOneTag) : QoreExceptionBase(old) {
+        copyLocation(old);
     }
+
+    //! Sets the location of the exception being constructed; if this fails, it releases the exception's values
+    //! (qore#8452)
+    DLLLOCAL void setLocation(const QoreProgramLocation& loc);
+
+    //! Sets the location of the exception being constructed to that of \a old; if this fails, it releases the
+    //! exception's values (qore#8452)
+    DLLLOCAL void copyLocation(const QoreExceptionLocation& old);
 
 public:
     QoreException* next = nullptr;
@@ -167,21 +274,22 @@ public:
     //! Returns a hash<ExceptionInfo> of this exception without the exceptions chained to it
     DLLLOCAL QoreHashNode* makeExceptionObjectWithoutChain() const;
 
-    // called for runtime exceptions
+    // called for runtime exceptions; each constructor takes the values given, and releases them if it fails
     DLLLOCAL QoreException(const char *n_err, QoreValue n_desc, QoreValue n_arg = QoreValue())
-        : QoreExceptionBase(new QoreStringNode(n_err), n_desc, n_arg),
-          QoreExceptionLocation(get_runtime_location_safe()) {
+        : QoreExceptionBase(n_err, n_desc, n_arg) {
+        setLocation(get_runtime_location_safe());
     }
 
     DLLLOCAL QoreException(QoreStringNode *n_err, QoreValue n_desc, QoreValue n_arg = QoreValue())
-        : QoreExceptionBase(n_err, n_desc, n_arg),
-          QoreExceptionLocation(get_runtime_location_safe()) {
+        : QoreExceptionBase(n_err, n_desc, n_arg) {
+        setLocation(get_runtime_location_safe());
     }
 
     //! Copies an exception and the exceptions chained to it
     /** The chain is copied without recursion, as it can be long, for example after many parse errors.
     */
-    DLLLOCAL QoreException(const QoreException& old) : QoreExceptionBase(old), QoreExceptionLocation(old) {
+    DLLLOCAL QoreException(const QoreException& old) : QoreExceptionBase(old) {
+        copyLocation(old);
         QoreException* tail = this;
         try {
             for (const QoreException* w = old.next; w; w = w->next) {
@@ -194,30 +302,18 @@ public:
                 next->del(nullptr);
                 next = nullptr;
             }
-            if (callStack) {
-                callStack->deref(nullptr);
-                callStack = nullptr;
-            }
-            err.discard(nullptr);
-            desc.discard(nullptr);
-            arg.discard(nullptr);
+            releaseValues();
             throw;
         }
     }
 
     // called for user exceptions
-    DLLLOCAL QoreException(const QoreListNode* n) : QoreExceptionBase(0, 0, 0, CT_USER),
-        QoreExceptionLocation(get_runtime_location_safe()) {
-        if (n) {
-            err = n->getReferencedEntry(0);
-            desc = n->getReferencedEntry(1);
-            arg = n->size() > 3 ? n->copyListFrom(2) : n->getReferencedEntry(2);
-        }
-    }
+    DLLLOCAL QoreException(const QoreListNode* n);
 
     DLLLOCAL QoreException(const QoreProgramLocation& n_loc, const char *n_err, QoreValue n_desc,
-        QoreValue n_arg = QoreValue(), qore_call_t n_type = CT_BUILTIN) :
-        QoreExceptionBase(new QoreStringNode(n_err), n_desc, n_arg, n_type), QoreExceptionLocation(n_loc) {
+            QoreValue n_arg = QoreValue(), qore_call_t n_type = CT_BUILTIN) :
+            QoreExceptionBase(n_err, n_desc, n_arg, n_type) {
+        setLocation(n_loc);
     }
 
     // replaces the top exception

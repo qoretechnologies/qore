@@ -1,0 +1,354 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# JitSelfMethodFastEntrySemantics.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+# a call of a method of the current object (m() in a method of the same object) through its fast entry in the jit mode
+# (qore#8168) gives the results, errors and call stacks of the other modes, and is taken only where its conditions hold
+#
+# One script calls methods of the current object, which cannot be overridden (methods of final classes and final
+# methods), in the shapes that matter: a method of the class itself and a method of a base class (the class context of the
+# body: its private members), arguments that need no binding and arguments that need it (a narrowed container), a
+# method that raises, deletes the object, returns self, reads self into a local, a synchronized method, a closure
+# made in the method, and a recursion.  The output must be the same in ast, ir, tiered and jit.  The jit mode also
+# prints how many fast entries each call took (Debug builds), which this test pins.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+TmpDir tmp("qore-jit-self-method-fast-entry-semantics-");
+
+#! ends a failed run; a run that passes ends normally, so that the library's cleanup runs: valgrind reports the
+#! memory of a process that exit() ends as lost (the temporary directory is removed by its destructor then)
+sub test_fail() {
+    remove_tree(tmp.path);
+    exit(1);
+}
+
+string qore_bin = TestInterpreter::qore_interpreter();
+string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+string code = "%modern
+%no-child-restrictions
+
+# a base class with a final method that reads a private member of its class: its body must run in the class context of
+# the base, also when it is called from a method of a derived class
+class Base {
+    private {
+        int secret = 100;
+    }
+
+    public {
+        int v = 5;
+    }
+
+    final int readSecret(int x) {
+        return secret + x;
+    }
+
+    final int plusV(int x) {
+        return v + x;
+    }
+}
+
+final class Calc inherits Base {
+    private {
+        int total = 0;
+    }
+
+    final int add1(int x) {
+        return x + 1;
+    }
+
+    final string s(string x, float f) {
+        return x + sprintf(\"%y\", f) + v;
+    }
+
+    final int h(hash<string, int> hh) {
+        return hh.a + v;
+    }
+
+    final int raises(int x) {
+        throw \"MY-ERROR\", sprintf(\"raised %d\", x);
+    }
+
+    final int nested(int x) {
+        return raises(x);
+    }
+
+    synchronized int sync(int x) {
+        return v * x;
+    }
+
+    final Calc me(int x) {
+        return self;
+    }
+
+    final int viaSelf(int x) {
+        Calc c = self;
+        return c.v + x;
+    }
+
+    final int afterDelete(int x) {
+        return v + x;
+    }
+
+    final int clo(int x) {
+        code c = int sub (int y) { return v + y; };
+        return c(x);
+    }
+
+    final int cap(int x) {
+        int z = 3;
+        code c = int sub () { return z + v; };
+        return c() + x;
+    }
+
+    final int accumulate(int x) {
+        total += x;
+        return total;
+    }
+
+    final int down(int n) {
+        return n == 0 ? 0 : 1 + down(n - 1);
+    }
+
+    final int forever(int n) {
+        return forever(n + 1) + 1;
+    }
+
+    # the callers: each calls one method of the object
+    int call_add1(int x) { return add1(x) + add1(x); }
+    int call_base_private(int x) { return readSecret(x); }
+    int call_base_public(int x) { return plusV(x); }
+    string call_s(string x) { return s(x, 1.5); }
+    int call_h_exact(hash<string, int> hh) { return h(hh); }
+    int call_h_wide(hash<string, auto> hh) { return h(hh); }
+    int call_raises(int x) { return raises(x); }
+    int call_nested(int x) { return nested(x); }
+    int call_sync(int x) { return sync(x); }
+    int call_me(int x) { Calc c = me(x); return c.v; }
+    int call_via_self(int x) { return viaSelf(x); }
+    int call_clo(int x) { return clo(x); }
+    int call_cap(int x) { return cap(x); }
+    int call_accumulate(int x) { accumulate(x); return accumulate(x); }
+    int call_down(int n) { return down(n); }
+    int call_forever() { return forever(0); }
+    # the object is deleted by the method, which then calls another one
+    int call_after_delete(int x) {
+        delete self;
+        return afterDelete(x);
+    }
+}
+
+our list<string> out;
+our list<string> fe_out;
+
+# the counter of the fast entries exists in a Debug build only, and the outputs of the modes do not need it
+our bool counting = ARGV[0] == \"fast-entries\";
+
+int sub hc() {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        return 0;
+    }
+    return counting ? call_function(\"dbg_get_method_fast_entry_count\") : 0;
+}
+
+sub note(string name, any v, int calls) {
+    out += sprintf(\"%s: %y\", name, v);
+    fe_out += sprintf(\"%s: %d\", name, calls);
+}
+
+sub err(string name, hash<ExceptionInfo> ex, int calls) {
+    list<string> frames();
+    foreach hash<auto> fr in (ex.callstack) {
+        frames += fr.function;
+    }
+    out += sprintf(\"%s: %s | %s | %y\", name, ex.err, ex.desc, frames);
+    fe_out += sprintf(\"%s: %d\", name, calls);
+}
+
+hash<string, auto> sub mk_mixed() {
+    return {\"a\": \"x\"};
+}
+
+sub run_all() {
+    Calc c();
+    int b = hc();
+    int r = c.call_add1(2);
+    note(\"two calls\", r, hc() - b);
+
+    b = hc();
+    r = c.call_base_private(1);
+    note(\"base method reads its private member\", r, hc() - b);
+
+    b = hc();
+    r = c.call_base_public(1);
+    note(\"base method reads a public member\", r, hc() - b);
+
+    b = hc();
+    string str = c.call_s(\"a\");
+    note(\"string and float\", str, hc() - b);
+
+    b = hc();
+    hash<string, int> hh = {\"a\": 4};
+    r = c.call_h_exact(hh);
+    note(\"exact container argument\", r, hc() - b);
+
+    b = hc();
+    hash<string, auto> wide = {\"a\": 4};
+    r = c.call_h_wide(wide);
+    note(\"narrowed container argument\", r, hc() - b);
+
+    b = hc();
+    try {
+        c.call_h_wide(mk_mixed());
+    } catch (hash<ExceptionInfo> ex) {
+        out += sprintf(\"narrowed container argument with a bad value: %s\", ex.err);
+        fe_out += sprintf(\"narrowed container argument with a bad value: %d\", hc() - b);
+    }
+
+    b = hc();
+    try {
+        c.call_raises(7);
+    } catch (hash<ExceptionInfo> ex) {
+        err(\"raises\", ex, hc() - b);
+    }
+
+    b = hc();
+    try {
+        c.call_nested(8);
+    } catch (hash<ExceptionInfo> ex) {
+        err(\"nested raises\", ex, hc() - b);
+    }
+
+    b = hc();
+    r = c.call_sync(3);
+    note(\"synchronized\", r, hc() - b);
+
+    b = hc();
+    r = c.call_me(1);
+    note(\"returns self\", r, hc() - b);
+
+    b = hc();
+    r = c.call_via_self(1);
+    note(\"self in a local\", r, hc() - b);
+
+    b = hc();
+    r = c.call_clo(1);
+    note(\"closure reading a member\", r, hc() - b);
+
+    b = hc();
+    r = c.call_cap(1);
+    note(\"closure capturing a local\", r, hc() - b);
+
+    b = hc();
+    r = c.call_accumulate(5);
+    note(\"private member written by two calls\", r, hc() - b);
+
+    b = hc();
+    r = c.call_down(100);
+    note(\"recursion\", r, hc() - b);
+
+    b = hc();
+    try {
+        c.call_forever();
+    } catch (hash<ExceptionInfo> ex) {
+        # the depth at which the stack is exhausted differs: the error does not
+        out += sprintf(\"runaway recursion: %s\", ex.err);
+        fe_out += \"runaway recursion: -\";
+    }
+
+    Calc d();
+    b = hc();
+    try {
+        d.call_after_delete(1);
+    } catch (hash<ExceptionInfo> ex) {
+        err(\"call after the object was deleted\", ex, hc() - b);
+    }
+}
+
+# the first run compiles each function after its call: the second one runs native code in the jit mode
+run_all();
+out = cast<list<string>>(());
+fe_out = cast<list<string>>(());
+run_all();
+foreach string l in (out) {
+    printf(\"%s\\n\", l);
+}
+if (ARGV[0] == \"fast-entries\") {
+    foreach string l in (fe_out) {
+        printf(\"fast entries, %s\\n\", l);
+    }
+}
+";
+
+string script_path = tmp.path + "/script.qr";
+File f();
+f.open2(script_path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+f.write(code);
+f.close();
+
+# the output of the AST interpreter is the reference of the other modes
+string expected = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=ast %s",
+    libqore_dir, qore_bin, script_path));
+if (!expected.val() || expected =~ /PARSE|unhandled/i) {
+    printf("the reference run failed:\n%s", expected);
+    test_fail();
+}
+
+int failures = 0;
+
+foreach string mode in ("ir", "tiered", "jit") {
+    string actual = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+        libqore_dir, qore_bin, mode, script_path));
+    if (actual != expected) {
+        printf("mismatch in %s\nexpected:\n%sactual:\n%s", mode, expected, actual);
+        ++failures;
+    }
+}
+
+# the fast entries that each call took in the jit mode
+# each count includes the entry of the calling method, which the script calls through the object (qore#8154); the
+# others are the calls of the methods of the current object that took their fast entry: a call that needs binding (a
+# narrowed container), a synchronized method, a method that reads self as a local or deletes the object, or whose
+# closure captures a local, takes none
+string expected_calls =
+    "fast entries, two calls: 3\n"
+    "fast entries, base method reads its private member: 2\n"
+    "fast entries, base method reads a public member: 2\n"
+    "fast entries, string and float: 2\n"
+    "fast entries, exact container argument: 2\n"
+    "fast entries, narrowed container argument: 0\n"
+    "fast entries, narrowed container argument with a bad value: 0\n"
+    "fast entries, raises: 2\n"
+    "fast entries, nested raises: 3\n"
+    "fast entries, synchronized: 1\n"
+    "fast entries, returns self: 1\n"
+    "fast entries, self in a local: 1\n"
+    "fast entries, closure reading a member: 2\n"
+    "fast entries, closure capturing a local: 1\n"
+    "fast entries, private member written by two calls: 3\n"
+    "fast entries, recursion: 102\n"
+    "fast entries, runaway recursion: -\n"
+    "fast entries, call after the object was deleted: 0\n";
+# the counter of the fast entries exists in a Debug build only
+if (Option::HAVE_LIBRARY_DEBUGGING) {
+    string actual = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=jit %s "
+        "fast-entries", libqore_dir, qore_bin, script_path), NOTHING, ExecModeHarness::TraceEnv).out;
+    if (actual != expected + expected_calls) {
+        printf("jit: unexpected fast entries\nexpected:\n%sactual:\n%s", expected + expected_calls, actual);
+        ++failures;
+    }
+}
+
+if (failures) {
+    printf("%d check(s) failed\n", failures);
+    test_fail();
+}
+printf("OK\n");

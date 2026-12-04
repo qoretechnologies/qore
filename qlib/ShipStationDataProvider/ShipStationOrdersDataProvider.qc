@@ -47,7 +47,7 @@ public class ShipStationOrdersDataProvider inherits ShipStationDataProviderBase 
         const SearchOptions = {
             "orderStatus": <DataProviderOptionInfo>{
                 "preselected": True,
-                "display_name": "Order Status",
+                "display_name": "Order status",
                 "short_desc": "Filter by order status",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter orders by status",
@@ -61,13 +61,13 @@ public class ShipStationOrdersDataProvider inherits ShipStationDataProviderBase 
                 ),
             },
             "customerName": <DataProviderOptionInfo>{
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Filter by customer name",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter orders by customer name (partial match)",
             },
             "orderNumber": <DataProviderOptionInfo>{
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "Filter by order number",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter orders by order number (starts with search)",
@@ -81,31 +81,31 @@ public class ShipStationOrdersDataProvider inherits ShipStationDataProviderBase 
                 "ref_data": "stores",
             },
             "orderDateStart": <DataProviderOptionInfo>{
-                "display_name": "Order Date Start",
+                "display_name": "Order date start",
                 "short_desc": "Start of order date range",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Filter orders placed on or after this date",
             },
             "orderDateEnd": <DataProviderOptionInfo>{
-                "display_name": "Order Date End",
+                "display_name": "Order date end",
                 "short_desc": "End of order date range",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Filter orders placed on or before this date",
             },
             "modifyDateStart": <DataProviderOptionInfo>{
-                "display_name": "Modify Date Start",
+                "display_name": "Modify date start",
                 "short_desc": "Start of modify date range",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Filter orders modified on or after this date",
             },
             "modifyDateEnd": <DataProviderOptionInfo>{
-                "display_name": "Modify Date End",
+                "display_name": "Modify date end",
                 "short_desc": "End of modify date range",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Filter orders modified on or before this date",
             },
             "sortBy": <DataProviderOptionInfo>{
-                "display_name": "Sort By",
+                "display_name": "Sort by",
                 "short_desc": "Field to sort by",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Sort results by this field",
@@ -116,7 +116,7 @@ public class ShipStationOrdersDataProvider inherits ShipStationDataProviderBase 
                 ),
             },
             "sortDir": <DataProviderOptionInfo>{
-                "display_name": "Sort Direction",
+                "display_name": "Sort direction",
                 "short_desc": "Sort direction",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Sort direction (ASC or DESC)",
@@ -132,7 +132,7 @@ public class ShipStationOrdersDataProvider inherits ShipStationDataProviderBase 
                 "desc": "Page number for pagination (starting at 1)",
             },
             "pageSize": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Number of results per page (max 500)",

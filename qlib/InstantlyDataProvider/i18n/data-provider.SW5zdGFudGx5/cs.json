@@ -28,7 +28,7 @@
           "message": "Proveďte vlastní volání HTTP / REST API do **Instantly** pomocí ověření nakonfigurovaného připojení.\n\nZadejte metodu HTTP, cestu URI (relativní k základní adrese URL API připojení), volitelné parametry dotazu, hlavičky a tělo požadavku. Odpověď je vrácena jako hash obsahující stavový kód, hlavičky odpovědi a tělo odpovědi.\n\nTuto akci použijte pro koncové body, které v této aplikaci zatím nejsou k dispozici jako samostatné akce."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Metoda HTTP"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "Cesta URI"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Cesta URI relativní k základní adrese URL API připojení. Může obsahovat zástupné symboly `{name}`, které jsou nahrazeny z `path_vars`. Příklad: `/users/{id}/comments`."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "Typ těla"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "Jak je tělo serializováno a jaký Content-Type je odeslán"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "Vybírá režim serializace těla a odpovídající záhlaví `Content-Type`. Změna tohoto pole upraví editor `body` – výběrem JSON se zobrazí editor JSON, výběrem Multipart Form se zobrazí výběr souboru a podobně."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "Serializovat hash formulářových polí jako `application/x-www-form-urlencoded`. Tělo musí být hash, jehož hodnotami jsou skaláry (řetězce/čísla/booleovské hodnoty)."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Multipart Form"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Odeslat tělo jako YAML. Pokud je tělo hash, serializuje se do YAML; pokud je to řetězec, odešle se doslovně. Nastavuje `Content-Type: application/x-yaml`."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Čistý text"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Odeslat tělo jako prostý text. Tělo musí být řetězec. Nastavuje `Content-Type: text/plain`."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "Surová binární data"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Tělo požadavku. Efektivní typ závisí na `body_type`: JSON/form/YAML očekávají hash, XML/text očekávají řetězec, multipart očekává strukturu souboru, binary očekává surové bajty."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "Proměnné cesty"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Haš hodnot nahrazených za zástupné symboly `{name}` v cestě URI. Příklad: s `path = /users/{id}` a `path_vars = {id: 123}` rozhraní odesílá `/users/123`. Hodnoty jsou kódovány v URL."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "Argumenty dotazu"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Haš parametrů dotazovacího řetězce, které se připojí k cestě URI. Hodnoty jsou kódovány v URL; hodnoty seznamu jsou spojeny pomocí `,`."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Vlastní záhlaví"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Hash vlastních záhlaví přidaných k požadavku. Tyto přepisují jakákoli výchozí záhlaví nastavená `body_type` (např. zadání `Content-Type` zde má přednost před výchozím nastavením typu těla)."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "Očekávané stavové kódy"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Volitelný seznam stavových kódů HTTP považovaných za úspěch. Je-li nastaven a stav odpovědi není v tomto seznamu, akce vyvolá `REST-STATUS-ERROR`. Pokud není nastaven, uplatní se výchozí chování klienta REST (obvykle: 2xx je úspěch, jiné než 2xx vyvolá výjimku)."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "Vracet chyby jako data"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Pokud je `True`, odpovědi HTTP jiné než 2xx se vrátí jako běžný hash odpovědi (s reálným stavovým kódem) namísto vyvolání `REST-RESPONSE-ERROR`. Užitečné pro zpracování 4xx/5xx jako dat – např. kontrola, zda prostředek existuje. Přepisuje nastavení `error_passthru` připojení pouze pro toto volání."
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "Zahrnout ladicí informace"
         },
         "app.SW5zdGFudGx5.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -424,7 +424,7 @@
           "message": "E-mailová adresa, kterou chcete přidat jako účet"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.cHJvdmlkZXJfY29kZQ.display_name": {
-          "source": "Provider Code",
+          "source": "Provider code",
           "message": "Kód poskytovatele"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.cHJvdmlkZXJfY29kZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Název kampaně, která se má vytvořit"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZW1haWxfbGlzdA.display_name": {
-          "source": "Email List",
+          "source": "Email list",
           "message": "Seznam e-mailů"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZW1haWxfbGlzdA.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "E-mailová adresa leada"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1660,7 +1660,7 @@
           "message": "Křestní jméno leada"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.bGFzdF9uYW1l.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "Příjmení leada"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Název společnosti"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "Jedinečný identifikátor (UUID) leada k aktualizaci"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Křestní jméno leada"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.bGFzdF9uYW1l.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Příjmení leada"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Název společnosti"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "UUID kampaně, do které mají být leadi přesunuti"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fbGlzdF9pZA.display_name": {
-          "source": "To List ID",
+          "source": "To list ID",
           "message": "ID cílového seznamu"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fbGlzdF9pZA.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "Obsah těla odpovědi"
         },
         "app.SW5zdGFudGx5.action.cmVwbHktdG8tZW1haWw.option.ZnJvbV9hZGRyZXNzX2VtYWls.display_name": {
-          "source": "From Address",
+          "source": "From address",
           "message": "Adresa odesílatele"
         },
         "app.SW5zdGFudGx5.action.cmVwbHktdG8tZW1haWw.option.ZnJvbV9hZGRyZXNzX2VtYWls.short_desc": {
@@ -2956,7 +2956,7 @@
           "message": "Získat seznam vlastních štítků z aplikace Instantly s volitelným filtrováním podle typu prostředku."
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jdXN0b20tdGFncw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jdXN0b20tdGFncw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -3004,7 +3004,7 @@
           "message": "Označení (název) vlastního štítku k vytvoření"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "Aktualizovaný popisek (název) pro vlastní štítek"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY3VzdG9tLXRhZw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY3VzdG9tLXRhZw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -3148,7 +3148,7 @@
           "message": "Jedinečné UUID prostředku, ke kterému se má štítek přiřadit"
         },
         "app.SW5zdGFudGx5.action.YXNzaWduLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.SW5zdGFudGx5.action.YXNzaWduLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -3400,7 +3400,7 @@
           "message": "Získejte statistiky analytiky doručitelnosti do doručené pošty seskupené podle data."
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Datum zahájení"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -3412,7 +3412,7 @@
           "message": "Počáteční datum pro filtr časového rozsahu analytiky"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.ZW5kX2RhdGU.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "Koncové datum"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.ZW5kX2RhdGU.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Role, která se má přiřadit členovi pracovního prostoru"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "Křestní jméno člena pracovního prostoru"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.bGFzdF9uYW1l.short_desc": {
@@ -3820,7 +3820,7 @@
           "message": "Nová role člena pracovního prostoru"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -3832,7 +3832,7 @@
           "message": "Nové křestní jméno člena pracovního prostoru"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.bGFzdF9uYW1l.short_desc": {
@@ -4024,7 +4024,7 @@
           "message": "Filtrovat protokoly auditu podle provedené akce"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -4036,7 +4036,7 @@
           "message": "Filtrovat protokoly auditu podle typu dotčeného prostředku"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Datum zahájení"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -4048,7 +4048,7 @@
           "message": "Filtrovat protokoly auditu od tohoto data (včetně)"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kX2RhdGU.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "Koncové datum"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kX2RhdGU.short_desc": {

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.display_name": {
-          "source": "FTP Connection",
-          "message": "FTP Connection"
+          "source": "FTP connection",
+          "message": "FTP connection"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.short_desc": {
           "source": "A connection to an FTP server",
@@ -336,8 +336,8 @@
           "message": "The username for authentication; only used if no username or password is set in the URL and if the `password` option is also used"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.display_name": {
-          "source": "Filesystem Connection",
-          "message": "Filesystem Connection"
+          "source": "Filesystem connection",
+          "message": "Filesystem connection"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the local filesystem",
@@ -360,8 +360,8 @@
           "message": "Does not mark the connection as down if the filesystem location is read only, and makes the data providers that the connection returns read-only: they cannot create, delete, move, copy to or make directories in the location; use for example if the connection should point to a read-only base directory; interface directories should normally be writable"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.display_name": {
-          "source": "HTTP Connection",
-          "message": "HTTP Connection"
+          "source": "HTTP connection",
+          "message": "HTTP connection"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to a HTTP server",

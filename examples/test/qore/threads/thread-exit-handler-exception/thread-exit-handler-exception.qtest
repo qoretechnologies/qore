@@ -60,14 +60,12 @@ callee on_exit
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script;
     }
 
     constructor() : QUnit::Test("ThreadExitHandlerExceptionTest", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         script = get_script_dir() + "/ThreadExitHandlerException.q";
         foreach string mode in (ExecModeHarness::ExecModes) {
             addTestCase(mode + ": a handler's exception while the thread exits", \modeTest(), (mode,));
@@ -87,6 +85,7 @@ callee on_exit
     aotTest(int opt) {
         TmpDir tmp("qore-thread-exit-handler-exception-");
         string exe = tmp.path + DirSep + "thread-exit-handler-exception";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
             script));
         assertTrue(is_file(exe), "compiled the executable: " + out);

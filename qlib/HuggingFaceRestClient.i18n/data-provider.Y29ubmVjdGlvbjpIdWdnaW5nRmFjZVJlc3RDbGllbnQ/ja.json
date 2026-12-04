@@ -8,7 +8,7 @@
           "message": "Hugging Face REST APIへの接続。\n\nAPIキー（`apikey`として設定）が必要です。[Hugging Face設定](https://huggingface.co/settings/tokens)から取得してください。この接続は`huggingface://` URLスキームを使用し、モデル、データセット、スペースのHub APIにアクセスできます"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Hugging Face REST Connection",
+          "source": "Hugging Face REST connection",
           "message": "Hugging Face REST 接続"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {

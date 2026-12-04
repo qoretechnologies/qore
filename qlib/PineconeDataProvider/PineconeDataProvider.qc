@@ -56,7 +56,7 @@ public class PineconeDataProvider inherits DataProvider::AbstractDataProvider {
 
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "The Pinecone API key",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Pinecone API key, sent as the `Api-Key` header (NOT "
@@ -73,7 +73,7 @@ public class PineconeDataProvider inherits DataProvider::AbstractDataProvider {
                 "default_value": PineconeRestClient::PineconeRestClientBase::DefaultControlPlaneUrl,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {

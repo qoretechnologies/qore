@@ -55,7 +55,7 @@ public class QoreGuardrailTransformProcessor inherits AbstractDataProviderMLProc
         #! Constructor options
         const ConstructorOptions = {
             "text_field": <DataProviderOptionInfo>{
-                "display_name": "Text Field",
+                "display_name": "Text field",
                 "short_desc": "Which text field to check",
                 "desc": "The name of the text field in each record to evaluate "
                     "against guardrail rules.",
@@ -64,7 +64,7 @@ public class QoreGuardrailTransformProcessor inherits AbstractDataProviderMLProc
                 "input_field_names": True,
             },
             "rules": <DataProviderOptionInfo>{
-                "display_name": "Guardrail Rules",
+                "display_name": "Guardrail rules",
                 "short_desc": "List of guardrail rule configurations",
                 "desc": "A list of guardrail rule configurations. Each rule has:\n"
                     "- `type` — rule type (`pii`, `prompt_injection`, "

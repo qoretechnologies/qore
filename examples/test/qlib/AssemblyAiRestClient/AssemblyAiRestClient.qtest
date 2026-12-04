@@ -90,7 +90,7 @@ public class AssemblyAiRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("assemblyai");
-        assertEq("AssemblyAI REST Connection", info.display_name);
+        assertEq("AssemblyAI REST connection", info.display_name);
         assertTrue(info.schemes.assemblyai);
         assertEq("apikey", info.required_options);
     }

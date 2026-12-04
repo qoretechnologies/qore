@@ -60,13 +60,13 @@ public class ClickFunnelsFormSubmissionDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the submission was created",
                 "desc": "The timestamp when the form was submitted",
             },
             "updated_at": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the submission was last updated",
                 "desc": "The timestamp when the submission was last updated",
             },

@@ -163,6 +163,8 @@ public:
 #endif
         int err;
         bool read_done;
+        // the ends recorded before the read (see qore_qf_private::clearFifoEndRead())
+        uint64_t seq = qore_qf_private::fifoSeqBeforeRead();
         ssize_t rc = qore_file_stream_read_now(fd, ptr, static_cast<size_t>(limit), err, &read_done);
         if (rc < 0) {
             xsink->raiseException("FILE-READ-ERROR", "read failed: %s", strerror(err));
@@ -170,7 +172,7 @@ public:
         }
         if (read_done) {
             // the end of a named pipe is recorded for the waits on the stream's descriptor
-            f.priv->noteReadResult(rc, static_cast<size_t>(limit));
+            f.priv->noteReadResult(rc, static_cast<size_t>(limit), seq);
         }
         return rc;
     }
@@ -198,10 +200,12 @@ private:
         }
         int err;
         bool read_done;
+        // the ends recorded before the read (see qore_qf_private::clearFifoEndRead())
+        uint64_t seq = qore_qf_private::fifoSeqBeforeRead();
         ssize_t rc = qore_file_stream_read_now(f.getFD(), p + 1, static_cast<size_t>(limit - 1), err, &read_done);
         if (read_done) {
             // the end of a named pipe is recorded for the waits on the stream's descriptor
-            f.priv->noteReadResult(rc, static_cast<size_t>(limit - 1));
+            f.priv->noteReadResult(rc, static_cast<size_t>(limit - 1), seq);
         }
         return rc > 0 ? 1 + rc : 1;
     }

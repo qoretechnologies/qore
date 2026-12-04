@@ -193,7 +193,7 @@ class RecursiveClosureLocalsTest inherits QUnit::Test {
     private compiled() {
         TmpDir dir("qore-recursive-locals-aot-");
         string executable = dir.path + "/recursive-locals";
-        run((ENV.QCC ?? lib_dir + "/qcc", "-O3", "--strip-source",
+        run((TestInterpreter::require_qcc_compiler(), "-O3", "--strip-source",
             "--parse-option=PO_ENABLE_DEBUG", "-o", executable, source));
         assertEq("recursive-closure-locals: ok\n", run((executable,)));
     }

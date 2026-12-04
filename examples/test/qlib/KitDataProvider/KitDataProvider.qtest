@@ -232,6 +232,8 @@ public class KitDataProviderTest inherits QUnit::Test {
     }
 
     metadataTests() {
+        assertEq("Sort order", DataProviderActionCatalog::getAppActionEx("Kit", "list-subscribers")
+            .options{"sort_order"}.display_name);
         *hash<auto> app = DataProviderActionCatalog::getApp("Kit");
         assertEq(True, app.val(), "Kit app registered in action catalog");
         assertEq("Kit", app.display_name);
@@ -275,6 +277,8 @@ public class KitDataProviderTest inherits QUnit::Test {
     }
 
     dataTypeTests() {
+        assertEq("Created at",
+            (new KitTagDataType()).getFields(){"created_at"}.getDisplayName());
         KitDataProvider::KitSubscriberDataType sub_type();
         hash<auto> fields = sub_type.getFields();
         assertEq(True, fields.hasKey("id"), "subscriber type has id field");
@@ -351,7 +355,7 @@ public class KitDataProviderTest inherits QUnit::Test {
             "kitrest scheme registered");
 
         hash<auto> scheme = ConnectionSchemeCache::getScheme("kitrest");
-        assertEq("Kit REST Connection", scheme.display_name);
+        assertEq("Kit REST connection", scheme.display_name);
     }
 
     #! Requests against a local server

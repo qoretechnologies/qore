@@ -288,7 +288,7 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Window Size",
+                "display_name": "Window size",
                 "short_desc": "Number of records in each analytics window",
                 "desc": "The number of records to accumulate in each analytics window; "
                     "for window-level processors, an event is emitted when the window is full; "

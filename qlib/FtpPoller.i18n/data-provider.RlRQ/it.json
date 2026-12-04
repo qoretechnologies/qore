@@ -76,7 +76,7 @@
           "message": "Un intero che indica l'età minima del file in secondi prima che venga verificato; serve a ovviare a operazioni di trasferimento file non atomiche.\n\nSe questa opzione è necessaria, impostarla su un valore superiore al tempo massimo previsto per il trasferimento di un file"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Ordina in modo decrescente; se non specificato, si presuppone un ordinamento crescente se viene fornito un `sort_type`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.display_name": {
-          "source": "Sort Type",
+          "source": "Sort type",
           "message": "Tipo di ordinamento"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.short_desc": {

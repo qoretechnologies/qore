@@ -71,7 +71,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
         */
         const ConstructorOptions = {
             "backend_type": <DataProviderOptionInfo>{
-                "display_name": "Backend Type",
+                "display_name": "Backend type",
                 "short_desc": "Storage backend type for the model registry",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The type of storage backend to use: 'filesystem' (default), "
@@ -81,42 +81,42 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "default_value": "filesystem",
             },
             "registry_path": <DataProviderOptionInfo>{
-                "display_name": "Registry Path",
+                "display_name": "Registry path",
                 "short_desc": "Filesystem path to the model registry",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Base directory path for the filesystem-backed model "
                     "registry; required when backend_type is 'filesystem'.",
             },
             "registry_datasource": <DataProviderOptionInfo>{
-                "display_name": "Registry Datasource",
+                "display_name": "Registry datasource",
                 "short_desc": "Database datasource for database backend",
                 "type": AbstractDataProviderTypeMap."any",
                 "desc": "An AbstractDatasource object for database storage; "
                     "required when backend_type is 'database'.",
             },
             "registry_table_prefix": <DataProviderOptionInfo>{
-                "display_name": "Registry Table Prefix",
+                "display_name": "Registry table prefix",
                 "short_desc": "Table name prefix for database backend",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Prefix for database table names (default 'ml_'); "
                     "only used with backend_type 'database'.",
             },
             "registry_rest_client": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "REST client object for REST backend",
                 "type": AbstractDataProviderTypeMap."any",
                 "desc": "A REST client object with get/post/put/del methods; "
                     "required when backend_type is 'rest'.",
             },
             "registry_rest_base_path": <DataProviderOptionInfo>{
-                "display_name": "REST Base Path",
+                "display_name": "REST base path",
                 "short_desc": "Base path for REST API endpoints",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Base URL path for model registry REST endpoints "
                     "(e.g., '/models'); required when backend_type is 'rest'.",
             },
             "model_name": <DataProviderOptionInfo>{
-                "display_name": "Model Name",
+                "display_name": "Model name",
                 "short_desc": "Name of the model in the registry",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The registered model name to load for inference.",
@@ -143,7 +143,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "desc": "Optional tenant identifier to scope registry access.",
             },
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Input Fields",
+                "display_name": "Input fields",
                 "short_desc": "Fields to use as model input features",
                 "type": new SoftListDataType(AbstractDataProviderTypeMap."string", True),
                 "desc": "List of field names from each record to pass as input "
@@ -155,7 +155,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "input_field_names": True,
             },
             "input_tensor": <DataProviderOptionInfo>{
-                "display_name": "Input Tensor Name",
+                "display_name": "Input tensor name",
                 "short_desc": "ONNX model input tensor name",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Name of the ONNX input tensor to receive the feature matrix. "
@@ -163,7 +163,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                     "is used. This option is ignored for native Qore ML models.",
             },
             "input_map": <DataProviderOptionInfo>{
-                "display_name": "Input Tensor Field Map",
+                "display_name": "Input tensor field map",
                 "short_desc": "Map ONNX input tensors to record fields",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "A hash mapping ONNX input tensor names to field lists. Use this for "
@@ -175,7 +175,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "example_value": {"X": ("x", "y")},
             },
             "output_names": <DataProviderOptionInfo>{
-                "display_name": "Output Tensor Names",
+                "display_name": "Output tensor names",
                 "short_desc": "Only materialize selected ONNX outputs",
                 "type": new SoftListDataType(AbstractDataProviderTypeMap."string", True),
                 "desc": "Optional ONNX output tensor names to request from registry-backed "
@@ -186,7 +186,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "example_value": ("probabilities",),
             },
             "prompt_field": <DataProviderOptionInfo>{
-                "display_name": "Prompt Field",
+                "display_name": "Prompt field",
                 "short_desc": "Record field containing text-generation prompts",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Input record field used as the prompt for registry ONNX packages "
@@ -197,7 +197,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "example_value": "prompt",
             },
             "max_new_tokens": <DataProviderOptionInfo>{
-                "display_name": "Maximum New Tokens",
+                "display_name": "Maximum new tokens",
                 "short_desc": "Maximum generated tokens per prompt",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Maximum number of tokens to generate for registry ONNX "
@@ -206,7 +206,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "example_value": 32,
             },
             "stop_token_ids": <DataProviderOptionInfo>{
-                "display_name": "Stop Token IDs",
+                "display_name": "Stop token IDs",
                 "short_desc": "Token IDs that stop causal-LM generation",
                 "type": AbstractDataProviderTypeMap."*list",
                 "desc": "Optional list of token IDs that stop registry ONNX `causal-lm` "
@@ -215,7 +215,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "example_value": (3,),
             },
             "registry_tokenizer_artifact_name": <DataProviderOptionInfo>{
-                "display_name": "Tokenizer Artifact Name",
+                "display_name": "Tokenizer artifact name",
                 "short_desc": "Tokenizer artifact name in the registry package",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional `tokenizer.json` artifact name to load from the model "
@@ -224,7 +224,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "example_value": "tokenizer.json",
             },
             "output_mode": <DataProviderOptionInfo>{
-                "display_name": "Output Mode",
+                "display_name": "Output mode",
                 "short_desc": "How to return registry model results",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Controls the output representation. `events` preserves the existing "
@@ -235,14 +235,14 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "default_value": "events",
                 "example_value": "columns",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "events", "display_name": "Event Records"},
-                    <AllowedValueInfo>{"value": "columns", "display_name": "Column Output"},
-                    <AllowedValueInfo>{"value": "dataframe", "display_name": "DataFrame Columns"},
-                    <AllowedValueInfo>{"value": "tensor", "display_name": "Tensor Output"},
+                    <AllowedValueInfo>{"value": "events", "display_name": "Event records"},
+                    <AllowedValueInfo>{"value": "columns", "display_name": "Column output"},
+                    <AllowedValueInfo>{"value": "dataframe", "display_name": "DataFrame columns"},
+                    <AllowedValueInfo>{"value": "tensor", "display_name": "Tensor output"},
                 ),
             },
             "include_input_fields": <DataProviderOptionInfo>{
-                "display_name": "Include Input Fields",
+                "display_name": "Include input fields",
                 "short_desc": "Whether compact output includes original feature columns",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "When `output_mode` is `columns` or `dataframe`, include the original "
@@ -253,14 +253,14 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "example_value": False,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Window Size",
+                "display_name": "Window size",
                 "short_desc": "Number of records per processing batch",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Number of records to accumulate before processing. "
                     "Default: 100.",
             },
             "include_diagnostics": <DataProviderOptionInfo>{
-                "display_name": "Include Diagnostics",
+                "display_name": "Include diagnostics",
                 "short_desc": "Attach runtime diagnostics to output events",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "When output mode is `events`, include current ONNX inference "

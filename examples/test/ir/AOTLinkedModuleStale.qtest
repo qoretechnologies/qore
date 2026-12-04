@@ -25,7 +25,6 @@
 class AOTLinkedModuleStaleTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
         #! the source module directory
@@ -37,8 +36,6 @@ class AOTLinkedModuleStaleTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTLinkedModuleStaleTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("a current linked module is loaded", \currentTest());
@@ -100,7 +97,7 @@ class AOTLinkedModuleStaleTest inherits QUnit::Test {
     private compileLinked(bool link = True) {
         string qmod = build_dir + "/Linked.qmod";
         string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -m --depfile=%s.d --depfile-module-deps=source -o %s %s",
-            env, src_dir, qcc_bin, qmod, qmod, src_dir + "/Linked.qm"));
+            env, src_dir, TestInterpreter::require_qcc_compiler(), qmod, qmod, src_dir + "/Linked.qm"));
         assertTrue(is_file(qmod), "compiled Linked.qmod: " + out);
         assertTrue(is_file(qmod + ".d"), "depfile written: " + out);
         if (link) {
@@ -258,6 +255,7 @@ class AOTLinkedModuleStaleTest inherits QUnit::Test {
         write(mod_dir + "/Part.qc", "public namespace Split { public string sub value() { return \"v1\"; } }\n");
         mkdir(build_dir + "/Split");
         string qmod = build_dir + "/Split/Split.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -m -o %s %s", env, src_dir, qcc_bin, qmod, mod_dir));
         assertTrue(is_file(qmod), "compiled Split.qmod: " + out);
         assertEq(0, system(sprintf("ln -s '%s' '%s/Split.qmod'", qmod, mod_dir)), "link Split.qmod");

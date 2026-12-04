@@ -485,7 +485,7 @@ public class GitLabManifest {
 
         #! Overlay shared by the \c per_page option of every listing action
         const PerPageOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Per Page",
+            "display_name": "Per page",
             "short_desc": "How many records to return, up to 100",
             "desc": "How many records to return in one request, up to GitLab's maximum of `100`.\n\n"
                 "The total and the next page are reported in the `X-Total`, `X-Page` and `X-Next-Page` "

@@ -1,0 +1,523 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires ProviderIndexUtil
+%requires Logger
+
+%requires yaml
+
+%exec-class ProviderIndexRoutingChecksumTest
+
+#! Tests the checksum of the routing index of a published data provider index
+/** The checksum is verified with the bytes of the routing index file, never with a serialization of the parsed index,
+    so that a change of the YAML emitter cannot invalidate an index on disk (see design/provider-index-routing.md).
+
+    Most cases use the multi-line key fixture, a version 4 index with a canonical index file only, which is read
+    without MessagePack; the cases that read a metadata cache or write an index with the module's writer need it.
+*/
+public class ProviderIndexRoutingChecksumTest inherits QUnit::Test {
+    private {
+        const RoutingFile = "qore-routing-index.yaml";
+
+        # the develop fixture: a version 4 index with a metadata cache, written by an emitter that does not quote
+        # mapping keys that resemble scalars of other types, such as "null"
+        const DevelopFixture = "ProviderIndexDevelopFixture";
+        const DevelopFixtureFileSha256 = "35dfb6018eb18370e48d9717e5d7c46be91ed26d94b8ed4c898e27219612548b";
+        const DevelopFixtureRoutingSha256 = "9faae33586c84721df840123843916c925ad9c858afcc83554bd99d21ef71e24";
+
+        # the multi-line key fixture: a version 4 index published by the version 4 writer
+        # (ProviderIndexUtil::writeDataProviderIndexByApp()) with a factory name that has a line feed, which the
+        # emitter writes as a single-quoted key with an empty line, and a canonical index file only
+        const MultiLineFixture = "ProviderIndexMultiLineKeyFixture";
+        const MultiLineFixtureFileSha256 = "28140ee41e4acfa2c7fede8623847e9ff3faf98e0bff62677c5d91339df09060";
+        const MultiLineKey = "\n  ? 'alpha\n\n    beta'\n";
+        # the same as a version 4 index with a metadata cache and no canonical index file, so that it is read only
+        # from its compact files
+        const MultiLineCacheFixture = "ProviderIndexMultiLineKeyCacheFixture";
+        const MultiLineCacheFixtureFileSha256 = "073a13096a8c606664dffa943617b36c169774a87543fda687482e4daa80ef19";
+
+        const App = "QoreTestRoutingChecksum";
+        const Module = "QoreTestRoutingChecksumModule";
+        # mapping keys that a YAML 1.2 core schema reader resolves as other types when they are not quoted
+        const ScalarKeys = ("null", "true", "1", "0x1f", ".inf");
+        # mapping keys with line feeds, which the emitter writes in single-quoted style with an empty line for each
+        const LineFeedKeys = ("a\nb", "c\n\nd", "e\n", "  f\ng  ", "'h'\n\"i\"");
+    }
+
+    constructor() : Test("ProviderIndex routing checksum test", "1.0") {
+        addTestCase("a version 4 index with a multi-line key written by the version 4 writer is verified",
+            \multiLineFixtureTest());
+        addTestCase("a version 4 index with a multi-line key and a metadata cache only is verified",
+            \multiLineCacheFixtureTest());
+        addTestCase("a version 4 index with a bare scalar-like key is verified", \developFixtureTest());
+        addTestCase("version 2, 3 and 4 indexes as written by their writers are verified", \legacyVersionsTest());
+        addTestCase("a version 4 index that cannot be split strictly is rejected", \strictLegacySplitTest());
+        addTestCase("a version 5 index is verified", \fileChecksumTest());
+        addTestCase("a corrupt version 5 index is rejected", \corruptTest());
+        addTestCase("a version 5 index with a misplaced or repeated checksum is rejected", \checksumLineTest());
+        addTestCase("carriage returns are rejected", \carriageReturnTest());
+        addTestCase("an unsupported version is rejected", \unsupportedVersionTest());
+        addTestCase("a version 5 index is written and read", \roundTripTest());
+
+        set_return_value(main());
+    }
+
+    multiLineFixtureTest() {
+        string dir = copyFixture(MultiLineFixture);
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+
+        string text = readRoutingIndex(dir);
+        assertEq(MultiLineFixtureFileSha256, digest("sha256", text).toHex(), "the fixture is unchanged");
+        assertRegex("\nversion: 4\n", text);
+        assertEq(1, countOf(text, MultiLineKey), "the key is written with an empty line");
+
+        assertReadable("the multi-line key fixture");
+        assertEq(("alpha\nbeta",), ProviderIndexUtil::getIndexedFactories(), "the multi-line key is read");
+
+        assertRejected(dir, replaceOnce(text, "    beta'", "    betb'"), "one changed byte in the key");
+        assertRejected(dir, replaceOnce(text, MultiLineKey, "\n  ? 'alpha\n    beta'\n"), "a removed empty line");
+        assertRejected(dir, replaceOnce(text, MultiLineKey, "\n  ? 'alpha\n\n\n    beta'\n"), "an added empty line");
+        assertRejected(dir, replaceOnce(text, "\ndata_size: 210\n", "\ndata_size: 211\n"), "a changed member");
+
+        writeRoutingIndex(dir, text);
+        assertReadable("the restored fixture");
+    }
+
+    multiLineCacheFixtureTest() {
+        checkMessagePack();
+        string dir = copyFixture(MultiLineCacheFixture);
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+
+        string text = readRoutingIndex(dir);
+        assertEq(MultiLineCacheFixtureFileSha256, digest("sha256", text).toHex(), "the fixture is unchanged");
+        assertEq(1, countOf(text, MultiLineKey), "the key is written with an empty line");
+        assertRegex("\ncanonical_yaml: false\nmetadata_cache_version: 10\n", text);
+        assertFalse(is_file(dir + DirSep + "qore-data-index.yaml"), "there is no canonical index file");
+
+        assertReadable("the multi-line key fixture with a metadata cache");
+        assertEq(("alpha\nbeta",), ProviderIndexUtil::getIndexedFactories(), "the multi-line key is read");
+        assertEq("App", ProviderIndexUtil::tryGetAppInfo("App").name, "the app is read from the metadata cache");
+
+        assertRejected(dir, replaceOnce(text, "    beta'", "    betb'"), "one changed byte in the key");
+        assertRejected(dir, replaceOnce(text, MultiLineKey, "\n  ? 'alpha\n    beta'\n"), "a removed empty line");
+
+        writeRoutingIndex(dir, text);
+        assertReadable("the restored fixture");
+    }
+
+    developFixtureTest() {
+        checkMessagePack();
+        string dir = copyFixture(DevelopFixture);
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+
+        string text = readRoutingIndex(dir);
+        assertEq(DevelopFixtureFileSha256, digest("sha256", text).toHex(), "the fixture is unchanged");
+        assertRegex("\n  null: \"DataProvider\"\n", text, "the fixture has a bare scalar-like key");
+        assertRegex("\nversion: 4\n", text);
+        assertRegex("\nrouting_sha256: \"" + DevelopFixtureRoutingSha256 + "\"\n$", text);
+
+        assertReadable("the develop fixture");
+        assertTrue(inlist("null", ProviderIndexUtil::getIndexedFactories()), "the bare null key is a factory name");
+
+        assertRejected(dir, replaceOnce(text, "\"A2aClientDataProvider\"", "\"A2aClientDataProviderX\""),
+            "a changed value");
+        assertRejected(dir, replaceOnce(text, "\n  null: ", "\n  nul: "), "a changed key");
+        assertRejected(dir, replaceOnce(text, "\ncanonical_yaml: false\n", "\ncanonical_yaml: true\n"),
+            "a changed member");
+        assertRejected(dir, replaceOnce(text, "\naltmap: {}\n", "\n"), "a removed member");
+
+        writeRoutingIndex(dir, text);
+        assertReadable("the restored fixture");
+    }
+
+    legacyVersionsTest() {
+        string dir = copyFixture(MultiLineFixture);
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+
+        foreach int version in (2, 3, 4) {
+            string text = getLegacyRoutingIndex(dir, version);
+            writeRoutingIndex(dir, text);
+            assertReadable(sprintf("version %d", version));
+            assertEq(("alpha\nbeta",), ProviderIndexUtil::getIndexedFactories(), sprintf("version %d", version));
+            assertRejected(dir, replaceOnce(text, "    beta'", "    betb'"),
+                sprintf("version %d: one changed byte in a key", version));
+            assertRejected(dir, replaceOnce(text, sprintf("\nversion: %d\n", version),
+                sprintf("\nversion: %d\n", version == 4 ? 3 : version + 1)),
+                sprintf("version %d: a changed version", version));
+        }
+    }
+
+    strictLegacySplitTest() {
+        string dir = copyFixture(MultiLineFixture);
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+        string text = readRoutingIndex(dir);
+        assertReadable("the fixture");
+
+        # each of these changes leaves the text of the hashed blocks unchanged, so the checksum would match if the
+        # lines were skipped
+        assertRejected(dir, "# comment\n" + text, "a leading comment");
+        assertRejected(dir, replaceOnce(text, "\nappmap:\n", "\n# comment\nappmap:\n"), "a comment between blocks");
+        assertRejected(dir, "---\n" + text, "a document start marker");
+        assertRejected(dir, text + "...\n", "a document end marker");
+        assertRejected(dir, "\n" + text, "an empty line before the first block");
+        assertRejected(dir, text + "\n", "an empty line after the checksum");
+        assertRejected(dir, replaceOnce(text, "\nrouting_sha256:", "\nextra: 1\nrouting_sha256:"),
+            "an unknown member");
+        assertRejected(dir, replaceOnce(text, "\nappmap:\n", "\n\tx: 1\nappmap:\n"), "a line indented with a tab");
+        assertRejected(dir, text + "  x: 1\n", "a line indented under the checksum");
+        assertRejected(dir, text.substr(0, -1), "a missing final line break");
+        # a column 0 line after a line that looks like the start of a block scalar does not belong to the scalar
+        assertRejected(dir, replaceOnce(text, "\nappmap:\n", "\n  note: |\nfree text in the scalar\nappmap:\n"),
+            "a column 0 line in a block scalar");
+        assertRejected(dir, replaceOnce(text, "\nappmap:\n", "\n  note: |\nversion: 4\nappmap:\n"),
+            "a repeated member in a block scalar");
+        assertRejected(dir, replaceOnce(text, "\nappmap:\n", "\n  note: |\n\nappmap:\n"),
+            "an empty line in a block scalar");
+
+        writeRoutingIndex(dir, text);
+        assertReadable("the restored fixture");
+    }
+
+    fileChecksumTest() {
+        string dir = copyFixture(MultiLineFixture);
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+
+        string text = getRoutingIndex(dir);
+        assertRegex("\nversion: 5\n", text);
+        assertEq(1, countOf(text, MultiLineKey), "the key is written with an empty line");
+        writeRoutingIndex(dir, text);
+        assertReadable("a version 5 index");
+        assertEq(("alpha\nbeta",), ProviderIndexUtil::getIndexedFactories());
+
+        # a factory named like the checksum is not a member of the index
+        string body = getBody(text);
+        string nested = replaceOnce(body, "\nappmap:\n", "\n  routing_sha256: \"" + Module + "\"\nappmap:\n");
+        writeRoutingIndex(dir, nested + checksumLine(nested));
+        assertReadable("a factory named like the checksum");
+    }
+
+    corruptTest() {
+        string dir = copyFixture(MultiLineFixture);
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+
+        string text = getRoutingIndex(dir);
+        assertRejected(dir, replaceOnce(text, "    beta'", "    betb'"), "one changed byte in a key");
+        assertRejected(dir, replaceOnce(text, MultiLineKey, "\n  ? 'alpha\n    beta'\n"), "a removed empty line");
+        assertRejected(dir, replaceOnce(text, "\nversion: 5\n", "\nversion: 5\nextra: 1\n"), "an added member");
+        # the same key in another style decodes to the same index, but its bytes differ
+        assertRejected(dir, replaceOnce(text, MultiLineKey, "\n  ? \"alpha\\nbeta\"\n"), "a changed key style");
+        string sha256 = (text =~ x/routing_sha256: "([0-9a-f]{64})"\n$/)[0];
+        assertRejected(dir, replaceOnce(text, sha256, sha256.upr()), "a checksum in upper case");
+        assertRejected(dir, replaceOnce(text, sha256, sha256.substr(1) + (sha256[0] == "0" ? "1" : "0")),
+            "a changed checksum");
+
+        writeRoutingIndex(dir, text);
+        assertReadable("the restored index");
+    }
+
+    checksumLineTest() {
+        string dir = copyFixture(MultiLineFixture);
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+
+        string text = getRoutingIndex(dir);
+        string body = getBody(text);
+        string line = text.substr(body.size());
+
+        # the checksum is valid in each case, but its line is not the only last line
+        assertRejected(dir, text.substr(0, -1), "a missing final line break");
+        assertRejected(dir, text + "\n", "an empty line after the checksum");
+        assertRejected(dir, text + "x: 1\n", "a line after the checksum");
+        assertRejected(dir, line + body, "the checksum on the first line");
+        assertRejected(dir, body + "  " + line, "an indented checksum");
+        assertRejected(dir, body + sprintf("routing_sha256: %s\n", digest("sha256", body).toHex()),
+            "an unquoted checksum");
+        # a second member that decodes to the name of the checksum, in the hashed bytes
+        foreach string key in ("routing_sha256", "\"routing_sha256\"", "'routing_sha256'", "\"routing\\x5fsha256\"",
+                "? routing_sha256\n") {
+            string member = sprintf("%s: \"%s\"\n", key, strmul("0", 64));
+            string doubled = member + body;
+            assertRejected(dir, doubled + checksumLine(doubled), sprintf("a second checksum member %y", key));
+        }
+
+        writeRoutingIndex(dir, body + checksumLine(body));
+        assertReadable("the checksummed body");
+    }
+
+    carriageReturnTest() {
+        string dir = copyFixture(MultiLineFixture);
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+
+        string legacy = readRoutingIndex(dir);
+        assertRejected(dir, replace(legacy, "\n", "\r\n"), "version 4 with CRLF line breaks");
+
+        # the checksum matches the bytes before the last line, but carriage returns are never accepted
+        string body = replace(getBody(getRoutingIndex(dir)), "\n", "\r\n");
+        assertRejected(dir, body + checksumLine(body), "version 5 with CRLF line breaks");
+        string cr = replaceOnce(getBody(getRoutingIndex(dir)), "\nversion: 5\n", "\nversion: 5\r\n");
+        assertRejected(dir, cr + checksumLine(cr), "version 5 with one carriage return");
+    }
+
+    unsupportedVersionTest() {
+        string dir = copyFixture(MultiLineFixture);
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+
+        # a newer version with a valid checksum is rejected as unsupported, as earlier readers reject version 5
+        string body = replaceOnce(getBody(getRoutingIndex(dir)), "\nversion: 5\n", "\nversion: 6\n");
+        assertRejected(dir, body + checksumLine(body), "version 6", "unsupported version \\(6\\)");
+        body = replaceOnce(getBody(getRoutingIndex(dir)), "\nversion: 5\n", "\nversion: 1\n");
+        assertRejected(dir, body + checksumLine(body), "version 1");
+    }
+
+    roundTripTest() {
+        checkMessagePack();
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+
+        foreach list<string> factories in ((ScalarKeys, LineFeedKeys)) {
+            foreach bool canonical in ((False, True)) {
+                string what = sprintf("%y canonical: %y", factories, canonical);
+                writeTestIndex(factories, canonical);
+                string text = readRoutingIndex(dir);
+                assertRegex("\nversion: 5\n", text, what);
+                # the last line holds the checksum of the bytes before it
+                string body = getBody(text);
+                assertEq(checksumLine(body), text.substr(body.size()), what);
+                assertEq(0, countOf(body, "\nrouting_sha256:"), what + ": no other line names the checksum");
+                assertReadable(what);
+                assertEq(sort(factories), ProviderIndexUtil::getIndexedFactories(), what);
+                assertEq(App, ProviderIndexUtil::tryGetAppInfo(App).name, what);
+            }
+        }
+        assertRegex("\n\n", readRoutingIndex(dir), "keys with line feeds are written with empty lines");
+    }
+
+    #! Skips the test case if the module cannot read or write a metadata cache
+    private checkMessagePack() {
+        if (!ProviderIndexUtil::hasMessagePack()) {
+            testSkip("no MessagePack support");
+        }
+    }
+
+    #! Asserts that the published index is read without an error
+    private assertReadable(string what) {
+        hash<ProviderIndexReloadInfo> info = ProviderIndexUtil::reloadIndex();
+        assertTrue(info.reloaded, sprintf("%s: reloaded: %y", what, info.error));
+        assertNothing(ProviderIndexUtil::getIndexReadError(), what + ": no read error");
+        assertEq(digest("sha256", readRoutingIndex(getenv(ProviderIndexEnvVar))).toHex(),
+            ProviderIndexUtil::getIndexSha256(), what + ": the published routing index is used");
+    }
+
+    #! Publishes the given routing index and asserts that it is rejected as corrupt
+    /** An index with a canonical index file is then read from that file, and one without keeps the index read
+        before; in both cases the routing index is not used, and the error is logged
+    */
+    private assertRejected(string dir, string text, string what, string error = "corrupt|cannot read") {
+        writeRoutingIndex(dir, text);
+        LogCapture log();
+        Logger logger("provider-index-routing-checksum-test", LoggerLevel::LevelAll);
+        logger.addAppender(log);
+        ProviderIndexUtil::setGlobalLogger(logger);
+        on_exit ProviderIndexUtil::setGlobalLogger();
+        hash<ProviderIndexReloadInfo> info = ProviderIndexUtil::reloadIndex();
+        # the routing index is read for the index and for its digest, so the error can be logged more than once
+        list<string> errors = log.getMessages("PROVIDER-INDEX-ERROR: (the routing index .* is corrupt or has an "
+            "unsupported version|cannot read the routing index)");
+        assertTrue(errors.size() > 0, what + ": the routing index is rejected");
+        assertRegex(error, errors[0] ?? "", what + ": the reason");
+        assertNeq(digest("sha256", text).toHex(), ProviderIndexUtil::getIndexSha256(),
+            what + ": the routing index is not used");
+        if (is_file(dir + DirSep + "qore-data-index.yaml")) {
+            assertTrue(info.reloaded, what + ": the canonical index file is read instead");
+            assertNothing(ProviderIndexUtil::getIndexSha256(), what + ": the index is read from its canonical file");
+        } else {
+            assertFalse(info.reloaded, what + ": not reloaded");
+            assertRegex("routing index.*corrupt", info.error, what + ": the reload reports the error");
+        }
+    }
+
+    #! Returns a routing index of the given version for the canonical index in the given directory
+    /** The index is written as the writer of the version wrote it: the members in the order in which the writer
+        added them, and the checksum computed separately from the YAML of the members in the checksum order
+    */
+    private static string getLegacyRoutingIndex(string dir, int version) {
+        hash<auto> fixture = getFixtureMembers(dir);
+        hash<auto> sidecar = fixture{"factorymap", "appmap", "schememap"} + {"version": version};
+        hash<auto> payload = sidecar;
+        if (version == 4) {
+            sidecar.altmap = {};
+        }
+        sidecar.data_sha256 = payload.data_sha256 = fixture.data_sha256;
+        if (version > 2) {
+            sidecar.data_size = payload.data_size = fixture.data_size;
+            sidecar.canonical_yaml = payload.canonical_yaml = True;
+        }
+        if (version == 4) {
+            payload.altmap = {};
+        }
+        sidecar.routing_sha256 = digest("sha256", make_yaml(payload, BlockStyle)).toHex();
+        return make_yaml(sidecar, BlockStyle);
+    }
+
+    #! Returns a version 5 routing index for the canonical index in the given directory, as the writer writes it
+    private static string getRoutingIndex(string dir) {
+        hash<auto> fixture = getFixtureMembers(dir);
+        string body = make_yaml(fixture{"factorymap", "appmap", "schememap"} + {
+            "version": 5,
+            "altmap": {},
+            "data_sha256": fixture.data_sha256,
+            "data_size": fixture.data_size,
+            "canonical_yaml": True,
+        }, BlockStyle);
+        return body + checksumLine(body);
+    }
+
+    #! Returns the members of the fixture's routing index
+    private static hash<auto> getFixtureMembers(string dir) {
+        return parse_yaml(ReadOnlyFile::readTextFile(normalize_dir(get_script_dir()) + DirSep + MultiLineFixture
+            + DirSep + RoutingFile));
+    }
+
+    #! Returns the text of a routing index before its last line
+    private static string getBody(string text) {
+        return text.substr(0, text.rfind("\n", text.size() - 2) + 1);
+    }
+
+    #! Returns the last line of a version 5 routing index with the given hashed bytes
+    private static string checksumLine(string hashed) {
+        return sprintf("routing_sha256: \"%s\"\n", digest("sha256", hashed).toHex());
+    }
+
+    #! Returns the number of occurrences of the given text
+    private static int countOf(string text, string str) {
+        int n = 0;
+        int pos = 0;
+        while ((pos = text.find(str, pos)) >= 0) {
+            ++n;
+            pos += str.size();
+        }
+        return n;
+    }
+
+    #! Replaces the only occurrence of the given text
+    private static string replaceOnce(string text, string old, string repl) {
+        if (countOf(text, old) != 1) {
+            throw "TEST-ERROR", sprintf("%y does not occur exactly once", old);
+        }
+        int pos = text.find(old);
+        return text.substr(0, pos) + repl + text.substr(pos + old.size());
+    }
+
+    #! Copies the given fixture to a new directory, so that the test cannot change the committed files
+    private static string copyFixture(string name) {
+        string src = normalize_dir(get_script_dir()) + DirSep + name;
+        string dir = make_tmp_dir();
+        Dir d();
+        d.chdir(src);
+        foreach string file in (d.listFiles()) {
+            copy_file(src + DirSep + file, dir + DirSep + file);
+        }
+        return dir;
+    }
+
+    #! Publishes an index with the given factory names and one app with the module's writer
+    private static writeTestIndex(list<string> factories, bool canonical) {
+        ProviderIndexUtil::writeDataProviderIndexByApp({
+            "factorymap": (map {$1: Module}, factories),
+            "appmap": {App: {Module: True}},
+            "schememap": {"null": {Module: True}},
+            "appinfomap": {App: {"name": App}},
+        }, (App,), *hash<auto> sub (string app) { return {}; }, 0s, {}, canonical);
+    }
+
+    #! Returns the routing index in the given directory
+    private static string readRoutingIndex(string dir) {
+        return ReadOnlyFile::readTextFile(dir + DirSep + RoutingFile);
+    }
+
+    #! Replaces the routing index in the given directory
+    private static writeRoutingIndex(string dir, string text) {
+        File f();
+        f.open2(dir + DirSep + RoutingFile, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+        f.close();
+    }
+
+    #! Makes the given directory the index directory; returns code that restores the previous directory
+    private static code<nothing()> useIndexDir(string dir) {
+        bool had_env = exists ENV{ProviderIndexEnvVar};
+        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
+        ProviderIndexUtil::setEnvironmentVariable(dir);
+        resetIndexState();
+        return sub () {
+            if (had_env) {
+                ProviderIndexUtil::setEnvironmentVariable(old_env);
+            } else {
+                unsetenv(ProviderIndexEnvVar);
+                remove ENV{ProviderIndexEnvVar};
+            }
+            resetIndexState();
+        };
+    }
+
+    #! Discards the index state of the process, so the next lookup reads the published index from its files
+    private static resetIndexState() {
+        ProviderIndexUtil::setBuildMode(True);
+        ProviderIndexUtil::setBuildMode(False);
+    }
+}
+
+#! Captures the messages logged by the module
+class LogCapture inherits LoggerAppenderWithLayout {
+    private {
+        list<string> messages = ();
+        Mutex mtx();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != LoggerAppender::EVENT_LOG) {
+            return;
+        }
+        AutoLock al(mtx);
+        push messages, params.toString();
+    }
+
+    #! Returns the messages matching the given regular expression
+    list<string> getMessages(string pattern) {
+        AutoLock al(mtx);
+        return (map $1, messages, regex($1, pattern)) ?? ();
+    }
+}

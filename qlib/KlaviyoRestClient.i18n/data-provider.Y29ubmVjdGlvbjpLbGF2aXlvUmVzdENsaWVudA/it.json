@@ -8,7 +8,7 @@
           "message": "Una connessione a [Klaviyo](https://www.klaviyo.com) per profili, liste, segmenti, tag, campagne, eventi e sottoscrizioni.\n\n**Autenticazione** è il flusso di autorizzazione OAuth2 con `oauth2_client_id` e `oauth2_client_secret` da un'app registrata nel portale sviluppatori di Klaviyo. Klaviyo richiede PKCE e utilizza le credenziali client come autenticazione HTTP basic nell'endpoint del token, entrambi impostati di default. Gli ambiti richiesti sono quelli posseduti dall'app registrata; chiedere uno al di fuori di questo insieme fallisce l'autorizzazione prima che l'utente veda uno schermo di consenso.\n\nUn **chiave API privata** funziona come alternativa per un'integrazione che serve sempre un solo account: impostare `token` sulla chiave e `token_type` su `Klaviyo-API-Key`, che è come Klaviyo scrive questo credenziale. Ha tutti i permessi dell'account e non può essere limitato, quindi preferire OAuth2 quando entrambi sono disponibili.\n\n**La revisione dell'API viene inviata in ogni chiamata** come `revision: 2026-07-15`, corrispondente alla descrizione dalle azioni generate. Klaviyo dichiara questo header obbligatorio per quasi ogni operazione, e una revisione viene rimossa due anni dopo il rilascio, quindi non viene mai lasciata a un valore predefinito.\n\nKlaviyo è un marchio di Klaviyo, Inc."
         },
         "connection.S2xhdml5b1Jlc3RDbGllbnQ.scheme.S2xhdml5b1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Klaviyo REST Connection",
+          "source": "Klaviyo REST connection",
           "message": "Connessione REST di Klaviyo"
         },
         "connection.S2xhdml5b1Jlc3RDbGllbnQ.scheme.S2xhdml5b1Jlc3RDb25uZWN0aW9u.short_desc": {

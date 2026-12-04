@@ -15,6 +15,9 @@ class MewsCatalogExamplesTest inherits QUnit::Test {
     }
 
     private dateExamples() {
+        assertEq("Last name",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Mews", "get-customers")
+                .options{"LastName"}.display_name);
         hash<string, list<string>> ranges = {
             "get-order-items": ("ClosedUtc", "CreatedUtc", "UpdatedUtc", "ChargedUtc", "ConsumedUtc", "CanceledUtc"),
             "get-payments": ("ClosedUtc", "CreatedUtc", "UpdatedUtc", "ChargedUtc", "SettlementUtc"),

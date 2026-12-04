@@ -320,7 +320,7 @@ public class ApolloDataProviderTest inherits QUnit::Test {
 
         # Verify connection scheme info
         hash<auto> scheme = ConnectionSchemeCache::getScheme("apollorest");
-        assertEq("Apollo REST Connection", scheme.display_name);
+        assertEq("Apollo REST connection", scheme.display_name);
     }
 
     #! Child provider tests
@@ -611,6 +611,9 @@ public class ApolloDataProviderTest inherits QUnit::Test {
 
     #! the actions that only read declare it, and the catalogue reports them as read-only (qore#7454)
     readOnlyActionTests() {
+        assertEq("Per page",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Apollo", "search-people")
+                .options{"per_page"}.display_name);
         list<string> read_only = (
             "search-people",
         );

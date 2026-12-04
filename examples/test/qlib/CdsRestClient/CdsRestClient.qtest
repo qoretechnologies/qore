@@ -388,6 +388,8 @@ class CdsTest inherits QUnit::Test {
     }
 
     connectionTest() {
+        assertEq("Microsoft Dynamics REST server",
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("dynamics").display_name);
         # a hard-coded port encodes an assumption about the machine that the test cannot verify; ports in
         # common use (8080 above all) are occupied on many developer machines, and connecting to whatever is
         # listening there produces an unrelated error.  Reserve an unused one instead

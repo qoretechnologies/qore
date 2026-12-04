@@ -1,0 +1,156 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "dbitargetprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class DatasourceRawProviderTest
+
+#! A datasource that a provider module resolves for sandboxed code under the raw datasource policy (qore#8320, qore#8361)
+/** A datasource provider module that the process configured (QORE_DATASOURCE_PROVIDERS) and that resolves names for
+    the calling code (get_mod_caller_scoped()) gives sandboxed code a datasource string.  A datasource that the code
+    creates from the string records the code as the one that chose the target, so it is refused with
+    DATASOURCE-ACCESS-DENIED when it opens for code whose sandbox does not allow raw datasources.  get_ds_string_ex()
+    also gives a snapshot bound to the string, whose datasources are the host's choice (qore#8361), and
+    DataProvider::checkSymbol() creates the datasource with it: such a datasource opens under that sandbox too.  The
+    library path is the real one: DataProvider::tryLoadProviderForConnectionFromEnv() runs DataProvider::checkSymbol()
+    with the provider modules of QORE_DATA_PROVIDERS, which gives the datasource to the SqlUtil driver module of the
+    test driver (raw-provider/DbitargetprobeSqlUtil.qm), which opens it.
+
+    The snapshot is given only when the host chose the module (configured by its module name when the process started),
+    it is library code, and it declares that its targets are the host's choice (get_mod_host_targets()), never for a
+    string with a driver, nor for code restricted from the DATABASE domain; otherwise the path fails closed as before.  The proof
+    of the module is created in its initialization, which no sandbox governs, also when sandboxed code loads the
+    module first.
+
+    The provider modules read the environment that the process started with, so the checks are in workers that are
+    run in each execution mode in an environment that names the test's provider modules: raw-provider-worker.qr
+    (the host loads the DatasourceProvider module first) and raw-provider-sandbox-first.qr (sandboxed code does, with
+    the same results)
+*/
+public class DatasourceRawProviderTest inherits QUnit::Test {
+    #! the environment variables passed on to the worker
+    const PassedEnv = ("PATH", "HOME", "QORE_INCLUDE_DIR");
+
+    #! the result of every probe of every caller, whichever code loads the DatasourceProvider module first
+    const Expected = {
+        "trusted.resolve": "resolved",
+        "trusted.own-open": "opened",
+        "trusted.bound-open": "opened",
+        "trusted.library-open": "opened",
+        "trusted.dataprovider-open": "opened",
+        "trusted.driver-snapshot": "none",
+        "trusted.path-snapshot": "none",
+        "trusted.path-open": "opened",
+        "trusted.nohost-snapshot": "none",
+        "trusted.nohost-open": "opened",
+        "trusted.tenant-resolve": "DATASOURCE-ERROR",
+        # the name is resolved for the sandboxed code; the datasource that it creates from the string does not open,
+        # the one that the snapshot creates does (qore#8361)
+        "denied.resolve": "resolved",
+        "denied.own-open": "DATASOURCE-ACCESS-DENIED",
+        "denied.bound-open": "opened",
+        "denied.library-open": "opened",
+        "denied.dataprovider-open": "opened",
+        "denied.driver-snapshot": "none",
+        # no snapshot for a module configured by its path, nor for a module that does not declare host targets: their
+        # datasources are the sandboxed code's choice (qore#8361)
+        "denied.path-snapshot": "none",
+        "denied.path-open": "DATASOURCE-ACCESS-DENIED",
+        "denied.nohost-snapshot": "none",
+        "denied.nohost-open": "DATASOURCE-ACCESS-DENIED",
+        "denied.tenant-resolve": "DATASOURCE-ERROR",
+        "allowed.resolve": "resolved",
+        "allowed.own-open": "opened",
+        "allowed.bound-open": "opened",
+        "allowed.library-open": "opened",
+        "allowed.dataprovider-open": "opened",
+        "allowed.driver-snapshot": "none",
+        "allowed.path-snapshot": "none",
+        "allowed.path-open": "opened",
+        "allowed.nohost-snapshot": "none",
+        "allowed.nohost-open": "opened",
+        "allowed.tenant-resolve": "DATASOURCE-ERROR",
+        # code restricted from the DATABASE domain gets no snapshot, and the datasource that library code creates for
+        # it is refused (qore#8320)
+        "nodb.snapshot": "none",
+        "nodb.dataprovider-open": "DATASOURCE-ACCESS-DENIED",
+    };
+
+    #! the workers and their expected results
+    const Workers = {
+        "raw-provider-worker.qr": Expected,
+        "raw-provider-sandbox-first.qr": Expected,
+    };
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : Test("DatasourceRawProviderTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("a provider-resolved datasource in each execution mode", \testExecModes());
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        string dir = get_script_dir() + DirSep + "raw-provider";
+        # the provider module is found by name, with the test's own module first; the module path of the test run
+        # gives the "dbitargetprobe" driver
+        string module_dir = dir + PathSep + (ENV.QORE_MODULE_DIR ?? (get_script_dir() + "/../../../../qlib"));
+        list<string> pass = (
+            sprintf("QORE_MODULE_DIR=%s", quote(module_dir)),
+            # PathDsProvider by its path: not the host's choice (qore#8361)
+            # NoHostDsProvider does not declare host targets; TenantDsProvider is not library code (qore#8361)
+            sprintf("QORE_DATASOURCE_PROVIDERS=%s", quote("RawPolicyDsProvider" + PathSep + "NoHostDsProvider"
+                + PathSep + "TenantDsProvider" + PathSep + dir + DirSep + "PathDsProvider.qm")),
+            # the data provider of the name is looked up by DataProvider::checkSymbol() (any module of the variable)
+            "QORE_DATA_PROVIDERS=RawPolicyDsProvider",
+        );
+        foreach string var in (PassedEnv) {
+            # live-provider-optin: PassedEnv names the search path and qore's own directories, no credentials
+            if (exists ENV{var}) {
+                # live-provider-optin: PassedEnv names the search path and qore's own directories, no credentials
+                pass += sprintf("%s=%s", var, quote(ENV{var}));
+            }
+        }
+        foreach hash<auto> w in (Workers.pairIterator()) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string out = ExecModeHarness::run(sprintf("env -i %s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b "
+                    "--enable-debug --exec-mode=%s %s", pass.join(" "), quote(libqore_dir), quote(libqore_dir),
+                    quote(qore_bin), mode, quote(dir + DirSep + w.key)), ExecModeHarness::NativeCheck::None);
+                hash<string, string> results = {};
+                foreach string line in (out.split("\n")) {
+                    *list<*string> parts = (line =~ x/^([-a-z]+\.[-a-z]+)=(.*)$/);
+                    if (parts) {
+                        results{parts[0]} = parts[1];
+                    } else if (line.val()) {
+                        fail(sprintf("%s %s: unexpected worker output: %y", w.key, mode, out));
+                    }
+                }
+                foreach hash<auto> i in (w.value.pairIterator()) {
+                    assertEq(i.value, results{i.key}, sprintf("%s %s: %s", w.key, mode, i.key));
+                }
+                assertEq(w.value.size(), results.size(), sprintf("%s %s: result count", w.key, mode));
+            }
+        }
+    }
+
+    #! quotes a value for the shell
+    private static string quote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}

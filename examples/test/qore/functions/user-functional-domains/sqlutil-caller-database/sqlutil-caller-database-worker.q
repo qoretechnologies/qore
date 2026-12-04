@@ -141,13 +141,18 @@ const ExecModes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERE
 #! runs a case: returns the outcome of t() in a new Program, or the code of the exception of its parse
 /** The Program runs in the execution mode of SQLUTIL_CALLER_DATABASE_MODE, the mode of the worker's own run
 */
-string sub run_case(int po, bool sandbox, string code) {
+string sub run_case(int po, int sandbox, string code) {
     Program p(PO_MODERN | po);
     if (*string mode = ENV.SQLUTIL_CALLER_DATABASE_MODE) {
         p.setExecMode(ExecModes{mode});
     }
     if (sandbox) {
-        p.setSandboxManager(new SandboxManager());
+        SandboxManager mgr();
+        # a sandbox that allows raw datasources (qore#8320)
+        if (sandbox == 2) {
+            mgr.setRawDatasourcePolicy(True);
+        }
+        p.setSandboxManager(mgr);
     }
     p.importFunction("host_callback");
     p.importFunction("host_open_table");
@@ -173,13 +178,15 @@ sub result(string key, string value) {
     printf("%s=%s\n", key, value);
 }
 
-# the callers: unrestricted, unrestricted with a sandbox (a trusted Qorus interface), and restricted with
-# PO_NO_DATABASE (a sandboxed Qorus interface, whose options are built from PO_LOCKDOWN), with and without a sandbox
+# the callers: unrestricted, unrestricted with a sandbox (a trusted Qorus interface; sandbox 1: one that denies raw
+# datasources, the default, 2: one that allows them, qore#8320), and restricted with PO_NO_DATABASE (a sandboxed
+# Qorus interface, whose options are built from PO_LOCKDOWN), with and without a sandbox
 const Callers = (
-    ("name": "trusted", "po": 0, "sandbox": False),
-    ("name": "trusted-sandboxed", "po": 0, "sandbox": True),
-    ("name": "restricted", "po": PO_NO_DATABASE, "sandbox": False),
-    ("name": "restricted-sandboxed", "po": PO_NO_DATABASE, "sandbox": True),
+    ("name": "trusted", "po": 0, "sandbox": 0),
+    ("name": "trusted-sandboxed", "po": 0, "sandbox": 1),
+    ("name": "trusted-sandboxed-raw", "po": 0, "sandbox": 2),
+    ("name": "restricted", "po": PO_NO_DATABASE, "sandbox": 0),
+    ("name": "restricted-sandboxed", "po": PO_NO_DATABASE, "sandbox": 1),
 );
 
 # the execution mode of the case Programs, as the test gives it

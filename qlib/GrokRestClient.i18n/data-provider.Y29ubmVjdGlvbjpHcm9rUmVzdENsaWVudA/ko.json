@@ -8,7 +8,7 @@
           "message": "xAI Grok REST API에 대한 연결.\n\nBearer 인증을 위해 API 키가 필요합니다. [xAI 콘솔](https://console.x.ai/)에서 API 키를 얻으세요."
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "xAI Grok REST Connection",
+          "source": "xAI Grok REST connection",
           "message": "xAI Grok REST 연결"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {

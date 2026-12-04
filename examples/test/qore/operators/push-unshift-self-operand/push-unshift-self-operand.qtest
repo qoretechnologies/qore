@@ -21,7 +21,6 @@ class PushUnshiftSelfOperandTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC_BIN ?? ENV.QORE_QCC_EXECUTABLE ?? libdir + "/qcc";
         string worker = get_script_dir() + "/push-unshift-self-operand-worker.q";
         string prefix;
     }
@@ -52,6 +51,7 @@ class PushUnshiftSelfOperandTest inherits QUnit::Test {
             + quote(worker)), ExecModeHarness::IRTierName);
         TmpDir tmp("qore-push-self-");
         string exe = tmp.path + DirSep + "push-self";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         ExecModeHarness::run_any(prefix + quote(qcc_bin) + " -O2 -o " + quote(exe) + " " + quote(worker));
         assertTrue(is_file(exe), "qcc produced the executable");
         checkOutput(ExecModeHarness::run_any(prefix + quote(exe) + " -b --enable-debug"), "AOT");

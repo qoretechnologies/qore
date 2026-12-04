@@ -39,7 +39,7 @@ public class InstantlyCreateCampaignRequestDataType inherits HashDataType {
             },
             "email_list": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Email List",
+                "display_name": "Email list",
                 "short_desc": "Account emails for sending",
                 "desc": "List of account email addresses to use for sending in this campaign",
             },

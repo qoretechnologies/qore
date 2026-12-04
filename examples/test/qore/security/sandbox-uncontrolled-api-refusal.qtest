@@ -145,7 +145,6 @@ class Probe {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string matrix;
     }
@@ -153,8 +152,6 @@ class Probe {
     constructor() : Test("Sandbox uncontrolled API refusal", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         matrix = realpath(get_script_dir() + "/sandbox-uncontrolled-api-refusal/refusal-matrix.q");
 
         addTestCase("the default sandbox refuses uncontrolled APIs, however the call is made", \refusedTest());
@@ -358,6 +355,7 @@ class Probe {
 
     #! compiles the matrix with qcc at \a opt, returns the output of qcc and sets the exit status
     private string compile(string exe, string opt, reference<int> rc) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return backquote(sprintf("%s %s -O%s -o %s %s 2>&1", env(), qcc_bin, opt, exe, matrix), \rc);
     }
 

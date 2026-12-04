@@ -45,7 +45,7 @@ public class ChargebeeCreateCouponRequestDataType inherits HashDataType {
             },
             "discount_type": {
                 "type": StringType,
-                "display_name": "Discount Type",
+                "display_name": "Discount type",
                 "short_desc": "Type of discount",
                 "desc": "The type of discount the coupon provides",
                 "required": True,
@@ -63,14 +63,14 @@ public class ChargebeeCreateCouponRequestDataType inherits HashDataType {
             },
             "discount_amount": {
                 "type": IntOrNothingType,
-                "display_name": "Discount Amount",
+                "display_name": "Discount amount",
                 "short_desc": "Fixed discount amount in cents",
                 "desc": "The discount amount in the smallest currency unit (applicable when "
                     "discount_type is `fixed_amount`)",
             },
             "duration_type": {
                 "type": StringType,
-                "display_name": "Duration Type",
+                "display_name": "Duration type",
                 "short_desc": "How long the coupon applies",
                 "desc": "Specifies the duration for which the coupon discount applies",
                 "required": True,
@@ -104,7 +104,7 @@ public class ChargebeeCreateCouponRequestDataType inherits HashDataType {
             },
             "currency_code": {
                 "type": StringOrNothingType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency for the coupon",
                 "desc": "The currency code for the coupon (e.g., `USD`, `EUR`). Required for "
                     "fixed_amount discount type",

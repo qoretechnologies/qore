@@ -55,7 +55,6 @@ initializer calls: 8
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string module_path;
         string probe = get_script_dir() + "/reflection-typed-hash-visibility/probe.q";
     }
@@ -63,7 +62,6 @@ initializer calls: 8
     constructor() : QUnit::Test("reflection typed hash visibility test", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         # the child processes load the reflection module that this test loaded
         module_path = dirname(get_module_hash().reflection.filename);
         addTestCase("visibility decides in every execution mode and in AOT", \testVisibility());
@@ -78,6 +76,7 @@ initializer calls: 8
         }
         TmpDir tmp("qore-reflection-typed-hash-visibility-");
         string exe = tmp.path + DirSep + "probe";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_LIBDIR=%s %s -o %s %s 2>&1", env, libqore_dir, qcc_bin, exe, probe));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         checkExecutable(sprintf("%s %s", env, exe), Expected, "executable");

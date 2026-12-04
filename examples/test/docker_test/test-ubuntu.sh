@@ -73,6 +73,10 @@ if [ -z "${CMAKE_PREFIX_PATH}" ]; then
     fi
 fi
 
+# the compilers of the build job, for qcc's links and the release build (see ci-compiler.sh)
+. "$(dirname "$0")/ci-compiler.sh"
+qore_ci_use_compiler "${QORE_SRC_DIR}/build" || exit 1
+
 cd ${QORE_SRC_DIR}
 
 if ! command -v pkg-config > /dev/null 2>&1 || ! pkg-config --exists krb5 krb5-gssapi libcares; then
@@ -255,6 +259,9 @@ qore_ci_native_module_farm "${QORE_SRC_DIR}/build/qore" "${CI_NATIVE_MODULE_DIR}
 # modules only. run_tests.sh prepends the build qmod and binary-module paths.
 export QORE_MODULE_DIR=${QORE_SRC_DIR}/qlib:${CI_NATIVE_MODULE_DIR}
 export QORE_MODULE_DIR_ONLY=1
+# the tests of the numeric locale (qore#8421) fail instead of skipping when no locale with a decimal comma is
+# installed, so that a pass means that they ran: the Ubuntu qore-test-base image generates de_DE.UTF-8
+QORE_TEST_REQUIRE_NUMERIC_LOCALE=1
 cd ${QORE_SRC_DIR}
 
 # The tests of the binary modules built with Qore are in their source directories (modules/*/test), which
@@ -326,6 +333,7 @@ qore_ci_suite "Qore tests (run_tests.sh)" gosu qore:qore env \
     QORE_PERF_TESTS_ONLY="${QORE_PERF_TESTS_ONLY}" \
     QORE_TEST_EXTRA_DIRS="${QORE_TEST_EXTRA_DIRS}" \
     QORE_TEST_JOBS="${QORE_TEST_JOBS}" \
+    QORE_TEST_REQUIRE_NUMERIC_LOCALE="${QORE_TEST_REQUIRE_NUMERIC_LOCALE}" \
     LIBQORE_BINARY="${LIBQORE_BINARY}" \
     LD_LIBRARY_PATH="${TEST_LD_LIBRARY_PATH}:${LD_LIBRARY_PATH}" \
     QORE_TEST_STACK_CAPTURE_HELPER="${QORE_TEST_STACK_CAPTURE_HELPER}" \

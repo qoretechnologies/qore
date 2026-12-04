@@ -48,7 +48,7 @@ public class UnbounceLeadExtraDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "created_by": {
-                "display_name": "Created By",
+                "display_name": "Created by",
                 "short_desc": "Lead creation source",
                 "desc": "How the lead was created",
                 "type": SoftStringOrNothingType,

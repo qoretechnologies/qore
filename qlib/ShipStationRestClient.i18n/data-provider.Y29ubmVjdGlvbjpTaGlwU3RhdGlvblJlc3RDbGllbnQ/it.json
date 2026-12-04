@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di ShipStation per la gestione delle spedizioni e degli ordini.\n\nShipStation è un software di spedizione basato sul web che semplifica la gestione degli ordini per le attività di e-commerce. Questa integrazione permette di gestire ordini, spedizioni, vettori, prodotti, negozi e magazzini.\n\n**Importante:** Questa integrazione utilizza l'API **V1 di ShipStation** e richiede credenziali API V1 (una coppia di chiave API + segreto API). Le chiavi API V2 di ShipStation non sono compatibili."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ShipStation REST Connection",
+          "source": "ShipStation REST connection",
           "message": "Connessione REST ShipStation"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

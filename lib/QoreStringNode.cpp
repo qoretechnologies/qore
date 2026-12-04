@@ -370,7 +370,7 @@ QoreStringNode* QoreStringNode::regexSubst(QoreString& match, QoreString& subst,
 }
 
 QoreStringNode* QoreStringNode::parseBase64ToString(const QoreEncoding* qe, ExceptionSink* xsink) const {
-    SimpleRefHolder<BinaryNode> b(::parseBase64(priv->effective_buf(), priv->len, xsink));
+    SimpleRefHolder<BinaryNode> b(qore_parse_base64(priv->effective_buf(), priv->len, xsink));
     return binary_to_string<QoreStringNode>(b.release(), qe);
 }
 
@@ -379,7 +379,7 @@ QoreStringNode* QoreStringNode::parseBase64ToString(ExceptionSink* xsink) const 
 }
 
 QoreStringNode* QoreStringNode::parseBase64UrlToString(const QoreEncoding* qe, ExceptionSink* xsink) const {
-    SimpleRefHolder<BinaryNode> b(::parseBase64Url(priv->effective_buf(), priv->len, xsink));
+    SimpleRefHolder<BinaryNode> b(qore_parse_base64_url(priv->effective_buf(), priv->len, xsink));
     return binary_to_string<QoreStringNode>(b.release(), qe);
 }
 
@@ -607,7 +607,7 @@ void QoreStringValueHelper::setup(ExceptionSink* xsink, const QoreValue n, const
             del = true;
         }
     } else if (t == NT_FLOAT) {
-        str = q_fix_decimal(new QoreStringMaker("%.9g", n.getAsFloat()), 0);
+        str = new QoreString(n.getAsFloat());
         del = true;
         if (q_numeric_string_encoding(str, enc, xsink)) {
             del = false;
@@ -727,7 +727,7 @@ void QoreStringNodeValueHelper::setup(ExceptionSink* xsink, const QoreValue n, c
         str = QoreValue::makeCharString(n.getChar(), enc ? enc : QCS_UTF8, xsink);
         del = true;
     } else if (t == NT_FLOAT) {
-        str = q_fix_decimal(new QoreStringNodeMaker("%.9g", n.getAsFloat()), 0);
+        str = q_float_to_string_node(n.getAsFloat());
         del = true;
         if (q_numeric_string_encoding(str, enc, xsink)) {
             del = false;

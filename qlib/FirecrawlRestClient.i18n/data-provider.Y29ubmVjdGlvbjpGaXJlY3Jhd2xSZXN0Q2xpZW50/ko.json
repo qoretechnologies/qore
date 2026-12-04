@@ -8,7 +8,7 @@
           "message": "웹 크롤링, 크롤링 및 데이터 추출을 위한 Firecrawl REST API에 대한 연결"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Firecrawl REST Connection",
+          "source": "Firecrawl REST connection",
           "message": "Firecrawl REST 연결"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

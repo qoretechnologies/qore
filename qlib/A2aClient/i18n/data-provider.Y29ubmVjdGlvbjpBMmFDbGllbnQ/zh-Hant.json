@@ -8,7 +8,7 @@
           "message": "透過 JSON-RPC 2.0 連線至 A2A 代理程式，以進行代理間協作"
         },
         "connection.QTJhQ2xpZW50.scheme.QTJhQ29ubmVjdGlvbg.display_name": {
-          "source": "A2A Connection",
+          "source": "A2A connection",
           "message": "A2A 連線"
         },
         "connection.QTJhQ2xpZW50.scheme.QTJhQ29ubmVjdGlvbg.short_desc": {

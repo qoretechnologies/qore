@@ -23,7 +23,6 @@ class AOTMethodDispatchGuardsBase inherits QUnit::Test {
         int part;
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string fixture_dir;
     }
 
@@ -31,8 +30,6 @@ class AOTMethodDispatchGuardsBase inherits QUnit::Test {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
         fixture_dir = get_script_dir() + "/aot-method-dispatch";
 
         # receivers of the exact class, overrides and subclasses; deleted objects and objects being destroyed
@@ -127,6 +124,7 @@ class AOTMethodDispatchGuardsBase inherits QUnit::Test {
         foreach string level in (("-O0", "-O3")) {
             string exe = dir.path + "/" + name + level;
             int rc;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s %s%s --strip-source "
                 "-o %s %s 2>&1", quote(libqore_dir), quote(libqore_dir), quote(qcc_bin), debug ? "-g " : "", level,
                 quote(exe), quote(source)), \rc);

@@ -420,7 +420,7 @@ public class OpenAiRunDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "The type of object",
                 "desc": "The type of object",
                 "type": AbstractDataProviderTypeMap."string",
@@ -452,13 +452,13 @@ public class OpenAiRunDataType inherits HashDataType {
                 "type": OpenAiRunErrorDataType.getOrNothingType(),
             },
             "expires_at": {
-                "display_name": "Expires At",
+                "display_name": "Expires at",
                 "short_desc": "When the run will expire",
                 "desc": "When the run will expire",
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "started_at": {
-                "display_name": "Started At",
+                "display_name": "Started at",
                 "short_desc": "When the run was started",
                 "desc": "When the run was started",
                 "type": AbstractDataProviderTypeMap."*date",
@@ -470,13 +470,13 @@ public class OpenAiRunDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "failed_at": {
-                "display_name": "Failed At",
+                "display_name": "Failed at",
                 "short_desc": "When the run failed",
                 "desc": "When the run failed",
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "completed_at": {
-                "display_name": "Completed At",
+                "display_name": "Completed at",
                 "short_desc": "When the run completed",
                 "desc": "When the run completed",
                 "type": AbstractDataProviderTypeMap."*date",

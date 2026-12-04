@@ -70,15 +70,7 @@ class ProgramTempDirTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            *string found = backquote("command -v qcc 2>/dev/null");
-            trim found;
-            if (!found) {
-                testSkip("qcc is not available");
-            }
-            qcc_bin = found;
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("pgmtmpdir");
         foreach string opt in (("0", "3")) {
             string exe = sprintf("%s/worker-O%s", tmp.path, opt);

@@ -109,6 +109,14 @@ typedef std::vector<std::pair<std::string, const QoreTypeInfo*>> qore_dbi_typed_
     code could use uncontrolled APIs (allowsUncontrolledApis()), and the functional domains that the code that it acted
     for was restricted from (getCallerDomainRestrictions(), qore#7910).
 
+    A record also gives the raw datasource policy of the code (allowsRawDatasources(), qore#8320): whether it may choose
+    the connection target itself.  A record made while a datasource is created for another code's choice (a creator
+    snapshot, a creator proof) takes that code's functional domains and raw-policy manager from the record of the
+    code that chose (its \c chooser source), and keeps the running code's restrictions and policy manager, which the
+    network and filesystem checks of the destinations use.  A record of the code that copies a datasource is a
+    copier record (isCopier()): it counts for the destinations, but not for the raw check, as a copy repeats the target
+    of its original.
+
     The object is immutable after construction, so it is shared by the copies of a datasource and by the connections
     of a pool, also across threads.
 */
@@ -121,7 +129,14 @@ public:
         that creates or configures a datasource there), no Qore code is calling: the record is unrestricted, with no
         policy manager
     */
-    DLLLOCAL qore_ds_option_setter();
+    DLLLOCAL qore_ds_option_setter() : qore_ds_option_setter(nullptr, false) {
+    }
+
+    //! records the code running on the current thread for the choice of \a source, as a copier if \a copier is true
+    /** With \a source, the record has the functional domains and the raw-policy manager of \a source (qore#8320); its
+        restrictions and policy manager are the running code's
+    */
+    DLLLOCAL qore_ds_option_setter(const qore_ds_option_setter* source, bool copier);
     DLLLOCAL ~qore_ds_option_setter();
 
     //! returns the restrictions of the code that set the option
@@ -153,6 +168,19 @@ public:
         return allows_uncontrolled;
     }
 
+    //! returns true if the code may choose the connection target of a datasource now (qore#8320)
+    /** False if the code that the record acted for was restricted from the \c DATABASE domain; otherwise, with a
+        raw-policy manager, its current QoreSandboxManager::getRawDatasourcePolicy(), so that a host that changes the
+        policy later is honored in both directions; without one, the value captured when the record was made, which
+        is always true then
+    */
+    DLLLOCAL bool allowsRawDatasources() const;
+
+    //! returns true if the record is the code that copied a datasource, which does not choose its target (qore#8320)
+    DLLLOCAL bool isCopier() const {
+        return copier;
+    }
+
     //! returns true if this record and \a o always give the same results (qore#6142)
     /** The same policy manager (the policy is read from it when a connection is made), the same captured bit and the
         same restrictions: one of them can stand for both, so that the creators of copies of copies stay bounded by
@@ -160,14 +188,24 @@ public:
     */
     DLLLOCAL bool isEquivalent(const qore_ds_option_setter& o) const {
         return this == &o || (policy == o.policy && allows_uncontrolled == o.allows_uncontrolled
+            && raw_policy == o.raw_policy && allows_raw == o.allows_raw && copier == o.copier
             && restrictions.isSandboxed() == o.restrictions.isSandboxed()
             && restrictions.getParseOptions() == o.restrictions.getParseOptions()
             && caller_domains == o.caller_domains);
     }
 
     //! returns a record of the code running on the current thread
-    DLLLOCAL static std::shared_ptr<const qore_ds_option_setter> getCaller() {
-        return std::make_shared<const qore_ds_option_setter>();
+    /** With \a source, for the choice of the code of \a source (see qore_ds_option_setter(const qore_ds_option_setter*,
+        bool))
+    */
+    DLLLOCAL static std::shared_ptr<const qore_ds_option_setter> getCaller(
+            const qore_ds_option_setter* source = nullptr) {
+        return std::make_shared<const qore_ds_option_setter>(source, false);
+    }
+
+    //! returns a copier record of the code running on the current thread (qore#8320)
+    DLLLOCAL static std::shared_ptr<const qore_ds_option_setter> getCopier() {
+        return std::make_shared<const qore_ds_option_setter>(nullptr, true);
     }
 
     qore_ds_option_setter(const qore_ds_option_setter&) = delete;
@@ -183,29 +221,16 @@ private:
         if a later member initializer throws, so no initializer that can fail follows it
     */
     const bool allows_uncontrolled;
+    //! qore_sandbox_allows_raw_datasources() with the \c Policy purpose when the record was made, or that of the
+    //! chooser source (qore#8320)
+    const bool allows_raw;
+    //! true for the record of the code that copied a datasource (qore#8320)
+    const bool copier;
     //! the policy manager (referenced) of the code that set the option, or nullptr if no sandbox policy governed it
     QoreSandboxManager* const policy;
-};
-
-//! The functional domains that the records made on this thread have while it is set (qore#7910)
-/** Set by DatasourceCreatorSnapshot::newDatasource() while it creates a datasource from its configuration: every record
-    of the code that chose the connection that the creation makes (the creator, the setters of the connection values
-    and of the options) has the domains of the snapshot, which are those of the code that created the snapshot, instead
-    of those of the running code; its restrictions, sandbox and policy manager are the running code's
-*/
-DLLLOCAL extern thread_local const QoreParseOptions* qore_ds_caller_domains_override;
-
-//! Sets qore_ds_caller_domains_override for its lifetime, restoring the previous value when destroyed
-class QoreDatasourceCallerDomainsHelper {
-public:
-    DLLLOCAL explicit QoreDatasourceCallerDomainsHelper(const QoreParseOptions& domains);
-    DLLLOCAL ~QoreDatasourceCallerDomainsHelper();
-
-    QoreDatasourceCallerDomainsHelper(const QoreDatasourceCallerDomainsHelper&) = delete;
-    QoreDatasourceCallerDomainsHelper& operator=(const QoreDatasourceCallerDomainsHelper&) = delete;
-
-private:
-    const QoreParseOptions* old;
+    //! the manager (referenced) whose raw datasource policy applies (qore#8320): \c policy, or that of the chooser
+    //! source; nullptr if no sandbox policy governed the code
+    QoreSandboxManager* const raw_policy;
 };
 
 //! a record of the code that chose a part of the connection of a datasource; see qore_ds_option_setter
@@ -550,6 +575,12 @@ struct qore_ds_private : public QoreDbiForkObject {
     */
     qore_ds_creators_t conn_creators;
 
+    //! the record of the code that a datasource being created is chosen by, or nullptr (qore#8320)
+    /** Set only while the datasource is created and not shared (Datasource::clearChooserSource()): the records that
+        the creation makes take their domains and raw policy from it (makeSetter())
+    */
+    std::shared_ptr<const qore_ds_option_setter> chooser_source;
+
     //! the destinations of the open connection as they were checked against the sandbox, or nullptr (qore#5747)
     /** Set by checkConnectTargets() before the driver connects, for a connection chosen by code that a sandbox
         restricting network or filesystem access governed, and kept while the connection is open, so that the driver
@@ -686,7 +717,7 @@ struct qore_ds_private : public QoreDbiForkObject {
         original or the copier.  The copier is recorded before any lock is taken
     */
     DLLLOCAL qore_ds_private(const qore_ds_private& old, Datasource* n_ds, DatasourceStatementHelper* dsh) :
-            qore_ds_private(old, n_ds, dsh, old.getCopySnapshot(qore_ds_option_setter::getCaller())) {
+            qore_ds_private(old, n_ds, dsh, old.getCopySnapshot(qore_ds_option_setter::getCopier())) {
         // the object is constructed here, so the destructor (which unregisters it) runs if anything fails
         forkRegister();
     }
@@ -892,6 +923,11 @@ struct qore_ds_private : public QoreDbiForkObject {
         return &qore_ds_pending_params::Values::dbname;
     }
 
+    //! returns a record of the calling code, for the chooser source while the datasource is created (qore#8320)
+    DLLLOCAL std::shared_ptr<const qore_ds_option_setter> makeSetter() const {
+        return qore_ds_option_setter::getCaller(chooser_source.get());
+    }
+
     //! returns the creators of the datasource
     /** One leaf section that copies a pointer: no allocation, no deref
     */
@@ -921,6 +957,35 @@ struct qore_ds_private : public QoreDbiForkObject {
     //! fills \a c with the given creators and the setters of the connection values in use
     DLLLOCAL int getConnectChoosersIntern(const qore_ds_creators_t& cr, QoreDatasourceConnectChoosers& c,
             ExceptionSink* xsink) const;
+
+    //! the part of the connection that a record chose (qore#8320)
+    struct ConnectChooserRole {
+        //! the creators, the connection values (QDCP_*) or the options
+        enum Kind {
+            Creator,
+            Value,
+            Option,
+        } kind;
+        //! the connection value, for \c Value
+        qore_ds_conn_param param;
+        //! the option name, for \c Option
+        const char* option;
+    };
+
+    //! calls \a f with each record of the code that chose the connection and its role, in the order of
+    //! getConnectChoosersIntern(), possibly more than once for the same record; can throw std::bad_alloc
+    template <typename F>
+    DLLLOCAL void visitConnectChoosers(const qore_ds_creators_t& cr, F f) const;
+
+    //! raises \c DATASOURCE-ACCESS-DENIED if code that may not choose a connection target chose the target in use
+    //! (qore#8320)
+    /** The creators, the setters of the connection values in use and the setters of the destination options, but not
+        the copiers (qore_ds_option_setter::isCopier()), which repeat their original's target; each is judged by
+        qore_ds_option_setter::allowsRawDatasources(), read now
+
+        @return 0 if the connection may be opened, -1 if an exception was raised
+    */
+    DLLLOCAL int checkRawDatasourceChoosers(ExceptionSink* xsink) const;
 
     //! copies the pending connection values of \a other and their setters to this datasource
     /** The values of \a other and its creators are copied with its lock held and then swapped into this datasource
@@ -1562,6 +1627,18 @@ struct qore_ds_private : public QoreDbiForkObject {
     */
     DLLLOCAL static Datasource* createPoolConnection(DBIDriver* driver, DatasourceStatementHelper* dsh,
             const qore_ds_pool_record& rec);
+
+    //! makes a new datasource one created for the choice of the code of \a source (qore#8320)
+    /** Called right after the datasource is constructed, before it is shared: the creator is recorded again with
+        \a source as its chooser source, as are the setters of the connection values and options until
+        clearChooserSource() is called; see qore_ds_option_setter(const qore_ds_option_setter*, bool)
+    */
+    DLLLOCAL static void setChooserSource(Datasource& ds, const std::shared_ptr<const qore_ds_option_setter>& source);
+
+    //! ends the creation for the choice of another code (qore#8320)
+    DLLLOCAL static void clearChooserSource(Datasource& ds) {
+        ds.priv->chooser_source.reset();
+    }
 
 private:
     //! the active SQLStatements of this datasource; protected by m

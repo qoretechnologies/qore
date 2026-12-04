@@ -31,7 +31,7 @@ public class SegmentDataProviderBase inherits DataProvider::AbstractDataProvider
         #! Constructor options for Segment data providers
         const ConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(new Type("RestClientIo::RestClientIo"), NOTHING, {
                     DTT_ClientOnly: True,
@@ -39,7 +39,7 @@ public class SegmentDataProviderBase inherits DataProvider::AbstractDataProvider
                 "desc": "The REST client object to use for Segment API calls",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options for creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,
@@ -47,7 +47,7 @@ public class SegmentDataProviderBase inherits DataProvider::AbstractDataProvider
                 "desc": "Options for creating a REST client object if one is not provided directly",
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Segment Public API key",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Segment Public API key for Bearer token authentication",

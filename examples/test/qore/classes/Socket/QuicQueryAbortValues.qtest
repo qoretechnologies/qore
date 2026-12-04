@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+/*  The value that each QUIC query of a socket returns when the query is aborted (qore#8375).  A synchronous QUIC
+    query, such as getQuicStreamAckedBytes(), runs without a time limit, so no Qore code can abort one; the aborted
+    values are read with the debug-only dbg_quic_query_abort_values(), so the test runs in a library-debug build only.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class QuicQueryAbortValuesTest
+
+class QuicQueryAbortValuesTest inherits QUnit::Test {
+    public {
+        #! the value of each query when it is aborted: the value of the query when there is no session
+        const Expected = {
+            "FirstSessionClosed": True,
+            "FirstSessionId": 0,
+            "GoawayState": NOTHING,
+            "GoawayReceived": False,
+            "PeerCertificate": NOTHING,
+            "CipherName": NOTHING,
+            "CipherVersion": NOTHING,
+            "StreamComplete": True,
+            "StreamTrailers": NOTHING,
+            "MaxDatagramSize": 0,
+            "DatagramSupported": False,
+            "FirstSessionStreamAcked": -1,
+            "StreamAcked": -1,
+            "SetInputStreamSendBound": False,
+            "CheckStreamSendRate": -1,
+        };
+    }
+
+    constructor() : QUnit::Test("QuicQueryAbortValues", "1.0") {
+        addTestCase("every query has its no-session value when aborted", \testAbortValues());
+        addTestCase("the acked byte count of an aborted query is the count without a session", \testAckedBytes());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_quic_query_abort_values() is only registered in a library-debug build");
+        }
+    }
+
+    testAbortValues() {
+        hash<auto> values = call_function("dbg_quic_query_abort_values", new Socket());
+        # every query is reported, and no other
+        assertEq(keys Expected, keys values);
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            assertEq(i.value, values{i.key}, i.key);
+        }
+    }
+
+    testAckedBytes() {
+        Socket s();
+        hash<auto> values = call_function("dbg_quic_query_abort_values", s);
+        # an int, as the acked byte count that the query returns otherwise; never NOTHING (0 bytes for a caller)
+        assertEq("integer", values.FirstSessionStreamAcked.type());
+        assertEq("integer", values.StreamAcked.type());
+        # the count of a socket without a QUIC session
+        assertEq(s.getQuicClientStreamAckedBytes(1), values.FirstSessionStreamAcked);
+    }
+}

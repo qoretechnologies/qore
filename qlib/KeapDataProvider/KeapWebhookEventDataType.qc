@@ -32,13 +32,13 @@ public class KeapWebhookEventDataType inherits HashDataType {
         const Fields = {
             "event_key": {
                 "type": StringType,
-                "display_name": "Event Key",
+                "display_name": "Event key",
                 "short_desc": "The webhook event key",
                 "desc": "The unique key identifying the webhook event",
             },
             "event_type": {
                 "type": StringOrNothingType,
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The type of event",
                 "desc": "The type of event that triggered the webhook",
                 "example_value": "contact.add",
@@ -54,7 +54,7 @@ public class KeapWebhookEventDataType inherits HashDataType {
             },
             "object_type": {
                 "type": StringOrNothingType,
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "The object type",
                 "desc": "The type of object the event relates to",
                 "example_value": "Contact",

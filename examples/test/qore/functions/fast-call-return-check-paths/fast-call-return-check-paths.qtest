@@ -32,7 +32,6 @@ class FastCallReturnCheckPathsTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir;
-        string qcc_bin;
         string fixture = get_script_dir() + "/FastCallReturnCheckPaths.q";
         string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/FastCallReturnCheckPaths.expected");
         string aot_dir = get_script_dir() + "/aot";
@@ -41,7 +40,6 @@ class FastCallReturnCheckPathsTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("fast call return check paths", "1.0", \ARGV) {
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         foreach string mode in (ExecModeHarness::ExecModes) {
             string execution_mode = mode;
             addTestCase("execution mode " + mode, sub () {
@@ -64,6 +62,7 @@ class FastCallReturnCheckPathsTest inherits QUnit::Test {
     testQcc(int opt_level) {
         TmpDir tmp("qore-fast-call-return-check-paths-");
         string exe = tmp.path + DirSep + "fixture";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1", env(), shellQuote(libqore_dir),
             shellQuote(qcc_bin), opt_level, shellQuote(exe), shellQuote(fixture)));
         assertTrue(is_file(exe), "compiled the executable: " + out);

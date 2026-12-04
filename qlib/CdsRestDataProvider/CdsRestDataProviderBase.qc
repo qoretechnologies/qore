@@ -30,20 +30,20 @@ public class CdsRestDataProviderBase inherits DataProvider::AbstractDataProvider
         #! Base constructor options (without app-specific options like "api")
         const BaseConstructorOptions = {
             "cdsrestclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client to use",
                 "type": AbstractDataProviderType::get(new Type("RestClient::AbstractRestClient")),
                 "desc": "The `CdsRestClientIo` object to use; a synchronous `CdsRestClient` is also accepted, and "
                     "a `CdsRestClientIo` is created with its options",
             },
             "cdsrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Sets options to the REST client constructor",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Sets options to the REST client constructor",
             },
             "oauth2_client_id": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client ID",
+                "display_name": "OAuth2 client ID",
                 "short_desc": "Sets the OAuth2 client ID",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "Sets the OAuth2 client ID (required if 'client_secret' provided)",

@@ -60,13 +60,13 @@ public class ChargebeeEventDataType inherits HashDataType {
                 ),
             },
             "event_type": {
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "Type of event",
                 "type": StringOrNothingType,
                 "desc": "The type of event (e.g., `customer_created`, `subscription_cancelled`)",
             },
             "api_version": {
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "API version of event data",
                 "type": StringOrNothingType,
                 "desc": "API version of the event data",

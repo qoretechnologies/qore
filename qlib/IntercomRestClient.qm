@@ -235,7 +235,7 @@ public class IntercomRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("IntercomRestClient",
             "IntercomRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Intercom REST Connection",
+            "display_name": "Intercom REST connection",
             "short_desc": "A connection to the Intercom REST API",
             "desc": "A connection to [Intercom](https://www.intercom.com) for contacts, companies, "
                 "conversations, tags, notes, data events and help center articles.\n\n"

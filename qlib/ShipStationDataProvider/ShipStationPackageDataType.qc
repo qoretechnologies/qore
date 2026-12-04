@@ -30,19 +30,19 @@ public class ShipStationPackageDataType inherits HashDataType {
     #! Creates the object
     constructor() : HashDataType("ShipStationPackage", {
         "carrierCode": {
-            "display_name": "Carrier Code",
+            "display_name": "Carrier code",
             "short_desc": "Carrier code",
             "type": SoftStringType,
             "desc": "The carrier code (e.g., `ups`, `fedex`, `stamps_com`)",
         },
         "code": {
-            "display_name": "Package Code",
+            "display_name": "Package code",
             "short_desc": "Package code",
             "type": SoftStringType,
             "desc": "The package code (e.g., 'package', 'letter', 'flat_rate_box')",
         },
         "name": {
-            "display_name": "Package Name",
+            "display_name": "Package name",
             "short_desc": "Name of the package type",
             "type": SoftStringType,
             "desc": "The display name of the package type",

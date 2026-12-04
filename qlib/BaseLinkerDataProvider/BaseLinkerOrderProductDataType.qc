@@ -70,7 +70,7 @@ public class BaseLinkerOrderProductDataType inherits HashDataType {
                 "desc": "Product EAN (barcode).",
             },
             "location": {
-                "display_name": "Warehouse Location",
+                "display_name": "Warehouse location",
                 "short_desc": "Storage location identifier",
                 "type": SoftStringOrNothingType,
                 "desc": "Warehouse location code.",
@@ -96,7 +96,7 @@ public class BaseLinkerOrderProductDataType inherits HashDataType {
                 "example_value": 49.99,
             },
             "tax_rate": {
-                "display_name": "Tax Rate",
+                "display_name": "Tax rate",
                 "short_desc": "Tax percentage",
                 "type": SoftFloatType,
                 "required": True,

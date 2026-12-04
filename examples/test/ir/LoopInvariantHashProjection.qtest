@@ -30,12 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc"
-        : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string source = "%modern
 
@@ -155,19 +150,6 @@ foreach string mode in (("ir", "tiered", "jit")) {
     }
 }
 
-string compile_out = backquote(sprintf(
-    "LD_LIBRARY_PATH=%s %s -O3 -o %s %s 2>&1",
-    libqore_dir, qcc_bin, exe, source_path));
-if (!is_file(exe)) {
-    printf("AOT compile failed:\n%s", compile_out);
-    test_exit(2);
-}
-string aot = run_executable(sprintf(
-    "LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
-if (aot != ast) {
-    printf("AOT mismatch:\nexpected:\n%sactual:\n%s", ast, aot);
-    test_exit(2);
-}
 
 string stats = runMode("ir", "QORE_IR_OPT_STATS=1");
 if (stats !~ /IR-OPT: invariantProjection:.*hoisted=([3-9]|[1-9][0-9]+)/
@@ -185,5 +167,23 @@ if (disabled_stats !~ /IR-OPT: invariantProjection:.*hoisted=0/
         || disabled_stats !~ /5:0:0:2:2:0:0:4:0/) {
     printf("unexpected disabled hash projection LICM selection:\n%s",
         disabled_stats);
+    test_exit(2);
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
+string compile_out = backquote(sprintf(
+    "LD_LIBRARY_PATH=%s %s -O3 -o %s %s 2>&1",
+    libqore_dir, qcc_bin, exe, source_path));
+if (!is_file(exe)) {
+    printf("AOT compile failed:\n%s", compile_out);
+    test_exit(2);
+}
+string aot = run_executable(sprintf(
+    "LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
+if (aot != ast) {
+    printf("AOT mismatch:\nexpected:\n%sactual:\n%s", ast, aot);
     test_exit(2);
 }

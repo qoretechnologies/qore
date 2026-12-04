@@ -94,7 +94,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
                     "desc": "The offset in the record list for records to return",
                 },
                 "groupby": <DataProviderOptionInfo>{
-                    "display_name": "Group By",
+                    "display_name": "Group by",
                     "short_desc": "Field(s) to group results by",
                     "type": new QoreListDataType(new Type("softlist<auto>")),
                     "desc": "Field(s) to group results by in case there are aggregate expressions in the query; group "
@@ -107,7 +107,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
                     "desc": "A `having` clause for the SOQL select expression",
                 },
                 "orderby": <DataProviderOptionInfo>{
-                    "display_name": "Order By",
+                    "display_name": "Order by",
                     "short_desc": "Fields to order the query result by",
                     "type": new QoreListDataType(new Type("softlist<string>")),
                     "desc": "Sets the order by argument for the SOQL select expression",

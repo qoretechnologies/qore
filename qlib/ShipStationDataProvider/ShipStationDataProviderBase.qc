@@ -31,19 +31,19 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
         #! Base constructor options for ShipStation data providers
         const BaseConstructorOptions = {
             "shipstationrestclient": <DataProviderOptionInfo>{
-                "display_name": "ShipStation REST Client",
+                "display_name": "ShipStation REST client",
                 "short_desc": "The ShipStationRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("ShipStationRestClient::ShipStationRestClientIo")),
                 "desc": "The `ShipStationRestClientIo` object to use for API calls",
             },
             "shipstationrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "ShipStation REST Client Options",
+                "display_name": "ShipStation REST client options",
                 "short_desc": "Options for creating a ShipStationRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ShipStationRestClientIo` object if one is not provided directly",
             },
             "api_key": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "ShipStation API key",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The ShipStation API key for authentication (used as Basic Auth username)",
@@ -52,7 +52,7 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
                 "preselected": True,
             },
             "api_secret": <DataProviderOptionInfo>{
-                "display_name": "API Secret",
+                "display_name": "API secret",
                 "short_desc": "ShipStation API secret",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The ShipStation API secret for authentication (used as Basic Auth password)",

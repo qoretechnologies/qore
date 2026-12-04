@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur [Cohere](https://cohere.com) REST-API für Chat, Embeddings, Reranking und Klassifizierung.\n\nBenötigt einen API-Schlüssel für Bearer-Authentifizierung. Holen Sie sich Ihren API-Schlüssel im [Cohere-Dashboard](https://dashboard.cohere.com/api-keys).\n\nDie Modelle, die bei Auswahl dieser Verbindung für Chat, Embeddings und Reranking verwendet werden, werden unabhängig über die Optionen `chat-model`, `embedding-model` und `rerank-model` festgelegt.\n\nPings überprüfen den API-Schlüssel ohne Inhaltsgenerierung. Ein erfolgreicher Ping bedeutet nicht, dass ein Test-Schlüssel noch verbleibende Inference-Kapazität hat."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
+          "source": "Cohere REST connection",
           "message": "Cohere REST-Verbindung"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

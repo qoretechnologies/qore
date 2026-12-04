@@ -93,6 +93,13 @@ public class DgcCollectWeakReleaseRaceTest inherits QUnit::Test {
         q.push(a);
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! Marked: the collector is held after it has marked a as being destroyed, before its dereference completes
     releaseWhileMarkedTest() {
         runTest("dbg_hold_deref_marked");
@@ -110,6 +117,7 @@ public class DgcCollectWeakReleaseRaceTest inherits QUnit::Test {
         @param hold the debug function that holds the collector
     */
     private runTest(string hold) {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the hooks that order the dereferences are only in debug builds");
         }
@@ -162,6 +170,7 @@ public class DgcCollectWeakReleaseRaceTest inherits QUnit::Test {
 
     #! The release of the last reference is held before it takes a's lock; the collector marks a meanwhile
     releaseBeforeMarkTest() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the hooks that order the dereferences are only in debug builds");
         }

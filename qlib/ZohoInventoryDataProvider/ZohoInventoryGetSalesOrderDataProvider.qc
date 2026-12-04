@@ -40,7 +40,7 @@ public class ZohoInventoryGetSalesOrderDataProvider inherits ZohoInventoryDataPr
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "salesorder_id": <DataProviderOptionInfo>{
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "The sales order to retrieve",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the sales order to retrieve",
@@ -52,7 +52,7 @@ public class ZohoInventoryGetSalesOrderDataProvider inherits ZohoInventoryDataPr
         const RequestType = new HashDataType("ZohoInventoryGetSalesOrderRequest",
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "salesorder_id": {
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "type": SoftStringType,
                 "desc": "The ID of the sales order to retrieve",
             },

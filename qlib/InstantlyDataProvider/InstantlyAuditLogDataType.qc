@@ -49,13 +49,13 @@ public class InstantlyAuditLogDataType inherits HashDataType {
                 "desc": "The unique identifier (UUID) of the user who performed the action",
             },
             "user_email": {
-                "display_name": "User Email",
+                "display_name": "User email",
                 "short_desc": "User email address",
                 "type": StringOrNothingType,
                 "desc": "The email address of the user who performed the action",
             },
             "resource_type": {
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "Type of resource affected",
                 "type": StringOrNothingType,
                 "desc": "The type of resource that was affected by the action",
@@ -79,7 +79,7 @@ public class InstantlyAuditLogDataType inherits HashDataType {
                 "desc": "The date and time when the action was performed",
             },
             "ip_address": {
-                "display_name": "IP Address",
+                "display_name": "IP address",
                 "short_desc": "Client IP address",
                 "type": StringOrNothingType,
                 "desc": "The IP address from which the action was performed",

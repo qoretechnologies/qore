@@ -76,7 +76,7 @@
           "message": "Liczba całkowita określająca minimalny wiek pliku w sekundach przed jego zeskanowaniem; ma to na celu obejście nieatomowych operacji przesyłania plików.\n\nJeśli ta opcja jest konieczna, ustaw jej wartość na większą niż najdłuższy przewidywany czas przesyłania pliku"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interwał skanowania"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Sortuj malejąco; jeśli nie podano, zakłada się sortowanie rosnąco, gdy podano `sort_type`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.display_name": {
-          "source": "Sort Type",
+          "source": "Sort type",
           "message": "Typ sortowania"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.short_desc": {

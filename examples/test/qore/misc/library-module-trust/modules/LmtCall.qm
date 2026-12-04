@@ -1,0 +1,32 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# module of library-module-trust.qtest (qore#8287): a library module that requires (does not reexport) modules that
+# use the network, databases and the filesystem, and calls them
+
+%modern
+
+module LmtCall {
+    version = "1.0";
+    desc = "a library module that calls modules that it requires";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+%requires LmtNet
+%requires LmtDb
+%requires LmtFs
+
+public namespace LmtCall {
+    public string sub net() {
+        return LmtNet::run();
+    }
+
+    public string sub db() {
+        return LmtDb::run();
+    }
+
+    public string sub fs() {
+        return LmtFs::run();
+    }
+}

@@ -27,7 +27,7 @@ public class StabilityAiDataProviderCommon inherits DataProvider::AbstractDataPr
     public {
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Stability AI API key (Bearer token)",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Stability AI API key.",
@@ -51,7 +51,7 @@ public class StabilityAiDataProviderCommon inherits DataProvider::AbstractDataPr
                 "default_value": "https://api.stability.ai",
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("StabilityAiRestClient::StabilityAiRestClientIo"),

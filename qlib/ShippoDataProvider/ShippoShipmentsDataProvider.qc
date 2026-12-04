@@ -65,7 +65,7 @@ public class ShippoShipmentsDataProvider inherits ShippoDataProviderBase {
                 "desc": "Page number for pagination (starting at 1)",
             },
             "results": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Number of results per page (default 25, max 100)",

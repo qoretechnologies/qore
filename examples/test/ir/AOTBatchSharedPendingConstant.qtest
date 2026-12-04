@@ -26,15 +26,12 @@
 class AOTBatchSharedPendingConstantTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTBatchSharedPendingConstantTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("batch initializers do not depend on sibling pending constants",
             \testSharedPendingConstantGraph());
@@ -161,7 +158,7 @@ int sub main() {
             libqore_dir, libqore_dir);
         string compile_out = run(sprintf(
             "%s %s -O3 --parse-option=PO_MODERN -o %s %s %s %s %s",
-            env, qcc_bin, exe, map_path, fsm_path, queue_path, main_path));
+            env, TestInterpreter::require_qcc_compiler(), exe, map_path, fsm_path, queue_path, main_path));
         assertTrue(is_file(exe),
             "compiled the multi-source shared-constant executable: " + compile_out);
         assertEq(-1, compile_out.find("AOT-PENDING-CONSTANT"),

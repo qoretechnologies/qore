@@ -70,13 +70,13 @@ public class SquarespaceOrdersDataProvider inherits SquarespaceDataProviderBase 
                 ),
             },
             "modified_after": <DataProviderOptionInfo>{
-                "display_name": "Modified After",
+                "display_name": "Modified after",
                 "short_desc": "Orders modified after this datetime",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Orders modified after this datetime",
             },
             "modified_before": <DataProviderOptionInfo>{
-                "display_name": "Modified Before",
+                "display_name": "Modified before",
                 "short_desc": "Orders modified before this datetime",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Orders modified before this datetime",

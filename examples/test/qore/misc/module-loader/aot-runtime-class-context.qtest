@@ -112,15 +112,12 @@ printf(\"sums: %y\\n\", sums);
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOT runtime class context test", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("calls from a class of a module loaded at runtime", \runtimeClassContextTest());
         addTestCase("subclasses parsed while the class runs", \subclassParseTest());
@@ -153,6 +150,7 @@ printf(\"sums: %y\\n\", sums);
         f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
         f.write(ModuleSource);
         f.close();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module "
             "--strip-source -o %s %s 2>&1", libqore_dir, libqore_dir, tmp.path, qcc_bin, qmod, src));
         if (!is_file(qmod)) {

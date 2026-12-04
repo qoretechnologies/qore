@@ -8,7 +8,7 @@
           "message": "Підключення до [AWS Bedrock](https://aws.amazon.com/bedrock/) для діалогів, векторизації та керування моделями через REST-виклики з підписом SigV4.\n\nТочка доступу виконання визначається з `aws_region`. Аутентифікація використовує явні ключі доступу, якщо вони надані, інакше стандартна AWS-середовища, роль ECS task або ланцюжок credentіалів IMDSv2. Опціонально може застосовуватися ARN ролі для STS AssumeRole після розв’язання базових credentіалів. Пінг підключення виконує автентифікований, без інференції `ListFoundationModels` запит."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AWS Bedrock Connection",
+          "source": "AWS Bedrock connection",
           "message": "Підключення до AWS Bedrock"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.desc": {

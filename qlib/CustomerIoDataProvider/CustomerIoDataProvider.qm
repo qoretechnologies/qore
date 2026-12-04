@@ -237,7 +237,7 @@ module CustomerIoDataProvider {
                     "preselected": True,
                 },
                 "page_size": <ActionOptionInfo>{
-                    "display_name": "Page Size",
+                    "display_name": "Page size",
                     "short_desc": "Results per page",
                     "desc": "Number of results per page",
                     "type": AbstractDataProviderTypeMap."*int",
@@ -302,7 +302,7 @@ module CustomerIoDataProvider {
                     "preselected": True,
                 },
                 "page_size": <ActionOptionInfo>{
-                    "display_name": "Page Size",
+                    "display_name": "Page size",
                     "short_desc": "Results per page",
                     "desc": "Number of results per page",
                     "type": AbstractDataProviderTypeMap."*int",
@@ -383,7 +383,7 @@ module CustomerIoDataProvider {
                     "preselected": True,
                 },
                 "page_size": <ActionOptionInfo>{
-                    "display_name": "Page Size",
+                    "display_name": "Page size",
                     "short_desc": "Results per page",
                     "desc": "Number of results per page",
                     "type": AbstractDataProviderTypeMap."*int",
@@ -481,7 +481,7 @@ module CustomerIoDataProvider {
                     "preselected": True,
                 },
                 "page_size": <ActionOptionInfo>{
-                    "display_name": "Page Size",
+                    "display_name": "Page size",
                     "short_desc": "Results per page",
                     "desc": "Number of results per page",
                     "type": AbstractDataProviderTypeMap."*int",
@@ -822,7 +822,7 @@ module CustomerIoDataProvider {
                     "preselected": True,
                 },
                 "page_size": <ActionOptionInfo>{
-                    "display_name": "Page Size",
+                    "display_name": "Page size",
                     "short_desc": "Results per page",
                     "desc": "Number of results per page",
                     "type": AbstractDataProviderTypeMap."*int",

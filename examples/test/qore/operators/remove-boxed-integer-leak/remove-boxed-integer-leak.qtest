@@ -44,14 +44,12 @@ class RemoveBoxedIntegerLeakTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string worker;
     }
 
     constructor() : QUnit::Test("RemoveBoxedIntegerLeak", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         worker = get_script_dir() + DirSep + "remove-boxed-integer-leak-worker.q";
 
         addTestCase("each execution mode", \testExecModes());
@@ -72,6 +70,7 @@ class RemoveBoxedIntegerLeakTest inherits QUnit::Test {
         checkDebugging();
         TmpDir tmp("qore-remove-boxed-integer-leak-");
         string exe = tmp.path + DirSep + "leak";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, worker));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         checkOutput("executable", ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe)));

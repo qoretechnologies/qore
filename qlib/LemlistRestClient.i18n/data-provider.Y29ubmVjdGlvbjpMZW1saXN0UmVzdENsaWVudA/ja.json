@@ -8,7 +8,7 @@
           "message": "Lemlist REST APIへの接続：営業向けアプローチとメールキャンペーン管理。\n\nLemlistは、パーソナライズされたアプローチキャンペーン、リード管理、メール自動化を可能にする営業エンゲージメントプラットフォームです。\n\n**レート制限：**\n- 1秒あたり20リクエスト（APIキーごと）\n- すべてのレスポンスにレート制限ヘッダーが含まれます"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Lemlist REST Connection",
+          "source": "Lemlist REST connection",
           "message": "Lemlist REST接続"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

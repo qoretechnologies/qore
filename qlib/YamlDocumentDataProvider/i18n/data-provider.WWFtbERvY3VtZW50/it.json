@@ -88,7 +88,7 @@
           "message": "Il percorso del filesystem verso il file YAML contenente uno o più documenti. I documenti sono separati da marcatori `---`."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Percorso file"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Il percorso del filesystem in cui scrivere il flusso di documenti YAML. I documenti sono separati da marcatori `---`."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Percorso file"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.short_desc": {

@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Gorgias per la gestione dei ticket di supporto clienti, dei dati dei clienti e delle operazioni dell'helpdesk"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Gorgias REST Connection",
+          "source": "Gorgias REST connection",
           "message": "Connessione REST di Gorgias"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

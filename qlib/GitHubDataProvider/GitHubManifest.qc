@@ -323,7 +323,7 @@ public class GitHubManifest {
 
         #! Overlay shared by the \c per_page option of every listing action
         const PerPageOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Page Size",
+            "display_name": "Page size",
             "short_desc": "How many records to return in one page; at most 100",
             "desc": "How many records to return in one page. GitHub's maximum is **100** and its default is "
                 "30.\n\n"

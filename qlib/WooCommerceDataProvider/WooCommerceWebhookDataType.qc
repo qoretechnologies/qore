@@ -80,13 +80,13 @@ public class WooCommerceWebhookDataType inherits HashDataType {
                 "sensitive": True,
             },
             "date_created": {
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "Date the webhook was created",
                 "type": DateOrNothingType,
                 "desc": "The date and time the webhook was created",
             },
             "date_modified": {
-                "display_name": "Date Modified",
+                "display_name": "Date modified",
                 "short_desc": "Date the webhook was last modified",
                 "type": DateOrNothingType,
                 "desc": "The date and time the webhook was last modified",

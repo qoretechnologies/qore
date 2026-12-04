@@ -196,6 +196,8 @@ public class Http3StreamContext inherits AbstractStreamContext {
 
         @throw STREAM-SEND-TIMEOUT the peer acknowledged no data for this time, or the stream ended with its send
         buffer full; the data was not sent
+        @throw QUIC-STREAM-CLOSED the QUIC connection is closed and the stream's send buffer is full, or the peer
+        stopped the stream; the data was not sent
         @throw SOCKET-SYNC-ON-IO-THREAD-ERROR the stream send buffer is full and this method was called on the async
         I/O controller's I/O path, where it cannot wait
 
@@ -332,6 +334,9 @@ public class Http3StreamContext inherits AbstractStreamContext {
         @param end_stream if @ref True, signals end of stream after this data
 
         @return @ref True if the data was accepted; @ref False if the stream send buffer is full (backpressure)
+
+        @throw QUIC-STREAM-CLOSED the QUIC connection is closed and the stream's send buffer is full, or the peer
+        stopped the stream; the data was not sent
 
         @since AsyncSocketIo 1.0
     */

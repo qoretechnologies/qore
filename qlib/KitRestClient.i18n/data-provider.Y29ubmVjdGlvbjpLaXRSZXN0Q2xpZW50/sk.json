@@ -8,7 +8,7 @@
           "message": "Pripojenie k REST API Kit pre emailový marketing vrátane odberateľov, značiek, vlastných polí, správ, formulárov, postupností a nákupov"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Kit REST Connection",
+          "source": "Kit REST connection",
           "message": "Pripojenie REST Kit"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

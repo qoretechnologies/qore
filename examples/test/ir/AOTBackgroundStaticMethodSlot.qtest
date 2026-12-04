@@ -18,15 +18,12 @@
 # the AOT background helper can see an empty slot at linked-executable startup.
 class AOTBackgroundStaticMethodSlotTest inherits QUnit::Test {
     private {
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTBackgroundStaticMethodSlotTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("standalone class .qo preserves background static method slot",
             \testStandaloneBackgroundStaticMethodQoLink());
@@ -93,6 +90,7 @@ main();
 ");
 
         string env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string starter_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, lib_dir, starter_qo, starter_src));
         assertTrue(is_file(starter_qo), "compiled starter .qo: " + starter_out);

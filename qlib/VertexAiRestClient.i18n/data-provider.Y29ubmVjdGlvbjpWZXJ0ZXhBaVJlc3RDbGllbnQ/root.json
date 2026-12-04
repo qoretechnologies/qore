@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Google Vertex AI Connection",
-          "message": "Google Vertex AI Connection"
+          "source": "Google Vertex AI connection",
+          "message": "Google Vertex AI connection"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to Google Vertex AI",

@@ -539,7 +539,8 @@ static int toon_emit_scalar(ToonEncCtx& c, const QoreValue& v) {
             return 0;
         }
         QoreString tmp;
-        tmp.sprintf("%.25g", f);
+        // as "%.25g" in the C locale: the decimal point does not depend on the locale (qore#8421)
+        q_concat_float_g(tmp, f, 25);
         qore_apply_rounding_heuristic(tmp, 6, 8);
         toon_canonicalize_number(tmp);
         c.out.concat(tmp.c_str(), tmp.size());

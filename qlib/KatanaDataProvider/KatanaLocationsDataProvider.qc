@@ -23,7 +23,7 @@ public class KatanaLocationsDataProvider inherits KatanaDataProviderBase {
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by location name"},
             "is_primary": <DataProviderOptionInfo>{
-                "display_name": "Is Primary", "short_desc": "Filter by primary flag",
+                "display_name": "Is primary", "short_desc": "Filter by primary flag",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, only return the primary location"},
         } + CommonSearchOptions;

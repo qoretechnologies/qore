@@ -8,7 +8,7 @@
           "message": "Une connexion à [Weaviate](https://weaviate.io) — une base de données vectorielle open-source prenant en charge la recherche hybride (vecteur + mot-clé), le multi-locataire et une large gamme de modules vectoriseurs.\n\nAuthentification : jeton Bearer facultatif (Weaviate Cloud Services / WCD) ou anonyme (déploiements locaux).\n\nLa connexion utilise le schéma `weaviate://` pour HTTP simple et `weaviates://` pour les serveurs derrière TLS."
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Weaviate Vector DB Connection",
+          "source": "Weaviate vector DB connection",
           "message": "Connexion à la base de données vectorielle Weaviate"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

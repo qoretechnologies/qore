@@ -136,7 +136,7 @@
           "message": "EDIFACT-Nachrichtendaten an einen bestimmten Dateispeicherort schreiben"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Dateipfad"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.short_desc": {

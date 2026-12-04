@@ -40,7 +40,7 @@ public class ZohoInventoryUpdateItemGroupDataProvider inherits ZohoInventoryData
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "group_id": <DataProviderOptionInfo>{
-                "display_name": "Item Group ID",
+                "display_name": "Item group ID",
                 "short_desc": "The item group to update",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the item group to update",

@@ -6,6 +6,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires QoreLlmTypes
@@ -154,7 +155,7 @@ public class GroqRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("groq");
-        assertEq("Groq REST Connection", info.display_name);
+        assertEq("Groq REST connection", info.display_name);
         assertTrue(info.schemes.groq);
         assertEq("apikey", info.required_options);
     }

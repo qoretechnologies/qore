@@ -1385,7 +1385,7 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SalesforceRestClient",
             "SalesforceRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Salesforce REST Connection",
+            "display_name": "Salesforce REST connection",
             "short_desc": "A connection to a Salesforce instance with the REST API",
             "desc": "A connection to a Salesforce instance with the REST API",
             "cls": Class::forName("SalesforceRestConnection"),

@@ -5,6 +5,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires QoreRagTypes
 %requires QoreRagUtils
@@ -24,7 +25,9 @@ public class WeaviateRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("weaviate");
-        assertEq("Weaviate Vector DB Connection", info.display_name);
+        assertEq("Weaviate vector DB connection", info.display_name);
+        assertEq(info.display_name,
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("weaviates").display_name);
         assertTrue(info.schemes.weaviate);
         # apikey optional — Weaviate local is anonymous
         assertEq(NOTHING, info.required_options);

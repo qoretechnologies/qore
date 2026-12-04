@@ -50,7 +50,7 @@ public class FreshsalesDealDataType inherits HashDataType {
             },
             "base_currency_amount": {
                 "type": FloatOrNothingType,
-                "display_name": "Base Currency Amount",
+                "display_name": "Base currency amount",
                 "short_desc": "Amount in base currency",
                 "desc": "The deal amount converted to the base currency",
             },
@@ -140,13 +140,13 @@ public class FreshsalesDealDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The timestamp when the deal was created",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "The timestamp when the deal was last updated",
             },

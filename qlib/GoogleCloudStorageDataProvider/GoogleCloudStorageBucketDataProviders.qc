@@ -43,7 +43,7 @@ public class GoogleCloudStorageListBucketsRequestDataType inherits HashDataType 
                 "example_value": 100,
             },
             "page_token": {
-                "display_name": "Page Token",
+                "display_name": "Page token",
                 "short_desc": "Token identifying the page to return",
                 "desc": "The `next_page_token` from a previous call, to retrieve the following page",
                 "type": AbstractDataProviderTypeMap."*string",

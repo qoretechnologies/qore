@@ -8,7 +8,7 @@
           "message": "이메일 발송 및 관리를 위한 Mailgun REST API에 대한 연결입니다.\n\n**API 키를 얻으려면:**\n1. https://app.mailgun.com 에서 Mailgun 계정에 로그인합니다\n2. 설정에서 API 보안으로 이동합니다\n3. 새 API 키를 생성하거나 기존 개인 키를 복사합니다\n\n**지역 선택:**\n- **미국**: 미국 호스팅 계정용 (api.mailgun.net)\n- **EU**: EU 데이터 보관 요구 사항용 (api.eu.mailgun.net)"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mailgun REST Connection",
+          "source": "Mailgun REST connection",
           "message": "Mailgun REST 연결"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

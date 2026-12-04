@@ -19,7 +19,6 @@
 class AOTTypedForeachNothingTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         const Expected = "int:6:aabaaa:RUNTIME-TYPE-ERROR;EXPECTED;\n"
             + "float:6:aabaaa:RUNTIME-TYPE-ERROR;EXPECTED;\n"
@@ -30,8 +29,6 @@ class AOTTypedForeachNothingTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTTypedForeachNothingTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         addTestCase("conditional typed locals agree across execution tiers", \testTiers());
         addTestCase("source-stripped AOT executables preserve NOTHING", \testExecutables());
         addTestCase("source-stripped AOT module preserves NOTHING", \testModule());
@@ -135,7 +132,7 @@ class AOTTypedForeachNothingTest inherits QUnit::Test {
             string exe = tmp.path + "/case-" + string(variant);
             string output = run(sprintf("%s%s -O%d --strip-source -o %s %s",
                 variant == 2 ? "QORE_DISABLE_AOT_TYPED_LIST_DATA_HOIST=1 " : "",
-                qcc_bin, variant == 0 ? 0 : 3, exe, script));
+                TestInterpreter::require_qcc_compiler(), variant == 0 ? 0 : 3, exe, script));
             assertTrue(is_file(exe), "AOT compile: " + output);
             assertEq(Expected, run(exe + " -b --enable-debug"), "AOT variant " + string(variant));
         }

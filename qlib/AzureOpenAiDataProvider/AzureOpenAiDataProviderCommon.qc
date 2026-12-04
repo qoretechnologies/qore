@@ -66,7 +66,7 @@ public class AzureOpenAiDataProviderCommon inherits DataProvider::AbstractDataPr
                 ),
             },
             "api_key": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Azure OpenAI resource api-key",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Azure OpenAI resource api-key (when "
@@ -110,7 +110,7 @@ public class AzureOpenAiDataProviderCommon inherits DataProvider::AbstractDataPr
                     "`https://cognitiveservices.azure.com/.default`.",
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "Pre-built RestClientIo to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {

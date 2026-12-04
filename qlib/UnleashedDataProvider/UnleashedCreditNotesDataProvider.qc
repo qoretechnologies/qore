@@ -46,14 +46,14 @@ public class UnleashedCreditNotesDataProvider inherits UnleashedDataProviderBase
         #! Search options for credit notes
         const SearchOptions = {
             "creditNumber": <DataProviderOptionInfo>{
-                "display_name": "Credit Number",
+                "display_name": "Credit number",
                 "short_desc": "Filter by credit note number",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by specific credit note number",
                 "preselected": True,
             },
             "creditStatus": <DataProviderOptionInfo>{
-                "display_name": "Credit Status",
+                "display_name": "Credit status",
                 "short_desc": "Filter by credit note status",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by credit note status",
@@ -64,13 +64,13 @@ public class UnleashedCreditNotesDataProvider inherits UnleashedDataProviderBase
                 ),
             },
             "startDate": <DataProviderOptionInfo>{
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Filter by start date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return credit notes from this date (YYYY-MM-DD)",
             },
             "endDate": <DataProviderOptionInfo>{
-                "display_name": "End Date",
+                "display_name": "End date",
                 "short_desc": "Filter by end date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return credit notes until this date (YYYY-MM-DD)",
@@ -82,7 +82,7 @@ public class UnleashedCreditNotesDataProvider inherits UnleashedDataProviderBase
                 "desc": "Return credit notes modified after this date/time",
             },
             "pageSize": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Number of results per page (max 200, default 200)",

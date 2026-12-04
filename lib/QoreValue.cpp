@@ -297,10 +297,8 @@ void qore_value_ops::opaqueRegisterImpl(QoreValue* b) {
     // Registration is balanced against the strong references held THROUGH opaque values, not
     // against the number of assignments: every copy of an opaque value takes its own reference, so
     // every copy must take its own registration, or the first release would untrack a target that
-    // other copies still hold.
-    if (!b->isOpaque()) {
-        return;
-    }
+    // other copies still hold.  opaqueRegister() calls this for an opaque value only.
+    assert(b->isOpaque());
     AbstractQoreNode* n = reinterpret_cast<AbstractQoreNode*>(b->payload());
     // an object knows its own Program; a hash or a list does not, so the Program responsible for
     // breaking a cycle through it is the one that created the reference
@@ -313,9 +311,8 @@ void qore_value_ops::opaqueRegisterImpl(QoreValue* b) {
 }
 
 void qore_value_ops::opaqueDeregisterImpl(QoreValue* b) {
-    if (!b->isOpaque()) {
-        return;
-    }
+    // opaqueDeregister() calls this for an opaque value only
+    assert(b->isOpaque());
     // the registry records the owning Program, so the release path needs only the target
     qore_program_private::deregisterOpaqueTarget(reinterpret_cast<AbstractQoreNode*>(b->payload()));
 }
@@ -499,7 +496,8 @@ double QoreValue::getAsFloat() const {
     if (isShortString()) {
         char buf[8];
         getShortString(buf);
-        return strtod(buf, nullptr);
+        // as for a string node: the decimal point does not depend on the locale (qore#8421)
+        return q_strtod(buf);
     }
     return 0.0;
 }
@@ -1120,9 +1118,7 @@ int QoreValue::getAsString(QoreString& str, int format_offset, ExceptionSink* xs
         double val = getDouble();
         // in the YAML formats, non-finite values must be rendered as ".nan", ".inf", and "-.inf"
         if (!q_yaml_format(format_offset) || !q_concat_yaml_nonfinite(str, val)) {
-            size_t offset = str.size();
-            str.sprintf("%.9g", val);
-            q_fix_decimal(&str, offset);
+            q_concat_float(str, val);
         }
     } else if (isShortString()) {
         char buf[8];
@@ -1196,7 +1192,7 @@ QoreString* QoreValue::getAsString(bool& del, int format_offset, ExceptionSink* 
                 return rv.release();
             }
         }
-        return q_fix_decimal(new QoreStringMaker("%.9g", val), 0);
+        return new QoreString(val);
     }
     if (isShortString()) {
         del = true;

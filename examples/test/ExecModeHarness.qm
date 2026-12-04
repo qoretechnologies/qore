@@ -158,6 +158,11 @@ public hashdecl ModeRunResult {
     string stderr;
     #! the native compilation trace
     list<string> trace;
+    #! every line on stderr, in the order written: the trace lines, the warnings of the module loader and the others
+    /** For a test that relates its own stderr markers to the trace, such as the lines that the code under test writes
+        before and after a step
+    */
+    list<string> stderr_lines;
     #! the warnings of the module loader on stderr that a module is loaded from its source instead of its AOT module
     /** These warnings are about the environment, not output of the command: an AOT module of the build tree whose
         sources, including the binary modules that it was compiled against, have changed since it was compiled (as
@@ -321,6 +326,7 @@ public hash<ModeRunResult> sub run_command(string command, *bool quiet_loader_wa
         "stdout": out,
         "stderr": err_out,
         "trace": trace,
+        "stderr_lines": err_lines,
         "loader_warnings": loader_warnings,
         "rc": rc,
     };

@@ -277,7 +277,7 @@ public class FirecrawlBrandingSpacingDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "baseUnit": {
-                "display_name": "Base Unit",
+                "display_name": "Base unit",
                 "short_desc": "Base spacing unit in pixels",
                 "desc": "Base spacing unit in pixels",
                 "type": SoftIntOrNothingType,

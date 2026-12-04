@@ -342,13 +342,13 @@ public class GrokSearchParametersType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "from_date": {
-                "display_name": "From Date",
+                "display_name": "From date",
                 "short_desc": "Start date for search results (ISO-8601)",
                 "desc": "Start date for search results in ISO-8601 format (YYYY-MM-DD)",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "to_date": {
-                "display_name": "To Date",
+                "display_name": "To date",
                 "short_desc": "End date for search results (ISO-8601)",
                 "desc": "End date for search results in ISO-8601 format (YYYY-MM-DD)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -472,7 +472,7 @@ public class GrokChatCompletionRequestType inherits HashDataType {
                 ),
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "The response format",
                 "desc": "An object specifying the format that the model must output. Setting to "
                     "`{\"type\": \"json_object\"}` enables JSON mode, which guarantees the message the model "
@@ -799,7 +799,7 @@ public class GrokChoiceDataType inherits HashDataType {
                 "type": new GrokLogprobsDataType(AutoHashOrNothingType),
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "short_desc": "The reason the model stopped generating tokens",
                 "desc": "The reason the model stopped generating tokens: `stop`, `length`, `end_turn`, or "
                     "`tool_calls`",
@@ -823,19 +823,19 @@ public class GrokChatCompletionUsageDataType inherits HashDataType {
         #! fields
         const Fields = {
             "prompt_tokens": {
-                "display_name": "Prompt Tokens",
+                "display_name": "Prompt tokens",
                 "short_desc": "Number of tokens in the prompt",
                 "desc": "Number of tokens in the prompt",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "completion_tokens": {
-                "display_name": "Completion Tokens",
+                "display_name": "Completion tokens",
                 "short_desc": "Number of tokens in the generated completion",
                 "desc": "Number of tokens in the generated completion",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "short_desc": "Total number of tokens used in the request",
                 "desc": "Total number of tokens used in the request (prompt + completion)",
                 "type": AbstractDataProviderTypeMap."int",

@@ -8,7 +8,7 @@
           "message": "Una conexión a la API REST de Square para pagos, pedidos, facturas, clientes, inventario y reservas"
         },
         "connection.U3F1YXJlUmVzdENsaWVudA.scheme.U3F1YXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Square REST Connection",
+          "source": "Square REST connection",
           "message": "Conexión REST de Square"
         },
         "connection.U3F1YXJlUmVzdENsaWVudA.scheme.U3F1YXJlUmVzdENvbm5lY3Rpb24.short_desc": {

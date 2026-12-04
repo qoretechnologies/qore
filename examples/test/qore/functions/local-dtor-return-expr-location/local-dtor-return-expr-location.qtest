@@ -63,7 +63,7 @@ class LocalDtorReturnExprLocationTest inherits QUnit::Test {
 
     #! compiles the fixture with qcc and compares the output of the program
     private checkQcc(int opt) {
-        string qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         string program = dir + "/local-dtor-return-expr-location";

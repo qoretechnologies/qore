@@ -910,11 +910,11 @@ list<string> sub make(int n) {
             tenant.setSandboxManager(ma);
             tenant.parse(SandboxedSource, "small-tenant");
             SandboxManager mx = newManager(64 * 1024 * 1024);
-            Program x(PO_MODERN);
-            x.setSandboxManager(mx);
-            x.parse(OwnSource, "shared-program");
-            on_exit x.callFunction("release");
-            assertEq(30000, tenant.callFunction("call", BuildInProgram, (x, 30000)));
+            Program shared(PO_MODERN);
+            shared.setSandboxManager(mx);
+            shared.parse(OwnSource, "shared-program");
+            on_exit shared.callFunction("release");
+            assertEq(30000, tenant.callFunction("call", BuildInProgram, (shared, 30000)));
             assertGt(1024 * 1024, mx.getMemoryUsage());
             assertLt(256 * 1024, ma.getMemoryUsage());
         }

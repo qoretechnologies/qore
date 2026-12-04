@@ -49,13 +49,13 @@ public class DeelTimeOffRequestDataType inherits HashDataType {
             },
             "start_date": {
                 "type": StringOrNothingType,
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "The time-off start date",
                 "desc": "The first day of the time-off period (YYYY-MM-DD format)",
             },
             "end_date": {
                 "type": StringOrNothingType,
-                "display_name": "End Date",
+                "display_name": "End date",
                 "short_desc": "The time-off end date",
                 "desc": "The last day of the time-off period (YYYY-MM-DD format)",
             },
@@ -73,7 +73,7 @@ public class DeelTimeOffRequestDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the request was created",
                 "desc": "The timestamp when the time-off request was created (ISO 8601 format)",
             },
@@ -107,7 +107,7 @@ public class DeelCreateTimeOffRequestRequestDataType inherits HashDataType {
             },
             "start_date": {
                 "type": StringType,
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "The time-off start date",
                 "desc": "The first day of the requested time-off period (YYYY-MM-DD format)",
                 "required": True,
@@ -115,7 +115,7 @@ public class DeelCreateTimeOffRequestRequestDataType inherits HashDataType {
             },
             "end_date": {
                 "type": StringType,
-                "display_name": "End Date",
+                "display_name": "End date",
                 "short_desc": "The time-off end date",
                 "desc": "The last day of the requested time-off period (YYYY-MM-DD format)",
                 "required": True,

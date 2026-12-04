@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Insightly CRM REST-API zum Verwalten von Kontakten, Organisationen, Gelegenheiten, Projekten, Aufgaben, Leads und anderen CRM-Daten.\n\n**So erhalten Sie Ihren API-Schlüssel:**\n1. Melden Sie sich bei Ihrem Insightly-Konto an\n2. Klicken Sie auf Ihr Profil-Avatar in der rechten oberen Ecke\n3. Gehen Sie zu **Benutzereinstellungen**\n4. Finden Sie den **API**-Abschnitt und kopieren Sie Ihren API-Schlüssel\n\n**Pod/Region:**\nIhre Pod bestimmt die API-Endpunkt-URL. Sie ist in Ihrer Insightly-URL sichtbar (z. B. `na1.insightly.com` bedeutet Pod `na1`). Wenn nicht angegeben, verwendet die Verbindung standardmäßig `na1`.\n\n**Rate Limits:** 10 Anfragen/Sekunde mit täglichen Obergrenzen je nach Plan. Informationen zur Rate Limiting sind in den `X-RateLimit-Limit` und `X-RateLimit-Remaining` Antwortheadern enthalten."
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Insightly CRM REST Connection",
+          "source": "Insightly CRM REST connection",
           "message": "Insightly CRM REST-Verbindung"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

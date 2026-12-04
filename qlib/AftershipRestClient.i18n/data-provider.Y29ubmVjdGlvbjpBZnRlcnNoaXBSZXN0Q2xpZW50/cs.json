@@ -8,7 +8,7 @@
           "message": "Spojení s REST API Aftership pro sledování zásilek a správu vrácených zásilek.\n\nVyžaduje klíč API (nastavený jako `apikey`) z [Aftership Dashboard](https://admin.aftership.com/). Spojuje se pomocí schématu `aftership://` a automaticky nastaví požadovaný hlavičku `as-api-key` na všechny požadavky API"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Aftership REST Connection",
+          "source": "Aftership REST connection",
           "message": "Připojení k Aftership REST"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

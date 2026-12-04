@@ -41,7 +41,7 @@ public class AwsS3WatchDataProviderBase inherits AwsS3DataProviderBase,
         #! Options shared by every S3 watch provider
         const CommonWatchOptions = ConstructorOptions + {
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to check for changes, in seconds",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "How often to check for changes, in seconds (minimum `" + MinPollInterval + "`, "
@@ -51,7 +51,7 @@ public class AwsS3WatchDataProviderBase inherits AwsS3DataProviderBase,
                 "default_value": DefaultPollInterval,
             },
             "start_date": <DataProviderOptionInfo>{
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Do not report anything older than this",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Do not report anything older than this date.\n\n"

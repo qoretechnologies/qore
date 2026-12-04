@@ -1,0 +1,242 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# JitMethodFastEntry.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+# a call of a method of an object of the same Program from native code (JIT, tiered), when the receiver's class is
+# the class of the call, must call the fast entry of the method like the call of a function does, not the runtime helper
+# that finds the method and builds the call context on every call (qore#8154).
+#
+# The test checks, in a child process of each execution mode:
+# - that the results of the calls are the same in every execution mode (ast, ir, tiered, jit)
+# - with library debugging, that in the jit mode (synchronous compilation of every function: see ExecModeHarness) the
+#   calls of the methods whose arguments need no binding make no call of the runtime helper
+#   (dbg_get_method_runtime_call_count() counts the calls of qore_rt_dot_eval_method_direct_impl() that the current
+#   thread made); without library debugging nothing is counted (-1)
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+TmpDir tmp("qore-jit-method-fast-entry-");
+
+#! ends a failed run; a run that passes ends normally, so that the library's cleanup runs: valgrind reports the
+#! memory of a process that exit() ends as lost (the temporary directory is removed by its destructor then)
+sub test_fail() {
+    remove_tree(tmp.path);
+    exit(1);
+}
+
+string qore_bin = TestInterpreter::qore_interpreter();
+string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+string code = "%modern
+
+class Calc {
+    private {
+        int total = 0;
+    }
+
+    public {
+        int base = 3;
+    }
+
+    int add1(int x) {
+        return x + 1;
+    }
+
+    int add2(int a, int b) {
+        return a + b;
+    }
+
+    string cat(string a, string b) {
+        return a + b;
+    }
+
+    float scale(float f, int n) {
+        return f * n;
+    }
+
+    int untyped(auto a, auto b) {
+        return a + b;
+    }
+
+    int constant() {
+        return 42;
+    }
+
+    # reads a member
+    int addBase(int x) {
+        return x + base;
+    }
+
+    # reads and writes a private member: the class context
+    int accumulate(int x) {
+        total += x;
+        return total;
+    }
+}
+
+const N = 200;
+
+# the calls of the runtime helper that this thread made so far, or -1 without library debugging
+int sub count() {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        return -1;
+    }
+    return call_function(\"dbg_get_method_runtime_call_count\");
+}
+
+int sub case_add1() {
+    Calc c();
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += c.add1(i);
+    }
+    return sum;
+}
+
+int sub case_add2() {
+    Calc c();
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += c.add2(i, 2);
+    }
+    return sum;
+}
+
+int sub case_cat() {
+    Calc c();
+    int len = 0;
+    for (int i = 0; i < N; ++i) {
+        len += c.cat(\"a\", \"b\").size();
+    }
+    return len;
+}
+
+float sub case_scale() {
+    Calc c();
+    float sum = 0.0;
+    for (int i = 0; i < N; ++i) {
+        sum += c.scale(1.5, 2);
+    }
+    return sum;
+}
+
+int sub case_untyped() {
+    Calc c();
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += c.untyped(i, 1);
+    }
+    return sum;
+}
+
+int sub case_constant() {
+    Calc c();
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += c.constant();
+    }
+    return sum;
+}
+
+int sub case_member_read() {
+    Calc c();
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += c.addBase(i);
+    }
+    return sum;
+}
+
+int sub case_private_member() {
+    Calc c();
+    int last = 0;
+    for (int i = 0; i < N; ++i) {
+        last = c.accumulate(1);
+    }
+    return last;
+}
+
+sub report(string name, auto result, int before) {
+    # the calls of the runtime helper that the case made, -1 without library debugging
+    int calls = Option::HAVE_LIBRARY_DEBUGGING ? count() - before : -1;
+    printf(\"%s:%y:%d\\n\", name, result, calls);
+}
+
+int b = count();
+report(\"add1\", case_add1(), b);
+b = count();
+report(\"add2\", case_add2(), b);
+b = count();
+report(\"cat\", case_cat(), b);
+b = count();
+report(\"scale\", case_scale(), b);
+b = count();
+report(\"untyped\", case_untyped(), b);
+b = count();
+report(\"constant\", case_constant(), b);
+b = count();
+report(\"member_read\", case_member_read(), b);
+b = count();
+report(\"private_member\", case_private_member(), b);
+";
+
+string script_path = tmp.path + "/script.qr";
+File f();
+f.open2(script_path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+f.write(code);
+f.close();
+
+# the results of every execution mode, with the calls of the runtime helper that each case made (the jit mode)
+string results = "add1:20100:%d\nadd2:20300:%d\ncat:400:%d\nscale:600.0:%d\nuntyped:20100:%d\nconstant:8400:%d\n"
+    "member_read:20500:%d\nprivate_member:200:%d\n";
+
+# none in the jit mode, where the methods are called through their fast entries; nothing is counted without library
+# debugging
+int jit_calls = Option::HAVE_LIBRARY_DEBUGGING ? 0 : -1;
+string expected_jit = sprintf(results, jit_calls, jit_calls, jit_calls, jit_calls, jit_calls, jit_calls, jit_calls,
+    jit_calls);
+
+int failures = 0;
+
+foreach string mode in ("ast", "ir", "tiered", "jit") {
+    string actual = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+        libqore_dir, qore_bin, mode, script_path));
+    if (mode == "jit") {
+        if (actual != expected_jit) {
+            printf("mismatch in jit (the methods must be called through their fast entries)\nexpected:\n%sactual:\n"
+                "%s", expected_jit, actual);
+            ++failures;
+        }
+        continue;
+    }
+    # the results of the other modes are the same; the calls of the runtime helper are not compared
+    list<string> expected_lines = expected_jit.split("\n");
+    list<string> actual_lines = actual.split("\n");
+    if (expected_lines.size() != actual_lines.size()) {
+        printf("mismatch in %s\nexpected:\n%sactual:\n%s", mode, expected_jit, actual);
+        ++failures;
+        continue;
+    }
+    for (int i = 0; i < expected_lines.size(); ++i) {
+        list<string> e = expected_lines[i].split(":");
+        list<string> a = actual_lines[i].split(":");
+        if (e.size() < 2 || a.size() < 2 || e[0] != a[0] || e[1] != a[1]) {
+            printf("mismatch in %s\nexpected:\n%sactual:\n%s", mode, expected_jit, actual);
+            ++failures;
+            break;
+        }
+    }
+}
+
+if (failures) {
+    printf("%d check(s) failed\n", failures);
+    test_fail();
+}
+printf("OK\n");

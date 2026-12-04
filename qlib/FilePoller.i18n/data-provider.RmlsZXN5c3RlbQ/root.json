@@ -40,8 +40,8 @@
           "message": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
-          "message": "Poll Interval"
+          "source": "Poll interval",
+          "message": "Poll interval"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
           "source": "The poll interval in seconds",
@@ -100,8 +100,8 @@
           "message": "Sort descending; if not given then an ascending sort is assumed if a `sort_type` is given"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF90eXBl.display_name": {
-          "source": "Sort Type",
-          "message": "Sort Type"
+          "source": "Sort type",
+          "message": "Sort type"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF90eXBl.short_desc": {
           "source": "Field to sort files on",

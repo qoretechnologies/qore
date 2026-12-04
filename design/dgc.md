@@ -819,6 +819,16 @@ keeps a set with a member locked by one; the graph is not collectable in the chi
 lock is found held. See design/fork-handlers.md, "What the child repairs", for the state of vanished threads that is
 still not handled.
 
+The counts that vanished threads leave in a copied object are dropped instead (issue #8349): the scans that held its
+r-section in shared mode, the threads waiting for its r-section or its scan lock, with the waiters of the conditions
+they wait on, and the scan lock itself. A shared scan only reads the graph, so the child can go on as if it had
+completed; the graph is collectable in the child unless a vanished thread left an exclusive hold, a dereference in
+progress or a read lock of its own in it. Each lock records the fork
+generation in which a thread of the process last counted itself in it, and a thread counts itself only after making
+that stamp current, so a stamp from an earlier generation means that every holder and waiter counted is a vanished
+thread (`qore_rsection_priv::repairForkIntern()`, `RObject::repairForkIntern()`). See design/fork-handlers.md,
+"Counts of vanished threads".
+
 ### A scan that waits holds no lock
 
 A scan holds its root's scan lock (`RObject::rscan`, taken by `RScanHelper`) for as long as it runs, so that scans

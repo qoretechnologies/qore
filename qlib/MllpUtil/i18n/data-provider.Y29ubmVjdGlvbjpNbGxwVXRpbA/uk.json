@@ -8,7 +8,7 @@
           "message": "TCP-або TLS-з'єднання з точкою прийому MLLP для обміну повідомленнями HL7 v2"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.display_name": {
-          "source": "MLLP Connection",
+          "source": "MLLP connection",
           "message": "З'єднання MLLP"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

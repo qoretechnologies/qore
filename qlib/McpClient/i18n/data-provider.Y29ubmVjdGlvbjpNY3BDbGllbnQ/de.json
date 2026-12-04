@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einem MCP-Server zum Zugriff auf KI-Tools, Ressourcen und Prompts"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.display_name": {
-          "source": "MCP Connection",
+          "source": "MCP connection",
           "message": "MCP-Verbindung"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.desc": {

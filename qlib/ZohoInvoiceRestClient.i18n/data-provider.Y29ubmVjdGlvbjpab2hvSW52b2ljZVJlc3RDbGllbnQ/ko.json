@@ -8,7 +8,7 @@
           "message": "청구 및 청구서 발행용 Zoho Invoice REST API에 대한 연결"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Zoho Invoice REST Connection",
+          "source": "Zoho Invoice REST connection",
           "message": "Zoho Invoice REST 연결"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

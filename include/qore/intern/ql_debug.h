@@ -165,6 +165,18 @@ DLLLOCAL extern std::atomic<qore_dbg_deref_wait_hook_t> qore_dbg_deref_wait_hook
 typedef void (*qore_dbg_fd_wait_hook_t)(int fd);
 DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hook;
 
+//! called by qore_dbg_file_read_wait(), qore_dbg_file_read_no_data() and qore_dbg_file_read_end() only: right before
+//! a read of a File waits for its descriptor (after a wait for a named pipe has been registered on Darwin; see
+//! qore_fifo_wait_register()), right after a read of a nonblocking descriptor found no data, and right after a read
+//! of a named pipe returned the end, before the end is recorded, not by the other waits that qore_dbg_fd_wait()
+//! reports; it can block the waiting thread, which can hold the File's lock; set by dbg_hold_fd_wait()
+DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hold_hook;
+
+//! called by qore_dbg_file_read_start(): right before a read of lines, characters or binary integers of a File reads
+//! its descriptor, after it noted the sequence of the ends of named pipes; it can block the reading thread, which holds
+//! the File's lock; set by dbg_hold_file_read_start()
+DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_file_read_start_hook;
+
 //! called by a read of a File that waited for its descriptor and found it readable, right before the read, with the
 //! File's lock held; set by dbg_hold_file_read_ready()
 typedef void (*qore_dbg_file_read_ready_hook_t)(int fd);
@@ -591,6 +603,15 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/2 or HTTP/3 client connection's streamed send found the stream's send buffer full and is about to wait
     //! for it to drain (the sending thread; qore#7465)
     SendDrainWait,
+    //! an HTTP/2 or HTTP/3 client connection's streamed send timed out waiting for the stream's send buffer to drain
+    //! and is about to read the post-wait progress counter (the sending thread; qore#8418)
+    SendDrainAfterTimeout,
+    //! an HTTP client poll connection was marked closed in AbstractHttpPollConnectionPriv::setClosed() (armed with a
+    //! release Counter of 0, the point only reports it; qore#8418)
+    ConnectionClosed,
+    //! an HTTP/2 or HTTP/3 client session closed a stream and erased its progress record (armed with a release Counter
+    //! of 0, the point only reports it; qore#8418)
+    ClientStreamClosed,
     //! HttpClientConnectionManagerBase::acquireConnectionImpl() was called to acquire a connection for a request, before
     //! it checks whether the manager is shut down or retired (qore#7741)
     AcquireStart,
@@ -610,6 +631,14 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! creating the connection for its origin and is about to wait for it, with the manager's create_lock_ held (armed
     //! only with a release Counter of 0, the point only reports it; qore#8307)
     CreateWait,
+    //! Socket::waitForQuicClientStreamDrain() is about to wait for the send buffer of a client stream to drain, as
+    //! the send loops of HttpClientIo's Http3ClientConnection and of the native HTTP/3 client connection do (the
+    //! waiting thread; qore#8432)
+    QuicClientDrainWait,
+    //! a streamed response of SocketQuicSendStreamingResponsePollOperation found the stream's send buffer full and
+    //! is about to wait for the client's acknowledgements (the I/O thread; armed with a release Counter of 0, the point
+    //! only reports it; qore#8432)
+    QuicStreamingResponseFull,
     //! the number of hold points
     Count,
 };

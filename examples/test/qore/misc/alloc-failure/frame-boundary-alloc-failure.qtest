@@ -21,7 +21,9 @@
     popped again.  Before the fix, the frame count of a stack was incremented before the entry was allocated, and the
     boundary on the local variable stack stayed when the one on the closure variable stack failed; the AST child ended
     with the frame_marker_id assertion of popFrameBoundary().  The IR interpreter binds the calls of the recursions
-    without frame boundaries on the stacks: there the allocations of its other entries fail.  JIT code ends the
+    without frame boundaries on the stacks: there the allocations of its other entries fail, those of the parameters
+    of probe() among them, which uses argv so that the IR interpreter binds them on its runtime stack (it binds the
+    parameters of a function without argv directly, with no entries that could fail, qore#8300).  JIT code ends the
     process on an allocation that no runtime helper handles (see alloc-failure.qtest).
 */
 class FrameBoundaryAllocFailureTest inherits QUnit::Test {

@@ -498,7 +498,7 @@ public class WaveDataProviderTest inherits QUnit::Test {
 
         # Test connection scheme info
         hash<ConnectionSchemeInfo> connScheme = conn.getConnectionSchemeInfo();
-        assertEq("Wave REST Connection", connScheme.display_name);
+        assertEq("Wave REST connection", connScheme.display_name);
         assertTrue(connScheme.schemes.hasKey("wave"));
 
         # Test connection URL handling
@@ -508,6 +508,9 @@ public class WaveDataProviderTest inherits QUnit::Test {
 
     #! Action catalog tests - verify action registrations have proper options
     actionCatalogTests() {
+        assertEq("Due date",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Wave", "create-invoice")
+                .options{"dueDate"}.display_name);
         checkJson();
         # Verify Wave app is registered
         *hash<DataProviderAppInfo> app = DataProviderActionCatalog::getApp("Wave");

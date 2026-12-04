@@ -92,7 +92,7 @@ public class FreshsalesAccountDataType inherits HashDataType {
             },
             "business_type_id": {
                 "type": IntOrNothingType,
-                "display_name": "Business Type ID",
+                "display_name": "Business type ID",
                 "short_desc": "Business classification",
                 "desc": "The ID of the business type for this account",
             },
@@ -146,13 +146,13 @@ public class FreshsalesAccountDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The timestamp when the account was created",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "The timestamp when the account was last updated",
             },
@@ -231,7 +231,7 @@ public class FreshsalesCreateAccountRequestDataType inherits HashDataType {
             },
             "business_type_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Business Type ID",
+                "display_name": "Business type ID",
                 "short_desc": "Business classification",
                 "desc": "The ID of the business type for this account",
                 "ref_data": "business_types",

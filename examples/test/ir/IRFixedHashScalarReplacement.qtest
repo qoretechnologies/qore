@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string code = "%modern
 
@@ -262,17 +258,6 @@ foreach string mode in (("ast", "ir", "tiered", "jit")) {
         test_exit(2);
     }
 }
-string aot = runAot(False, False, False);
-string disabled_aot = runAot(True, False, False);
-string field_disabled_aot = runAot(False, True, False);
-string aggregate_disabled_aot = runAot(False, False, True);
-if (aot != expected || disabled_aot != expected || field_disabled_aot != expected
-        || aggregate_disabled_aot != expected) {
-    printf("AOT mismatch\nexpected:\n%sAOT:\n%sdisabled AOT:\n%sfield-disabled AOT:\n%s"
-            + "aggregate-disabled AOT:\n%s",
-        expected, aot, disabled_aot, field_disabled_aot, aggregate_disabled_aot);
-    test_exit(2);
-}
 
 string stats = ExecModeHarness::run(sprintf(
     "QORE_IR_OPT_STATS=1 LD_LIBRARY_PATH=%s %s -b --exec-mode=ir %s",
@@ -336,5 +321,21 @@ if (aggregate_disabled_stats !~ /IR-OPT: scalarAutoMixed:.*scalar-hashes=1/
         || aggregate_disabled_stats !~ /IR-OPT: scalarAutoOwnedAliasIsolation:.*scalar-hashes=0/) {
     printf("field-sensitive fixed-hash aggregate projection gate failed:\n%s",
         aggregate_disabled_stats);
+    test_exit(2);
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
+string aot = runAot(False, False, False);
+string disabled_aot = runAot(True, False, False);
+string field_disabled_aot = runAot(False, True, False);
+string aggregate_disabled_aot = runAot(False, False, True);
+if (aot != expected || disabled_aot != expected || field_disabled_aot != expected
+        || aggregate_disabled_aot != expected) {
+    printf("AOT mismatch\nexpected:\n%sAOT:\n%sdisabled AOT:\n%sfield-disabled AOT:\n%s"
+            + "aggregate-disabled AOT:\n%s",
+        expected, aot, disabled_aot, field_disabled_aot, aggregate_disabled_aot);
     test_exit(2);
 }

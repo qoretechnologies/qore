@@ -149,7 +149,7 @@ public class KlaviyoCodecs {
                     "wire_field": "phone_number",
                     "operator": "any",
                     "list": True,
-                    "display_name": "Phone Number",
+                    "display_name": "Phone number",
                     "short_desc": "Phone numbers to match",
                     "desc": "Return only profiles with one of these phone numbers, in E.164 format",
                 },

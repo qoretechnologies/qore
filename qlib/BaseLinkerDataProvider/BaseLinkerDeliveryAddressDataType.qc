@@ -9,7 +9,7 @@ public class BaseLinkerDeliveryAddressDataType inherits HashDataType {
     public {
         const Fields = {
             "delivery_fullname": {
-                "display_name": "Delivery Full Name",
+                "display_name": "Delivery full name",
                 "short_desc": "Recipient full name",
                 "type": SoftStringOrNothingType,
             },
@@ -19,7 +19,7 @@ public class BaseLinkerDeliveryAddressDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_address": {
-                "display_name": "Delivery Address",
+                "display_name": "Delivery address",
                 "short_desc": "Street address (line 1)",
                 "type": SoftStringOrNothingType,
             },
@@ -39,7 +39,7 @@ public class BaseLinkerDeliveryAddressDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_country_code": {
-                "display_name": "Delivery Country Code",
+                "display_name": "Delivery country code",
                 "short_desc": "2-letter ISO country code",
                 "type": SoftStringOrNothingType,
                 "desc": "ISO 3166-1 alpha-2 country code (e.g. `PL`, `DE`, `US`).",

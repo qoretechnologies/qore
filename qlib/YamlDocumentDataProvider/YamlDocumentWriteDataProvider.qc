@@ -89,7 +89,7 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
         #! Constructor option metadata with full documentation
         const ConstructorOptions = {
             "path": <DataProviderOptionInfo>{
-                "display_name": "File Path",
+                "display_name": "File path",
                 "short_desc": "Path to YAML output file",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The filesystem path to write the YAML document stream to. "

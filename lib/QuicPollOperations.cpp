@@ -173,19 +173,64 @@ static void clampPollTimeoutToDeadline(QoreHashNode* poll_info, int64_t deadline
     }
 }
 
-#ifdef __linux__
-//! Log and clear a readPacketBatch exception (shared by the recvmmsg() batch recv helpers, which only Linux has)
-static void logBatchError(ExceptionSink* xsink, QuicSession* target, int batch_count) {
-    QoreStringValueHelper err_str(xsink->getExceptionErr());
-    QoreStringValueHelper desc_str(xsink->getExceptionDesc());
-    fprintf(stderr, "QUIC WARNING: readPacketBatch error "
-        "(session %lld%s, %d packets): %s: %s\n",
+//! Log and clear a packet-read exception from recvAndDispatchQuicPackets(), and emit a terminal
+//! CONNECTION_CLOSE frame when required by the ngtcp2 contract (qore#8355).
+/** Sessions marked dropped_ (server NGTCP2_ERR_RETRY / NGTCP2_ERR_DROP_CONN) are dropped silently without
+    CONNECTION_CLOSE or warning log noise; all other terminal read errors attempt writeConnectionClose() (using
+    the locally recorded ccerr and the session's local address for multi-homed hosts) so the peer receives the
+    error code and ngtcp2 transitions into the closing period.
+*/
+static void handleDispatchReadError(int fd, QuicSession* target, ExceptionSink* xsink, int batch_count) {
+    if (target->isDropped()) {
+        xsink->clear();
+        return;
+    }
+
+    std::string err_text;
+    std::string desc_text;
+    {
+        QoreStringValueHelper err_str(xsink->getExceptionErr());
+        QoreStringValueHelper desc_str(xsink->getExceptionDesc());
+        err_text = *err_str ? err_str->c_str() : "unknown";
+        desc_text = *desc_str ? desc_str->c_str() : "unknown";
+    }
+    xsink->clear();
+
+    // writeConnectionClose() itself returns 0 if conn_ is null or already in closing/draining period,
+    // so attempting it here also covers fatal errors (ngtcp2_err_is_fatal) per ngtcp2.h:4283.
+    uint8_t close_buf[1280];
+    ssize_t close_len = target->writeConnectionClose(close_buf, sizeof(close_buf));
+    if (close_len > 0) {
+        struct sockaddr_storage remote_addr;
+        socklen_t remote_addrlen = 0;
+        target->getRemoteAddrCopy(remote_addr, remote_addrlen);
+        struct sockaddr_storage local_addr;
+        socklen_t local_addrlen = 0;
+        target->getLocalAddrCopy(local_addr, local_addrlen);
+        try {
+            QuicPacketBatch close_batch;
+            close_batch.addPacket(close_buf, static_cast<size_t>(close_len));
+            (void)sendQuicPacketsBatch(fd, close_batch,
+                reinterpret_cast<const struct sockaddr*>(&remote_addr), remote_addrlen,
+                local_addrlen ? reinterpret_cast<const struct sockaddr*>(&local_addr) : nullptr, local_addrlen);
+        } catch (const std::bad_alloc&) {
+            // best-effort close notification
+        }
+    }
+
+    std::string batch_info = batch_count > 0 ? (", " + std::to_string(batch_count) + " packets") : std::string();
+    qore_async_io_log(QORE_LOG_LEVEL_WARN, "QUIC: %s error (session %lld%s%s): %s: %s",
+        batch_count > 0 ? "readPacketBatch" : "readPacket",
         (long long)target->getSessionId(),
         target->isClosed() ? ", now closed" : "",
-        batch_count,
-        *err_str ? err_str->c_str() : "unknown",
-        *desc_str ? desc_str->c_str() : "unknown");
-    xsink->clear();
+        batch_info.c_str(),
+        err_text.c_str(),
+        desc_text.c_str());
+}
+
+#ifdef DEBUG
+void qore_quic_test_handle_dispatch_read_error(int fd, QuicSession* target, ExceptionSink* xsink, int batch_count) {
+    handleDispatchReadError(fd, target, xsink, batch_count);
 }
 #endif
 
@@ -369,7 +414,7 @@ static int recvAndDispatchQuicPackets(int fd, QoreDatagramDispatcher& dispatcher
                 if (batch_count > 0) {
                     batch_target->readPacketBatch(batch, batch_count, xsink);
                     if (*xsink) {
-                        logBatchError(xsink, batch_target, batch_count);
+                        handleDispatchReadError(fd, batch_target, xsink, batch_count);
                     }
                 }
                 // Start new batch for the different session.
@@ -401,7 +446,7 @@ static int recvAndDispatchQuicPackets(int fd, QoreDatagramDispatcher& dispatcher
         if (batch_target && batch_count > 0) {
             batch_target->readPacketBatch(batch, batch_count, xsink);
             if (*xsink) {
-                logBatchError(xsink, batch_target, batch_count);
+                handleDispatchReadError(fd, batch_target, xsink, batch_count);
             }
         }
 
@@ -489,16 +534,9 @@ static int recvAndDispatchQuicPackets(int fd, QoreDatagramDispatcher& dispatcher
         // an error is reported in xsink
         target->readPacket(recv_buf, static_cast<size_t>(nread), path, xsink);
         if (*xsink) {
-            // Log exception details and continue; a single session error should not
-            // stop the server from receiving packets for other sessions
-            QoreStringValueHelper err_str(xsink->getExceptionErr());
-            QoreStringValueHelper desc_str(xsink->getExceptionDesc());
-            fprintf(stderr, "QUIC WARNING: readPacket error (session %lld%s): %s: %s\n",
-                (long long)target->getSessionId(),
-                target->isClosed() ? ", now closed" : "",
-                *err_str ? err_str->c_str() : "unknown",
-                *desc_str ? desc_str->c_str() : "unknown");
-            xsink->clear();
+            // Log exception details, emit CONNECTION_CLOSE if required, and continue; a single session error
+            // should not stop the server from receiving packets for other sessions
+            handleDispatchReadError(fd, target, xsink, 0);
         }
     }
 #endif
@@ -1476,6 +1514,10 @@ QoreValue SocketQuicClientPollOperation::getOutput() const {
         }
         h->setKeyValue("err", new QoreStringNode(err_code), nullptr);
         h->setKeyValue("desc", new QoreStringNode(cached_stream->error_message), nullptr);
+        // whether an earlier output of the response delivered its header: the HTTP/3 client delivers the header of
+        // a streaming response with the data received before a reset if not (qore#8140); a stream can be marked as
+        // streaming after its outputs were taken (ex: a tunnel), so the flag is given for every stream
+        h->setKeyValue("headers_delivered", cached_stream->headers_delivered, nullptr);
     }
 
     // Headers
@@ -3895,6 +3937,15 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePoll(Excepti
 }
 
 QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(ExceptionSink* xsink) {
+    // a send that fails because the connection closed (also after a check of the connection, as another operation
+    // of the session can close it) ends the response as in FLUSH: the client is gone (qore#8432)
+    auto end_if_closed = [this, xsink]() {
+        if (quic_session->isClosed()) {
+            xsink->clear();
+            ss_state = QCS_SS::DONE;
+            qore_socket_poll_claim::releaseLocked(this);
+        }
+    };
     // Reassign the input stream to the current (worker) thread on first call
     if (need_reassign) {
         need_reassign = false;
@@ -3950,6 +4001,7 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                     // Send end-of-stream marker
                     int rv = quic_session->sendStreamData(stream_id, nullptr, 0, true, xsink);
                     if (*xsink) {
+                        end_if_closed();
                         return nullptr;
                     }
                     if (rv == 1) {
@@ -4044,9 +4096,17 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
             }
 
             case QCS_SS::SEND_CHUNK: {
+                // a closed connection ends the response as in FLUSH: the client is gone, and the stream's send buffer
+                // may be full, which sendStreamData() reports as an error on a closed connection (qore#8432)
+                if (quic_session->isClosed()) {
+                    ss_state = QCS_SS::DONE;
+                    qore_socket_poll_claim::releaseLocked(this);
+                    return nullptr;
+                }
                 int rv = quic_session->sendStreamData(stream_id, current_chunk->getPtr(),
                     current_chunk->size(), false, xsink);
                 if (*xsink) {
+                    end_if_closed();
                     return nullptr;
                 }
                 if (rv == 1) {
@@ -4131,11 +4191,19 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                     }
                 }
 
+                // a connection closed while the response waited for the client ends it as in FLUSH (qore#8432)
+                if (quic_session->isClosed()) {
+                    ss_state = QCS_SS::DONE;
+                    qore_socket_poll_claim::releaseLocked(this);
+                    return nullptr;
+                }
+
                 // Retry the previous send/EOF operation
                 if (eof && !current_chunk) {
                     // Was trying to send EOF marker
                     int rv = quic_session->sendStreamData(stream_id, nullptr, 0, true, xsink);
                     if (*xsink) {
+                        end_if_closed();
                         return nullptr;
                     }
                     if (rv != 1) {
@@ -4149,6 +4217,7 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                     int rv = quic_session->sendStreamData(stream_id,
                         current_chunk->getPtr(), current_chunk->size(), false, xsink);
                     if (*xsink) {
+                        end_if_closed();
                         return nullptr;
                     }
                     if (rv != 1) {
@@ -4165,6 +4234,10 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                 }
 
                 // Buffer still full — yield to event loop and wait for ACKs, which the client sends (qore#7280)
+#ifdef DEBUG
+                // tests close the connection while the response waits here (qore#8432)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicStreamingResponseFull);
+#endif
                 {
                     QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN);
                     if (poll_info) {

@@ -32,7 +32,7 @@ public class KitBulkSubscriberDataType inherits HashDataType {
         const Fields = {
             "email_address": {
                 "type": EmailType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The subscriber's email address",
                 "desc": "The email address of the subscriber",
                 "required": True,
@@ -40,7 +40,7 @@ public class KitBulkSubscriberDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The subscriber's first name",
                 "desc": "The first name of the subscriber",
                 "example_value": "John",

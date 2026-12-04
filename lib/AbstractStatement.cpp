@@ -38,7 +38,7 @@
 #include <typeinfo>
 
 //! the innermost temporary scope of the thread
-thread_local QoreStatementTempScope* qore_current_temp_scope = nullptr;
+thread_local constinit QoreStatementTempScope* qore_current_temp_scope = nullptr;
 
 //! the functional operators whose element scope flags are decided when the parse of the Program's code ends
 static thread_local std::vector<std::pair<AbstractQoreNode*, q_element_scope_decider_t>>* element_scope_ops = nullptr;
@@ -251,6 +251,78 @@ void AbstractStatement::finalizeBlock(int sline, int eline) {
 
 void AbstractStatement::setColumns(int scol, int ecol) {
     loc = qore_program_private::get(*getProgram())->getLocation(*loc, loc->start_line, loc->end_line, scol, ecol);
+}
+
+//! sets the statement and the location of the current thread, with the parse options of \a rc
+/** Out of line: the options are a temporary passed by reference, and a caller that takes the address of a local gets
+    the stack protector's check; RuntimeConfigLocationHelper, which calls this only when it is given no exception sink
+    or no parse options, runs on every AST statement
+*/
+static __attribute__((noinline, cold)) void rc_update_thread_location(const AbstractStatement* stmt,
+        const QoreProgramLocation* loc, const RuntimeConfig& rc) {
+    update_runtime_statement_location(stmt, loc, rc.getParseOptions());
+}
+
+//! sets the statement, the location and the parse options of the current thread and checks the stack
+/** Flattened: swap_runtime_statement_location() is defined in another file (thread.cpp), where its slow paths are out
+    of line; in the single compilation unit of the library, which is at GCC's inline growth limit, GCC called it out of
+    line from RuntimeConfigLocationHelper, which runs on every AST statement, when the unit grew elsewhere (qore#8450,
+    tools/hot-inlining.txt).  Only this call is flattened, not the helper's constructor, which would inline every
+    function that the constructor calls.
+*/
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((flatten))
+#endif
+static QORE_INTERN_ALWAYS_INLINE void rc_swap_thread_location(ExceptionSink* xsink, const AbstractStatement* stmt,
+        const QoreProgramLocation* loc, QoreParseOptions po, const AbstractStatement*& old_stmt,
+        const QoreProgramLocation*& old_loc, QoreParseOptions& old_po) {
+    swap_runtime_statement_location(xsink, stmt, loc, po, old_stmt, old_loc, old_po);
+}
+
+// inlined in AbstractStatement::exec(), its only caller, which runs on every AST statement: the single compilation unit
+// of the library is at GCC's inline growth limit, where an unrelated change can make GCC call these out of line
+// (qore#6494, qore#8450, tools/hot-inlining.txt)
+QORE_INTERN_ALWAYS_INLINE RuntimeConfigLocationHelper::RuntimeConfigLocationHelper(RuntimeConfig& rc,
+        const QoreProgramLocation* new_loc,
+        const AbstractStatement* new_stmt,
+        bool has_po,
+        const QoreParseOptions& new_po,
+        ExceptionSink* xsink)
+    : rc(rc), old_loc(rc.getLocation()), old_stmt(rc.getStatement()), old_po(rc.getParseOptions()),
+      tls_old_loc(rc.getLocation()), tls_old_stmt(rc.getStatement()), tls_old_po(rc.getParseOptions()),
+      restore_po(has_po), used_swap(false) {
+    rc.setLocation(new_loc);
+    if (new_stmt) {
+        rc.setStatement(new_stmt);
+    }
+    if (has_po) {
+        rc.setParseOptions(new_po);
+    }
+    // Sync to TLS so code that falls back to TLS (like rc_get_current() from contexts
+    // without RuntimeConfig access) gets the correct location
+    if (xsink) {
+        used_swap = true;
+        rc_swap_thread_location(xsink, rc.getStatement(), rc.getLocation(), rc.getParseOptions(), tls_old_stmt,
+            tls_old_loc, tls_old_po);
+    } else {
+        rc_update_thread_location(rc.getStatement(), rc.getLocation(), rc);
+    }
+}
+
+QORE_INTERN_ALWAYS_INLINE RuntimeConfigLocationHelper::~RuntimeConfigLocationHelper() {
+    rc.setLocation(old_loc);
+    rc.setStatement(old_stmt);
+    if (restore_po) {
+        rc.setParseOptions(old_po);
+    }
+    // Restore TLS to old values
+    if (restore_po) {
+        update_runtime_statement_location(tls_old_stmt, tls_old_loc, tls_old_po);
+    } else if (used_swap) {
+        update_runtime_statement_location(tls_old_stmt, tls_old_loc);
+    } else {
+        rc_update_thread_location(old_stmt, old_loc, rc);
+    }
 }
 
 int AbstractStatement::exec(QoreValue& return_value, ExceptionSink *xsink) {

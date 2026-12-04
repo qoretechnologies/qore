@@ -31,7 +31,7 @@ public class ShipStationGetCarrierRequestDataType inherits HashDataType {
         const Fields = {
             "carrierCode": {
                 "type": StringType,
-                "display_name": "Carrier Code",
+                "display_name": "Carrier code",
                 "short_desc": "The carrier code to retrieve",
                 "desc": "The carrier code (e.g., `ups`, `fedex`, `stamps_com`)",
                 "required": True,

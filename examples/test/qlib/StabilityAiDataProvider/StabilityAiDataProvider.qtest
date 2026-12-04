@@ -43,6 +43,8 @@ class StabilityCompatibilityTest inherits QUnit::Test {
         }
     }
     private generationTest() {
+        assertEq("Output format",
+            (new StabilityAiGenerateImageRequestDataType()).getFields(){"output_format"}.getDisplayName());
         StabilityAiGenerateImageDataProvider provider(client);
         auto fields = provider.getRequestType().getFields();
         assertEq(("model=sd3",), fields.sd3_model.getAttributes().depends_on);

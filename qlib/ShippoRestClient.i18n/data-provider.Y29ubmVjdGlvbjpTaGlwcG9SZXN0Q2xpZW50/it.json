@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Shippo per spedizioni, creazione di etichette e gestione degli ordini.\n\nShippo è un'API multi-carrier per spedizioni che ti permette di collegarti a più vettori (USPS, UPS, FedEx, DHL e oltre 85 altri) tramite un'unica integrazione.\n\n**Funzionalità:**\n- Confronta i prezzi delle spedizioni tra i vettori\n- Crea etichette di spedizione\n- Traccia spedizioni\n- Convalida indirizzi\n- Gestisci ordini\n\n**Autenticazione:**\nPuoi autenticarti utilizzando:\n- **Token API**: Consigliato per integrazioni server-to-server\n- **OAuth2**: Per accesso autorizzato dall'utente"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Shippo REST Connection",
+          "source": "Shippo REST connection",
           "message": "Connessione REST di Shippo"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

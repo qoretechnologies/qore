@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Xero REST Connection",
-          "message": "Xero REST Connection"
+          "source": "Xero REST connection",
+          "message": "Xero REST connection"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Xero REST API",

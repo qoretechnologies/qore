@@ -285,7 +285,7 @@ public class WaveRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("WaveRestClient",
             "WaveRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Wave REST Connection",
+            "display_name": "Wave REST connection",
             "short_desc": "A connection to the Wave GraphQL API",
             "desc": "A connection to the Wave GraphQL API for accounting and invoicing",
             "cls": Class::forName("WaveRestConnection"),

@@ -68,7 +68,7 @@ public class ConvertApiMergePdfRequestDataType inherits HashDataType {
             },
             "PageSize": {
                 "type": StringOrNothingType,
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "The page size that every page is scaled to",
                 "desc": "The page size that every page of the merged PDF is scaled to",
                 "allowed_values": (

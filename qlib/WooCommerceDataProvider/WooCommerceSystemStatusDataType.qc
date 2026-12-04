@@ -44,13 +44,13 @@ public class WooCommerceSystemStatusDataType inherits HashDataType {
                 "desc": "Database information including version, prefix, and table sizes",
             },
             "active_plugins": {
-                "display_name": "Active Plugins",
+                "display_name": "Active plugins",
                 "short_desc": "List of active plugins",
                 "type": new ListDataType("ActivePlugins", AutoHashType, True),
                 "desc": "List of currently active WordPress plugins",
             },
             "inactive_plugins": {
-                "display_name": "Inactive Plugins",
+                "display_name": "Inactive plugins",
                 "short_desc": "List of inactive plugins",
                 "type": new ListDataType("InactivePlugins", AutoHashType, True),
                 "desc": "List of currently inactive WordPress plugins",

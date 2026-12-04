@@ -222,6 +222,13 @@ aωb\r
     }
 
     formDataTest() {
+        # Retain the name-keyed reader's empty filename and disposition behavior.
+        string empty_file = "--edge\r\nContent-Disposition: attachment; name=\"upload\"; filename=\"\"\r\n\r\n"
+            "contents\r\n--edge--\r\n";
+        hash<auto> legacy = MultiPartFormDataMessage::parseMessage("multipart/form-data; boundary=edge", empty_file);
+        assertEq("contents", legacy.upload.body);
+        assertNothing(legacy.upload.filename);
+        assertEq("", mime_parse_header_value('form-data; filename=""').params.filename);
         hash<MessageInfo> mh = MultiPartMessage::parseBody(FormDataBoundary, FormDataBody);
         assertEq("", mh.body);
         assertEq(5, mh.part.size());

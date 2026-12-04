@@ -41,7 +41,6 @@
 class AOTEmbeddedSourceModuleTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
     }
@@ -49,8 +48,6 @@ class AOTEmbeddedSourceModuleTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTEmbeddedSourceModuleTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s",
             libqore_dir, libqore_dir, libqore_dir);
 
@@ -86,6 +83,7 @@ class AOTEmbeddedSourceModuleTest inherits QUnit::Test {
     */
     private string compileRunAndCompare(string tmp_dir, string script, string ctx) {
         string exe = tmp_dir + "/aot-exe";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s %s -o %s %s", env, qcc_bin, exe, script));
         assertEq(-1, compile_out.find("doesn't have external or weak linkage"),
             ctx + ": no fast entry may be declared without a body: " + compile_out);

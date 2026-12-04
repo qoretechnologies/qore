@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - a thread cancellation pending while code is lowered to IR at run time
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A lowering to IR at run time that a request pending for its thread stops (here a thread cancellation) is not a
+# failure of the lowering: it is not reported as an IR fallback, and the function is not left on the AST tier for good;
+# the next call lowers it and runs on the IR tier (qore#8321).  Before, the stopped lowering was recorded as a failure,
+# and every later call of the function ran on the AST tier.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class IrLoweringPendingRequestRetryTest
+
+class IrLoweringPendingRequestRetryTest inherits QUnit::Test {
+    public {
+        #! the modes that lower a closure to IR on its first call
+        const Modes = ("ir", "jit", "tiered");
+
+        #! the environment of the runs: closures are lowered on their first call (IR threshold 1), nothing is compiled
+        #! to native code but in the jit mode, and every call on the AST tier and every fall back to it is traced
+        const TraceEnv = "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1000000000 QORE_IR_TRACE_FALLBACK=1 "
+            "QORE_IR_TRACE_AST_TIER=1";
+
+        #! the number of the named arguments of the call of the closure: the lowering of named arguments checks for a
+        #! pending request every 100 arguments, and fails if it finds one
+        const NamedArgs = 120;
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("IR lowering at run time with a pending request", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("a lowering stopped by a cancellation is made again by the next call", \retryTest());
+        set_return_value(main());
+    }
+
+    #! the script: the first call of the closure is made with a cancellation pending, the second without
+    static string script() {
+        list<string> params = map sprintf("int a%d", $1), xrange(0, NamedArgs);
+        list<string> args = map sprintf("a%d: %d", $1, $1 + 1), xrange(0, NamedArgs);
+        return "%modern
+int sub f(" + params.join(", ") + ") {
+    return a0 + a" + (NamedArgs - 1) + ";
+}
+code c = int sub () {
+    return f(" + args.join(", ") + ");
+};
+RWLock rwl();
+rwl.writeLock();
+Counter started(1);
+Counter done(1);
+int tid = background sub () {
+    on_exit done.dec();
+    # the thread waits with cancellation deferred, so that the request is pending when the deferral ends, whenever
+    # it arrives; an RWLock wait is a cancellation point, at its start and while it waits
+    defer_thread_cancel(sub () {
+        started.dec();
+        rwl.readLock();
+        rwl.readUnlock();
+    });
+    # the first call: its lowering is stopped by the cancellation, and it runs on the AST tier; the cancellation is
+    # raised by the call or stays pending
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != \"THREAD-CANCELLED\") {
+            rethrow;
+        }
+    }
+    clear_thread_cancel();
+    # the second call lowers the closure and runs on the IR tier
+    printf(\"%d\\n\", c());
+}();
+started.waitForZero();
+cancel_thread(tid, \"retry test\");
+rwl.writeUnlock();
+done.waitForZero();
+";
+    }
+
+    retryTest() {
+        TmpDir tmp("qore-ir-lowering-retry-");
+        string path = tmp.path + DirSep + "retry.q";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(script());
+        f.close();
+
+        foreach string mode in (Modes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b --exec-mode=%s %s", libqore_dir, libqore_dir,
+                libqore_dir, qore_bin, mode, path), False, TraceEnv);
+            assertEq(0, r.rc, sprintf("%s: exit code: %s", mode, r.out));
+            assertEq(sprintf("%d\n", 1 + NamedArgs), r.stdout, mode);
+            assertEq("", r.stderr, mode);
+            list<string> ast_lines = select r.trace, ExecModeHarness::is_ast_trace_line($1);
+            # the stopped lowering is no IR fallback
+            assertEq((), (select ast_lines, $1 =~ /^\[ir-fallback\] /), sprintf("%s: %y", mode, ast_lines));
+            # only the first call of the closure ran on the AST tier: the second one lowered it again
+            assertEq(("[ir-ast-tier] <anonymous closure>",), ast_lines, mode);
+        }
+    }
+}

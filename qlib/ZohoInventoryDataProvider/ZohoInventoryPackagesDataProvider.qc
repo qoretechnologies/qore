@@ -50,13 +50,13 @@ public class ZohoInventoryPackagesDataProvider inherits ZohoInventoryDataProvide
                 "required": True,
             },
             "salesorder_id": <DataProviderOptionInfo>{
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "Filter by sales order ID",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter packages by sales order ID",
             },
             "package_number": <DataProviderOptionInfo>{
-                "display_name": "Package Number",
+                "display_name": "Package number",
                 "short_desc": "Filter by package number",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter packages by package number",

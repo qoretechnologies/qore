@@ -126,7 +126,7 @@ public class ElevenLabsSpeechToSpeechRequestType inherits HashDataType {
                 "type": VoiceSettingsType,
             },
             "output_format": {
-                "display_name": "Output Format",
+                "display_name": "Output format",
                 "short_desc": "The output audio format",
                 "desc": "The output audio format for the converted speech",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -147,7 +147,7 @@ public class ElevenLabsSpeechToSpeechRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "file_format": {
-                "display_name": "File Format",
+                "display_name": "File format",
                 "short_desc": "The format of the input audio",
                 "desc": "The format of the input audio file. `pcm_s16le_16` requires 16-bit, 16kHz mono, "
                     "little-endian PCM and offers lower latency",

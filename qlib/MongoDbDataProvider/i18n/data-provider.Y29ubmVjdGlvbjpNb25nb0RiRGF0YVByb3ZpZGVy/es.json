@@ -8,7 +8,7 @@
           "message": "Una conexión a un servidor [MongoDB](https://www.mongodb.com) o un clúster [MongoDB Atlas](https://www.mongodb.com/atlas) para almacenamiento, recuperación, agregación y búsqueda de vectores en Atlas.\n\nUtilice una URL `mongodb://` para un servidor o conjunto réplica cuyos hosts son conocidos, y una URL `mongodb+srv://` para Atlas, donde los hosts se descubren a través de DNS y TLS se implica. Una cadena de conexión de Atlas tiene el formato `mongodb+srv://cluster0.abcde.mongodb.net`.\n\nProporcione las credenciales mediante las opciones `username` y `password` en lugar de en la URL: se almacenan como opciones de conexión - la contraseña como contraseña - y se codifican en URL cuando se crea el cliente, por lo que una contraseña que contenga `@`, `:` o `/` funciona sin que el llamador tenga que codificarla."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "Conexión a MongoDB"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

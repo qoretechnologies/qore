@@ -8,7 +8,7 @@
           "message": "Spojenie s [Chroma](https://www.trychroma.com) databázou vektorov.\n\nChroma je ľahká databáza vektorov s dôrazom na lokálne použitie, ktorá sa prirodzene kombinuje s lokálnymi vloženiami Ollama pre samostatné RAG.\n\nPri lokálnych nasadeniach nie je potrebné overenie totožnosti; poskytnite `apikey` pre Chroma Cloud alebo nasadenia s reverzným proxy.\n\nSpojenie používa schému `chroma://` pre bežný HTTP a `chromas://` pre servery za TLS."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chroma Vector Store Connection",
+          "source": "Chroma vector store connection",
           "message": "Spojenie s úložiskom vektorov Chroma"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

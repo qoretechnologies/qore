@@ -8,7 +8,7 @@
           "message": "[Confluence Cloud](https://www.atlassian.com/software/confluence) 사이트에 대한 페이지, 블로그 게시물, 스페이스 및 작업 연결입니다.\n\n**사이트가 연결입니다.** OAuth2 인증 코드 흐름에서는 사이트가 자동으로 채워집니다 - `cloud_id`은 발급된 자격 증명에서 읽어옵니다 - API 토큰 사용 시에는 `site` (예: `example.atlassian.net`)입니다. 대상 URL은 설정된 값에 따라 유도되며, 저장된 URL이 일치하지 않으면 허용되지 않고 무시됩니다.\n\n**인증**은 다음 중 하나입니다:\n- **API 토큰**을 `password`에, 계정 이메일을 `username`에 넣어 기본 인증으로 전송 - **id.atlassian.com > 보안 > API 토큰**에서 생성; 또는\n- **OAuth2 인증 코드 흐름**으로 Atlassian 개발자 콘솔에서 생성한 앱의 `oauth2_client_id`와 `oauth2_client_secret` 사용.\n\n이 연결은 Confluence **클라우드**를 대상으로 합니다; Confluence Data Center는 별도의 API를 사용합니다.\n\nConfluence는 Atlassian Pty Ltd의 상표입니다."
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Confluence REST Connection",
+          "source": "Confluence REST connection",
           "message": "Confluence REST 연결"
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.option.Y2xvdWRfaWQ.desc": {

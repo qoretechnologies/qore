@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu [Exa](https://exa.ai) (ehemals Metaphor) — einer neuronalen Web-Such-API, die semantische Abfrage basierend auf Embeddings neben Stichwort-Suche bietet, sowie Antworten mit Zitaten, einen autonomen Forschungs-Agenten und Websets: strukturierte, verifizierte Listen von Dingen, die im Web gefunden wurden.\n\nErfordert einen API-Schlüssel, der als `x-api-key`-Header gesendet wird (NICHT `Authorization: Bearer`). Holen Sie sich Ihren API-Schlüssel im [Exa-Dashboard](https://dashboard.exa.ai/)."
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Exa Connection",
+          "source": "Exa connection",
           "message": "Exa-Verbindung"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

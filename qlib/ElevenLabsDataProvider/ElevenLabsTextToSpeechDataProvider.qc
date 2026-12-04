@@ -127,7 +127,7 @@ public class ElevenLabsTextToSpeechRequestType inherits HashDataType {
                 "type": VoiceSettingsType,
             },
             "output_format": {
-                "display_name": "Output Format",
+                "display_name": "Output format",
                 "short_desc": "The output audio format",
                 "desc": "The output audio format for the generated speech",
                 "type": AbstractDataProviderTypeMap."*string",

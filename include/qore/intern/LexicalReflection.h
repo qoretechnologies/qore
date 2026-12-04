@@ -70,7 +70,7 @@ private:
     const Entry* entries;
     size_t count;
     const QoreLexicalMethodRegistrationHelper* previous;
-    static thread_local const QoreLexicalMethodRegistrationHelper* active;
+    static thread_local constinit const QoreLexicalMethodRegistrationHelper* active;
 };
 
 //! Explicitly source-bound entries for reflection; the public C++ call APIs remain canonical.

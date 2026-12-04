@@ -37,13 +37,13 @@ public class InsightlyLeadDataType inherits HashDataType {
             },
             "FIRST_NAME": {
                 "type": SoftStringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Lead's first name",
                 "desc": "The first name of the lead",
             },
             "LAST_NAME": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Lead's last name",
                 "desc": "The last name of the lead",
             },
@@ -151,13 +151,13 @@ public class InsightlyLeadDataType inherits HashDataType {
             },
             "OWNER_USER_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Owner User ID",
+                "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this lead",
             },
             "VISIBLE_TO": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Visible To",
+                "display_name": "Visible to",
                 "short_desc": "Visibility setting",
                 "desc": "Who can see this lead",
                 "allowed_values": VisibleToAllowedValues,
@@ -171,7 +171,7 @@ public class InsightlyLeadDataType inherits HashDataType {
             },
             "CONVERTED_CONTACT_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Converted Contact ID",
+                "display_name": "Converted contact ID",
                 "short_desc": "Converted contact identifier",
                 "desc": "The ID of the contact created from this lead conversion. Read-only",
             },
@@ -198,7 +198,7 @@ public class InsightlyLeadDataType inherits HashDataType {
             "CUSTOMFIELDS": {
                 "type": new ListDataType("InsightlyLeadCustomFieldList",
                     new InsightlyCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field values for the lead",
             },
@@ -218,7 +218,7 @@ public class InsightlyLeadDataType inherits HashDataType {
             },
             "DATE_CREATED_UTC": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "Creation timestamp (UTC)",
                 "desc": "The UTC timestamp when the lead was created",
             },
@@ -242,7 +242,7 @@ public class InsightlyCreateLeadRequestDataType inherits HashDataType {
         const Fields = {
             "LAST_NAME": {
                 "type": SoftStringType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "required": True,
                 "short_desc": "Lead's last name",
                 "desc": "The last name of the lead (required)",
@@ -250,7 +250,7 @@ public class InsightlyCreateLeadRequestDataType inherits HashDataType {
             },
             "FIRST_NAME": {
                 "type": SoftStringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Lead's first name",
                 "desc": "The first name of the lead",
                 "preselected": True,
@@ -367,14 +367,14 @@ public class InsightlyCreateLeadRequestDataType inherits HashDataType {
             },
             "OWNER_USER_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Owner User ID",
+                "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this lead",
                 "ref_data": "users",
             },
             "VISIBLE_TO": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Visible To",
+                "display_name": "Visible to",
                 "short_desc": "Visibility setting",
                 "desc": "Who can see this lead",
                 "allowed_values": VisibleToAllowedValues,
@@ -382,7 +382,7 @@ public class InsightlyCreateLeadRequestDataType inherits HashDataType {
             "CUSTOMFIELDS": {
                 "type": new ListDataType("InsightlyLeadCustomFieldList",
                     new InsightlyCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field values for the lead",
             },

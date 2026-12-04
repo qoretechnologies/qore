@@ -63,7 +63,7 @@ public:
     DLLLOCAL int writeKey(const QoreStringNode* key, ExceptionSink* xsink);
     DLLLOCAL int writeScalar(QoreValue value, const QoreStringNode* tag,
                               const QoreStringNode* anchor, ExceptionSink* xsink);
-    DLLLOCAL int writeAlias(const char* anchor, ExceptionSink* xsink);
+    DLLLOCAL int writeAlias(const char* anchor, size_t len, ExceptionSink* xsink);
     DLLLOCAL int write(QoreValue value, ExceptionSink* xsink);
     DLLLOCAL int flush(ExceptionSink* xsink);
     DLLLOCAL int close(ExceptionSink* xsink);

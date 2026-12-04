@@ -97,7 +97,6 @@ class ExceptionHandlerSameFrameTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string worker;
         #! the output expected from the worker
         list<string> expected = ();
@@ -115,8 +114,6 @@ class ExceptionHandlerSameFrameTest inherits QUnit::Test {
             }
         }
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
         worker = get_script_dir() + DirSep + "exception-handler-same-frame-worker.q";
 
         # the worker runs every case in three rounds
@@ -149,11 +146,9 @@ class ExceptionHandlerSameFrameTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        if (!is_file(qcc_bin)) {
-            testSkip(sprintf("no qcc binary at %y", qcc_bin));
-        }
         TmpDir tmp("qore-exception-handler-same-frame-");
         string exe = tmp.path + DirSep + "worker";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, worker));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         checkOutput("executable", ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",

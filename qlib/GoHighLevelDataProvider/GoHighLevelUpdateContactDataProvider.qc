@@ -39,13 +39,13 @@ public class GoHighLevelUpdateContactRequestDataType inherits HashDataType {
             },
             "firstName": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The contact's first name",
             },
             "lastName": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The contact's last name",
             },
@@ -69,7 +69,7 @@ public class GoHighLevelUpdateContactRequestDataType inherits HashDataType {
             },
             "companyName": {
                 "type": StringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "The contact's company name",
                 "desc": "The contact's company name",
             },
@@ -99,7 +99,7 @@ public class GoHighLevelUpdateContactRequestDataType inherits HashDataType {
             },
             "postalCode": {
                 "type": StringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "The contact's postal/zip code",
                 "desc": "The contact's postal/zip code",
             },
@@ -129,7 +129,7 @@ public class GoHighLevelUpdateContactRequestDataType inherits HashDataType {
             },
             "assignedTo": {
                 "type": StringOrNothingType,
-                "display_name": "Assigned To",
+                "display_name": "Assigned to",
                 "short_desc": "User ID to assign the contact to",
                 "desc": "User ID to assign the contact to",
             },

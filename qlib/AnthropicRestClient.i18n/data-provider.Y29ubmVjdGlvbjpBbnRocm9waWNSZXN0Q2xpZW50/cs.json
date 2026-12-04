@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Anthropic Claude.\n\nVyžaduje klíč API (nastavený jako `apikey`) z [Anthropic Console](https://console.anthropic.com/). Připojení používá schéma URL `anthropic://` a automaticky nastaví požadovanou hlavičku `anthropic-version` na všechny požadavky API"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Anthropic REST Connection",
+          "source": "Anthropic REST connection",
           "message": "Připojení k Anthropic REST"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

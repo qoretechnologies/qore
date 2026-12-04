@@ -955,6 +955,80 @@ authenticate();
     \c Datasource::addOptionChooser() in the C++ API (\c _QORE_HAS_DATASOURCE_CONNECT_CHOOSERS), and the domains with
     \c QoreDatasourceConnectChoosers::getCallerDomainRestrictions() (\c _QORE_HAS_DATASOURCE_CHOOSER_CALLER_DOMAINS).
 
+    @subsection sandbox_raw_datasources Raw Datasources: Who May Choose a Connection Target
+
+    Code that a sandbox governs may always use the datasources and pools that trusted code created and lent it.  Whether
+    it may also choose a connection target itself is the sandbox's <b>raw datasource policy</b>
+    (@ref Qore::SandboxManager::setRawDatasourcePolicy() "SandboxManager::setRawDatasourcePolicy()", qore#8320), which
+    denies by default.  Code chooses the target of a datasource when it creates one (with a constructor, a connection
+    string, an option hash or by deserialization), when it sets a connection value (the user name, the password, the
+    database name, the host name or the port) and when it sets an option that chooses the destination (see
+    @ref sandbox_datasource_connect_choosers).  Code that copies a datasource does not choose its target: a copy
+    repeats the target of its original, chosen by the original's choosers, so sandboxed code may copy a datasource
+    that it was lent, and a target that sandboxed code chose stays its own after any copy.
+
+    Before a connection is opened, and before its destinations are checked, the code that chose its target is checked:
+    if any of the creators, the setters of the connection values in use or the setters of the destination options may
+    not choose a target, the open raises \c DATASOURCE-ACCESS-DENIED, which names the chooser (never the target or the
+    credentials).  So a datasource or pool that sandboxed code created, or whose target it changed, is refused also when
+    trusted code opens it, and every connection that such a pool grows is refused.  The policy is read from the sandbox
+    at each open, so a host that changes it later is honored in both directions.  Code may choose a target if no
+    sandbox governs it, or every sandbox that governs it allows raw datasources, and it is not restricted from the
+    database domain (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE", also for the code that library code acts for); a
+    sandbox that allows uncontrolled APIs (see @ref sandbox_uncontrolled_api) allows raw datasources too, as
+    uncontrolled APIs reach any database.
+
+    The value setters and the option setters of code that may not choose a target are refused at once with
+    \c DATASOURCE-ACCESS-DENIED, so that the error does not wait for the next connection: an option is refused only
+    if the check at the open would count it, that is if the driver declares it as a destination option, or the driver
+    declares none (@ref Qore::SQL::DBI_CAP_DESTINATION_OPTIONS "DBI_CAP_DESTINATION_OPTIONS").  Library code can ask
+    @ref Qore::SandboxManager::isRawDatasourceCreationAllowed() "SandboxManager::isRawDatasourceCreationAllowed()"
+    before it creates a datasource from a target that its caller gave, for an early, clear error.
+
+    A datasource that a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" creates is chosen by the
+    code that created the snapshot: its records have that code's raw datasource policy (and its functional domains),
+    while the network and filesystem policy of the destinations stays that of the running code.  A value or option
+    that the running code sets on the datasource afterwards is its own.
+
+    @anchor sandbox_raw_datasource_host_duties
+    The duties of a host that lends datasources to sandboxed code:
+    - a @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" is a capability: whoever holds it creates
+      datasources and pools for any target as the code that created the proof.  The host creates it during its own
+      initialization, keeps it where sandboxed code cannot reach it (a \c private:internal member, a module-private
+      variable), never lends it, and never passes it a target that sandboxed code chose; a
+      @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" that the host created is bound to its
+      configuration and can be lent
+    - host code that creates a datasource while it serves sandboxed code (a callback that the sandboxed code calls, an
+      object or a cache that is filled on its first use) runs governed by the sandbox, so the datasource is recorded
+      as the sandbox's choice: it is refused at every open, also later for trusted code that uses the same cached
+      object.  Such code creates its datasources before any sandboxed code runs, or from a snapshot or a proof that
+      it created then, or creates them as trusted code: inside
+      @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()" or in a function made
+      with @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()", which
+      deliberately lend the host's trust, so the host must not pass them a target that the sandboxed code chose
+    - the policy is read at each open: a connection that is open when the host denies raw datasources later stays
+      open, as do the open connections of a pool; a host that revokes a sandbox's access closes or destroys the
+      datasources and pools that its code created
+    - the copies that code makes of a lent datasource or pool with \c copy() keep its event queue (and the warning
+      callback of a pool), so their events reach the host's queue with the host's argument; \c newDatasource() and
+      \c newPool() keep neither.  A host that does not want that lends datasources and pools without them
+    - code that holds a datasource or pool can open more connections to its target (with \c copy(),
+      \c newDatasource() or \c newPool(), any number of times, with limits of its choice); lending one lends that
+      ability, which the limits of the database bound (its connections per user, for example), not the sandbox
+
+    A datasource name that a datasource provider module resolves for sandboxed code (a module of
+    \c QORE_DATASOURCE_PROVIDERS that resolves names for the calling code) gives a datasource string, and a
+    datasource that the sandboxed code creates from the string is its own choice: it is refused when it opens if the
+    sandbox does not allow raw datasources.  @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" also
+    gives a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" bound to the resolved string, made
+    with a @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" of the host
+    (@ref Qore::SQL::DatasourceCreatorProof::newSnapshot() "DatasourceCreatorProof::newSnapshot()"), whose datasources
+    are the host's choice; a data provider looked up by the name creates its datasource with it.  The snapshot is given
+    only for a module that the host configured by its module name when the process started, that is library code, and
+    that declares that its targets are the host's choice, and not for code restricted from the \c DATABASE domain
+    (see the DatasourceProvider module); otherwise a host that wants such code to use its datasources lends it a
+    datasource or pool.
+
     @subsection sandbox_module_state Module State
 
     The public variables of a module and the static members of its classes are shared by every Program that imports
@@ -1276,8 +1350,9 @@ authenticate();
     changes the descriptor of an object of another owner.  Code that is sandboxed at the enforcement level of tenant
     isolation, or that acts for such code, therefore redirects only between files that its sandbox created, in either
     direction; a file that the host or another tenant created is refused with \c SANDBOX-OBJECT-ACCESS-ERROR and left
-    unchanged (<a href="https://github.com/qoretechnologies/qore/issues/8356">issue 8356</a>).  Code that no
-    sandbox governs, and code that only sandboxes at the enforcement level of code safety govern, redirect any file.
+    unchanged, also when it is redirected onto itself
+    (<a href="https://github.com/qoretechnologies/qore/issues/8356">issue 8356</a>).  Code that no sandbox governs,
+    and code that only sandboxes at the enforcement level of code safety govern, redirect any file.
     The standard I/O objects (@ref Qore::stdin "stdin", @ref Qore::stdout "stdout" and @ref Qore::stderr "stderr"),
     which no sandbox creates, are not subject to this rule: the standard-stream guard decides which code may redirect
     to or from them (see @ref sandbox_manager_classes).

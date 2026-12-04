@@ -108,7 +108,7 @@
           "message": "Une connexion au stockage d'objets qui utilise le protocole Amazon S3 mais n'est pas Amazon S3, comme [MinIO](https://min.io) ou [Ceph](https://ceph.io).\n\nNécessite l'URL d'accès au service, ainsi qu'une clé d'accès et une clé secrète. La région correspond à celle configurée pour le service, souvent laissée à `us-east-1`, qui est la valeur par défaut pour la plupart des services compatibles S3.\n\nUtilisez une connexion **Amazon S3** pour Amazon S3 lui-même ; celle-ci déduit l'URL à partir de la région et n'a pas besoin d'URL explicite"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "S3-Compatible Storage",
+          "source": "S3-compatible storage",
           "message": "Stockage compatible S3"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.desc": {

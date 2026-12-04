@@ -136,7 +136,7 @@ public class QdrantCollectionsDeleteIndexRequestDataType inherits DataProvider::
             },
             "field_name": {
                 "type": StringType,
-                "display_name": "Field Name",
+                "display_name": "Field name",
                 "short_desc": "Payload field name",
                 "desc": "The name of the payload field index to delete",
                 "example_value": "city",

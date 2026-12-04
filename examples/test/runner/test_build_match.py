@@ -408,9 +408,11 @@ class BuildMatchTest(BuildMatchFixture):
     def test_a_qcc_of_another_build_is_refused(self):
         other = self.base / "other-build"
         stand_in_build(other, self.tree, OTHER_COMMIT)
-        self.assert_refused(self.run_runner(QORE_QCC_EXECUTABLE=str(other / "qcc")),
-                            "the qcc that the tests use (%s/qcc): from the build in %s, made from commit %s, not %s"
-                            % (other, other.resolve(), OTHER_COMMIT, self.commit))
+        for variable in ("QORE_QCC_EXECUTABLE", "QCC_BIN"):
+            with self.subTest(variable=variable):
+                self.assert_refused(self.run_runner(**{variable: str(other / "qcc")}),
+                                    "the qcc that the tests use (%s/qcc): from the build in %s, made from commit %s, "
+                                    "not %s" % (other, other.resolve(), OTHER_COMMIT, self.commit))
         # a qcc without a qore next to it cannot be told to be the build's
         lone = self.base / "lone"
         write_script(lone / "qcc", "#!/bin/sh\n")

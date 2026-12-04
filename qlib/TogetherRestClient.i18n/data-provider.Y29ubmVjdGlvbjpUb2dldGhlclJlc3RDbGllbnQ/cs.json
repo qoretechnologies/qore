@@ -8,7 +8,7 @@
           "message": "Připojení k REST rozhraní API [Together AI](https://www.together.ai).\n\nTogether poskytuje modely pro otevřený zdrojový chat (Llama, Qwen, DeepSeek, Mixtral), vektorizaci (`BAAI/bge-*`, `togethercomputer/m2-bert-*`) a generování obrázků (FLUX, Stable Diffusion XL) prostřednictvím kompatibilního rozhraní API s OpenAI.\n\nVyžaduje klíč API pro ověření pomocí Bearer. Získejte svůj klíč API v [Konzoli Together AI](https://api.together.ai/settings/api-keys)."
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Together AI REST Connection",
+          "source": "Together AI REST connection",
           "message": "Připojení k REST rozhraní API Together AI"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
@@ -24,7 +24,7 @@
           "message": "Název chatového modelu Together"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
+          "source": "v1",
           "message": "V1"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {

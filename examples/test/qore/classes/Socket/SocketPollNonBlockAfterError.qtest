@@ -33,6 +33,9 @@
 */
 class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
     constructor() : QUnit::Test("socket poll operation non-blocking claim after an error", "1.0") {
+        # one I/O thread, set before the controller's first operation: submitWaiting() sees the I/O thread finish
+        # the iteration that installed a wait with dbg_async_io_wait_io_commands_held(), which watches the first one
+        AsyncIoController::setMaxIoThreads(1);
         addTestCase("a connect that fails", \connectTest());
         addTestCase("a receive that fails", \recvTest());
         addTestCase("a TLS handshake that fails", \tlsTest());
@@ -342,13 +345,7 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         Socket server = listener.accept();
 
         AbstractPollOperation op = client.startPollRecvString(4);
-        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
-            "sock": client,
-            "spop": op,
-            "owner": "non-block-after-error",
-            "to": 60s,
-        });
-        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the receive waits on the controller");
+        Queue q = submitWaiting(client, op);
 
         # Admit a step on another thread and hold it before op->continuePoll() runs
         call_function("dbg_poll_step_hold", op, 0);
@@ -364,8 +361,8 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
 
         # Close the descriptor directly while the admitted step is held: the controller ends op
         call_function("dbg_close_socket_directly", client);
-        hash<SocketPollResultInfo> r = q.get();
-        assertTrue(exists r.ex, "the controller ended the receive");
+        hash<SocketPollResultInfo> r = q.get(30s);
+        assertEq("SOCKET-CLOSED", r.ex.err, "the controller ended the receive as its descriptor was replaced");
 
         # While the admitted step is still active, the claim must remain held (no new connect can take over)
         assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () {
@@ -374,7 +371,7 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
 
         # Release the admitted step: it sees ended_with_error, refuses to run, and endStep() releases the claim
         call_function("dbg_poll_step_release", 0);
-        assertEq("SOCKET-POLL-OPERATION-ENDED", direct.get(), "the admitted step refuses to run after endWithError");
+        assertAdmittedStepEnded(direct, "receive");
 
         # Now the claim is released: reconnecting and starting a new receive works cleanly
         client.connect("127.0.0.1:" + listener.getSocketInfo().port);
@@ -398,13 +395,7 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         Socket target = listen();
 
         AbstractPollOperation op = listener.startPollAccept();
-        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
-            "sock": listener,
-            "spop": op,
-            "owner": "non-block-after-error",
-            "to": 60s,
-        });
-        assertTrue(call_function("dbg_socket_wait_controller_op", listener, 30s), "the accept waits on the controller");
+        Queue q = submitWaiting(listener, op);
 
         call_function("dbg_poll_step_hold", op, 0);
         Queue direct();
@@ -418,8 +409,8 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the other thread's accept step is admitted");
 
         call_function("dbg_close_socket_directly", listener);
-        hash<SocketPollResultInfo> r = q.get();
-        assertTrue(exists r.ex, "the controller ended the accept");
+        hash<SocketPollResultInfo> r = q.get(30s);
+        assertEq("SOCKET-CLOSED", r.ex.err, "the controller ended the accept as its descriptor was replaced");
 
         # Claim must stay held while the admitted step is active
         assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () {
@@ -427,13 +418,26 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         }), "accept claim release is deferred while the admitted step is active");
 
         call_function("dbg_poll_step_release", 0);
-        assertEq("SOCKET-POLL-OPERATION-ENDED", direct.get(), "the admitted accept step refuses to run");
+        assertAdmittedStepEnded(direct, "accept");
 
         # Now the claim is released: the socket can be reused
         AbstractPollOperation next = listener.startPollConnect("127.0.0.1:" + target.getSocketInfo().port);
         assertEq(NOTHING, drive(next), "a new connect on the socket completes after accept step ended");
         assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(op), "subsequent accept continuePoll is refused");
         remove op;
+    }
+
+    private assertAdmittedStepEnded(Queue direct, string step) {
+        auto result;
+        try {
+            result = direct.get(30s);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            fail("the admitted " + step + " step did not report a result within 30 seconds after release");
+        }
+        assertEq("SOCKET-POLL-OPERATION-ENDED", result, "the admitted " + step + " step refuses to run after release");
     }
 
     controllerRejectedRecvTest() {
@@ -935,6 +939,33 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         call_function("dbg_poll_step_release", 1);
         hash<SocketPollResultInfo> r = (q ?? result_queue).get(30s);
         assertEq("SOCKET-POLL-OPERATION-ERROR", r.ex.err, "the controller's step was refused");
+    }
+
+    #! Submits @p op on @p s to the controller, and returns when the controller waits for its descriptor
+    /** The controller takes the descriptor that a wait is for, and its generation, after the operation's step that
+        returned the wait, in the I/O loop iteration that ran the step; dbg_socket_wait_controller_op() returns when the
+        operation is in the controller's cache, before that step.  A step of another thread admitted before the
+        controller's first step refuses that step, which leaves the operation to the other thread, and a descriptor
+        closed before the wait is installed is not seen as replaced: neither is the case that the callers test.  The
+        controller's first step is held after it returned, and the I/O thread is held before its commands once it
+        has finished that iteration, which installed the wait.
+    */
+    private Queue submitWaiting(Socket s, AbstractPollOperation op) {
+        assertEq(1, AsyncIoController::getInfo().io_threads, "the test runs one I/O thread");
+        on_exit call_function("dbg_poll_step_release", 1);
+        call_function("dbg_poll_step_hold", op, 1);
+        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": s,
+            "spop": op,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_poll_step_wait_held", 1, 30s), "the controller made its first step");
+        call_function("dbg_async_io_hold_io_commands", True);
+        on_exit call_function("dbg_async_io_hold_io_commands", False);
+        call_function("dbg_poll_step_release", 1);
+        assertTrue(call_function("dbg_async_io_wait_io_commands_held", 30s), "the controller installed the wait");
+        return q;
     }
 
     #! submits the operation to the controller: the error of its result, if any

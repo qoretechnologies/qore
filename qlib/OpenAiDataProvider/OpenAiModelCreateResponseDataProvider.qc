@@ -770,7 +770,7 @@ public class OpenAiConversationContextDataType inherits HashDataType {
     public {
         const Fields = {
             "previous_response_id": {
-                "display_name": "Previous Response ID",
+                "display_name": "Previous response ID",
                 "short_desc": "The previous response ID used to continue a conversation",
                 "desc": "The previous response ID used to continue a conversation",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1321,13 +1321,13 @@ public class OpenAiModelComputerUseToolDataType inherits HashDataType {
     public {
         const Fields = {
             "display_height": {
-                "display_name": "Display Height",
+                "display_name": "Display height",
                 "short_desc": "The height of the computer display",
                 "desc": "The height of the computer display",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "display_width": {
-                "display_name": "Display Width",
+                "display_name": "Display width",
                 "short_desc": "The width of the computer display",
                 "desc": "The width of the computer display",
                 "type": AbstractDataProviderTypeMap."int",
@@ -1640,7 +1640,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             "default_value": 100,
                         },
                         "output_format": {
-                            "display_name": "Output Format",
+                            "display_name": "Output format",
                             "type": AbstractDataProviderTypeMap."string",
                             "desc": "The format of the generated image",
                             "default_value": "png",
@@ -1855,7 +1855,7 @@ public class OpenAiModelCreateResponseRequestDataType inherits HashDataType {
                 "default_value": True,
             },
             "previous_response_id": {
-                "display_name": "Previous Response ID",
+                "display_name": "Previous response ID",
                 "short_desc": "The unique ID of the previous response to the model",
                 "desc": "The unique ID of the previous response to the model. Use this to create multi-turn "
                     "conversations",
@@ -2146,7 +2146,7 @@ public class OpenAiModelUsageDataType inherits HashDataType {
                 "type": OpenAiModelUsageOutputTokensDetailsDataType,
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "short_desc": "The total number of tokens used in the request and response",
                 "desc": "The total number of tokens used in the request and response",
                 "type": AbstractDataProviderTypeMap."int",
@@ -2369,7 +2369,7 @@ public class OpenAiModelCreateResponseResponseDataType inherits HashDataType {
                 "type": OpenAiConversationContextOrNothingDataType,
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "The date and time the model response was created",
                 "desc": "The date and time the model response was created",
                 "type": AbstractDataProviderTypeMap.epoch,
@@ -2413,7 +2413,7 @@ public class OpenAiModelCreateResponseResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "The type of object returned by the model",
                 "desc": "The type of object returned by the model",
                 "type": AbstractDataProviderTypeMap."string",
@@ -2451,7 +2451,7 @@ public class OpenAiModelCreateResponseResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."bool",
             },
             "previous_response_id": {
-                "display_name": "Previous Response ID",
+                "display_name": "Previous response ID",
                 "short_desc": "The unique ID of the previous response to the model",
                 "desc": "The unique ID of the previous response to the model. Use this to create multi-turn "
                     "conversations",
