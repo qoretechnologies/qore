@@ -43,7 +43,6 @@ class TempCodeBudgetTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
         TmpDir dir("qore-temp-code-budget-");
         *string fixture;
         *string expected;
@@ -367,6 +366,7 @@ for (int pass = 0; pass < 2; ++pass) {
     }
 
     aot() {
+        string qcc = TestInterpreter::require_qcc_compiler();
         string ast = getExpected();
         string executable = dir.path + "/fixture";
         foreach string prefix in (("", "QORE_JIT_TEMP_CODE_BUDGET=8 ")) {
