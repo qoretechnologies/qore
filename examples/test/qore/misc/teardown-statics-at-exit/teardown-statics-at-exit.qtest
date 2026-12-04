@@ -97,7 +97,10 @@ class TeardownStaticsAtExitTest inherits QUnit::Test {
         string env = sprintf("%sQORE_STATICPGM_CODE_FILE=%s/teardown-code.q QORE_TEARDOWN_LATE_CODE=%s/late-code.q ",
             env_prefix, get_script_dir(), get_script_dir());
         if (call_exit) {
-            env += "QORE_TEARDOWN_EXIT=1 ";
+            # a background JIT compile still in LLVM at exit() makes the process end without static destructors
+            # (QoreJIT::exitQuickly()), so the late code would never run; a build without library debugging cannot wait
+            # for it in the child (warmup.q), so every compile is made to end before the code that queued it continues
+            env += "QORE_TEARDOWN_EXIT=1 QORE_JIT_SYNC_COMPILE=1 ";
         }
         int rc = system(sprintf("%s%s --exec-mode=%s -l staticpgmcode %s/warmup.q >%s 2>&1", env, qore_exe, mode,
             get_script_dir(), out_file));
