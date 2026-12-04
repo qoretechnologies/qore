@@ -6,6 +6,7 @@
 
 %requires json
 %requires yaml
+%requires HttpClientIo
 %requires HttpServer
 %requires HttpServerUtil
 %requires Logger
@@ -160,6 +161,79 @@ hash<string, code> calls = {
     },
 };
 
+#! Holds the first loopback connection until the request reaches its readiness check.
+class WarmupConnectionManager inherits HttpClientConnectionManager {
+    private {
+        *HttpClientConnection pending;
+        string pool_key;
+    }
+
+    constructor() : HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h1"}) {
+    }
+
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        if (initial) {
+            pool_key = key;
+            pending = conn;
+        } else {
+            HttpClientConnectionManager::submitConnectionToController(key, conn, False);
+        }
+    }
+
+    startConnection() {
+        HttpClientConnection conn = remove pending;
+        HttpClientConnectionManager::submitConnectionToController(pool_key, conn);
+    }
+}
+
+#! Release the held connection when the real waitForReady() is entered from the stream.
+class WarmupLogger inherits LoggerWrapper {
+    public {
+        int waits;
+    }
+
+    private {
+        WarmupConnectionManager manager;
+    }
+
+    constructor(WarmupConnectionManager manager) {
+        self.manager = manager;
+    }
+
+    log(int level, string message, ...) {
+        if (message =~ /waitForReady\(\) timeout=/) {
+            ++waits;
+            manager.startConnection();
+        }
+    }
+}
+
+#! Exercise a real synchronous request with a fresh connection in the specified state.
+sub warm_up_readiness(string url, bool pending_on_request) {
+    WarmupConnectionManager manager();
+    on_exit manager.closeAll();
+    WarmupLogger logger(manager);
+    manager.setLogger(logger);
+    on_exit manager.setLogger(NOTHING);
+    # A measured RPC has a deadline for acquiring a new connection. Only acquisition is bounded here.
+    HttpClientStreamHandle stream = manager.acquireStream(url, timeout_ms: HttpClientIo::DefaultRequestTimeout);
+    HttpClientConnection conn = stream.getConnection();
+    if (conn.isReady()) {
+        throw "WARMUP-ERROR", "the fresh connection became ready before submission";
+    }
+    if (!pending_on_request) {
+        manager.startConnection();
+        if (conn.waitForStateChange(HttpClientConnectionState::Connecting) != HttpClientConnectionState::Ready) {
+            throw "WARMUP-ERROR", "the connection closed before the ready-path request";
+        }
+    }
+    hash<auto> response = stream.request("GET", "/", {"X-Client": "warm-up-readiness"}, NOTHING, 0);
+    if (response.status_code != 200 || logger.waits != int(pending_on_request)) {
+        throw "WARMUP-ERROR", sprintf("pending=%y: HTTP %y, %d readiness waits",
+            pending_on_request, response.status_code, logger.waits);
+    }
+}
+
 #! makes each request check once with no time limit (qore#6731)
 /** With JIT execution, the test runs this script with synchronous native compilation (\c QORE_JIT_SYNC_COMPILE=1,
     see ExecModeHarness), which compiles each function before its first call, on the thread that calls it.  The first
@@ -168,15 +242,20 @@ hash<string, code> calls = {
     seconds on an idle machine and more than the clients' default timeout of 45 seconds under the load of parallel
     tests, which the request checks would report as \c HTTPCLIENT-TIMEOUT.  The warm-up requests make the same
     calls, with the same headers and with no timeout, so that the code of the checks' requests is compiled before
-    they run; their results are not checked, as the checks make the same calls through the same functions.
+    they run. A failed warm-up must be reported before a measured request can run with a partially warmed path.
 */
 sub warm_up(hash<string, code> calls) {
     foreach hash<auto> i in (calls.pairIterator()) {
-        tryc(i.value, "warm-up-" + i.key, {"timeout": 0});
+        string result = tryc(i.value, "warm-up-" + i.key, {"timeout": 0});
+        if (result != "ok") {
+            throw "WARMUP-ERROR", sprintf("%s: %s", i.key, result);
+        }
     }
 }
 
 warm_up(calls);
+warm_up_readiness(rpc_url, True);
+warm_up_readiness(rpc_url, False);
 
 hash<string, string> results;
 foreach hash<auto> i in (calls.pairIterator()) {
