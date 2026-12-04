@@ -3386,11 +3386,12 @@ public:
         return addAncestor(ancestor, access, std::move(owners));
     }
 
-    //! returns true if \a f is in the inheritance list (the function itself is its first entry); the list is only read
-    //! (qore#7702)
-    DLLLOCAL bool hasAncestor(const QoreFunction* f) const {
+    //! returns true if \a f is in the inheritance list (the function itself is its first entry, with Public access),
+    //! with the access of its entry in \a access; the list is only read (qore#7702)
+    DLLLOCAL bool findAncestor(const QoreFunction* f, ClassAccess& access) const {
         for (size_t i = 0, e = ilist.size(); i < e; ++i) {
             if (ilist[i].func == f) {
+                access = ilist[i].access();
                 return true;
             }
         }

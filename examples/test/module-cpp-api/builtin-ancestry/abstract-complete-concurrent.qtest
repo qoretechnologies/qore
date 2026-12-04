@@ -39,6 +39,10 @@ class AbstractCompleteConcurrentTest inherits QUnit::Test {
             Program p(PO_NEW_STYLE);
             *hash<auto> h = AncestryProbe::abstractCompleteWait(p);
             if (!h) {
+                # a debug build of the library has the hook: without it, the completion is not made in stages
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    fail("the debug build of the library has no test hook of the completion of abstract methods");
+                }
                 testSkip("the libqore test hook is only available in debug builds");
             }
             assertEq("", h.b_error_before, label);

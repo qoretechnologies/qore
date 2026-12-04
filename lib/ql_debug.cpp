@@ -2863,6 +2863,8 @@ static void ut_fork_nested_lock_ranks(UnitTestCounters& c) {
         {"complex_types", "generic_cache_registry", "the registry of the generic caches by the types their keys name"},
         {"program_registry", "jit_bg_queue", "qore_program_private::runWithRegisteredPrograms() -> a background compile "
             "queued"},
+        {"class_data_registry", "class_member_add", "qore_class_private::markReachable()"},
+        {"class_data_registry", "class_data_locks", "the completion of the data of a class (qore#7702)"},
         {nullptr, nullptr, nullptr},
     };
     for (size_t i = 0; nested[i][0]; ++i) {
@@ -2928,7 +2930,7 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         "aot_regex_cache", "llvm_target_init", "environment", "program_thread_containers", "dbg_start_hold",
         "dbg_finish_hold", "type_wait_entry", "type_epoch_holds", "type_tombstones", "generic_cache_registry",
         "type_owner_registry", "type_info_registry", "cache_stripes", "function_call_names", "ir_inline_sites",
-        "native_call_names", "class_member_add",
+        "native_call_names", "class_member_add", "class_data_registry",
         nullptr,
     };
     for (const char** name = names; *name; ++name) {

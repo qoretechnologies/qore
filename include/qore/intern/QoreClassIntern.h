@@ -4210,6 +4210,15 @@ public:
     //! the cached result of runtimeAllMembersPublic(): -1 if not determined yet, otherwise 0 or 1; beside the flag above,
     //! in its padding, so that the size of the class's data does not change (#7048)
     mutable std::atomic<int8_t> runtime_all_members_public{-1};
+    //! Set when code in other threads can look up and call the methods of the class through a subclass (qore#7702)
+    /** Set for the ancestors of a class when it is published (markReachable()), and for a class whose methods are
+        shared (methodsShared(): the class or one of its registered subclasses is reachable) and for its ancestors when
+        the links of the registry to its subclasses are dropped because its data are complete (DataRegistry::
+        complete()): a published subclass is no longer found in the registry then.  Read by methodsShared(); written
+        and read with the lock of the registry of the data held; in the padding after the flags above, so that the size
+        of the class's data does not change
+    */
+    std::atomic<bool> subclass_shared{false};
     //! the cache of runtimeGetContextStorageMembers(): a chain of nodes, one for each class context; nodes are only added
     //! and are deleted with the class (#7180)
     mutable std::atomic<struct ContextStorageNode*> context_storage_head{nullptr};
@@ -4284,6 +4293,11 @@ public:
         reachable, and so changes its methods, is done before the class is reachable (completeBuiltinData())
     */
     DLLLOCAL void markReachable();
+
+    //! records that code in other threads can look up and call the methods of the ancestors of the class
+    //! (subclass_shared), as the class is reachable or a published subclass reaches it; the lock of the registry of the
+    //! data is held (qore#7702)
+    DLLLOCAL void markAncestorsShared() noexcept;
 
     //! called when a builtin class is committed into a namespace: marks it reachable now, or when the module whose
     //! initialization is running returns from it (issue #6422)
@@ -4991,10 +5005,16 @@ public:
         class and by QoreClass::runtimeResolveAbstractMethods() for a published class.  An abstract variant is resolved
         (moved to the saved variants of its method) when a concrete variant of the class's own method of the name
         implements it, or when a concrete variant of a parent class implements it and a call of the method of the name
-        on an object of the class reaches it (runtimeDispatchReaches()).  Unlike AbstractMethodMap::runtimeInit(), no
-        method is created or changed and no inheritance list is built again, as lookups and calls read them without a
-        lock: a variant that only a method created for it would reach stays pending, so that the class is abstract
-        (the documented limit of qore#7702).
+        on an object of the class reaches it (runtimeDispatchReaches()) with the access that
+        AbstractMethodMap::runtimeInit() would give it in the method that it creates (the access of the variant,
+        restricted by the abstract declaration unless the class reaches the parent class publicly, qore#7277).  Unlike
+        AbstractMethodMap::runtimeInit(), no method is created or changed and no inheritance list is built again, as
+        lookups and calls read them without a lock: a variant that only a method created for it would reach, or reach
+        with that access, stays pending, so that the class is abstract (the documented limit of qore#7702).
+
+        The generation of the class (bumpAbstractGeneration()) is not incremented for the variants resolved: no method
+        is created (abstract_method_created stays as it is), and the registered subclasses, whose resolutions read
+        it, merge the map of the class when they are completed, after it is replaced.
 
         @return the number of the variants resolved, and of those that a parent class implements but that a call does
         not reach
@@ -5019,15 +5039,20 @@ public:
 
     //! Returns true if a call of the method \a mname on an object of the class reaches the concrete variant \a v of
     //! a parent class: through the class's own method of the name or, if it has none, the method that the lookup by
-    //! name finds in the parent classes, and its inheritance list (qore#7702)
-    DLLLOCAL bool runtimeDispatchReaches(const char* mname, const MethodVariantBase* v) const;
+    //! name finds in the parent classes, and its inheritance list (qore#7702); \a path_access is set to the access of
+    //! the path to the variant: the more restrictive of the access of the path to the method found (Public for the
+    //! class's own method) and of the access of the entry of \a v's method in its inheritance list
+    DLLLOCAL bool runtimeDispatchReaches(const char* mname, const MethodVariantBase* v, ClassAccess& path_access)
+        const;
 
     //! Returns true if code in other threads can look up and call the methods of the class without a lock: the class
     //! is reachable, or one of its registered subclasses is, as its lookups read the methods of the class (a class
     //! finalized without registration, QoreClass::finalizeBuiltinWithoutRegistration(), or a parent class published
     //! after its subclass); the lock of the registry of the data is held (qore#7702)
     /** The registered subclasses of a class whose data are not final are all registered with it, as their data are
-        not final either: they are found in the registry.
+        not final either: they are found in the registry.  The links to them are dropped when the data of the class
+        are complete; a class that a published subclass reached then keeps the answer (subclass_shared), so that a
+        later resolution of the class (QoreClass::runtimeResolveAbstractMethods()) does not change its methods.
     */
     DLLLOCAL bool methodsShared() const;
 
@@ -5257,6 +5282,18 @@ public:
         without a lock; any other reader takes the lock, unless its thread holds it already (a completion, a
         resolution).  The lock is a leaf for a reader: no other lock is taken under it, no Qore or module code runs and
         no exception is raised while it is held.  Method lookups and calls do not read the map.
+
+        The writers of the map that hold the lock are the completion and the resolution of a class that code in
+        other threads can reach (the swaps of completeAbstractStaged() and resolveAbstractStaged()), the resolutions
+        of a class that none can reach yet, the import copies (relinkCopiedData()) and the release of a class
+        (dropDataLinks()).  The writers of the build of a builtin class do not take it: the addition of methods and
+        abstract methods (addBuiltinMethod() -> AbstractMethodMap::addAbstractVariant() and overrideAbstractVariant()),
+        the merge of the abstract methods of its parent classes (mergeAbstract(), when the class is finalized), its own
+        resolution at its finalization (parseResolveAbstract()) and QoreClass::setRelaxedAbstractMatch().  A reader
+        reached through a published subclass while the class is still built (a parse that checks the abstract methods
+        of the subclass) is therefore not serialized with them: the class is not safe to use from other threads
+        before it is finalized, the contract of the builtin classes whose base classes are still being added
+        (QoreClass::initializeBuiltin(), qore#7703).
     */
     class AbstractReadGuard {
     public:

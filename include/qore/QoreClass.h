@@ -1203,9 +1203,11 @@ public:
         their readers (such as the check made when an object is created, and isAbstract()) take until the subclass is
         complete: method lookups and calls are not affected.  An abstract method of this class that another parent
         class of the subclass implements is resolved if a call of the method on an object of the subclass reaches the
-        implementation; otherwise (the lookup of the method by name finds a method that has only the abstract
-        declaration first), it stays abstract in the published subclass, as only a method created in the subclass
-        would reach it (qore#7702).
+        implementation with the access that a method created in the subclass would give it (that of the abstract
+        declaration when the subclass does not reach the implementing class publicly, qore#7277); otherwise (the
+        lookup of the method by name finds a method that has only the abstract declaration first, or the call reaches
+        the implementation only through a private inheritance), it stays abstract in the published subclass, as only
+        a method created in the subclass would reach it (qore#7702).
 
         Limits: a class that is closed with this call but never finalized (registered, or finalized with
         finalizeBuiltinWithoutRegistration()) never completes the members and abstract methods of its subclasses

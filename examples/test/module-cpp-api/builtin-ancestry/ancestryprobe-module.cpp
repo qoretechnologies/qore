@@ -133,6 +133,12 @@
       (\c qore_dbg_set_abstract_complete_hook(); qore#7702)
     - <tt>AncestryProbe::abstractStagedIdempotent(Program pgm, int calls)</tt>: the completion and the resolutions of
       a published class write none of its methods and inheritance lists, and resolve once (qore#7702)
+    - <tt>AncestryProbe::abstractResolveShared(bool deferred)</tt>: a class that a published subclass reaches is
+      resolved again, when it is registered or after it and its subclass are complete, without a change to its
+      methods (qore#7702)
+    - <tt>AncestryProbe::lateAbstractAccess(bool published, bool own)</tt>: a later abstract method that another
+      parent class of \c B, inherited privately, implements with the access of the abstract declaration, or with a
+      method of \c B of its own that has another signature (qore#7702, qore#7277)
     - <tt>AncestryProbe::copyAbstractRace(Program target, code cb, int point)</tt>: an import copy of \c B made while
       another thread completes \c A with a later interface gets its abstract methods (qore#7702)
     - <tt>AncestryProbe::lateAbstractStress(list<Program> pgms, int rounds, int iterations)</tt>: threads use a
@@ -5374,6 +5380,145 @@ QoreValue f_abstract_staged_idempotent(const QoreListNode* args, RuntimeConfig&,
     return rv.release();
 }
 
+//! AncestryProbe::abstractResolveShared(bool deferred): a class \c A that the published subclass \c B reaches is
+//! resolved again with QoreClass::runtimeResolveAbstractMethods() after its ancestors changed (qore#7702)
+/** \c A inherits the interface \c I (with the abstract method \c m()) first and \c Impl (which implements \c m())
+    second, so that the lookup of \c m() on an object of \c A finds \c I::m(): only a method created in \c A would
+    reach \c Impl::m().
+
+    Without \a deferred, \c A, resolved before it gets \c Impl, is resolved again when it is registered (its
+    generation changed): before its subclass is completed with its map of abstract methods.  With \a deferred, \c I
+    is the later base class of the open \c P, the first parent class of \c A: \c A is finalized without registration
+    while \c P is open, and resolved again after \c P is registered, which completes \c A and then \c B, and drops the
+    links of the registry to them.
+
+    Returns the change of the resolution counters for the registration of \c A (without \a deferred) or for the
+    resolution after the completion (with it), whether \c A has a method \c m() of its own, the instantiation errors
+    of \c A and \c B and the value or error of a call of \c m() on an object of \c B, or nothing in a release build
+*/
+QoreValue f_abstract_resolve_shared(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    abstract_resolve_counters_t counters = get_abstract_resolve_counters();
+    abstract_staged_counters_t staged = get_abstract_staged_counters();
+    if (!counters || !staged) {
+        return QoreValue();
+    }
+    bool deferred = HARD_QORE_VALUE_BOOL(args, 0);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* iface = s.create("I");
+    iface->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo);
+    s.add(iface);
+    QoreClass* impl = s.create("Impl");
+    add_private_data(impl);
+    impl->addMethod("m", abstract_impl, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    s.add(impl);
+    QoreClass* p = deferred ? s.create("P") : nullptr;
+    QoreClass* a = s.create("A");
+    add_private_data(a);
+    if (deferred) {
+        a->addBaseClass(p, false);
+        a->addBaseClass(impl, false);
+    } else {
+        a->addBaseClass(iface, false);
+    }
+    QoreClass* b = s.create("B");
+    add_private_data(b);
+    b->addBaseClass(a, false);
+    b->initializeBuiltin();
+    s.add(b);
+    // A is resolved, as the jni module resolves a class that it creates, before it is complete
+    a->runtimeResolveAbstractMethods();
+    if (!deferred) {
+        a->addBaseClass(impl, false);
+        AbstractResolveCounters c0 = read_abstract_resolve_counters(counters);
+        AbstractStagedCounters s0 = read_abstract_staged_counters(staged);
+        s.add(a);
+        AbstractResolveCounters c1 = read_abstract_resolve_counters(counters);
+        AbstractStagedCounters s1 = read_abstract_staged_counters(staged);
+        rv->setKeyValue("resolutions", c1.resolutions - c0.resolutions, xsink);
+        rv->setKeyValue("writes", c1.writes - c0.writes, xsink);
+        rv->setKeyValue("unreached", s1.unreached - s0.unreached, xsink);
+        rv->setKeyValue("refused", s1.refused - s0.refused, xsink);
+    } else {
+        a->initializeBuiltin();
+        a->finalizeBuiltinWithoutRegistration();
+        rv->setKeyValue("b_error_before", instantiate_error(*b), xsink);
+        p->addBaseClass(iface, false);
+        s.add(p);
+        AbstractResolveCounters c0 = read_abstract_resolve_counters(counters);
+        AbstractStagedCounters s0 = read_abstract_staged_counters(staged);
+        a->runtimeResolveAbstractMethods();
+        AbstractResolveCounters c1 = read_abstract_resolve_counters(counters);
+        AbstractStagedCounters s1 = read_abstract_staged_counters(staged);
+        rv->setKeyValue("resolutions", c1.resolutions - c0.resolutions, xsink);
+        rv->setKeyValue("writes", c1.writes - c0.writes, xsink);
+        rv->setKeyValue("unreached", s1.unreached - s0.unreached, xsink);
+        rv->setKeyValue("refused", s1.refused - s0.refused, xsink);
+    }
+    rv->setKeyValue("a_own_m", a->findLocalMethod("m") != nullptr, xsink);
+    rv->setKeyValue("a_error", instantiate_error(*a), xsink);
+    rv->setKeyValue("b_error", instantiate_error(*b), xsink);
+    rv->setKeyValue("b_m", call_on_unchecked_object(b, "m"), xsink);
+    return rv.release();
+}
+
+//! AncestryProbe::lateAbstractAccess(bool published, bool own): \c B inherits \c J privately first, which implements
+//! \c m(), and \c A, which gets the later interface \c I with the abstract method \c m(); \c B is published in the
+//! gap or finalized without registration (qore#7702, qore#7277)
+/** Without \a own, \c m() is declared \c private:internal: the variant of \c J that implements it has the access of
+    the abstract declaration in \c B (\c J is not reached publicly), which only a method created in \c B gives it.
+    With \a own, \c m() is public and \c B has a method \c m(int) of its own: a call of \c m() from outside \c B
+    finds it and skips the private entry of \c J::m() in its inheritance list, so only the public variant that
+    \c B::m() would get reaches \c J's.  \c B, not published, gets that variant; published, \c m() stays abstract in
+    \c B.  Returns the instantiation error of \c B, whether it has a method \c m() of its own, the value or error of a
+    call of \c m() on an object of \c B from outside the class and the change of the counter of the variants that a
+    staged resolution left pending (debug builds only)
+*/
+QoreValue f_late_abstract_access(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    bool published = HARD_QORE_VALUE_BOOL(args, 0);
+    bool own = HARD_QORE_VALUE_BOOL(args, 1);
+    abstract_staged_counters_t counters = get_abstract_staged_counters();
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* iface = s.create("I");
+    iface->addAbstractMethod("m", own ? Public : Internal, QCF_NO_FLAGS, bigIntTypeInfo);
+    s.add(iface);
+    QoreClass* j = s.create("J");
+    add_private_data(j);
+    j->addMethod("m", j_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    s.add(j);
+    QoreClass* a = s.create("A");
+    add_private_data(a);
+    // B, owned here until it is registered or destroyed, before the classes of the scenario
+    QoreClassHolder bh(s.create("B"));
+    add_private_data(bh);
+    QoreClass* b = bh;
+    b->addBaseClass(j, Private, false);
+    b->addBaseClass(a, false);
+    b->initializeBuiltin();
+    if (own) {
+        b->addMethod("m", own_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1, bigIntTypeInfo,
+            QORE_PARAM_NO_ARG, "i");
+    }
+    if (published) {
+        s.add(bh.release());
+    } else {
+        b->finalizeBuiltinWithoutRegistration();
+    }
+    AbstractStagedCounters c0 = read_abstract_staged_counters(counters);
+    a->addBaseClass(iface, false);
+    a->initializeBuiltin();
+    s.add(a);
+    AbstractStagedCounters c1 = read_abstract_staged_counters(counters);
+    rv->setKeyValue("b_error", instantiate_error(*b), xsink);
+    rv->setKeyValue("b_own_m", b->findLocalMethod("m") != nullptr, xsink);
+    rv->setKeyValue("b_m", call_on_unchecked_object(b, "m"), xsink);
+    if (counters) {
+        rv->setKeyValue("unreached", c1.unreached - c0.unreached, xsink);
+    }
+    return rv.release();
+}
+
 //! AncestryProbe::copyAbstractRace(Program target, code cb, int point): \c B is imported into \a target as
 //! \c "AbsB" by \a cb while another thread completes \c A with the later interface \c I (with the abstract method
 //! \c m()): the copy waits in the test hook of the copy (\c qore_dbg_set_class_copy_hook()) at the point \a point
@@ -5697,6 +5842,10 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
     module_ns->addBuiltinVariant("abstractStagedIdempotent", f_abstract_staged_idempotent, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "calls");
+    module_ns->addBuiltinVariant("abstractResolveShared", f_abstract_resolve_shared, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "deferred");
+    module_ns->addBuiltinVariant("lateAbstractAccess", f_late_abstract_access, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashTypeInfo, 2, boolTypeInfo, QORE_PARAM_NO_ARG, "published", boolTypeInfo, QORE_PARAM_NO_ARG, "own");
     module_ns->addBuiltinVariant("copyAbstractRace", f_copy_abstract_race, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "target", codeTypeInfo, QORE_PARAM_NO_ARG,
         "cb", bigIntTypeInfo, QORE_PARAM_NO_ARG, "point");

@@ -117,6 +117,12 @@ enum QoreForkLockRank : int {
     //! the registry of the tombstones of retired declarations: making a tombstone creates declarations and types,
     //! which takes leaf locks (the complex types, the class IDs, the debug registries of types and declarations)
     QFLR_TYPE_TOMBSTONES = 900,
+    //! the lock of the registry of the data of builtin classes (DataRegistry::lck, qore#7702): taken when a class is
+    //! published (qore_class_private::markReachable()), when the data of classes are completed, when abstract methods
+    //! are resolved and when the map of abstract methods of a class whose data are not final is read; its holders take
+    //! the lock of the member additions (QFLR_CLASS_MEMBER_ADD), the class data locks and leaf locks, and the lock of
+    //! the registry of ancestries (not registered)
+    QFLR_CLASS_DATA_REGISTRY = 940,
     //! the lock that serializes the member additions of classes with their publication (qore_class_private::
     //! addMemberApi()): its holders add the member, which creates types and takes leaf locks
     QFLR_CLASS_MEMBER_ADD = 950,

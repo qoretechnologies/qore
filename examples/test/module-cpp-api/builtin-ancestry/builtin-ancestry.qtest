@@ -84,6 +84,12 @@ class BuiltinAncestryTest inherits QUnit::Test {
         addTestCase("the publication of a class waits for the completion of its abstract methods",
             \abstractPublishWaitTest());
         addTestCase("a parent class released before it is complete", \abstractParentDroppedTest());
+        addTestCase("a class that a published subclass reaches resolved again when it is registered",
+            \abstractResolveSharedTest());
+        addTestCase("a class that a published subclass reaches resolved again after it is complete",
+            \abstractResolveSharedDeferredTest());
+        addTestCase("a later abstract method implemented with the access of its declaration",
+            \lateAbstractAccessTest());
         set_return_value(main());
     }
 
@@ -1085,6 +1091,83 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
         assertFalse(h.b_own_m);
         assertEq("", h.b_error);
         assertEq(42, h.b_m);
+    }
+
+    #! A, which the published B reaches, is resolved again when it is registered, after it got Impl, which implements
+    #! the abstract method m() of its first parent class I: before B is completed with its map of abstract methods,
+    #! and without a change to its methods (qore#7702)
+    abstractResolveSharedTest() {
+        *hash<auto> h = AncestryProbe::abstractResolveShared(False);
+        if (!h) {
+            testSkip("the libqore debug functions are only available in debug builds");
+        }
+        checkResolveShared(h);
+    }
+
+    #! A, which the published B reaches, is resolved again after the later base class of its parent class P made A
+    #! and then B complete, which dropped the links of the registry to them: its methods are not changed either
+    #! (qore#7702)
+    abstractResolveSharedDeferredTest() {
+        *hash<auto> h = AncestryProbe::abstractResolveShared(True);
+        if (!h) {
+            testSkip("the libqore debug functions are only available in debug builds");
+        }
+        assertEq("", h.b_error_before);
+        checkResolveShared(h);
+    }
+
+    private checkResolveShared(hash<auto> h) {
+        # A is resolved once, in a copy of its map: only a method created in A would reach Impl::m(), which a class
+        # that a published subclass reaches does not get
+        assertEq(1, h.resolutions);
+        assertEq(0, h.writes);
+        assertEq(0, h.refused);
+        assertGt(0, h.unreached);
+        assertFalse(h.a_own_m);
+        # A and B are abstract, as a call of m() on an object of B finds only the abstract declaration of I
+        assertEq("ABSTRACT-CLASS-ERROR", h.a_error);
+        assertEq("ABSTRACT-CLASS-ERROR", h.b_error);
+        assertEq("RUNTIME-OVERLOAD-ERROR", h.b_m);
+    }
+
+    #! the abstract method m() that A gets with the later interface I is declared private:internal, and J, which B
+    #! inherits privately, implements it: in B the variant of J has the access of the declaration, which only a method
+    #! created in B gives it (qore#7702, qore#7277)
+    lateAbstractAccessTest() {
+        # B published: no method is created in it, so m() stays abstract
+        hash<auto> h = AncestryProbe::lateAbstractAccess(True, False);
+        assertEq("ABSTRACT-CLASS-ERROR", h.b_error);
+        assertFalse(h.b_own_m);
+        assertEq("BASE-CLASS-IS-PRIVATE", h.b_m);
+        if (exists h.unreached) {
+            assertEq(1, h.unreached);
+        }
+        # B not published: B::m() is created with the variant of J
+        h = AncestryProbe::lateAbstractAccess(False, False);
+        assertEq("", h.b_error);
+        assertTrue(h.b_own_m);
+        assertEq("BASE-CLASS-IS-PRIVATE", h.b_m);
+        if (exists h.unreached) {
+            assertEq(0, h.unreached);
+        }
+
+        # m() public, and B has m(int) of its own: a call of m() from outside B skips the private entry of J::m() in
+        # the inheritance list of B::m(), so only the public variant that B::m() gets reaches the implementation
+        # B published: B::m() is not changed, so m() stays abstract, as no call of m() reaches J::m() from outside
+        h = AncestryProbe::lateAbstractAccess(True, True);
+        assertEq("ABSTRACT-CLASS-ERROR", h.b_error);
+        assertEq("RUNTIME-OVERLOAD-ERROR", h.b_m);
+        if (exists h.unreached) {
+            assertEq(1, h.unreached);
+        }
+        # B not published: B::m() gets the variant of J, public, which a call of m() reaches
+        h = AncestryProbe::lateAbstractAccess(False, True);
+        assertEq("", h.b_error);
+        assertTrue(h.b_own_m);
+        assertEq(7, h.b_m);
+        if (exists h.unreached) {
+            assertEq(0, h.unreached);
+        }
     }
 
     #! B is imported while A gets the later interface I with the abstract method m(): the copy, made while A is
