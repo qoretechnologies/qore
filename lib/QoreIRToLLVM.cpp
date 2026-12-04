@@ -4487,9 +4487,9 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                         // (isRealReferenceAlloca())
                         fast_entry_object_param_keys.insert(key);
                         fast_entry_object_param_allocas.insert(alloca);
-                        auto mark_fn = module.getOrInsertFunction("qore_rt_object_slot_replace",
-                            llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
-                        init.CreateCall(mark_fn, {llvm::ConstantInt::get(i64_type, VAL_NOTHING), arg_val, xsink_arg});
+                        auto mark_fn = module.getOrInsertFunction("qore_rt_object_param_mark",
+                            llvm::FunctionType::get(void_type, {i64_type}, false));
+                        init.CreateCall(mark_fn, {arg_val});
                     }
                 }
                 local_allocas[key] = LocalCacheSlot(alloca);
@@ -4640,9 +4640,9 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
             fast_entry_param_allocas_by_local[param_key] = param_alloca;
             fast_entry_object_param_keys.insert(param_key);
             fast_entry_object_param_allocas.insert(param_alloca);
-            auto param_mark = module.getOrInsertFunction("qore_rt_object_slot_replace",
-                llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
-            init.CreateCall(param_mark, {llvm::ConstantInt::get(i64_type, VAL_NOTHING), param_arg, xsink_arg});
+            auto param_mark = module.getOrInsertFunction("qore_rt_object_param_mark",
+                llvm::FunctionType::get(void_type, {i64_type}, false));
+            init.CreateCall(param_mark, {param_arg});
         }
     }
 
