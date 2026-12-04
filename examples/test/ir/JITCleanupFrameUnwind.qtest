@@ -47,6 +47,8 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
         addTestCase("every execution mode gives the output of the AST", \testModes());
         addTestCase("the JIT at each optimization level gives the output of the AST", \testJitLevels());
         addTestCase("qcc gives the output of the AST", \testAot());
+        addTestCase("a self call in a tail position with a lowered frame gives the output of the AST",
+            \testSelfCall());
         set_return_value(main());
     }
 
@@ -72,11 +74,56 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
             assertEq(ast, r.stdout, "O" + level);
             checkBigCompiled(r, "O" + level);
             # the frame of big() was made with the intrinsic and lowered
-            assertRegex("IR-OPT-LLVM: cleanup-frame-lowered function=big@[^ ]+ slots=[0-9]+ ", r.stderr,
-                "O" + level + ": the frame of big() was lowered");
-            assertRegex("IR-OPT-LLVM: cleanup-frame-lowered function=rec@[^ ]+ slots=[0-9]+ ", r.stderr,
-                "O" + level + ": the frame of rec(), whose self call is in a tail position, was lowered");
+            checkFrame(r.stderr, "big@", "O" + level);
         }
+    }
+
+    #! rec() calls itself in a tail position after its temporaries and iterator are released
+    /** Its few temporaries are released inline at its exits up to the inline cap of the exit cleanup (qore#8350), so
+        the cap is 0 here, which gives every function with temporaries to release at its exits a cleanup frame,
+        whatever the default cap is
+    */
+    testSelfCall() {
+        string ast = getAst();
+        foreach int level in ((0, 1, 2, 3)) {
+            hash<ExecModeHarness::ModeRunResult> r = run(sprintf("QORE_JIT_EXIT_CLEANUP_INLINE_CAP=0 "
+                "QORE_IR_OPT_STATS=1 QORE_JIT_OPT_LEVEL=%d %s --enable-debug --exec-mode=jit", level, qore_bin));
+            assertEq(ast, r.stdout, "O" + level);
+            checkFrame(r.stderr, "rec@", "O" + level);
+        }
+        TmpDir dir("qore-frame-unwind-");
+        string source = dir.path + "/unwind.qr";
+        File f();
+        f.open2(source, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(getCode());
+        f.close();
+        foreach int level in ((0, 3)) {
+            string exe = dir.path + "/unwind" + level;
+            int status;
+            string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_JIT_EXIT_CLEANUP_INLINE_CAP=0 "
+                "QORE_IR_OPT_STATS=1 %s -O%d --strip-source -o %s %s 2>&1", quote(libdir), quote(libdir), quote(qcc),
+                level, quote(exe), quote(source)), \status);
+            assertEq(0, status, out.substr(-2000));
+            checkFrame(out, "rec_", "qcc -O" + level);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s %s", quote(libdir), quote(libdir), quote(exe)), NOTHING, "QORE_JIT_TIMING=1");
+            ExecModeHarness::check_loader_warnings(r);
+            assertEq(0, r.rc, r.out);
+            assertEq("", r.stderr, "stderr: " + r.out);
+            assertEq(ast, r.stdout, "self call: AOT O" + level);
+        }
+    }
+
+    #! checks that the function whose name starts with \a prefix made its frame with the intrinsic and lowered it
+    /** Both lines are required, so that a function that gets no frame (its cleanup inline, as with a higher inline
+        cap) fails instead of checking nothing
+    */
+    private checkFrame(string stats, string prefix, string lbl) {
+        string name = prefix + "[^ ]*";
+        assertRegex("IR-OPT-LLVM: cleanup-frame function=" + name + " slots=[1-9][0-9]* .* frame=intrinsic", stats,
+            lbl + ": " + prefix + " made its frame with qore.frame.new");
+        assertRegex("IR-OPT-LLVM: cleanup-frame-lowered function=" + name + " slots=[1-9][0-9]* ", stats,
+            lbl + ": the frame of " + prefix + " was lowered");
     }
 
     testAot() {
