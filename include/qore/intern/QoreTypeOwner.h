@@ -42,6 +42,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <array>
 #include <utility>
 #include <vector>
 
@@ -118,6 +119,32 @@ public:
     QoreTypeOwnerProgramCopyScope& operator=(const QoreTypeOwnerProgramCopyScope&) = delete;
 };
 
+//! A shard of the reference count of a mortal derived type (issue #6419)
+/** The references taken and released by the threads that count in the shard; both counters are only incremented and
+    cannot wrap, so the count of a type is the difference of their sums over its shards, and shards whose counters are
+    unchanged have not changed
+*/
+struct QoreTypeRefShard {
+    //! the references taken in the shard
+    std::atomic<uint64_t> refs{0};
+    //! the references released in the shard
+    std::atomic<uint64_t> derefs{0};
+};
+
+//! the number of shards of the reference count of a mortal derived type (issue #6419)
+static constexpr unsigned QORE_TYPE_REF_SHARDS = 8;
+//! the number of types whose counts one chunk of the shard arena holds: shard i of each type of a chunk is in row i,
+//! of 4 KiB, so that threads that count in different shards never write the same cache line (issue #6419)
+static constexpr size_t QORE_TYPE_REF_SLOTS = 4096 / sizeof(QoreTypeRefShard);
+
+//! The counters of every shard of a mortal derived type: refs and derefs of shard i at 2i and 2i + 1 (issue #6419)
+typedef std::array<uint64_t, 2 * QORE_TYPE_REF_SHARDS> QoreTypeRefCounts;
+
+//! the offset of the shard of the current thread in the arena (its shard * QORE_TYPE_REF_SLOTS), -1 until assigned
+DLLLOCAL extern thread_local ptrdiff_t qore_type_ref_shard_offset;
+//! Assigns the current thread its shard (round robin) and returns its offset (issue #6419)
+DLLLOCAL ptrdiff_t qore_assign_type_ref_shard();
+
 //! The snapshot of the group of mortal derived types of a retired declaration, taken by the scan that found every
 //! type of the group unreferenced; a later scan frees the group with the declaration if it is unchanged (issue #6419)
 struct QoreDerivedGroupSnapshot {
@@ -128,8 +155,8 @@ struct QoreDerivedGroupSnapshot {
     uint64_t epoch;
     //! when it was taken (see QORE_DERIVED_GROUP_MAX_WINDOW)
     std::chrono::steady_clock::time_point taken;
-    //! the types of the group in the order of the declaration's derived list, with their reference words
-    std::vector<std::pair<const QoreTypeInfo*, uint64_t>> words;
+    //! the types of the group in the order of the declaration's derived list, with the counters of their shards
+    std::vector<std::pair<const QoreTypeInfo*, QoreTypeRefCounts>> words;
 };
 
 //! The link of a mortal derived type into the derived list of one of its bases (issue #6419)
@@ -659,8 +686,8 @@ DLLLOCAL void qore_type_retirement_info(QoreTypeRetirementInfo& info);
 */
 DLLLOCAL size_t qore_type_retirement_free();
 
-//! Makes a mortal derived type immortal, with the mortal derived types that it is built on, as a reference count
-//! that saturates does; returns true if \a ti was mortal (issue #6419)
+//! Makes a mortal derived type immortal, with the mortal derived types that it is built on and caches, as an
+//! immortal type built on it does; returns true if \a ti was mortal (issue #6419)
 /** For the debug hook that tests the stage 1 orphaning of immortal derived types with the types of values; the next
     scan hands the type to the stage 1 orphaning if a base is retired
 */
@@ -674,15 +701,27 @@ DLLLOCAL int qore_dbg_fail_derived_group_snapshot(int n);
 //! Holds the thread \a tid when it next releases the last reference to a retired mortal derived type, after the
 //! release and without a published epoch, until qore_dbg_release_derived_deref() (issue #6419; tests)
 DLLLOCAL void qore_dbg_hold_derived_deref(int tid);
+//! As qore_dbg_hold_derived_deref(), but the thread is held in Qore code with its published epoch, as a thread that
+//! releases the last reference to a type that it still uses
+DLLLOCAL void qore_dbg_hold_derived_deref_in_code(int tid);
 //! Waits until a thread is held by qore_dbg_hold_derived_deref(); returns false on timeout
 DLLLOCAL bool qore_dbg_wait_derived_deref_held(int timeout_ms);
 //! Releases the thread held by qore_dbg_hold_derived_deref() (or disarms the hold)
 DLLLOCAL void qore_dbg_release_derived_deref();
-
-//! Sets the immortal flag of the mortal derived type \a ti without making the types that it is built on or caches
-//! immortal, as the saturation of its count does (see QoreTypeInfo::refDerived()); returns false if it is not a
-//! mortal derived type (issue #6419; tests)
-DLLLOCAL bool qore_dbg_saturate_derived_type(const QoreTypeInfo* ti);
+//! Returns true if the type that the thread held by qore_dbg_hold_derived_deref() released was not freed; called
+//! while the thread is held
+DLLLOCAL bool qore_dbg_derived_deref_held_type_live();
+//! Holds the thread \a tid in its next scan that reaches the second phase of the free of the groups of retired
+//! derived types, after it read the epochs of the threads and before it takes the type lock again, until
+//! qore_dbg_release_type_scan() (issue #6419; tests of concurrent scans)
+DLLLOCAL void qore_dbg_hold_type_scan(int tid);
+//! Waits until a thread is held by qore_dbg_hold_type_scan(); returns false on timeout
+DLLLOCAL bool qore_dbg_wait_type_scan_held(int timeout_ms);
+//! Releases the thread held by qore_dbg_hold_type_scan() (or disarms the hold)
+DLLLOCAL void qore_dbg_release_type_scan();
+//! Returns the minimum epoch of the threads in Qore code that the last scan held by qore_dbg_hold_type_scan() read
+//! (0: no thread was in Qore code)
+DLLLOCAL uint64_t qore_dbg_type_scan_held_min_epoch();
 
 //! Returns the derived types that the derived type \a ti is built on directly (issue #6419; tests)
 DLLLOCAL std::vector<const QoreTypeInfo*> qore_dbg_derived_type_components(const QoreTypeInfo* ti);

@@ -1132,6 +1132,9 @@ static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeC
     h->setKeyValue("tombstone classes", static_cast<int64>(info.tombstone_classes), xsink);
     h->setKeyValue("tombstone hashdecls", static_cast<int64>(info.tombstone_hashdecls), xsink);
     h->setKeyValue("tombstone enums", static_cast<int64>(info.tombstone_enums), xsink);
+#ifdef DEBUG
+    h->setKeyValue("reads after free", static_cast<int64>(qore_dbg_derived_reads_after_free()), xsink);
+#endif
     return h.release();
 }
 
@@ -1149,8 +1152,8 @@ static QoreValue f_dbg_type_retirement_free(const QoreListNode* params, RuntimeC
 }
 
 //! Makes the derived type of a value immortal, with the derived types that it is built on (issue #6419)
-/** Tests the stage 1 orphaning of immortal derived types (as when a reference count saturates) with the types of
-    values of a deleted Program; returns True if the type of the value was a mortal derived type
+/** Tests the stage 1 orphaning of immortal derived types (as when an immortal type is built on a mortal one) with
+    the types of values of a deleted Program; returns True if the type of the value was a mortal derived type
 */
 static QoreValue f_dbg_make_type_immortal(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreValue v = get_param_value(params, 0);
@@ -1158,12 +1161,6 @@ static QoreValue f_dbg_make_type_immortal(const QoreListNode* params, RuntimeCon
 }
 
 #ifdef DEBUG
-//! Sets the immortal flag of the derived type of a value as the saturation of its count does, without the types that
-//! it is built on or caches (issue #6419); returns True if it was a mortal derived type
-static QoreValue f_dbg_saturate_type(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    return qore_dbg_saturate_derived_type(get_param_value(params, 0).getFullTypeInfo());
-}
-
 //! Returns the mortality of a type: "name", "mortal" (counted by its holders), "immortal" (a derived type built on
 //! user declarations that is kept until cleanup), and with \a depth > 0 "components" (the derived types that it is
 //! built on) and "cached" (the types that it caches for lock-free reads) (issue #6419)
@@ -1171,8 +1168,7 @@ static QoreHashNode* dbg_type_mortality(const QoreTypeInfo* ti, int depth, Excep
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("name", new QoreStringNode(QoreTypeInfo::getName(ti)), xsink);
     h->setKeyValue("mortal", QoreTypeInfo::isMortal(ti), xsink);
-    h->setKeyValue("immortal", QoreTypeInfo::hasBaseLinks(ti)
-        && (ti->getRefWord() & QoreTypeInfo::REFS_IMMORTAL) != 0, xsink);
+    h->setKeyValue("immortal", QoreTypeInfo::hasBaseLinks(ti) && ti->isImmortalDerived(), xsink);
     if (depth > 0 && ti) {
         ReferenceHolder<QoreListNode> comps(new QoreListNode(autoTypeInfo), xsink);
         for (const QoreTypeInfo* c : qore_dbg_derived_type_components(ti)) {
@@ -1190,6 +1186,17 @@ static QoreHashNode* dbg_type_mortality(const QoreTypeInfo* ti, int depth, Excep
         h->setKeyValue("cached", cached.release(), xsink);
     }
     return h.release();
+}
+
+//! Returns the name of the or-nothing list type of the complex list type of a value (QoreTypeInfo::
+//! getOrNothingListType(), which caches it in the list type), or NOTHING if the value has no complex list type
+//! (issue #6419)
+static QoreValue f_dbg_or_nothing_list_type(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreTypeInfo* ti = get_param_value(params, 0).getFullTypeInfo();
+    if (!QoreTypeInfo::getComplexListValueType(ti)) {
+        return QoreValue();
+    }
+    return new QoreStringNode(QoreTypeInfo::getName(QoreTypeInfo::getOrNothingListType(ti)));
 }
 
 static QoreValue f_dbg_type_mortality(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -1216,6 +1223,38 @@ static QoreValue f_dbg_wait_derived_deref_held(const QoreListNode* params, Runti
 
 static QoreValue f_dbg_release_derived_deref(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     qore_dbg_release_derived_deref();
+    return QoreValue();
+}
+
+static QoreValue f_dbg_hold_derived_deref_in_code(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_hold_derived_deref_in_code(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+static QoreValue f_dbg_derived_deref_held_live(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_derived_deref_held_type_live();
+}
+
+static QoreValue f_dbg_hold_type_scan(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_hold_type_scan(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+static QoreValue f_dbg_wait_type_scan_held(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // the wait does not hold the free back
+    QoreTypeQuiescentWaitHelper qwh;
+    return qore_dbg_wait_type_scan_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
+static QoreValue f_dbg_type_scan_held_min_epoch(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_type_scan_held_min_epoch());
+}
+
+static QoreValue f_dbg_release_type_scan(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_release_type_scan();
     return QoreValue();
 }
 #endif
@@ -45129,8 +45168,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_make_type_immortal", f_dbg_make_type_immortal, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
 #ifdef DEBUG
-    qns.addBuiltinVariant("dbg_saturate_type", f_dbg_saturate_type, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
-        boolTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+    qns.addBuiltinVariant("dbg_or_nothing_list_type", f_dbg_or_nothing_list_type, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        stringOrNothingTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
     qns.addBuiltinVariant("dbg_type_mortality", f_dbg_type_mortality, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
     qns.addBuiltinVariant("dbg_type_retirement_fail_alloc", f_dbg_type_retirement_fail_alloc, QCF_NO_FLAGS,
@@ -45140,6 +45179,18 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_wait_derived_deref_held", f_dbg_wait_derived_deref_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_derived_deref", f_dbg_release_derived_deref, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_hold_derived_deref_in_code", f_dbg_hold_derived_deref_in_code, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_derived_deref_held_live", f_dbg_derived_deref_held_live, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_hold_type_scan", f_dbg_hold_type_scan, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_wait_type_scan_held", f_dbg_wait_type_scan_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_type_scan_held_min_epoch", f_dbg_type_scan_held_min_epoch, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_release_type_scan", f_dbg_release_type_scan, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo);
 #endif
     qns.addBuiltinVariant("dbg_type_unsafe_frames", f_dbg_type_unsafe_frames, QCF_NO_FLAGS,

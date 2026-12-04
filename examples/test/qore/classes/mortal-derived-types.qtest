@@ -36,7 +36,8 @@ code sub mkc() { return int sub (list<Foo> l) { return l.size(); }; }
 list<Foo> sub mkfoos(int n) { list<Foo> l = (); for (int i = 0; i < n; ++i) { l += new Foo(); } return l; }
 list<Foo> sub mkempty() { list<Foo> l = (); return l; }
 list<list<Foo>> sub mknested() { list<Foo> e = (); list<list<Foo>> l = (e,); return l; }
-list<Foo> sub mkref() { list<Foo> l = (); reference<list<Foo>> r = \\l; r = (); return l; }";
+list<Foo> sub mkref() { list<Foo> l = (); reference<list<Foo>> r = \\l; r = (); return l; }
+list<*Foo> sub mkstar() { list<*Foo> l = (new Foo(),); return l; }";
 
         #! generic declarations, whose type parameter types are made with them
         const GenericSrc = "class Box<T> { public { T v; } constructor(T v) { self.v = v; } T get() { return v; } }
@@ -68,7 +69,9 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
             \snapshotAllocFailure());
         addTestCase("a thread that releases a type without an epoch does not read it afterwards",
             \releaseWithoutEpoch());
-        addTestCase("a saturated type keeps the types it is built on and caches", \saturatedKeepsCached());
+        addTestCase("a scan does not free a group that another scan took after it read the threads",
+            \concurrentScanners());
+        addTestCase("a type that caches itself is made immortal once", \selfCachedImmortal());
         addTestCase("a type cached in an immortal type is immortal", \immortalKeyKeepsCached());
         set_return_value(main());
     }
@@ -358,8 +361,8 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
     }
 
     #! a thread that releases the last reference to a retired type without a published epoch is held after the
-    #! release while this thread frees the group; it must not read the type after the release (issue #6419; run
-    #! under valgrind, a read is an invalid read)
+    #! release while this thread frees the group; it must not read the type after the release: a debug build counts
+    #! such a read (issue #6419; under valgrind, it is also an invalid read)
     releaseWithoutEpoch() {
         checkDebug();
         free();
@@ -390,9 +393,12 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
         held = True;
         go.push(1);
         assertTrue(call_function("dbg_wait_derived_deref_held", 60000), "the thread released the last reference");
+        # the first scan takes the snapshot of the group, the second frees it
+        free();
         free();
         hash<auto> mid = info();
         assertGt(before."freed derived types", mid."freed derived types", "the type was freed during the hold");
+        assertFalse(call_function("dbg_derived_deref_held_live"), "the type that the thread released was freed");
         call_function("dbg_release_derived_deref");
         held = False;
         done.get();
@@ -402,6 +408,8 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
         hash<auto> after = info();
         assertEq(before."live mortal derived types", after."live mortal derived types");
         assertEq(0, after."pending declarations");
+        assertEq(before."reads after free", after."reads after free",
+            "the thread did not read the type after it was freed");
     }
 
     static releaser(Queue vals, Queue go, Queue done) {
@@ -412,32 +420,172 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
         done.push(1);
     }
 
-    #! a type whose count saturated is immortal: the types that it is built on and the types it caches for lock-free
-    #! reads (its or-nothing list type) are made immortal with it before any of them can be freed (issue #6419)
-    saturatedKeepsCached() {
+    #! scans run in several threads at once: a scan (A) that read the epochs of the threads while no thread ran Qore
+    #! code must not free a group that another scan (B) took a snapshot of afterwards, while a thread that entered
+    #! Qore code after A read the epochs still uses a type of the group (issue #6419)
+    concurrentScanners() {
         checkDebug();
         free();
-        list<auto> l;
+        hash<auto> before = info();
+        int me = gettid();
+        # the user: holds the only reference to list<Foo> of a deleted Program, in a quiescent wait
+        Queue vals();
+        Queue go();
+        Queue done();
+        int user = background concurrentUser(vals, go, done);
+        # scan A: deletes a Program of its own and scans when this thread is in its next wait
+        Queue start();
+        int scanner = background concurrentScanner(start);
+        bool scan_held;
+        bool deref_held;
+        bool user_joined;
+        bool scanner_joined;
+        on_exit {
+            if (scan_held) {
+                call_function("dbg_release_type_scan");
+            }
+            if (deref_held) {
+                call_function("dbg_release_derived_deref");
+            }
+            if (!scanner_joined) {
+                start.push(-1);
+                thread_join(scanner);
+            }
+            if (!user_joined) {
+                go.push(1);
+                thread_join(user);
+            }
+        }
         {
             Program p(Opts);
-            p.parse(Src, "saturated");
-            l = p.callFunction("mknested");
+            p.parse(Src, "user");
+            vals.push(p.callFunction("mkempty"));
             delete p;
         }
-        # caches list<*list<Foo>> in list<list<Foo>>
-        assertEq("list<*list<object<Foo>>>", widen(l));
-        hash<auto> m = call_function("dbg_type_mortality", l);
-        assertEq("list<list<object<Foo>>>", m.name);
-        assertEq(("list<*list<object<Foo>>>",), (map $1.name, m.cached), "the or-nothing list type is cached");
-        assertTrue(m.cached[0].mortal);
-        assertTrue(call_function("dbg_saturate_type", l));
+        # the user takes the value, then waits: its wait is its next one
+        int user_entry = done.get();
+        call_function("dbg_wait_bg_compile_idle");
+        Program own(Opts);
+        own.parse(Src, "scanner");
+        # released by the on_exit handler if the test fails after A armed its hold
+        scan_held = True;
+        # A scans once this thread waits for it, so that no thread runs Qore code when A reads the epochs
+        start.push((own, ((me, call_function("dbg_type_wait_entries", me) + 1), (user, user_entry))));
+        remove own;
+        assertTrue(call_function("dbg_wait_type_scan_held", WaitTimeoutMs), "scan A read the epochs");
+        assertEq(0, call_function("dbg_type_scan_held_min_epoch"),
+            "no thread was in Qore code when scan A read the epochs: " + sprintf("%y", info()));
+        # the user enters Qore code after A read the epochs and releases the last reference to list<Foo>, then is
+        # held in Qore code with its epoch, as a thread that still uses the type
+        call_function("dbg_hold_derived_deref_in_code", user);
+        deref_held = True;
+        go.push(1);
+        assertTrue(call_function("dbg_wait_derived_deref_held", WaitTimeoutMs), "the user released the type");
+        # scan B: takes a snapshot of the group, newer than the user's epoch, and does not free it
+        call_function("dbg_type_retirement_free");
+        assertTrue(call_function("dbg_derived_deref_held_live"), "scan B did not free list<Foo>");
+        # scan A takes the lock again: the snapshot is newer than the epochs that it read
+        call_function("dbg_release_type_scan");
+        scan_held = False;
+        assertEq(0, start.get(), "scan A ended");
+        thread_join(scanner);
+        scanner_joined = True;
+        hash<auto> held = info();
+        assertTrue(call_function("dbg_derived_deref_held_live"),
+            "scan A did not free list<Foo> while the user used it: " + sprintf("%y", held));
+        call_function("dbg_release_derived_deref");
+        deref_held = False;
+        done.get();
+        thread_join(user);
+        user_joined = True;
         free();
-        m = call_function("dbg_type_mortality", l);
+        hash<auto> after = info();
+        assertGt(held."freed derived types", after."freed derived types", "the group was freed afterwards");
+        assertEq(before."live mortal derived types", after."live mortal derived types");
+        assertEq(0, after."pending declarations");
+        assertEq(before."reads after free", after."reads after free");
+    }
+
+    static concurrentUser(Queue vals, Queue go, Queue done) {
+        auto v = vals.get();
+        # go is empty: its get() is a wait
+        done.push(call_function("dbg_type_wait_entries", gettid()) + 1);
+        go.get();
+        # the last reference to list<Foo>
+        remove v;
+        done.push(1);
+    }
+
+    static concurrentScanner(Queue start) {
+        auto msg = start.get();
+        if (msg == -1) {
+            return;
+        }
+        Program own = msg[0];
+        # the main thread and the user are in their waits
+        # (a static method: a failure is an exception, and the main thread's wait for the scan then fails)
+        foreach list<int> w in (msg[1]) {
+            if (!call_function("dbg_type_wait_entered", w[0], w[1], WaitTimeoutMs)) {
+                throw "WAIT-ERROR", sprintf("thread %d did not enter its wait", w[0]);
+            }
+        }
+        # a retired group of its own takes the scan to the second phase; the hold is armed here, as the scans of
+        # this thread's waits above run with its own epoch published
+        delete own;
+        call_function("dbg_hold_type_scan", gettid());
+        call_function("dbg_type_retirement_free");
+        start.push(0);
+    }
+
+    #! a list type whose element type takes NOTHING is its own or-nothing list type, which it caches: making it
+    #! immortal examines it once, when it is made immortal directly and when it is cached in an immortal type
+    #! (issue #6419)
+    selfCachedImmortal() {
+        checkDebug();
+        free();
+        list<auto> direct;
+        list<auto> star;
+        list<auto> empty;
+        {
+            Program p(Opts);
+            p.parse(Src, "self-cached-direct");
+            direct = p.callFunction("mkstar");
+            delete p;
+        }
+        {
+            Program p(Opts);
+            p.parse(Src, "self-cached-stored");
+            star = p.callFunction("mkstar");
+            empty = p.callFunction("mkempty");
+            delete p;
+        }
+        # list<*Foo> caches itself
+        assertEq("list<*object<Foo>>", widenRange(direct));
+        hash<auto> m = call_function("dbg_type_mortality", direct);
+        assertEq("list<*object<Foo>>", m.name);
+        assertTrue(m.mortal);
+        assertEq(("list<*object<Foo>>",), (map $1.name, m.cached), "the type caches itself");
+        # made immortal directly
+        assertTrue(call_function("dbg_make_type_immortal", direct));
+        m = call_function("dbg_type_mortality", direct);
+        assertTrue(m.immortal, "the type made immortal directly is immortal");
+        assertEq((True,), (map $1.immortal, m.cached), "its cache is itself: " + sprintf("%y", m));
+        assertEq("list<*object<Foo>>", widenRange(direct));
+
+        # a list<*Foo> that caches itself, cached in an immortal list<Foo> of the same Program
+        assertEq("list<*object<Foo>>", widenRange(star));
+        assertTrue(call_function("dbg_make_type_immortal", empty));
+        assertTrue(call_function("dbg_type_mortality", star).mortal, "list<*Foo> is not cached in list<Foo> yet");
+        assertEq("list<*object<Foo>>", widenRange(empty));
+        m = call_function("dbg_type_mortality", empty);
         assertTrue(m.immortal);
-        assertEq((True,), (map $1.immortal, m.cached), "the cached type is kept: " + sprintf("%y", m));
-        assertEq((True,), (map $1.immortal, m.components), "the type it is built on is kept: " + sprintf("%y", m));
-        # the cached type is still usable
-        assertEq("list<*list<object<Foo>>>", widen(l));
+        # list<Foo> can also cache its reference type
+        list<hash<auto>> star_cached = (select m.cached, $1.name == "list<*object<Foo>>");
+        assertEq(1, star_cached.size(), "list<*Foo> is cached in list<Foo>: " + sprintf("%y", m));
+        assertTrue(star_cached[0].immortal, "the cached type was made immortal: " + sprintf("%y", m));
+        assertTrue(call_function("dbg_type_mortality", star).immortal);
+        free();
+        assertEq("list<*object<Foo>>", widenRange(star));
     }
 
     #! a mortal type cached in an immortal one after it became immortal is made immortal when it is stored; the
@@ -475,6 +623,11 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
 
     #! the delete of an element of a typed list held by an lvalue that takes it gives the list the or-nothing element
     #! type (qore#6435), which is cached in the list type; returns the name of the type
+    #! the or-nothing list type of the type of \a l, which a list whose element type takes NOTHING caches as itself
+    static string widenRange(list<auto> l) {
+        return call_function("dbg_or_nothing_list_type", l);
+    }
+
     static string widen(list<auto> l) {
         delete l[0];
         return l.fullType();

@@ -108,6 +108,13 @@ DLLLOCAL void qore_type_info_created(const QoreTypeInfo* ti);
 DLLLOCAL void qore_type_info_destroyed(const QoreTypeInfo* ti);
 //! Returns true if \a ti is a type that has not been freed
 DLLLOCAL bool qore_type_info_is_live(const QoreTypeInfo* ti);
+//! true while a thread is held by qore_dbg_hold_derived_deref() until it leaves qore_deref_derived_type(): the reads
+//! of the derived types are checked meanwhile (issue #6419; tests)
+DLLLOCAL extern std::atomic<bool> qore_dbg_derived_read_check;
+//! Counts a read of \a ti if it was freed (see qore_dbg_derived_reads_after_free())
+DLLLOCAL void qore_dbg_check_derived_read(const QoreTypeInfo* ti);
+//! Returns the number of reads of freed derived types found while qore_dbg_derived_read_check was set
+DLLLOCAL int64_t qore_dbg_derived_reads_after_free();
 #endif
 
 //! Returns true if \a p, a list (\a t is NT_LIST) or a hash (NT_HASH), was freed under a weak reference, or is a copy
@@ -1642,27 +1649,29 @@ public:
         identity_serial = serial;
     }
 
-    //! Sets the base set of a derived type and its links before it is published; see getBaseOwners()
+    //! Sets the base set of a derived type, its links and its entry in the shard arena before it is published; see
+    //! getBaseOwners()
     DLLLOCAL void setBaseOwners(std::unique_ptr<const std::vector<QoreTypeOwner*>> owners,
-            std::unique_ptr<QoreDerivedTypeLink[]> links) {
+            std::unique_ptr<QoreDerivedTypeLink[]> links, QoreTypeRefShard* shards) {
         assert(!base_owners);
+        assert(shards);
         base_owners = std::move(owners);
         base_links = std::move(links);
+        ref_shards = shards;
+    }
+
+    //! Returns the entry of a mortal derived type in the shard arena and clears it, when nothing counts the type any
+    //! more (it is freed, or it was never published); the caller holds the type lock
+    DLLLOCAL QoreTypeRefShard* takeRefShards() const {
+        QoreTypeRefShard* rv = ref_shards;
+        ref_shards = nullptr;
+        return rv;
     }
 
     //! Returns the links of a mortal derived type into the derived lists of its bases (one per base), or nullptr
     DLLLOCAL QoreDerivedTypeLink* getBaseLinks() const {
         return base_links.get();
     }
-
-    //! the count of the references of a mortal derived type (issue #6419)
-    static constexpr uint64_t REFS_COUNT_MASK = (UINT64_C(1) << 23) - 1;
-    //! a count at which a reference makes the type immortal, with 2^22 references in flight before the flag bit
-    static constexpr uint64_t REFS_SATURATION = UINT64_C(1) << 22;
-    //! the immortal flag: set only with fetch_or and never cleared
-    static constexpr uint64_t REFS_IMMORTAL = UINT64_C(1) << 23;
-    //! one transition: the transition counter takes the top 40 bits, so that its carries fall off the word
-    static constexpr uint64_t REFS_TRANSITION = UINT64_C(1) << 24;
 
     //! Returns true if the type has links to the bases of a mortal derived type
     /** A type without them (a builtin type, a type of a module Program, a derived type of builtin types) is never
@@ -1676,38 +1685,60 @@ public:
     /** A holder that stores the type takes a reference to it only if this is true, and records whether it did
     */
     DLLLOCAL static bool isMortal(const QoreTypeInfo* ti) {
-        return ti && ti->base_links && !(ti->type_refs.load(std::memory_order_relaxed) & REFS_IMMORTAL);
+        return ti && ti->base_links && !ti->immortal_derived.load(std::memory_order_relaxed);
     }
 
-    //! Takes a reference to a mortal derived type (isMortal() was true); see qore_type_ref_saturated()
+    //! Takes a reference to a mortal derived type (isMortal() was true), in the shard of the current thread
+    /** The shards keep the threads that count the same type from writing the same cache line (issue #6419)
+    */
     DLLLOCAL void refDerived() const {
-        assert(base_links);
-        uint64_t old = type_refs.fetch_add(1 + REFS_TRANSITION, std::memory_order_relaxed);
-        if (__builtin_expect((old & REFS_COUNT_MASK) >= REFS_SATURATION, 0)) {
-            type_refs.fetch_or(REFS_IMMORTAL, std::memory_order_relaxed);
+        assert(ref_shards);
+        refShard()->refs.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    //! Releases a reference taken with refDerived() (by any thread), in the shard of the current thread
+    /** The release orders the reads of the type before it, for the scan that frees the type once its count is 0
+    */
+    DLLLOCAL void derefDerived() const {
+        assert(ref_shards);
+        refShard()->derefs.fetch_add(1, std::memory_order_release);
+    }
+
+    //! Reads the counters of every shard of a mortal derived type and returns its count, the difference of their sums
+    /** The counters are read one by one, so the count is that of a single moment only if they do not change: the
+        scans that free the types compare them again (issue #6419)
+    */
+    DLLLOCAL uint64_t readRefCounts(QoreTypeRefCounts& counts) const {
+        assert(ref_shards);
+        uint64_t refs = 0;
+        uint64_t derefs = 0;
+        for (unsigned i = 0; i < QORE_TYPE_REF_SHARDS; ++i) {
+            const QoreTypeRefShard& s = ref_shards[i * QORE_TYPE_REF_SLOTS];
+            counts[2 * i] = s.refs.load(std::memory_order_acquire);
+            counts[2 * i + 1] = s.derefs.load(std::memory_order_acquire);
+            refs += counts[2 * i];
+            derefs += counts[2 * i + 1];
         }
+        return refs - derefs;
     }
 
-    //! Releases a reference taken with refDerived(); returns true if it was the last one
-    DLLLOCAL bool derefDerived() const {
-        assert(base_links);
-        uint64_t old = type_refs.fetch_add(REFS_TRANSITION - 1, std::memory_order_release);
-        assert(old & REFS_COUNT_MASK);
-        return (old & REFS_COUNT_MASK) == 1;
+    //! Returns true if the mortal derived type was made immortal: it is kept until library cleanup (issue #6419)
+    DLLLOCAL bool isImmortalDerived() const {
+        return immortal_derived.load(std::memory_order_acquire);
     }
 
-    //! Returns the reference word of a derived type (for the scans that free mortal derived types)
-    DLLLOCAL uint64_t getRefWord() const {
-        return type_refs.load(std::memory_order_acquire);
-    }
-
-    //! Makes the derived type immortal: it is then kept until library cleanup (issue #6419)
+    //! Makes the derived type immortal; the caller holds the type lock (see qore_make_derived_type_immortal())
     DLLLOCAL void setImmortal() const {
-        type_refs.fetch_or(REFS_IMMORTAL, std::memory_order_relaxed);
+        immortal_derived.store(true, std::memory_order_release);
     }
 
     //! Returns true if the derived type was retired: one of its bases was retired (issue #6419)
     DLLLOCAL bool isRetiredDerived() const {
+#ifdef DEBUG
+        if (__builtin_expect(qore_dbg_derived_read_check.load(std::memory_order_acquire), 0)) {
+            qore_dbg_check_derived_read(this);
+        }
+#endif
         return retired_derived.load(std::memory_order_acquire);
     }
 
@@ -1732,8 +1763,11 @@ protected:
     std::unique_ptr<const std::vector<QoreTypeOwner*>> base_owners;
     //! the links of a mortal derived type into the derived lists of its bases, nullptr if it has no base
     std::unique_ptr<QoreDerivedTypeLink[]> base_links;
-    //! the reference word of a mortal derived type: count (bits 0-22), immortal (bit 23), transitions (bits 24-63)
-    mutable std::atomic<uint64_t> type_refs{0};
+    //! the entry of a mortal derived type in the shard arena (shard 0; shard i is QORE_TYPE_REF_SLOTS * i entries
+    //! further), nullptr if it has no base or once it is no longer counted (see takeRefShards())
+    mutable QoreTypeRefShard* ref_shards = nullptr;
+    //! true once the mortal derived type was made immortal; set only under the type lock, and never cleared
+    mutable std::atomic<bool> immortal_derived{false};
     //! true once a base of the derived type was retired (issue #6419)
     mutable std::atomic<bool> retired_derived{false};
     //! for a union type, the base value types (bit n for type n < 64) that one of its members has exactly (qore#6407)
@@ -1742,6 +1776,15 @@ protected:
     uint64_t union_scalar_mask = 0;
 
     DLLLOCAL bool unionAcceptsExactlyImpl(const QoreValue& n) const;
+
+    //! Returns the shard of the current thread of a mortal derived type
+    DLLLOCAL QoreTypeRefShard* refShard() const {
+        ptrdiff_t o = qore_type_ref_shard_offset;
+        if (__builtin_expect(o < 0, 0)) {
+            o = qore_assign_type_ref_shard();
+        }
+        return ref_shards + o;
+    }
 
     DLLLOCAL QoreTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec, const QoreString& tname)
             : accept_vec(a_vec), return_vec(r_vec), tname(tname) {

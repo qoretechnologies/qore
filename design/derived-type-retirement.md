@@ -666,8 +666,18 @@ a predictable branch on its holders' paths.
 
 ### References
 
-A mortal type has a reference word: a count of the holders that outlive their Program, an immortal flag and a
-transition counter that changes with every change of the count, so that a scan sees a count that went to zero and back.
+A mortal type has a count of the holders that outlive their Program, in shards, and an immortal flag.
+
+- A shard has two counters, of the references taken and released in it, which are only incremented and cannot wrap:
+  the count is the difference of their sums over the shards, and a scan that finds every counter unchanged knows that
+  the count did not change, also if it went to zero and back.
+- A thread takes and releases its references in its own shard (assigned round robin when it first counts, 8 shards),
+  so threads that make and free containers of the same type do not write the same cache line: a reference is one
+  atomic increment, as with a single word.  A reference taken in one thread can be released in another one.
+- The shards are in an arena of 32 KiB chunks: row i of a chunk holds shard i of 256 types, so a type takes 128 bytes
+  and the shards of different threads are in different cache lines.  A type takes its entry under the type lock when
+  it is made mortal and returns it when it is freed; a type freed at library cleanup does not, and the chunks are kept
+  until the process exits.
 
 - Holders: the type of a typed list, hash, object or reference, typedefs, variables, constants and the other
   `QoreTypeRefSlot` holders; `QoreTypeRefSet` holders: the types that a Program's parse made (released when the Program
@@ -676,8 +686,6 @@ transition counter that changes with every change of the count, so that a scan s
   its Program keeps them) and the types that a JIT code unit embeds (released when the unit is freed).
 - Members and the other parts of a declaration hold their types without a count: they are freed with the declarations
   of the same group, before the types.
-- A count that would overflow makes the type immortal instead (a lock-free flag, without the types that it is built on
-  and that it caches: the scan that next finds it in a group makes them immortal, before any of them can be freed).
 - A type made immortal keeps the mortal types that it is built on and the types that it caches for lock-free reads (its
   or-nothing list type and its reference type); a type cached later in an immortal type is made immortal when it is
   stored, under the type lock (`qore_make_derived_type_immortal()`, `qore_set_or_nothing_list_type_cache()`).
@@ -692,7 +700,8 @@ leaves Qore code at its outermost exit and where it leaves a quiescent wait (soc
 long-lived threads that wait free the groups as well:
 
 1. A scan takes a snapshot of each group that became ready (retired, released by everything but its derived types)
-   and whose types have no count: the link generation of the declaration and the reference words of its types.  The
+   and whose types have no count: the link generation of the declaration and the counters of the shards of its
+   types.  A release of a reference to a retired type makes the next scan examine the groups again.  The
    snapshots are made in locals under the type lock; then, with nothing left to allocate, the scan bumps the method
    dispatch and free epochs once in the group's lifetime (only after that is the group marked as bumped, so an
    allocation failure leaves the bump to a later scan), then the retire epoch, which the snapshot records, and keeps
@@ -700,10 +709,13 @@ long-lived threads that wait free the groups as well:
    handed to the stage 1 orphaning: it is unlinked from its bases and recorded as a retired derived type (once), and
    kept until library cleanup.
 2. A scan in which every thread in Qore code has published the snapshot's epoch or a later one (the same scan when no
-   thread is in Qore code) frees the group if its snapshot is unchanged: its types are removed from every cache and
+   thread is in Qore code) frees the group if its snapshot is unchanged.  Scans run in several threads at once: a
+   scan reads the retire epoch before it reads the epochs of the threads, and frees only the snapshots whose epoch is
+   at or below it, as a snapshot that another scan took later can be newer than a thread that entered Qore code after
+   the epochs were read.  An unchanged snapshot is freed: its types are removed from every cache and
    unlinked, the declarations are freed first, and then each type once (a type built on two declarations is in both
    groups).  A group whose snapshot changed, or whose snapshot is older than `QORE_DERIVED_GROUP_MAX_WINDOW` (the
-   transition counter of a reference word cannot wrap in it), gets a new snapshot from a later scan.
+   counters cannot wrap in any case), gets a new snapshot from a later scan.
 
 A thread that runs Qore code all the time and never waits holds back the free of the groups retired since it last
 entered or waited.
@@ -720,11 +732,13 @@ lookup restarts.  A type made on a retired base is retired from its creation.
 `dbg_type_retirement_free()` frees what can be freed with the calling thread quiescent;
 `dbg_type_retention_breakdown()` counts the kept items by kind; `dbg_make_type_immortal()` makes the type of a value
 immortal (and the mortal types it is built on), for the tests of the stage 1 paths that stage 2 bypasses for mortal
-types.  Debug builds only: `dbg_saturate_type()` sets only the immortal flag, as a saturated count does;
-`dbg_type_mortality()` reports the mortality of a type, of the types it is built on and of the types it caches;
-`dbg_type_retirement_fail_alloc()` makes a snapshot fail with an allocation error; `dbg_hold_derived_deref()`,
-`dbg_wait_derived_deref_held()` and `dbg_release_derived_deref()` hold a thread without an epoch after it released
-the last reference to a retired type.
+types.  Debug builds only: `dbg_type_mortality()` reports the mortality of a type, of the types it is built on and of
+the types it caches; `dbg_type_retirement_fail_alloc()` makes a snapshot fail with an allocation error;
+`dbg_hold_derived_deref()`, `dbg_wait_derived_deref_held()` and `dbg_release_derived_deref()` hold a thread without
+an epoch after it released a reference to a retired type (`dbg_hold_derived_deref_in_code()` holds it in Qore code
+with its epoch), and `dbg_type_retirement_info()` then also reports the reads of the type after it was freed
+(`reads after free`); `dbg_hold_type_scan()`, `dbg_wait_type_scan_held()` and `dbg_release_type_scan()` hold a scan
+after it read the epochs of the threads, for the tests of concurrent scans.
 
 ### Measured
 
@@ -736,6 +750,22 @@ same cases with the debug counters):
 |---|---|---|
 |before mortal type parameter types|0.77 KiB|one type parameter type per generic declaration|
 |stage 2|0.02 KiB (noise)|none|
+
+Contention of the reference counts (`mtbench.q`: each thread makes and releases values of the same mortal derived
+type in a loop; Release, GCC 15.2, 5 interleaved rounds on a 16-core host under load, nanoseconds per iteration and
+thread):
+
+|Head|1 thread|8 threads|
+|---|---|---|
+|before stage 2|651|1643|
+|one shared count word (stage 2 as first delivered)|about the same as before|about 1.7 times as long|
+|8 shards per type (`QORE_TYPE_REF_SHARDS`)|638|1620|
+
+Callgrind instructions per iteration of the sharded counts against the head before stage 2 (`rows.sh`, the minimum of
+5 allocation layouts): the standard rows are within 1 instruction of the shared count word's; the rows of
+`bench-mortal.q`, which make and release values of mortal derived types, are at most 31 instructions (0.2%) above the
+shared count word's in ir and jit and about 250 below it in ast (`ml`: ast +397, ir +147, jit +209 against the head
+before stage 2); the rows of `bench-gen.q` are unchanged.
 
 ## Costs (estimates, to be measured)
 
