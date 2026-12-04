@@ -55,7 +55,7 @@ class ClassConstantConstructionTest inherits QUnit::Test {
         on_exit remove_tree(dir);
         foreach int opt in ((0, 3)) {
             string exe = sprintf("%s/probe-%d", dir, opt);
-            string cmd = sprintf("%s -O%d -o %s", quote(TestInterpreter::qcc_compiler() ?? "qcc"), opt, quote(exe));
+            string cmd = sprintf("%s -O%d -o %s", quote(TestInterpreter::require_qcc_compiler()), opt, quote(exe));
             checkEarly(cmd + " --define=EARLY_CASE " + source, 1);
             assertFalse(is_file(exe), "qcc rejected the early construction");
             # also after a case whose code has a switch with a case on a date literal without a zone, which qcc
