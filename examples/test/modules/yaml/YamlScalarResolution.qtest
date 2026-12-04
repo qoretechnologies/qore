@@ -26,6 +26,7 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         addTestCase("core schema parsing", \testCoreSchema());
         addTestCase("timestamp fractional precision", \testTimestampFraction());
         addTestCase("bounded duration and timestamp parse errors", \testBoundedDateAndDurationErrors());
+        addTestCase("bounded unknown tag and unknown anchor parse errors", \testBoundedTagAndAnchorErrors());
         set_return_value(main());
     }
 
@@ -489,6 +490,53 @@ class YamlScalarResolutionTest inherits QUnit::Test {
             assertEq("integer value '" + long_oct.substr(0, 64) + "'... (202 bytes) is out of range",
                 oct_ex.desc, "long oct desc");
             assertEq(-1, oct_ex.desc.find(strmul("7", 64)), "long oct does not leak past 64 bytes");
+        }
+    }
+
+    testBoundedTagAndAnchorErrors() {
+        # qore#8440: unknown scalar tag error is bounded to 64 bytes with length marker
+        string long_tag = "!" + strmul("t", 120);
+        hash<ExceptionInfo> ex = expectYamlParseError("v: " + long_tag + " 1", "long unknown tag");
+        assertEq("don't know how to parse scalar tag '" + long_tag.substr(0, 64) + "'... (121 bytes)",
+            ex.desc, "long unknown tag desc");
+        assertEq(-1, ex.desc.find(strmul("t", 64)), "long unknown tag does not leak past 64 bytes");
+
+        string exact_tag = "!" + strmul("t", 63);
+        ex = expectYamlParseError("v: " + exact_tag + " 1", "exact 64-byte unknown tag");
+        assertEq("don't know how to parse scalar tag '" + exact_tag + "'", ex.desc, "exact 64-byte unknown tag desc");
+
+        string tag_65 = "!" + strmul("t", 64);
+        ex = expectYamlParseError("v: " + tag_65 + " 1", "65-byte unknown tag");
+        assertEq("don't know how to parse scalar tag '" + tag_65.substr(0, 64) + "'... (65 bytes)",
+            ex.desc, "65-byte unknown tag desc");
+
+        # qore#8440: unknown alias anchor error is bounded in both parse_yaml() and YamlDocumentIterator
+        string long_anchor = strmul("a", 120);
+        ex = expectYamlParseError("v: *" + long_anchor, "long unknown anchor");
+        assertEq("Reference to unknown anchor '" + long_anchor.substr(0, 64) + "'... (120 bytes) in alias",
+            ex.desc, "long unknown anchor desc");
+        assertEq(-1, ex.desc.find(strmul("a", 65)), "long unknown anchor does not leak past 64 bytes");
+
+        string exact_anchor = strmul("a", 64);
+        ex = expectYamlParseError("v: *" + exact_anchor, "exact 64-byte unknown anchor");
+        assertEq("Reference to unknown anchor '" + exact_anchor + "' in alias",
+            ex.desc, "exact 64-byte unknown anchor desc");
+
+        string anchor_65 = strmul("a", 65);
+        ex = expectYamlParseError("v: *" + anchor_65, "65-byte unknown anchor");
+        assertEq("Reference to unknown anchor '" + anchor_65.substr(0, 64) + "'... (65 bytes) in alias",
+            ex.desc, "65-byte unknown anchor desc");
+
+        # YamlDocumentIterator unknown anchor error is bounded too
+        try {
+            YamlDocumentIterator it("v: *" + long_anchor);
+            it.next();
+            fail("iterator long unknown anchor: expected YAML-PARSER-ERROR");
+        } catch (hash<ExceptionInfo> it_ex) {
+            assertEq("YAML-PARSER-ERROR", it_ex.err, "iterator long unknown anchor err");
+            assertEq("reference to unknown anchor '" + long_anchor.substr(0, 64) + "'... (120 bytes) in alias",
+                it_ex.desc, "iterator long unknown anchor desc");
+            assertEq(-1, it_ex.desc.find(strmul("a", 65)), "iterator long unknown anchor does not leak past 64 bytes");
         }
     }
 }

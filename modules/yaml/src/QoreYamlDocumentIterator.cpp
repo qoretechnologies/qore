@@ -274,8 +274,10 @@ QoreValue QoreYamlDocumentIterator::parseNode(ExceptionSink* xsink) {
             std::string alias_anchor((const char*)event.data.alias.anchor);
             alias_map_t::iterator i = alias_map.find(alias_anchor);
             if (i == alias_map.end()) {
+                QoreString quoted(QCS_UTF8);
+                DateTime::formatErrorInput(quoted, alias_anchor.data(), alias_anchor.size());
                 xsink->raiseException(QY_PARSE_ERR,
-                    "reference to unknown anchor '%s' in alias", alias_anchor.c_str());
+                    "reference to unknown anchor %s in alias", quoted.c_str());
                 return QoreValue();
             }
             return i->second.refSelf();

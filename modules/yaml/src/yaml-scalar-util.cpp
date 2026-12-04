@@ -583,7 +583,9 @@ QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag,
     if (!strcmp(tag, QORE_YAML_SQLNULL_TAG))
         return &Null;
 
-    xsink->raiseException(QY_PARSE_ERR, "don't know how to parse scalar tag '%s'", tag);
+    QoreString quoted(QCS_UTF8);
+    DateTime::formatErrorInput(quoted, tag, strlen(tag));
+    xsink->raiseException(QY_PARSE_ERR, "don't know how to parse scalar tag %s", quoted.c_str());
     return QoreValue();
 }
 
