@@ -955,8 +955,9 @@ public:
     //! -1 (qore#6843, qore#7882)
     DLLLOCAL QORE_INTERN_NOINLINE int checkObjectMergeChange(AutoVLock* vl, ExceptionSink* xsink) const;
 
-    //! checkSharedLValueChange() for an object marked as shared; a removal (\a for_remove) from a registered object
-    //! is refused to code that a sandbox governs
+    //! checkSharedLValueChange() for an object with a bit of \c WG_MEMBER_WRITE set: a watched write is noted, then
+    //! the rules of a registered or shared object decide it; a removal (\a for_remove) from a registered object is
+    //! refused to code that a sandbox governs
     DLLLOCAL QORE_INTERN_NOINLINE int checkSharedLValueChangeIntern(const char* mem, LValueHelper& lvh,
             ExceptionSink* xsink, bool for_remove) const;
 
@@ -1062,9 +1063,10 @@ public:
         return checkSharedChangeIntern(mem, xsink, del, vl, pending);
     }
 
-    //! checkSharedChange() for an object marked as shared or watched by a data breakpoint
+    //! checkSharedChange() for an object with a bit of \c WG_MEMBER_WRITE set (shared, watched or registered)
     /** A watched object notes the write for the data breakpoints of the debugger (qore#5565), whose record for the
-        other Programs is made after the value is stored where the caller allows it, then a shared object is checked
+        other Programs is made after the value is stored where the caller allows it, then the rules of a registered or
+        shared object decide it (checkSharedRuleIntern())
     */
     DLLLOCAL QORE_INTERN_NOINLINE int checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del,
             AutoVLock* vl, DataWatchPendingNote* pending) const;

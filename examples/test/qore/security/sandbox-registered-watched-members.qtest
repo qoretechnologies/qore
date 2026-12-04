@@ -19,6 +19,7 @@ class HostBox {
 class HostHolder {
     public {
         auto v;
+        int n = 0;
     }
 }
 
@@ -26,6 +27,7 @@ class HostHolder {
 our HostHolder w_reg;
 our HostHolder w_late;
 our HostHolder w_shared;
+our HostHolder w_int;
 
 #! the debugger, which records the stops and the reports as text
 class Recorder inherits DebugProgram {
@@ -118,6 +120,24 @@ string sub remove_member(string key) {
 string sub assign_obj(object o, auto v) {
     return run(sub () { o.v = v; return 'changed'; });
 }
+
+string sub assign_n(string key, int v) {
+    return run(sub () { object o = get_app_registry(key); o.n = v; return 'changed'; });
+}
+
+class TenantBox {
+    public {
+        auto v;
+    }
+}
+
+string sub merge_obj(string key, auto v) {
+    return run(sub () { object o = get_app_registry(key); TenantBox t(); t.v = v; o += t; return 'merged'; });
+}
+
+string sub remove_slice(string key) {
+    return run(sub () { object o = get_app_registry(key); remove o{'v',}; return 'removed'; });
+}
 ";
     }
 
@@ -132,6 +152,7 @@ string sub assign_obj(object o, auto v) {
         addTestCase("a watched member of a registered object", \registeredTest());
         addTestCase("an object registered while a member is watched", \watchedThenRegisteredTest());
         addTestCase("a watched member of a shared object", \sharedTest());
+        addTestCase("a watched typed member of a registered object", \typedMemberTest());
         set_return_value(main());
     }
 
@@ -229,6 +250,33 @@ string sub assign_obj(object o, auto v) {
         assertEq(NOTHING, w_reg.v);
         assertEq(("foreign w_reg.v: 6 -> null",), events(), "governed removal");
 
+        # a merge of the members of another object by the host is noted
+        HostHolder src();
+        src.v = 9;
+        w_reg += src;
+        assertEq(9, w_reg.v);
+        assertEq(("stop w_reg.v: null -> 9",), events(), "host object merge");
+        # governed code cannot merge another object into a registered object, as the new values are not checked
+        # there, even plain data; nothing is noted
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", trusted.callFunction("merge_obj", k, 10), "governed object merge");
+        assertEq(9, w_reg.v);
+        assertEq((), events(), "refused object merge");
+        # a governed slice removal that would drop an object is refused
+        w_reg.v = b;
+        assertEq(("stop w_reg.v: 9 -> <HostBox>",), events(), "host attach again");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", trusted.callFunction("remove_slice", k), "slice drop");
+        assertEq(b, w_reg.v);
+        assertEq((), events(), "refused slice removal");
+
+        # a removal of a slice, by the host and by governed code, is noted
+        remove w_reg{"v",};
+        assertEq(("stop w_reg.v: <HostBox> -> null",), events(), "host slice removal");
+        w_reg.v = 12;
+        assertEq(("stop w_reg.v: null -> 12",), events(), "host write before the slice removal");
+        assertEq("\"removed\"", trusted.callFunction("remove_slice", k));
+        assertEq(NOTHING, w_reg.v);
+        assertEq(("foreign w_reg.v: 12 -> null",), events(), "governed slice removal");
+
         # the end of the watch leaves the registration: the rules still apply, and no write is noted
         dbg.removeDataBreakpoint(pgm, id);
         assertTrue(SandboxManager::isRegisteredObject(w_reg), "registered after the watch");
@@ -246,7 +294,9 @@ string sub assign_obj(object o, auto v) {
         string k = key("late");
         w_late = new HostHolder();
         int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "w_late", "path": ("v",)});
-        w_late.v = new HostBox();
+        # the test holds the objects: the old value that the debugger gets is a weak reference
+        HostBox b1();
+        w_late.v = b1;
         assertEq(("stop w_late.v: null -> <HostBox>",), events(), "host write before the registration");
         assertFalse(SandboxManager::isRegisteredObject(w_late), "not registered yet");
 
@@ -257,7 +307,20 @@ string sub assign_obj(object o, auto v) {
         assertEq("error: SANDBOX-REGISTRATION-ERROR", trusted.callFunction("assign", k, 1), "drop refused");
         assertEq((), events(), "refused drop");
 
+        # the watch survives the registration: the host's writes and the allowed governed writes are still noted
+        int id_n = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "w_late", "path": ("n",)});
+        w_late.n = 2;
+        assertEq(("stop w_late.n: 0 -> 2",), events(), "host write after the registration");
+        assertEq("\"changed\"", trusted.callFunction("assign_n", k, 3));
+        assertEq(3, w_late.n);
+        assertEq(("foreign w_late.n: 2 -> 3",), events(), "governed write after the registration");
+        HostBox b2();
+        w_late.v = b2;
+        assertTrue(SandboxManager::isRegisteredObject(b2), "attached after the registration: marked");
+        assertEq(("stop w_late.v: <HostBox> -> <HostBox>",), events(), "host attach after the registration");
+
         # the end of the watch leaves the registration
+        dbg.removeDataBreakpoint(pgm, id_n);
         dbg.removeDataBreakpoint(pgm, id);
         assertTrue(SandboxManager::isRegisteredObject(w_late), "registered after the watch");
         assertEq("error: SANDBOX-REGISTRATION-ERROR", trusted.callFunction("assign", k, 1),
@@ -285,5 +348,37 @@ string sub assign_obj(object o, auto v) {
         assertEq("error: SHARED-OBJECT-ERROR", restricted.callFunction("assign_obj", w_shared, 3),
             "refused after the watch");
         assertEq(1, w_shared.v);
+    }
+
+    #! a typed member, which compiled code may store as a scalar in place
+    typedMemberTest() {
+        Program trusted = tenant(True);
+        Program restricted = tenant(False);
+        string k = key("int");
+        w_int = new HostHolder();
+        set_app_registry(k, w_int);
+        int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "w_int", "path": ("n",)});
+        assertTrue(SandboxManager::isRegisteredObject(w_int), "registered once watched");
+
+        w_int.n = 1;
+        assertEq(("stop w_int.n: 0 -> 1",), events(), "host typed write");
+        HostHolder h = w_int;
+        h.n = 2;
+        assertEq(("stop w_int.n: 1 -> 2",), events(), "host typed write through a typed local");
+        assertEq("\"changed\"", trusted.callFunction("assign_n", k, 3));
+        assertEq(3, w_int.n);
+        assertEq(("foreign w_int.n: 2 -> 3",), events(), "governed typed write");
+
+        dbg.removeDataBreakpoint(pgm, id);
+        assertTrue(SandboxManager::isRegisteredObject(w_int), "registered after the watch");
+        h.n = 4;
+        assertEq("\"changed\"", trusted.callFunction("assign_n", k, 5));
+        assertEq(5, w_int.n);
+        assertEq((), events(), "not watched");
+        # the registration's rules still apply to the other member
+        w_int.v = new HostBox();
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", restricted.callFunction("assign_obj", w_int, 6),
+            "restricted drop after the watch");
+        assertEq("HostBox", w_int.v.className());
     }
 }
