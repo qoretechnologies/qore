@@ -7432,6 +7432,10 @@ int QoreSocketObject::waitForQuicClientStreamDrain(int64_t stream_id, int timeou
         return -1;
     }
 
+#ifdef DEBUG
+    // tests close the connection while a send loop waits here (qore#8432)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClientDrainWait);
+#endif
     std::string owner_name("waitForQuicClientStreamDrain:");
     owner_name += std::to_string(stream_id);
     return qore_socket_object_exec_stream_drain(this,

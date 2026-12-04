@@ -44976,7 +44976,12 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     manager created a connection that is not ready yet and is about to wait for it, with no lock held (with a release
     Counter of 0, it only reports it; qore#8301); \c "create-wait": an acquisition of a connection manager found that
     another thread is creating the connection for its origin and is about to wait for it, with the manager's lock of
-    the creations held (to be armed only with a release Counter of 0, so that it only reports it; qore#8307)
+    the creations held (to be armed only with a release Counter of 0, so that it only reports it; qore#8307);
+    \c "quic-client-drain-wait": Socket::waitForQuicClientStreamDrain() is about to wait for the send buffer of a
+    client stream to drain, as the send loops of the HTTP/3 client connections do (qore#8432);
+    \c "quic-streaming-response-full": a streamed HTTP/3 response sent by a poll operation found the stream's send
+    buffer full and is about to wait for the client's acknowledgements (the I/O thread: to be armed only with a release
+    Counter of 0, so that it only reports it; qore#8432)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
@@ -45045,6 +45050,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::ConnectWait);
     } else if (!strcmp(name->c_str(), "create-wait")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::CreateWait);
+    } else if (!strcmp(name->c_str(), "quic-client-drain-wait")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientDrainWait);
+    } else if (!strcmp(name->c_str(), "quic-streaming-response-full")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicStreamingResponseFull);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
