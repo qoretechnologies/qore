@@ -7215,10 +7215,44 @@ static bool qore_runtime_call_type_args(const AbstractQoreFunctionVariant* varia
     return true;
 }
 
+bool QoreFunction::parseInheritedVariantOverridden(size_t idx, const AbstractQoreFunctionVariant* v) const {
+    assert(idx > 0 && idx < ilist.size());
+    for (size_t i = 0; i < idx; ++i) {
+        const AbstractFunctionSignature* vs = nullptr;
+        if (parseCompareResolvedSignature(ilist[i].func->vlist, v->getSignature(), vs) == QTI_IDENT) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool QoreFunction::parseHasDifferentInheritedReturnType(const QoreTypeInfo* rt) {
+    // the first entry of the inheritance list is this function itself
+    for (size_t i = 1, e = ilist.size(); i < e; ++i) {
+        QoreFunction* f = ilist[i].func;
+        if (f->vlist.empty() || static_cast<MethodFunctionBase*>(f)->isAbstract()) {
+            continue;
+        }
+        for (const AbstractQoreFunctionVariant* v : f->vlist) {
+            if (v->getMethodVariantBase()->isAbstract() || (v->getFlags() & QCF_NOOP)
+                    || parseInheritedVariantOverridden(i, v)) {
+                continue;
+            }
+            if (!QoreTypeInfo::isOutputIdentical(v->parseGetReturnTypeInfo(), rt)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 const QoreTypeInfo* QoreFunction::parseRuntimeCallReturnType(const qore_class_private* class_ctx,
         const QoreTypeInfo* receiver_type_info, const type_vec_t* explicit_type_args, bool all_variants) {
     const QoreTypeInfo* rt = parseGetUniqueReturnTypeInfo();
-    if (!qore_type_contains_type_parameter(rt)) {
+    // the variants of the ancestor classes that a descendant's do not override can be selected at run time as well
+    // (qore#8489)
+    if (!qore_type_contains_type_parameter(rt)
+            && !(rt && ilist.size() > 1 && parseHasDifferentInheritedReturnType(rt))) {
         return rt;
     }
     QoreParseOptions po = parse_get_parse_options();
@@ -7237,9 +7271,14 @@ const QoreTypeInfo* QoreFunction::parseRuntimeCallReturnType(const qore_class_pr
         if (!aqf) {
             break;
         }
+        const size_t aqf_idx = static_cast<size_t>(aqfi - ilist.begin());
         for (vlist_t::const_iterator i = aqf->vlist.begin(), e = aqf->vlist.end(); i != e; ++i) {
             const AbstractQoreFunctionVariant* v = *i;
             if (!all_variants && last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
+                continue;
+            }
+            // a variant of an ancestor that a descendant's variant overrides, or an abstract one, is never selected
+            if (aqf_idx && (v->getMethodVariantBase()->isAbstract() || parseInheritedVariantOverridden(aqf_idx, v))) {
                 continue;
             }
             bool strict_args = static_cast<bool>(v->getParseOptions(po) & (PO_REQUIRE_TYPES|PO_STRICT_ARGS));
