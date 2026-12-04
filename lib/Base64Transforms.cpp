@@ -212,8 +212,8 @@ private:
 //! Decodes base64 data as parse_base64_string() and parse_base64_url_string() do, in blocks
 /** The decoder follows the parse of parse_base64_intern() character by character: CR and LF characters are skipped
     before each character of a group and before the padding, a '=' character after the second or the third character
-    of a group ends the data (as does the end of the input there in base64url), and a NUL character ends the data where
-    a group starts; the end of the input inside a group is an error at the offset of the end
+    of a group ends the data (as does the end of the input there in base64url), and any other non-base64 byte before
+    the padding (including NUL) is an error; the end of the input inside a group is an error at the offset of the end
 */
 class Base64DecoderTransform : public Transform {
 public:
@@ -281,7 +281,7 @@ private:
         AFTER3,
         //! the fourth character is next
         EXPECT4,
-        //! the data has ended ('=', a NUL character, or an error): the rest of the input is ignored
+        //! the data has ended ('=' padding or an error): the rest of the input is ignored
         DONE,
     };
 

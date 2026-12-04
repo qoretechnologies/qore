@@ -1932,31 +1932,35 @@ static char get_base64_value(ExceptionSink* xsink, const char* buf, size_t len, 
     return -1;
 }
 
-static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, int len, bool url) {
-    if (len <= 0) {
+static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, size_t len, bool url) {
+    if (!len) {
         return new BinaryNode;
     }
 
-    size_t slen = static_cast<size_t>(len);
-    char* binbuf = (char*)malloc(sizeof(char) * (slen + 3));
+    size_t alloc_len = (len / 4) * 3 + 3;
+    char* binbuf = (char*)malloc(alloc_len);
+    if (!binbuf) {
+        xsink->outOfMemory();
+        return nullptr;
+    }
     size_t blen = 0;
 
     size_t pos = 0;
-    while (pos < slen) {
+    while (pos < len) {
         // add first 6 bits
-        char b = get_base64_value(xsink, buf, slen, pos, true, url);
+        char b = get_base64_value(xsink, buf, len, pos, true, url);
         if (xsink->isEvent()) {
             free(binbuf);
             return nullptr;
         }
         // if we've reached the end of the buffer here (e.g. trailing CR/LF), then exit the loop
-        if (pos >= slen) {
+        if (pos >= len) {
             break;
         }
 
         // get second 6 bits
         ++pos;
-        char c = get_base64_value(xsink, buf, slen, pos, false, url);
+        char c = get_base64_value(xsink, buf, len, pos, false, url);
         if (xsink->isEvent()) {
             free(binbuf);
             return nullptr;
@@ -1967,10 +1971,10 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
         // check special cases
         ++pos;
         // line breaks can come before the padding as before every character (RFC-2045; qore#8164)
-        while (pos < slen && (buf[pos] == '\n' || buf[pos] == '\r')) {
+        while (pos < len && (buf[pos] == '\n' || buf[pos] == '\r')) {
             ++pos;
         }
-        if ((pos < slen && buf[pos] == '=') || (url && pos >= slen)) {
+        if ((pos < len && buf[pos] == '=') || (url && pos >= len)) {
             break;
         }
 
@@ -1978,7 +1982,7 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
         b = (c & 15) << 4;
 
         // get third 6 bits
-        c = get_base64_value(xsink, buf, slen, pos, false, url);
+        c = get_base64_value(xsink, buf, len, pos, false, url);
         if (xsink->isEvent()) {
             free(binbuf);
             return nullptr;
@@ -1989,10 +1993,10 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
         // check special cases
         ++pos;
         // line breaks can come before the padding as before every character (RFC-2045; qore#8164)
-        while (pos < slen && (buf[pos] == '\n' || buf[pos] == '\r')) {
+        while (pos < len && (buf[pos] == '\n' || buf[pos] == '\r')) {
             ++pos;
         }
-        if ((pos < slen && buf[pos] == '=') || (url && pos >= slen)) {
+        if ((pos < len && buf[pos] == '=') || (url && pos >= len)) {
             break;
         }
 
@@ -2000,7 +2004,7 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
         b = (c & 3) << 6;
 
         // get fourth 6 bits
-        c = get_base64_value(xsink, buf, slen, pos, false, url);
+        c = get_base64_value(xsink, buf, len, pos, false, url);
         if (xsink->isEvent()) {
             free(binbuf);
             return nullptr;
@@ -2012,14 +2016,28 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
     return new BinaryNode(binbuf, blen);
 }
 
+BinaryNode* qore_parse_base64_url(const char* buf, size_t len, ExceptionSink* xsink) {
+    return parse_base64_intern(xsink, buf, len, true);
+}
+
+BinaryNode* qore_parse_base64(const char* buf, size_t len, ExceptionSink* xsink) {
+    return parse_base64_intern(xsink, buf, len, false);
+}
+
 // see: RFC-4648: https://datatracker.ietf.org/doc/html/rfc4648#page-7
 BinaryNode* parseBase64Url(const char* buf, int len, ExceptionSink* xsink) {
-    return parse_base64_intern(xsink, buf, len, true);
+    if (len <= 0) {
+        return new BinaryNode;
+    }
+    return parse_base64_intern(xsink, buf, static_cast<size_t>(len), true);
 }
 
 // see: RFC-1421: http://www.ietf.org/rfc/rfc1421.txt and RFC-2045: http://www.ietf.org/rfc/rfc2045.txt
 BinaryNode* parseBase64(const char* buf, int len, ExceptionSink* xsink) {
-    return parse_base64_intern(xsink, buf, len, false);
+    if (len <= 0) {
+        return new BinaryNode;
+    }
+    return parse_base64_intern(xsink, buf, static_cast<size_t>(len), false);
 }
 
 int get_nibble(char c, ExceptionSink* xsink) {

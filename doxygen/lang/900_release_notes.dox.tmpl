@@ -3500,8 +3500,8 @@
 
     - @ref Qore::parse_base64_string() "parse_base64_string()", @ref Qore::parse_base64_url_string()
       "parse_base64_url_string()", and the base64 stream decoders (@ref Qore::get_base64_decoder()
-      "get_base64_decoder()") reject embedded NUL bytes with \c BASE64-PARSE-ERROR instead of ignoring trailing bytes
-      (<a href="https://github.com/qoretechnologies/qore/issues/8446">issue 8446</a>)
+      "get_base64_decoder()") reject embedded NUL bytes before accepted padding with \c BASE64-PARSE-ERROR instead of
+      ignoring trailing bytes (<a href="https://github.com/qoretechnologies/qore/issues/8446">issue 8446</a>)
 
     - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
       its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
