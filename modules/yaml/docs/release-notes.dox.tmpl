@@ -20,7 +20,8 @@
       reject trailing bytes, leading or trailing whitespace, empty values, embedded NUL bytes, and out-of-range values
       with \c YAML-PARSER-ERROR (untagged plain decimal integers out of 64-bit range still resolve as arbitrary-precision
       numbers); \c !!timestamp, \c !!bool, \c !duration, and \c !number scalars now parse using the explicit scalar
-      length and reject embedded NUL bytes and trailing garbage with \c YAML-PARSER-ERROR
+      length and reject embedded NUL bytes, truncated date fields (such as \c 2026-01-), and trailing garbage with
+      \c YAML-PARSER-ERROR
     - a mapping key with a NUL character, which a hash key cannot hold, raises \c YAML-PARSER-ERROR, which gives the
       key and the byte offset of the NUL character: the key was cut at the NUL character and could replace the value
       of another key

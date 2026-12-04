@@ -514,6 +514,8 @@ class YamlScalarResolutionTest inherits QUnit::Test {
             {"yaml": "v: !!timestamp \"20x6-01-01\"", "label": "ts non-digit year"},
             {"yaml": "v: !!timestamp \"2026-x1-01\"", "label": "ts non-digit month"},
             {"yaml": "v: !!timestamp \"2026-01-x1\"", "label": "ts non-digit day"},
+            {"yaml": "v: !!timestamp \"2026-\"", "label": "ts truncated after year-"},
+            {"yaml": "v: !!timestamp \"2026-01-\"", "label": "ts truncated after month-"},
             {"yaml": "v: !!timestamp \"2026-01-01T\"", "label": "ts truncated after T"},
             {"yaml": "v: !!timestamp \"2026-01-01T12:\"", "label": "ts truncated after hour:"},
             {"yaml": "v: !!timestamp \"2026-01-01T12:30:\"", "label": "ts truncated after min:"},
