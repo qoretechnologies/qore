@@ -1431,6 +1431,9 @@ private:
     // recursive delta: change to recursive reference count; next to the flags above, in the padding before the
     // pointers that follow, so that the helper, which the frames of the interpreters hold, is no larger
     int rdt = 0;
+    //! the scan count of a list or hash in \a removal_container when the removal started; next to rdt, in the
+    //! padding before the flags that follow
+    unsigned removal_scan_count = 0;
     // flag to suppress the recursive-reference scan of the target RObject in the destructor; set only when the
     // caller can guarantee that the set of objects reachable from the lvalue is unchanged (see
     // suppressObjectScan())
@@ -1479,14 +1482,15 @@ private:
     //! set when the source of a weak assignment is resolved to make its container unique (WeakSourceAccess,
     //! setWeakSourceResolution()): an element that does not exist (also an index beyond the start of a list) is no
     //! lvalue, without an exception, as an rvalue read of it gives no value (qore#7242)
-    bool weak_source_resolution = false;
+    bool weak_source_resolution : 1 = false;
+    //! set when the lvalue rejected the value an operation converted for it; see ~LValueHelper()
+    bool write_rejected : 1 = false;
+    //! set when a member lvalue with a write-back was changed
+    bool member_lvalue_modified : 1 = false;
 #ifdef DEBUG
     //! true if the path is resolved for delete or remove (startRemovalPath())
     bool removal_path = false;
 #endif
-    //! set when the lvalue rejected the value an operation converted for it; see ~LValueHelper()
-    bool write_rejected = false;
-    bool member_lvalue_modified = false;
     //! The kind of container whose value type produced the current lvalue's type, if any
     /** Assigning through a complex hash or list gives the target the container's value type, so
         a rejected assignment there can be explained by that value type.  Assigning to a plain
@@ -1495,8 +1499,6 @@ private:
         paths set this; every method that (re)binds the target resets it.
     */
     q_lvalue_vts_e value_type_source = QLVTS_None;
-    //! the scan count of a list or hash in \a removal_container when the removal started
-    unsigned removal_scan_count = 0;
     //! the bits of cold_flags (qore#7391)
     enum : uint8_t {
         //! the helper locked a list or a hash at a weak step of its path (see releaseOwnWeakLocks(), qore#7352)
@@ -2948,6 +2950,13 @@ private:
     //! getRemovalHash() for a weak reference to a hash
     DLLLOCAL __attribute__((cold)) QoreHashNode* getWeakRemovalHash();
 };
+
+#if !defined(DEBUG) && defined(__LP64__) && defined(__linux__)
+// QoreIRInterpreter::execute() holds two helpers in its frame: with a larger helper its frame passes a page, and
+// -fstack-clash-protection then probes the stack in the prologue of each call of execute() (qore#7882); a new member
+// goes in the padding of the flags (see rdt) or makes up for its size elsewhere
+static_assert(sizeof(LValueHelper) <= 392, "LValueHelper must not grow: it is in the frame of every interpreter call");
+#endif
 
 //! The keys and indices of the lvalue path of an AST store, evaluated by its store site before its helper (qore#7391)
 /** A store whose check records reference elements to bind under its lvalue lock is made again after they have been
