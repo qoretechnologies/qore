@@ -46,7 +46,6 @@ class ModuleTeardownTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         *string exec_mode;
         TmpDir tmp("qore-module-teardown-");
@@ -61,8 +60,6 @@ class ModuleTeardownTest inherits QUnit::Test {
     constructor() : Test("ModuleTeardownTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         exec_mode = ModuleTeardownTest::getExecMode();
         foreach string config in (("source", "aot", "aot-base", "aot-user")) {
             foreach string how in (("parse", "runtime")) {
@@ -107,6 +104,7 @@ class ModuleTeardownTest inherits QUnit::Test {
     #! Compiles a module source file to a .qmod in out_dir.
     private compileFixtureModule(string mod_dir, string src_path, string out_path) {
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("env LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
             "QORE_MODULE_DIR=%s %s -O3 --module --strip-source -o %s %s 2>&1",
             ModuleTeardownTest::shellQuote(libqore_dir), ModuleTeardownTest::shellQuote(libqore_dir),
@@ -468,6 +466,7 @@ class ModuleTeardownTest inherits QUnit::Test {
                     continue;
                 }
                 string qmod = dir + DirSep + mod + ".qmod";
+                string qcc_bin = TestInterpreter::require_qcc_compiler();
                 string out = backquote(sprintf("env LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
                     "QORE_MODULE_DIR=%s %s --module --strip-source -o %s %s 2>&1",
                     ModuleTeardownTest::shellQuote(libqore_dir), ModuleTeardownTest::shellQuote(libqore_dir),
@@ -554,6 +553,7 @@ class ModuleTeardownTest inherits QUnit::Test {
     #! an unhandled exception at teardown makes the exit status of an AOT-compiled program non-zero
     testAotTeardownExitStatus() {
         string exe = tmp.path + DirSep + "module-teardown-exit";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("env LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
             "%s -o %s %s 2>&1", ModuleTeardownTest::shellQuote(libqore_dir),
             ModuleTeardownTest::shellQuote(libqore_dir), ModuleTeardownTest::shellQuote(libqore_dir),

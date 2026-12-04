@@ -6244,7 +6244,7 @@
           "message": "Objet JSON dont les clés sont des noms de champ en camelCase et dont les valeurs sont `\"string\"` ou `\"number\"`. Chaque paire clé/valeur déclare une colonne à extraire pour chaque article de ligne.\n\n**Exemple** : `{\"description\": \"string\", \"quantity\": \"number\", \"unitPrice\": \"number\", \"totalPrice\": \"number\"}`"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Champs personnalisés"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.short_desc": {

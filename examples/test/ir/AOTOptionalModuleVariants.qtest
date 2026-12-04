@@ -19,7 +19,6 @@
 class AOTOptionalModuleVariantsTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
         # the directories of the test
@@ -94,8 +93,6 @@ public namespace Top {
     constructor() : QUnit::Test("AOTOptionalModuleVariantsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("qcc --without-module compiles the module without it", \compileTest());
         addTestCase("the variant is loaded when the optional module is missing", \variantTest());
@@ -145,6 +142,7 @@ public namespace Top {
     private string compile(string name, string source, string out_file, *string opts) {
         string src = tmp_dir + "/" + name + ".qm";
         write(src, source);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s QORE_MODULE_DIR=%s:%s %s -m %s --depfile=%s/%s.d -o %s/%s %s", env,
             artifact_dir, opt_dir, qcc_bin, opts ?? "", artifact_dir, out_file, artifact_dir, out_file, src));
         assertTrue(is_file(artifact_dir + "/" + out_file), "compiled " + out_file + ": " + out);
@@ -159,6 +157,7 @@ public namespace Top {
 
     # returns the unavailable optional modules recorded in the module metadata of a compiled module
     private list<string> recordedOptionalModules(string file) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s --dump-info %s/%s", env, qcc_bin, artifact_dir, file));
         list<string> lines = out.split("\n");
         foreach string line in (lines) {
@@ -287,6 +286,7 @@ public namespace Top {
             "author = \"Qore\"; license = \"MIT\"; }\npublic namespace Req { public string sub v() { "
             "return Opt::version(); } }\n");
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -m --without-module=Opt -o %s/Req.qmod %s 2>&1",
             env, opt_dir, qcc_bin, artifact_dir, src), \rc);
         assertNeq(0, rc, "the compile fails: " + out);

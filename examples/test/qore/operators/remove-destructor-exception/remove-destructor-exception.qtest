@@ -37,7 +37,6 @@ done
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC_BIN ?? ENV.QORE_QCC_EXECUTABLE ?? libdir + "/qcc";
         string worker = get_script_dir() + "/remove-destructor-exception-worker.q";
         string prefix;
     }
@@ -64,12 +63,10 @@ done
     }
 
     checkAot() {
-        if (!is_executable(qcc_bin)) {
-            testSkip("qcc is not available");
-        }
         TmpDir tmp("qore-remove-dtor-exception-");
         foreach string opt in ("-O0", "-O3") {
             string exe = tmp.path + DirSep + "remove-dtor" + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(exe) + " "
                 + quote(worker));
             assertTrue(is_file(exe), "qcc " + opt + " produced the executable");

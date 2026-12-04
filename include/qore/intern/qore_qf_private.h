@@ -437,7 +437,8 @@ struct qore_qf_private {
         both files locked, to a file that is not a standard I/O object and whose own descriptor is a standard
         descriptor (number 0, 1 or 2) and to a target that is not a standard I/O object and is or shares a standard
         stream (qore#8338, qore#8347); File::redirect() checks the standard I/O objects themselves
-        (with guard_standard, a redirect of a file onto itself is refused as the file would be refused as the target)
+        (with guard_standard, a redirect of a file onto itself is refused as the file would be refused as the target,
+        by the standard-stream rule and by the ownership rule of \a self_obj and \a target_obj)
         @param self_obj if not null, the object of this file, which the calling code must own (qore#8356)
         @param target_obj if not null, the object of \a file, which the calling code must own (qore#8356)
 
@@ -446,14 +447,20 @@ struct qore_qf_private {
     DLLLOCAL int redirect(qore_qf_private& file, ExceptionSink* xsink, bool guard_standard = false,
             const QoreObject* self_obj = nullptr, const QoreObject* target_obj = nullptr) {
         // a redirect onto the object itself changes nothing, but it is refused as any other redirect of the object
-        // would be, so that the answer of the guard does not depend on the target (qore#8347)
+        // would be, so that the answer of the guards does not depend on the target: the standard-stream rule
+        // (qore#8347), then the ownership rule (qore#8356), in the order of a redirect onto another file
         if (&file == this) {
             if (!guard_standard) {
+                assert(!self_obj && !target_obj);
                 return 0;
             }
             AutoLocker al(m);
-            if (!isStandardStream() && refersToStandardStream()) {
-                return checkStandardStreamRedirect(xsink);
+            if (!isStandardStream() && refersToStandardStream() && checkStandardStreamRedirect(xsink)) {
+                return -1;
+            }
+            if ((self_obj && qore_check_caller_owns_object(*self_obj, "redirect", xsink))
+                    || (target_obj && qore_check_caller_owns_object(*target_obj, "redirect a File to", xsink))) {
+                return -1;
             }
             return 0;
         }

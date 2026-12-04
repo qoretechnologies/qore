@@ -166,13 +166,7 @@ text after nested parameters: PARSE-TYPE-ERROR
     }
 
     qccTest() {
-        string qcc = libqore_dir + "/qcc";
-        if (!is_file(qcc)) {
-            qcc = dirname(qore_bin) + "/qcc";
-        }
-        if (!is_file(qcc)) {
-            testSkip("no qcc next to the qore binary");
-        }
+        string qcc = TestInterpreter::require_qcc_compiler();
         string tmp_dir = make_tmp_dir();
         on_exit remove_tree(tmp_dir);
         string script = writeScript(tmp_dir);

@@ -1,8 +1,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # Fixture for SslConsumerCheck.qtest: QoreCheckSslConsumers.cmake on modules and libraries linked to another
-# OpenSSL.  PHASE=build builds a stand-in for another OpenSSL (a libssl with another version: libssl.so.4 or
-# libssl.4.dylib) and libraries that load it or the real OpenSSL; PHASE=check runs the check for CASE on them.
+# OpenSSL.  PHASE=build builds a libssl with a different ABI version and libraries that load it or the real
+# OpenSSL; PHASE=check runs the check for CASE on them.
 cmake_minimum_required(VERSION 3.16)
 project(qore_ssl_consumer_check C)
 
@@ -15,7 +15,11 @@ endif()
 if (PHASE STREQUAL "build")
     # another OpenSSL: only its file name and version matter to the check
     add_library(other_ssl SHARED other_ssl.c)
-    set_target_properties(other_ssl PROPERTIES OUTPUT_NAME ssl VERSION 4 SOVERSION 4)
+    string(REGEX MATCH "^[0-9]+" openssl_major "${OPENSSL_VERSION}")
+    math(EXPR other_ssl_version "${openssl_major} + 100")
+    set_target_properties(other_ssl PROPERTIES OUTPUT_NAME ssl
+        VERSION "${other_ssl_version}" SOVERSION "${other_ssl_version}")
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/other_ssl_name" CONTENT "$<TARGET_FILE_NAME:other_ssl>")
     # a library that loads the other OpenSSL, and one that loads the real one
     add_library(dep_other SHARED dep.c)
     target_compile_definitions(dep_other PRIVATE OTHER_SSL)

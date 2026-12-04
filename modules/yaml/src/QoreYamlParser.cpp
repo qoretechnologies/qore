@@ -259,7 +259,9 @@ QoreValue QoreYamlParser::parseAlias(bool* merge_key) {
     std::string anchor((const char*)event.data.alias.anchor);
     alias_map_t::iterator i = alias_map.find(anchor);
     if (i == alias_map.end()) {
-        xsink->raiseException(QY_PARSE_ERR, "Reference to unknown anchor '%s' in alias", anchor.c_str());
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, anchor.data(), anchor.size());
+        xsink->raiseException(QY_PARSE_ERR, "Reference to unknown anchor %s in alias", quoted.c_str());
         return QoreValue();
     }
     if (merge_key) {

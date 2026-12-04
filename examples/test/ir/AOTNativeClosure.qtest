@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string sub sourceCode() {
     return "%modern
@@ -289,6 +285,16 @@ string ast_out = run_executable(sprintf("LD_LIBRARY_PATH=%s %s --exec-mode=ast %
     libqore_dir, qore_bin, source_path));
 string ast_eh_out = run_executable(sprintf("QORE_TEST_AOT_CLOSURE_EH=1 LD_LIBRARY_PATH=%s %s --exec-mode=ast %s",
     libqore_dir, qore_bin, source_path));
+string expected = "7:4:8:6:1:6:-1:41:1:42:0:10:13:60:10:71:11:12:15:17:721:280:1:5.5:1:2.5:0:ok:3:1:3:2080\n";
+if (ast_out != expected || !(ast_eh_out =~ /DIVISION-BY-ZERO/)) {
+    printf("interpreter output mismatch: ast_out=%y expected=%y ast_eh_out=%y\n", ast_out, expected, ast_eh_out);
+    test_exit(2);
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 string compile_out = backquote(sprintf(
     "QORE_AOT_EH=1 QORE_AOT_DEBUG_NATIVE_CLOSURES=1 LD_LIBRARY_PATH=%s %s -O3 -o %s %s 2>&1",
     libqore_dir, qcc_bin, exe_path, source_path));
@@ -338,12 +344,10 @@ string fallback_only_out = run_executable(sprintf(
 string eager_fallback_out = run_executable(sprintf(
     "QORE_DISABLE_AOT_NATIVE_CLOSURES=1 QORE_DISABLE_AOT_LAZY_CLOSURE_IR=1 "
     "LD_LIBRARY_PATH=%s %s", libqore_dir, exe_path));
-string expected = "7:4:8:6:1:6:-1:41:1:42:0:10:13:60:10:71:11:12:15:17:721:280:1:5.5:1:2.5:0:ok:3:1:3:2080\n";
-if (ast_out != expected || fallback_out != expected || disabled_out != expected
+if (fallback_out != expected || disabled_out != expected
         || eager_fallback_out != expected || fallback_only_out != expected
         || !(native_out =~ /registered native closure/)
         || !(native_out =~ /7:4:8:6:1:6:-1:41:1:42:0:10:13:60:10:71:11:12:15:17:721:280:1:5.5:1:2.5:0:ok:3:1:3:2080/)
-        || !(ast_eh_out =~ /DIVISION-BY-ZERO/)
         || !(native_eh_out =~ /DIVISION-BY-ZERO/) || native_eh_out =~ /terminate called/
         || !(fallback_eh_out =~ /DIVISION-BY-ZERO/) || fallback_eh_out =~ /terminate called/
         || !(disabled_eh_out =~ /DIVISION-BY-ZERO/)) {

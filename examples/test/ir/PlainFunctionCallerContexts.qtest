@@ -22,7 +22,6 @@ class PlainFunctionCallerContextsTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
         #! the fixtures, compared with the AST interpreter
         list<string> sources = (get_script_dir() + "/PlainFunctionCallerContexts.qr",
             get_script_dir() + "/CalleeContextCases.qr");
@@ -198,6 +197,7 @@ for (int i = 0; i < 3; ++i) {
             foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
                 foreach string level in (("-O0", "-O3")) {
                     string executable = dir.path + "/fixture";
+                    string qcc = TestInterpreter::require_qcc_compiler();
                     run((qcc, level, "-o", executable, source), prefix);
                     assertEq(exp, runProgram((executable,)), name + " " + prefix + level);
                 }
@@ -215,6 +215,7 @@ for (int i = 0; i < 3; ++i) {
                 "source module " + mode);
         }
         foreach string level in (("-O0", "-O3")) {
+            string qcc = TestInterpreter::require_qcc_compiler();
             run((qcc, level, "-m", dir.path + "/CallerContextMod.qm", "-o", dir.path + "/CallerContextMod.qmod"));
             foreach string mode in (ExecModeHarness::ExecModes) {
                 assertEq(ModuleExpected, runProgram((qore, "--exec-mode=" + mode, dir.path + "/run-qmod.qr")),

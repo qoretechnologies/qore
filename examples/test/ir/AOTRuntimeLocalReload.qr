@@ -1,0 +1,84 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%allow-debugger
+
+# the top-level locals that a function replaces with set_local_var_value(), with a return or an exception (called
+# with call_function(), so that it has a frame of its own in AOT code, whose caller is the top-level code):
+# the top-level code must see each new value at its next read, with no replacement in between as well, and the values
+# replaced must be released
+
+thread_local int deleted = 0;
+
+class ReloadPayload {
+    private:internal {
+        int value;
+    }
+
+    constructor(int value) {
+        self.value = value;
+    }
+
+    int marker() {
+        return value;
+    }
+
+    destructor() {
+        ++deleted;
+    }
+}
+
+sub reloadReplace(string name, auto value, bool fail) {
+    set_local_var_value(1, name, value);
+    if (fail) {
+        throw "RELOAD-THROW", name;
+    }
+}
+
+sub check(auto expected, auto actual, string what) {
+    if (type(expected) != type(actual) || sprintf("%y", expected) != sprintf("%y", actual)
+            || (type(expected) == "float" && sprintf("%g", expected) != sprintf("%g", actual))) {
+        throw "RELOAD-VALUE", sprintf("%s: expected %y, got %y", what, expected, actual);
+    }
+}
+
+const Values = (NOTHING, 0, 140737488355328, -140737488355329, 1.25, -9.0e307, @inf@, -0.0, False, True, "changed",
+    (1, 2), {"flag": "changed"});
+
+auto value = "initial";
+auto payload = new ReloadPayload(-1);
+int total = 0;
+for (int i = 0; i < 50; ++i) {
+    # no replacement: the cache is current
+    total += payload.marker();
+    foreach bool fail in ((False, True)) {
+        try {
+            call_function("reloadReplace", "payload", new ReloadPayload(i), fail);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "RELOAD-THROW") {
+                rethrow;
+            }
+        }
+        check(i, payload.marker(), sprintf("payload fail=%y", fail));
+    }
+    foreach auto v in (Values) {
+        foreach bool fail in ((False, True)) {
+            value = "initial";
+            try {
+                call_function("reloadReplace", "value", v, fail);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "RELOAD-THROW") {
+                    rethrow;
+                }
+            }
+            check(v, value, sprintf("value %y fail=%y", v, fail));
+        }
+    }
+}
+# each replacement releases the payload that it replaces, and the last one is released with its local
+check(-1 + 48 * 49 / 2, total, "total");
+check(100, deleted, "deleted before the release of the last payload");
+remove payload;
+check(101, deleted, "deleted");
+printf("runtime-local-reload: ok\n");

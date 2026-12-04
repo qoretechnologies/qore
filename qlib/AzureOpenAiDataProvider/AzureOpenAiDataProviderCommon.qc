@@ -66,7 +66,7 @@ public class AzureOpenAiDataProviderCommon inherits DataProvider::AbstractDataPr
                 ),
             },
             "api_key": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Azure OpenAI resource api-key",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Azure OpenAI resource api-key (when "

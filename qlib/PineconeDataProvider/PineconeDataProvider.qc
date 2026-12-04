@@ -56,7 +56,7 @@ public class PineconeDataProvider inherits DataProvider::AbstractDataProvider {
 
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "The Pinecone API key",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Pinecone API key, sent as the `Api-Key` header (NOT "

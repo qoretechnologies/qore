@@ -94,7 +94,6 @@ class CompoundAssignmentOrNothingPlainBase inherits QUnit::Test {
 
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
 
         #! the generated program, made once by generate()
         *hash<auto> program;
@@ -104,7 +103,6 @@ class CompoundAssignmentOrNothingPlainBase inherits QUnit::Test {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         # the AST interpreter is the reference of every part; the native compilation of each other mode and of the
         # executable is shared by several parts, each of which runs a slice of the functions
@@ -201,6 +199,7 @@ class CompoundAssignmentOrNothingPlainBase inherits QUnit::Test {
 
             case "executable": {
                 string exe = tmp.path + DirSep + "plain";
+                string qcc_bin = TestInterpreter::require_qcc_compiler();
                 string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe,
                     file));
                 assertTrue(is_file(exe), "compiled the executable: " + out);

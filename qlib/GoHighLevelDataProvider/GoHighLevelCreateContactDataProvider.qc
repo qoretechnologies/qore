@@ -135,7 +135,7 @@ public class GoHighLevelCreateContactRequestDataType inherits HashDataType {
             },
             "customFields": {
                 "type": new SoftListDataType(new GoHighLevelCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values for the contact",
                 "desc": "Custom field values for the contact; each entry has an `id` "
                     "(custom field ID) and `field_value`",

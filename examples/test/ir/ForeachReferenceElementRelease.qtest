@@ -34,7 +34,6 @@ class ForeachReferenceElementReleaseTest inherits QUnit::Test {
     private {
         string qore = TestInterpreter::qore_interpreter();
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore);
-        string qcc = ENV.QCC ?? (is_file(libdir + "/qcc") ? libdir + "/qcc" : dirname(qore) + "/qcc");
         string script = get_script_dir() + "/ForeachReferenceElementRelease.qr";
         string threads_script = get_script_dir() + "/ForeachReferenceElementReleaseThreads.qr";
         string env;
@@ -164,16 +163,19 @@ class ForeachReferenceElementReleaseTest inherits QUnit::Test {
                 }
             }
         }
-        TmpDir tmp("qore-foreach-reference-element-release-threads-");
-        foreach string level in (("-O0", "-O3")) {
-            string exe = tmp.path + DirSep + "threads" + level;
-            string out = backquote(sprintf("%s%s %s -o %s %s 2>&1", env, qcc, level, exe, threads_script));
-            assertTrue(is_file(exe), "compiled the executable: " + out);
-            list<string> diff = differences(exp, ExecModeHarness::run_any(env + exe));
-            if (diff) {
-                wrong{level} = diff[0..4];
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (qcc) {
+            TmpDir tmp("qore-foreach-reference-element-release-threads-");
+            foreach string level in (("-O0", "-O3")) {
+                string exe = tmp.path + DirSep + "threads" + level;
+                string out = backquote(sprintf("%s%s %s -o %s %s 2>&1", env, qcc, level, exe, threads_script));
+                assertTrue(is_file(exe), "compiled the executable: " + out);
+                list<string> diff = differences(exp, ExecModeHarness::run_any(env + exe));
+                if (diff) {
+                    wrong{level} = diff[0..4];
+                }
+                unlink(exe);
             }
-            unlink(exe);
         }
         assertEq({}, wrong);
     }
@@ -186,6 +188,7 @@ class ForeachReferenceElementReleaseTest inherits QUnit::Test {
         foreach string level in (("-O0", "-O3")) {
             foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
                 string exe = tmp.path + DirSep + "fixture" + level;
+                string qcc = TestInterpreter::require_qcc_compiler();
                 string out = backquote(sprintf("%s%s%s %s -o %s %s 2>&1", env, prefix, qcc, level, exe, script));
                 assertTrue(is_file(exe), "compiled the executable: " + out);
                 list<string> diff = differences(exp, ExecModeHarness::run_any(env + exe));

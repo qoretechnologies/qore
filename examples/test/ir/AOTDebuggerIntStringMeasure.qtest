@@ -90,15 +90,12 @@ foreach int value in ((-9223372036854775807 - 1, -1000, -1, 0, 1, 999, 1000, 922
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTDebuggerIntStringMeasureTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("integer string measurement in a debuggable executable compiles and matches AST",
             \testExecutable());
@@ -173,6 +170,7 @@ foreach int value in ((-9223372036854775807 - 1, -1000, -1, 0, 1, 999, 1000, 922
         foreach string level in (("-O0", "-O3")) {
             int status;
             string exe = tmp_path + "/prog" + level;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile_out = run(env() + quote(qcc_bin) + " " + level + " -o " + quote(exe) + " " + quote(src),
                 \status);
             assertEq(0, status, compile_out);
@@ -207,6 +205,7 @@ foreach int value in ((-9223372036854775807 - 1, -1000, -1, 0, 1, 999, 1000, 922
             string mod_dir = tmp.path + "/qmod" + level;
             mkdir(mod_dir);
             string qmod = mod_dir + "/" + ModuleName + ".qmod";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile_out = run(env(src_dir) + quote(qcc_bin) + " " + level + " --module -o " + quote(qmod)
                 + " " + quote(module_src), \status);
             assertEq(0, status, compile_out);

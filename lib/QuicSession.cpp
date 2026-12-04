@@ -2719,8 +2719,24 @@ int QuicSession::clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx
     return preverify_ok;
 }
 
+#ifdef DEBUG
+namespace {
+struct QuicClientStreamClosedGuard {
+    std::atomic<bool>& flag;
+    ~QuicClientStreamClosedGuard() {
+        if (flag.exchange(false, std::memory_order_acq_rel)) {
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::ClientStreamClosed);
+        }
+    }
+};
+}
+#endif
+
 int QuicSession::readPacket(const uint8_t* data, size_t len,
                             const ngtcp2_path& path, ExceptionSink* xsink) {
+#ifdef DEBUG
+    QuicClientStreamClosedGuard stream_closed_guard{dbg_stream_closed_};
+#endif
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     return readPacketLocked(data, len, path, xsink);
 }
@@ -2731,6 +2747,9 @@ std::atomic<QuicReadPktTestHook> qore_dbg_quic_read_pkt_hook{nullptr};
 
 int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
                                   ExceptionSink* xsink) {
+#ifdef DEBUG
+    QuicClientStreamClosedGuard stream_closed_guard{dbg_stream_closed_};
+#endif
     std::lock_guard<std::recursive_mutex> lock(mtx_);
 
     if (!conn_) {
@@ -6500,6 +6519,11 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         // Clean up body data
         session->body_data_.erase(stream_id);
         session->streaming_body_data_.erase(stream_id);
+#ifdef DEBUG
+        if (!session->is_server_) {
+            session->dbg_stream_closed_.store(true, std::memory_order_release);
+        }
+#endif
         {
             std::lock_guard<std::recursive_mutex> lock(session->mtx_);
             session->endSendRateWaitUnlocked(stream_id);

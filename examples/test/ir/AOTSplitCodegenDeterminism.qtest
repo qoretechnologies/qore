@@ -161,13 +161,11 @@ printf(\"%y\\n\", (
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("AOTSplitCodegenDeterminismTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? dirname(qore_bin) + DirSep + "qcc";
 
         addTestCase("a split module does not depend on the codegen threads", \testThreads());
         addTestCase("qcc optimization levels preserve split module results and determinism", \testOptimizationLevels());
@@ -197,7 +195,7 @@ printf(\"%y\\n\", (
         hash<string, binary> modules;
         hash<string, string> outputs;
         string compiler = opt_level < 0 ? quote(qore_bin) + " -b --compile-module"
-            : sprintf("%s -O%d -m --strip-source", quote(qcc_bin), opt_level);
+            : sprintf("%s -O%d -m --strip-source", quote(TestInterpreter::require_qcc_compiler()), opt_level);
         foreach int jobs in (JobCounts) {
             # MAKEFLAGS is removed so that no make jobserver limits the threads; QORE_DEBUG_OPT reports the parts
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("env -u MAKEFLAGS "

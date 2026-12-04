@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - a WebSocket end ends a wait of qdbg-remote in a child process
 #
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
@@ -12,23 +13,52 @@
 %requires QUnit
 %requires ../../TestInterpreter.qm
 %requires Util
-%requires DebugUtil
-%requires WebSocketUtil
-%requires yaml
+%requires ./ClosingDebugServer.qm
+
+%try-module process >= 2.2
+%define NoProcess
+%endtry
+%ifndef NoProcess
+%requires ./DebugToolRunner.qm
+%endif
 
 %exec-class QdbgRemoteClosedTest
 
+%ifdef NoProcess
+#! the cases need the process module, which runs the debugger tool (see DebugToolRunner)
+public class QdbgRemoteClosedTest inherits QUnit::Test {
+    constructor() : Test("QdbgRemoteClosed", "1.0", \ARGV) {
+        addTestCase("the cases of the test", sub () {
+            testSkip("no process module 2.2 or later");
+        });
+        set_return_value(main());
+    }
+}
+%else
 public class QdbgRemoteClosedTest inherits QUnit::Test {
     private {
         string qore_exe = QdbgRemoteClosedTest::getQoreExecutable();
         string qdbg_remote = normalize_dir(get_script_dir() + "/../../../../bin/qdbg-remote");
         string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+
+        #! runs the debugger tool, and ends it if it still runs after a case or at the end of the test
+        DebugToolRunner runner();
     }
 
     constructor() : Test("QdbgRemoteClosed", "1.0", \ARGV) {
         addTestCase("the server closes the connection before its welcome", \closedBeforeWelcomeTest());
         addTestCase("the server closes the connection without an answer to a command", \closedBeforeAnswerTest());
         set_return_value(main());
+    }
+
+    #! ends the child of a case that still runs, as after a failure
+    tearDown() {
+        runner.stopAll();
+    }
+
+    #! ends the children that still run at the end of the test
+    globalTearDown() {
+        runner.stopAll();
     }
 
     #! returns the qore executable to run qdbg-remote with; a relative path is made absolute
@@ -66,78 +96,14 @@ public class QdbgRemoteClosedTest inherits QUnit::Test {
     /** @return the output and exit code of qdbg-remote, and whether the server had qdbg-remote as its client
     */
     private hash<auto> runAgainstClosingServer(bool welcome) {
-        Socket listener();
-        if (listener.bind("127.0.0.1:0", True)) {
-            throw "TEST-ERROR", sprintf("cannot bind: %s", strerror());
-        }
-        on_exit listener.close();
-        if (listener.listen()) {
-            throw "TEST-ERROR", sprintf("cannot listen: %s", strerror());
-        }
-        int port = listener.getSocketInfo(False).port;
-        Queue done();
-        background serve(listener, welcome, done);
+        ClosingDebugServer server(welcome);
+        on_exit server.finish();
 
         *string module_dir = ENV.QORE_MODULE_DIR;
-        string cmd = sprintf("QORE_MODULE_DIR='%s' '%s' '%s' -n -y . --no-color -w -1 localhost:%d < /dev/null 2>&1",
-            qlib_dir + (module_dir ? ":" + module_dir : ""), qore_exe, qdbg_remote, port);
-        int rc;
-        string out = backquote(cmd, \rc);
-        # a qdbg-remote that ended before it connected left the server in accept(): this connection ends it; otherwise
-        # it waits in the backlog of the listener until the listener is closed
-        {
-            Socket wake();
-            wake.connect(sprintf("127.0.0.1:%d", port));
-            wake.close();
-        }
-        bool client = done.get();
-        return {"out": out, "rc": rc, "client": client};
-    }
-
-    #! accepts one connection; when it is the WebSocket handshake of qdbg-remote, completes it as a debug server and
-    #! closes the connection: at once, or after the welcome when the first frame of the client arrives; puts
-    #! whether the client was qdbg-remote on the queue
-    private static serve(Socket listener, bool welcome, Queue done) {
-        bool client;
-        on_exit done.push(client);
-        Socket s = listener.accept();
-        on_exit s.close();
-        hash<auto> hdr;
-        try {
-            hdr = s.readHTTPHeader();
-        } catch (hash<ExceptionInfo> ex) {
-            # the connection of the test, after qdbg-remote ended without connecting
-            return;
-        }
-        *string key = hdr."sec-websocket-key";
-        if (!key) {
-            return;
-        }
-        client = True;
-        string accept = ws_get_response_key(key);
-        s.send(sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-            "Sec-WebSocket-Accept: %s\r\n%s: %s\r\n\r\n", accept, QoreDebugWsProtocolHeader,
-            QoreDebugProtocolVersion));
-        if (!welcome) {
-            return;
-        }
-        binary payload = binary(make_yaml({
-            "type": DebugResponseType::Event,
-            "stamp": now_us(),
-            "cmd": DebugEventCmd::Welcome,
-            "result": "closing-server",
-        }));
-        # an unmasked text frame from the server with a payload of less than 126 bytes (RFC 6455 section 5.2)
-        if (payload.size() >= 126) {
-            throw "TEST-ERROR", sprintf("the welcome has %d bytes; a frame of less than 126 is sent", payload.size());
-        }
-        s.send(<81> + binary(chr(payload.size())) + payload);
-        # the first byte of the first frame of the client: its first command; then the connection is closed without
-        # an answer
-        try {
-            s.recvBinary(1);
-        } catch (hash<ExceptionInfo> ex) {
-            # a client that closed the connection first
-        }
+        hash<auto> res = runner.run(getcwd(), {"QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : "")},
+            (qore_exe, qdbg_remote, "-n", "-y", ".", "--no-color", "-w", "-1",
+            sprintf("127.0.0.1:%d", server.getPort())));
+        return res + {"client": server.finish()};
     }
 }
+%endif

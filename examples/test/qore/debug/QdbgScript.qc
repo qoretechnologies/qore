@@ -10,6 +10,7 @@
 # The cases are split into parts, each run by a QdbgScript-<part>.qtest, so that no test takes long: every debugger
 # tool that a case starts parses its modules, which takes a long time under ThreadSanitizer (see addPartCase())
 
+%ifndef NoProcess
 public class QdbgScriptBase inherits QUnit::Test {
     private {
         #! the program that is debugged; the comments are the line numbers
@@ -102,6 +103,9 @@ public class QdbgScriptBase inherits QUnit::Test {
 
         #! the part of the cases that this test runs (see addPartCase())
         int part;
+
+        #! runs the debugger tools, and ends those that still run after a case or at the end of the test
+        DebugToolRunner runner();
     }
 
     #! returns the qore executable to run qdbg with; a relative path is made absolute, as qdbg runs in a temporary
@@ -160,6 +164,22 @@ public class QdbgScriptBase inherits QUnit::Test {
         }
     }
 
+    #! ends the children of a case that still run, as after a failure
+    tearDown() {
+        runner.stopAll();
+    }
+
+    #! ends the children that still run at the end of the test
+    globalTearDown() {
+        runner.stopAll();
+    }
+
+    #! returns the environment of a debugger tool: the module path of the test and the qlib directory
+    private hash<string, string> toolEnv() {
+        *string module_dir = ENV.QORE_MODULE_DIR;
+        return {"QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : "")};
+    }
+
     #! runs qdbg for the program with the commands on its input and returns its output and exit code
     /** @param home the home folder of qdbg, for its init file; without it, qdbg runs no init file (-n), so that the
         init file of the user does not change the test
@@ -173,13 +193,15 @@ public class QdbgScriptBase inherits QUnit::Test {
         f.open2(tmp.path + "/commands", O_CREAT | O_WRONLY | O_TRUNC);
         f.write(commands.join("\n") + "\n");
         f.close();
-        *string module_dir = ENV.QORE_MODULE_DIR;
+        hash<string, string> env = toolEnv();
+        if (home) {
+            env.HOME = home;
+        }
         # -y . disables the command history file
-        string cmd = sprintf("cd '%s' && %sQORE_MODULE_DIR='%s' '%s' '%s' -y . --no-color %s %s target.q < commands "
-            "2>&1", tmp.path, home ? sprintf("HOME='%s' ", home) : "", qlib_dir + (module_dir ? ":" + module_dir : ""),
-            qore_exe, qdbg, home ? "" : "-n", (map sprintf("'%s'", $1), args ?? ()).join(" "));
-        int rc;
-        string out = backquote(cmd, \rc);
+        hash<auto> res = runner.run(tmp.path, env, (qore_exe, qdbg, "-y", ".", "--no-color") + (home ? () : ("-n",))
+            + (args ?? ()) + ("target.q",), tmp.path + "/commands");
+        string out = res.out;
+        int rc = res.rc;
         # loader warnings of AOT modules that are out of date are about the environment, not output of qdbg
         out = (select out.split("\n"), $1 !~ /^warning: (AOT|binary) module/).join("\n");
         if (m_options.verbose > 1) {
@@ -481,19 +503,6 @@ public class QdbgScriptBase inherits QUnit::Test {
         assertFalse(res.out.substr(last) =~ /^1: a/m, "no display expression is shown");
     }
 
-%ifdef NoProcess
-    remoteTest() {
-        testSkip("no process module 2.2 or later");
-    }
-
-    remoteJsonTest() {
-        testSkip("no process module 2.2 or later");
-    }
-
-    signalTest() {
-        testSkip("no process module 2.2 or later");
-    }
-%else
     #! runs qdbg-remote with the commands on its input for a debug server and returns its output and exit code
     private hash<auto> runRemote(int port, list<string> commands, *string token, *list<string> args) {
         TmpDir tmp("qore-qdbg-test-");
@@ -501,15 +510,13 @@ public class QdbgScriptBase inherits QUnit::Test {
         f.open2(tmp.path + "/commands", O_CREAT | O_WRONLY | O_TRUNC);
         f.write(commands.join("\n") + "\n");
         f.close();
-        *string module_dir = ENV.QORE_MODULE_DIR;
         # no init file of the user; the answers of the server are waited for until they arrive or the connection ends,
         # with no time limit, as the server answers late under load
-        string cmd = sprintf("cd '%s' && QORE_MODULE_DIR='%s' '%s' '%s' -y . -n --no-color -w -1 %s %s localhost:%d "
-            "< commands 2>&1", tmp.path, qlib_dir + (module_dir ? ":" + module_dir : ""), qore_exe, qdbg_remote,
-            token ? sprintf("-H 'Authorization=Bearer %s'", token) : "", (map sprintf("'%s'", $1), args ?? ()).join(" "),
-            port);
-        int rc;
-        string out = backquote(cmd, \rc);
+        hash<auto> res = runner.run(tmp.path, toolEnv(), (qore_exe, qdbg_remote, "-y", ".", "-n", "--no-color", "-w",
+            "-1") + (token ? ("-H", "Authorization=Bearer " + token) : ()) + (args ?? ())
+            + (sprintf("localhost:%d", port),), tmp.path + "/commands");
+        string out = res.out;
+        int rc = res.rc;
         out = (select out.split("\n"), $1 !~ /^warning: (AOT|binary) module/).join("\n");
         if (m_options.verbose > 1) {
             printf("%s\n", out);
@@ -520,8 +527,8 @@ public class QdbgScriptBase inherits QUnit::Test {
     #! reads the standard output of a child until it has the text given, and returns what was read
     /** It waits as long as the child runs: a debugger tool writes its output after it has parsed its modules, which
         takes long under ThreadSanitizer or on a machine under load, so no time limit is a failure here; the time limit
-        of the test's run ends a child that never writes the text (see the \c kill_on_parent_exit option of
-        childOptions()).  A child that exits without the text fails the case at once, with its exit code and its
+        of the test's run ends a child that never writes the text, and the cleanup of the case ends the child (see
+        DebugToolRunner).  A child that exits without the text fails the case at once, with its exit code and its
         standard error.
     */
     private string readStdoutUntil(Process p, string what, string text) {
@@ -553,32 +560,19 @@ public class QdbgScriptBase inherits QUnit::Test {
         return out;
     }
 
-    #! returns the options of a child process of a test: its folder and environment; on Linux the kernel ends the
-    #! child when the test ends, also when the time limit of its run ends it
-    private hash<auto> childOptions(string dir, hash<auto> env) {
-        hash<auto> opts = {"cwd": dir, "env": env};
-        if (HAVE_PROCESS_KILL_ON_PARENT_EXIT) {
-            opts.kill_on_parent_exit = True;
-        }
-        return opts;
-    }
-
     #! starts qdbg-server with a program in a folder and returns the process and its port
     private hash<auto> startServer(string dir, string program) {
         File f();
         f.open2(dir + "/target.q", O_CREAT | O_WRONLY | O_TRUNC);
         f.write(program);
         f.close();
-        *string module_dir = ENV.QORE_MODULE_DIR;
-        Process server(qore_exe, (qdbg_server, "target.q"), childOptions(dir, Process::getEnvironment() + {
-            "QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : ""),
+        DebugToolChild child = runner.start(qore_exe, (qdbg_server, "target.q"), dir, toolEnv() + {
             "QDBG_SERVER_TOKEN": "s3cret",
-        }));
-        on_error if (server.running()) {
-            server.terminate();
-        }
+        });
+        on_error child.end();
+        Process server = child.p;
         string line = readStdoutUntil(server, "the debug server", "\n");
-        return {"server": server, "port": (line =~ x/listening on port ([0-9]+)/)[0].toInt()};
+        return {"child": child, "server": server, "port": (line =~ x/listening on port ([0-9]+)/)[0].toInt()};
     }
 
     # JSON output of qdbg-remote: the connection, the result of each command, the output of the program of the
@@ -587,10 +581,9 @@ public class QdbgScriptBase inherits QUnit::Test {
         TmpDir tmp("qore-qdbg-test-");
         hash<auto> sh = startServer(tmp.path, "%modern\nprintf(\"start\\n\");\nint n = 0;\nwhile (True) {\n"
             "    ++n;\n}\n");
+        DebugToolChild server_child = sh.child;
+        on_exit server_child.end();
         Process server = sh.server;
-        on_exit if (server.running()) {
-            server.terminate();
-        }
         hash<auto> res = runRemote(sh.port, ("options waittimeout", "go", "kill", "quit"), "s3cret",
             ("--json", "--wait-timeout=300", PauseBound));
         assertEq(0, res.rc, res.out);
@@ -626,12 +619,10 @@ public class QdbgScriptBase inherits QUnit::Test {
         f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
         f.write("%modern\nint n = 0;\nwhile (True) {\n    ++n;\n}\n");
         f.close();
-        *string module_dir = ENV.QORE_MODULE_DIR;
-        hash<auto> env = Process::getEnvironment() + {"QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : "")};
-        Process p(qore_exe, (qdbg, "-n", "-y", ".", "--no-color", "target.q"), childOptions(tmp.path, env));
-        on_exit if (p.running()) {
-            p.terminate();
-        }
+        DebugToolChild qdbg_child = runner.start(qore_exe, (qdbg, "-n", "-y", ".", "--no-color", "target.q"), tmp.path,
+            toolEnv());
+        on_exit qdbg_child.end();
+        Process p = qdbg_child.p;
         # the command waits for a thread to pause, which it does not
         p.write("go\n");
         readStdoutUntil(p, "qdbg", "Thread 2 continues");
@@ -643,16 +634,13 @@ public class QdbgScriptBase inherits QUnit::Test {
         # qdbg-remote ends, and the program of the debug server continues; it does not end by itself, so the server is
         # still running however fast the program runs when it is no longer debugged
         hash<auto> sh = startServer(tmp.path, "%modern\nQueue q();\nq.get();\n");
+        DebugToolChild server_child = sh.child;
+        on_exit server_child.end();
         Process server = sh.server;
-        on_exit if (server.running()) {
-            server.terminate();
-        }
-        Process r(qore_exe, (qdbg_remote, "-n", "-y", ".", "--no-color", "-w", "-1", "-H",
-            "Authorization=Bearer s3cret",
-            sprintf("localhost:%d", sh.port)), childOptions(tmp.path, env));
-        on_exit if (r.running()) {
-            r.terminate();
-        }
+        DebugToolChild remote_child = runner.start(qore_exe, (qdbg_remote, "-n", "-y", ".", "--no-color", "-w", "-1",
+            "-H", "Authorization=Bearer s3cret", sprintf("localhost:%d", sh.port)), tmp.path, toolEnv());
+        on_exit remote_child.end();
+        Process r = remote_child.p;
         readStdoutUntil(r, "qdbg-remote", "connected to debug server");
         sendTerm(r);
         # qdbg-remote ends; the run's time limit ends it if it does not
@@ -666,10 +654,9 @@ public class QdbgScriptBase inherits QUnit::Test {
     remoteTest() {
         TmpDir tmp("qore-qdbg-test-");
         hash<auto> sh = startServer(tmp.path, LoopProgram);
+        DebugToolChild server_child = sh.child;
+        on_exit server_child.end();
         Process server = sh.server;
-        on_exit if (server.running()) {
-            server.terminate();
-        }
         int port = sh.port;
         File f();
 
@@ -715,7 +702,6 @@ public class QdbgScriptBase inherits QUnit::Test {
         server.wait();
         assertEq(0, server.exitCode(), "the debug server ends: " + (server.readStderr(65536, 0) ?? ""));
     }
-%endif
 
     threadCommandTest() {
         hash<auto> res = runQdbg(Program, (
@@ -1070,12 +1056,9 @@ public class QdbgScriptBase inherits QUnit::Test {
 
     #! runs a debugger tool with arguments and returns its output and exit code
     private hash<auto> runTool(string tool, list<string> args) {
-        *string module_dir = ENV.QORE_MODULE_DIR;
-        string cmd = sprintf("QORE_MODULE_DIR='%s' '%s' '%s' %s < /dev/null 2>&1",
-            qlib_dir + (module_dir ? ":" + module_dir : ""), qore_exe, tool,
-            (map sprintf("'%s'", $1), args).join(" "));
-        int rc;
-        string out = backquote(cmd, \rc);
+        hash<auto> res = runner.run(getcwd(), toolEnv(), (qore_exe, tool) + args);
+        string out = res.out;
+        int rc = res.rc;
         out = (select out.split("\n"), $1 !~ /^warning: (AOT|binary) module/).join("\n");
         return {"out": out, "rc": rc};
     }
@@ -1520,3 +1503,14 @@ public class QdbgScriptBase inherits QUnit::Test {
         assertFalse(res.out =~ /there is no current program/, "no command is processed before the program attaches");
     }
 }
+%else
+#! the cases need the process module, which runs the debugger tools (see DebugToolRunner)
+public class QdbgScriptBase inherits QUnit::Test {
+    constructor(string name, int part) : Test(name, "1.0", \ARGV) {
+        addTestCase("the cases of part " + part, sub () {
+            testSkip("no process module 2.2 or later");
+        });
+        set_return_value(main());
+    }
+}
+%endif

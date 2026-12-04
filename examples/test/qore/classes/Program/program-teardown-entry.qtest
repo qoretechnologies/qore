@@ -78,6 +78,9 @@ public namespace ClosureModule {
         const ClosureKinds = {
             "computing from its arguments only": ("get_scalar", 6),
             "reading a global variable of its Program": ("get_global", 33),
+            # a call through a reference that the Program made to its own function holds the Program as well
+            # (qore#8342)
+            "a reference to a function of its Program": ("get_ref", 6),
         };
     }
 
@@ -421,7 +424,9 @@ Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
 p.parse(\"%modern
 our int base = 10;
 code sub get_scalar() { return int sub (int a) { return a + 1; }; }
-code sub get_global() { return int sub (int a) { return a + base; }; }\", \"p\");
+code sub get_global() { return int sub (int a) { return a + base; }; }
+int sub fn(int a) { return a + 1; }
+code sub get_ref() { return \\\\fn(); }\", \"p\");
 # initializes the global variable
 p.run();
 code c = p.callFunction(\"" + getter + "\");
@@ -483,14 +488,20 @@ try {
 } catch (hash<ExceptionInfo> ex) {
     after = ex.err;
 }
-printf(\"before=%y held=%y counted=%y early=%y waiting=%y pending=%d continued=%y rv=%y err=%y after=%s\\n\", before,
-    held, counted, early, waiting, pending, continued, rv, err, after);
+printf(\"before=%y held=%y counted=%y early=%y waiting=%y pending=%d continued=%y rv=%y err=%y after=%s fast=%y\\n\",
+    before, held, counted, early, waiting, pending, continued, rv, err, after,
+    call_function(\"dbg_function_reference_fast_calls\") > 0);
 ", opts, "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1");
         assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
         assertRegex(sprintf("before=%d held=True counted=True early=False waiting=True pending=1 continued=True rv=%d "
             "err=null after=PROGRAM-ERROR", expected, expected), r.output, sprintf("the call held the closure's "
             "Program before it read anything of the closure's code, the deletion waited for it, and a call after the "
             "deletion failed: %s", r.output));
+        # a reference to a function of the Program takes the direct call path in the IR and JIT modes (qore#8342)
+        if (getter == "get_ref" && (opts == "--exec-mode=ir" || opts == "--exec-mode=jit")) {
+            assertRegex("fast=True", r.output, sprintf("the calls through the reference took the direct call path: "
+                "%s", r.output));
+        }
     }
 
     #! a call of a closure of a module from another Program holds the module's Program while the module cleanup runs
