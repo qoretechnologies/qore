@@ -36,8 +36,11 @@
 #include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/typed_hash_decl_private.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreDotEvalOperatorNode::name("dot eval expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreDotEvalOperatorNode_name_storage("dot eval expression");
+QoreString& QoreDotEvalOperatorNode::name = QoreDotEvalOperatorNode_name_storage.value;
 
 template <bool Lexical>
 QoreValue QoreDotEvalOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* xsink) const {

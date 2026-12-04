@@ -30,8 +30,12 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreStatementTemps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreRegexExtractOperatorNode::op_str("regex extract (=~ x//) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreRegexExtractOperatorNode_op_str_storage(
+    "regex extract (=~ x//) operator expression");
+QoreString& QoreRegexExtractOperatorNode::op_str = QoreRegexExtractOperatorNode_op_str_storage.value;
 
 QoreValue QoreRegexExtractOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     QoreOperandEvalHolder lh(exp, xsink);

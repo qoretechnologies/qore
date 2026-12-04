@@ -33,9 +33,14 @@
 
 #include "qore/intern/QoreNullCoalescingOperatorNode.h"
 #include "qore/intern/StatementBlock.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 //#include <qore/intern/qore_program_private.h>
 
-QoreString QoreNullCoalescingOperatorNode::null_coalescing_str("null coalescing operator");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreNullCoalescingOperatorNode_null_coalescing_str_storage(
+    "null coalescing operator");
+QoreString& QoreNullCoalescingOperatorNode::null_coalescing_str
+    = QoreNullCoalescingOperatorNode_null_coalescing_str_storage.value;
 
 static void set_coalescing_analysis_null(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,

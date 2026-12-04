@@ -31,5 +31,8 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/WeakReferenceNode.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString WeakReferenceNode::nstr("weak object reference");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> WeakReferenceNode_nstr_storage("weak object reference");
+QoreString& WeakReferenceNode::nstr = WeakReferenceNode_nstr_storage.value;

@@ -33,8 +33,11 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/qore_list_private.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreTrimOperatorNode::trim_str("trim operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreTrimOperatorNode_trim_str_storage("trim operator expression");
+QoreString& QoreTrimOperatorNode::trim_str = QoreTrimOperatorNode_trim_str_storage.value;
 
 // if del is true, then the returned QoreString*  should be trimd, if false, then it must not be
 QoreString* QoreTrimOperatorNode::getAsString(bool& del, int foff, ExceptionSink* xsink) const {

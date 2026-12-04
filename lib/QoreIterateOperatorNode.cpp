@@ -35,8 +35,11 @@
 #include "qore/intern/QoreListIterator.h"
 #include "qore/intern/SingleValueIterator.h"
 #include "qore/intern/QC_StringCharIterator.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreIterateOperatorNode::iterate_str("iterate operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreIterateOperatorNode_iterate_str_storage("iterate operator expression");
+QoreString& QoreIterateOperatorNode::iterate_str = QoreIterateOperatorNode_iterate_str_storage.value;
 
 static const QoreTypeInfo* get_abstract_iterator_type(const QoreTypeInfo* element_type) {
     if (!QC_ABSTRACTITERATOR) {

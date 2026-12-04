@@ -43,15 +43,19 @@
 #include <algorithm>
 #include <string>
 #include <vector>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 extern bool threads_initialized;
 
 #define QORE_SERIALIZE_DEBUGGING_OUTPUT 1
 
 #ifdef QORE_SERIALIZE_DEBUGGING_OUTPUT
-static QoreThreadLock debug_output_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> debug_output_lock_storage;
+static QoreThreadLock& debug_output_lock = debug_output_lock_storage.value;
 // the debug output can be used in a child process created with fork() (see QoreForkHandlers.h)
-static QoreForkThreadLock debug_output_fork_handler(debug_output_lock, QFLR_DEBUG_OUTPUT, "debug_output");
+static QoreNeverDestroyed<QoreForkThreadLock> debug_output_fork_handler(debug_output_lock, QFLR_DEBUG_OUTPUT,
+    "debug_output");
 #endif
 
 #define QORE_QUICK_TIMESTAMP_LOG

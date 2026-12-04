@@ -49,7 +49,7 @@ protected:
 
     DLLLOCAL QoreValue evalLexical(bool& needs_deref, ExceptionSink* xsink) const;
 
-    DLLLOCAL static QoreString push_str;
+    DLLLOCAL static QoreString& push_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

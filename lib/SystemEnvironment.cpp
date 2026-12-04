@@ -40,6 +40,7 @@
 #include <cstring>
 #include <pthread.h>
 #include <string>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 SystemEnvironment SysEnv;
 
@@ -306,7 +307,8 @@ bool qore_dbg_env_lock_held_by_current_thread() {
 #endif
 
 // makes the lock usable in child processes created with fork(), by Qore or any other code in the process
-static QoreEnvForkHandler qore_env_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+static QoreNeverDestroyed<QoreEnvForkHandler> qore_env_fork_handler;
 
 SystemEnvironment::SystemEnvironment() {
 }

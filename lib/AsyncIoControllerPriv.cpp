@@ -64,6 +64,7 @@
 #include <limits>
 #include <memory>
 #include <unistd.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 //! the deadline of an operation's timeout; saturated, as the timeout can be up to the largest int (qore#6212)
 static inline int64 qore_io_timeout_date_us(int64 now_us, int64 timeout_us) {
@@ -121,7 +122,9 @@ int qore_async_io_deadline_to_poll_timeout_ms(int64 deadline_us, int64 now_us) {
 }
 
 // --- Global singleton state ---
-static QoreThreadLock aio_singleton_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> aio_singleton_lock_storage;
+static QoreThreadLock& aio_singleton_lock = aio_singleton_lock_storage.value;
 static AsyncIoControllerPriv* aio_singleton = nullptr;
 static QoreObject* aio_singleton_obj = nullptr;
 
@@ -153,7 +156,8 @@ public:
     }
 };
 
-AsyncIoSingletonForkHandler aio_singleton_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<AsyncIoSingletonForkHandler> aio_singleton_fork_handler;
 }
 
 //! Program cleanup callback: cancel all async I/O operations belonging to the program being destroyed

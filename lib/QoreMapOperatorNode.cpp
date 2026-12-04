@@ -39,8 +39,11 @@
 #include "qore/intern/qore_list_private.h"
 
 #include <memory>
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreMapOperatorNode::map_str("map operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreMapOperatorNode_map_str_storage("map operator expression");
+QoreString& QoreMapOperatorNode::map_str = QoreMapOperatorNode_map_str_storage.value;
 
 static void set_analysis_map(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,

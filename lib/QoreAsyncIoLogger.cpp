@@ -39,13 +39,17 @@
 #endif
 #include <pthread.h>
 #include <cstring>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 std::atomic<int> qore_async_io_logger_count{0};
 
-static QoreThreadLock async_io_logger_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> async_io_logger_lock_storage;
+static QoreThreadLock& async_io_logger_lock = async_io_logger_lock_storage.value;
 static QoreLoggerBridge* async_io_logger = nullptr;
 // the logger can be set in a child process created with fork() (see QoreForkHandlers.h)
-static QoreForkThreadLock async_io_logger_fork_handler(async_io_logger_lock, QFLR_LEAF, "async_io_logger");
+static QoreNeverDestroyed<QoreForkThreadLock> async_io_logger_fork_handler(async_io_logger_lock, QFLR_LEAF,
+    "async_io_logger");
 
 void qore_set_async_io_logger(QoreObject* logger_obj, ExceptionSink* xsink) {
     // Type safety is enforced at the Qore level via *LoggerInterfaceBase parameter type

@@ -79,6 +79,7 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 // Static session ID counter
 std::atomic<int64_t> QuicSession::next_session_id_{1};
@@ -405,7 +406,8 @@ std::string QuicSession::getCipherVersion() const {
 static std::mutex quic_test_settings_m;
 // a leaf lock: its holder takes no other lock, and the references to sessions that it collects are released after it;
 // a test process can fork (see QoreForkHandlers.h)
-static QoreForkStdMutex quic_test_settings_fork_handler(quic_test_settings_m, QFLR_LEAF, "quic_test_settings");
+static QoreNeverDestroyed<QoreForkStdMutex> quic_test_settings_fork_handler(quic_test_settings_m, QFLR_LEAF,
+    "quic_test_settings");
 //! Signaled when quic_test_settings_waiters changes
 static std::condition_variable quic_test_settings_cond;
 //! True while the server's SETTINGS are held back from client sessions
@@ -3415,7 +3417,7 @@ void QuicSession::closeIdleLocked() {
 static std::mutex quic_test_idle_close_lock;
 static std::string quic_test_idle_close_last_token;
 // a leaf lock: its holder only compares and copies the string; a test process can fork (see QoreForkHandlers.h)
-static QoreForkStdMutex quic_test_idle_close_fork_handler(quic_test_idle_close_lock, QFLR_LEAF,
+static QoreNeverDestroyed<QoreForkStdMutex> quic_test_idle_close_fork_handler(quic_test_idle_close_lock, QFLR_LEAF,
     "quic_test_idle_close_at_submit");
 
 //! Test hook: idle-closes the session of the next client request submitted after QORE_QUIC_TEST_IDLE_CLOSE_AT_SUBMIT

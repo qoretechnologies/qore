@@ -30,8 +30,11 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreStatementTemps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreModuloEqualsOperatorNode::op_str("%= operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreModuloEqualsOperatorNode_op_str_storage("%= operator expression");
+QoreString& QoreModuloEqualsOperatorNode::op_str = QoreModuloEqualsOperatorNode_op_str_storage.value;
 
 int QoreModuloEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     return parseInitIntLValue("%=", parse_context);

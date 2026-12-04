@@ -43,6 +43,7 @@
 #include <vector>
 #include <pthread.h>
 #include <unistd.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 DLLLOCAL const pthread_mutexattr_t* qore_recursive_mutex_attr();
 
@@ -512,7 +513,8 @@ public:
     }
 };
 
-CacheStripesForkHandler cache_stripes_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<CacheStripesForkHandler> cache_stripes_fork_handler;
 }
 
 std::mutex& qore_cache_stripe_lock(const void* obj) {

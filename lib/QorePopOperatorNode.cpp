@@ -30,8 +30,11 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QorePopOperatorNode::pop_str("pop operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QorePopOperatorNode_pop_str_storage("pop operator expression");
+QoreString& QorePopOperatorNode::pop_str = QorePopOperatorNode_pop_str_storage.value;
 
 QoreValue QorePopOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     //printd(5, "QorePopOperatorNode::evalImpl(%p, isEvent=%d)\n", exp, xsink->isEvent());

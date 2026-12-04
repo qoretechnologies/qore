@@ -66,6 +66,7 @@
 
 #include <cassert>
 #include <cstring>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 //! QORE_DISABLE_DIRECT_OBJECT_CALLS, read once when the library is loaded (testing only; see
 //! qore_direct_object_calls_disabled())
@@ -765,9 +766,11 @@ struct NoEdgeCut {
 
 
 // global class ID sequence
-DLLLOCAL Sequence classIDSeq(1);
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<Sequence> classIDSeq_storage(1);
+DLLLOCAL Sequence& classIDSeq = classIDSeq_storage.value;
 // class IDs can be allocated in a child process created with fork() (see QoreForkHandlers.h)
-static QoreForkThreadLock class_id_fork_handler(classIDSeq, QFLR_LEAF, "class_ids");
+static QoreNeverDestroyed<QoreForkThreadLock> class_id_fork_handler(classIDSeq, QFLR_LEAF, "class_ids");
 
 uint64_t qore_class_next_allocation_id() {
     static std::atomic<uint64_t> seq{0};
@@ -811,7 +814,8 @@ public:
     }
 };
 
-ClassDataLocksForkHandler class_data_locks_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<ClassDataLocksForkHandler> class_data_locks_fork_handler;
 }
 
 static std::atomic<uint64_t> qore_method_dispatch_epoch{1};
@@ -9535,8 +9539,8 @@ static const QoreClass* getStackClass() {
 //! serializes the API's member additions with the marking of classes as reachable (issue #6422)
 static std::mutex qore_class_member_add_lock;
 //! a child of fork() gets the lock free (qore#7554); its holders add a member, which takes leaf locks
-static QoreForkStdMutex qore_class_member_add_fork_handler(qore_class_member_add_lock, QFLR_CLASS_MEMBER_ADD,
-    "class_member_add");
+static QoreNeverDestroyed<QoreForkStdMutex> qore_class_member_add_fork_handler(qore_class_member_add_lock,
+    QFLR_CLASS_MEMBER_ADD, "class_member_add");
 
 //! the builtin classes committed into a namespace during the module initialization running in this thread, which
 //! become reachable when it returns (QoreModuleInitClassesHelper), or nullptr outside a module's initialization

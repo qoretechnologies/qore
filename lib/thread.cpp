@@ -156,6 +156,7 @@
 #include <sys/event.h>
 #elif defined(__linux__)
 #include <sys/eventfd.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #endif
 #endif
 
@@ -207,8 +208,8 @@ struct QoreDbgFinishHold {
 };
 static QoreDbgFinishHold* dbg_finish_hold = new QoreDbgFinishHold;
 //! the mutex is a process-wide lock: a child of fork() gets it unlocked (qore#6543; see design/fork-handlers.md)
-static QoreForkStdMutex dbg_finish_hold_fork_handler{dbg_finish_hold->m, QFLR_LEAF, "dbg_finish_hold", QFLM_ACQUIRE,
-    {&dbg_finish_hold->cv}};
+static QoreNeverDestroyed<QoreForkStdMutex> dbg_finish_hold_fork_handler(dbg_finish_hold->m, QFLR_LEAF,
+    "dbg_finish_hold", QFLM_ACQUIRE, std::initializer_list<std::condition_variable*>{&dbg_finish_hold->cv});
 
 //! Releases a held finishing thread when the static objects of this file are destroyed (issue #6405)
 /** Declared before thread_counter, so that it is destroyed after it: a thread that exit() left finishing then uses
@@ -244,8 +245,8 @@ struct QoreDbgStartHold {
 };
 static QoreDbgStartHold* dbg_start_hold = new QoreDbgStartHold;
 //! the mutex is a process-wide lock: a child of fork() gets it unlocked (qore#6543; see design/fork-handlers.md)
-static QoreForkStdMutex dbg_start_hold_fork_handler{dbg_start_hold->m, QFLR_LEAF, "dbg_start_hold", QFLM_ACQUIRE,
-    {&dbg_start_hold->cv}};
+static QoreNeverDestroyed<QoreForkStdMutex> dbg_start_hold_fork_handler(dbg_start_hold->m, QFLR_LEAF,
+    "dbg_start_hold", QFLM_ACQUIRE, std::initializer_list<std::condition_variable*>{&dbg_start_hold->cv});
 
 //! Holds a thread that has been started, before it registers, if a hold is armed (qore#6469)
 static void qore_dbg_hold_thread_start() {
@@ -308,7 +309,9 @@ const pthread_mutexattr_t* qore_recursive_mutex_attr() {
     return &ma_recursive;
 }
 
-QoreThreadLock stack_lck;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> stack_lck_storage;
+QoreThreadLock& stack_lck = stack_lck_storage.value;
 // 8MB default thread stack size
 #define STACK_SIZE (8 * 1024 * 1024)
 // issue #4392: the additional stack guard of the primary thread
@@ -325,7 +328,9 @@ constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls{QORE
 // default thread creation attribute
 QorePThreadAttr ta_default;
 
-DLLLOCAL QoreThreadList thread_list;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadList> thread_list_storage;
+DLLLOCAL QoreThreadList& thread_list = thread_list_storage.value;
 
 DLLLOCAL QoreClass* initThreadPoolClass(QoreNamespace& ns);
 
@@ -696,7 +701,9 @@ static_assert(sizeof(ThreadReferenceResolutionStack) == 6 * sizeof(void*), "Thre
 
 // for user TLD
 typedef std::map<int, q_user_tld> u_tld_map_t;
-static Sequence u_tld_seq;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<Sequence> u_tld_seq_storage;
+static Sequence& u_tld_seq = u_tld_seq_storage.value;
 
 //! A thread's value of a thread_local variable, in its map (ThreadData::tlvmap)
 struct ThreadLocalVarValue {
@@ -815,8 +822,11 @@ struct ThreadLocalVarRegistry {
     }
 };
 
-ThreadLocalVarRegistry tlv_registry;
-QoreForkThreadLock tlv_registry_fork_handler(tlv_registry.lck, QFLR_LEAF, "thread_local_vars");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ThreadLocalVarRegistry> tlv_registry_storage;
+ThreadLocalVarRegistry& tlv_registry = tlv_registry_storage.value;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreForkThreadLock> tlv_registry_fork_handler(tlv_registry.lck, QFLR_LEAF, "thread_local_vars");
 
 std::atomic<uint64_t> tlv_serial_counter{0};
 }
@@ -3200,8 +3210,9 @@ static std::mutex qore_type_wait_entry_lock;
 static std::condition_variable qore_type_wait_entry_cond;
 //! a process-wide lock: a thread that enters a quiescent wait at the moment of fork() holds it, and the child's first
 //! quiescent wait waited forever for it (qore#7549; see design/fork-handlers.md)
-static QoreForkStdMutex qore_type_wait_entry_fork_handler{qore_type_wait_entry_lock, QFLR_TYPE_WAIT_ENTRY,
-    "type_wait_entry", QFLM_ACQUIRE, {&qore_type_wait_entry_cond}};
+static QoreNeverDestroyed<QoreForkStdMutex> qore_type_wait_entry_fork_handler(qore_type_wait_entry_lock,
+    QFLR_TYPE_WAIT_ENTRY, "type_wait_entry", QFLM_ACQUIRE,
+    std::initializer_list<std::condition_variable*>{&qore_type_wait_entry_cond});
 
 //! returns the waits that a thread entered, or -1 if there is no such thread; qore_type_wait_entry_lock is held
 static int64 qore_type_dbg_wait_entries_locked(int tid) {
@@ -8422,7 +8433,8 @@ public:
     }
 };
 
-QoreFastEntryRegistryForkHandler qore_fast_entry_registry_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreFastEntryRegistryForkHandler> qore_fast_entry_registry_fork_handler;
 
 //! calls \a f with the TID, the depth and the Program of each record in use; \a f returns true to stop
 /** Called with the lock of the Program checked held: the registry's lock is taken after it
@@ -22246,12 +22258,13 @@ public:
     }
 };
 
-QoreThreadListForkHandler thread_list_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreThreadListForkHandler> thread_list_fork_handler;
 QoreThreadCountersForkHandler thread_counters_fork_handler;
 QoreCondWakerForkHandler cond_waker_fork_handler;
 QoreThreadReaperForkHandler thread_reaper_fork_handler;
-QoreForkThreadLock stack_lck_fork_handler(stack_lck, QFLR_STACK, "stack_lck");
-QoreForkThreadLock u_tld_seq_fork_handler(u_tld_seq, QFLR_LEAF, "u_tld_seq");
+QoreNeverDestroyed<QoreForkThreadLock> stack_lck_fork_handler(stack_lck, QFLR_STACK, "stack_lck");
+QoreNeverDestroyed<QoreForkThreadLock> u_tld_seq_fork_handler(u_tld_seq, QFLR_LEAF, "u_tld_seq");
 }
 
 void qore_stop_cond_waker() {
@@ -23035,7 +23048,9 @@ int qore_cancel_thread(int tid, const char* reason) {
 }
 
 #ifdef DEBUG
-static QoreThreadLock dbg_thread_visibility_hook_lck;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> dbg_thread_visibility_hook_lck_storage;
+static QoreThreadLock& dbg_thread_visibility_hook_lck = dbg_thread_visibility_hook_lck_storage.value;
 static ResolvedCallReferenceNode* dbg_thread_visibility_hook = nullptr;
 
 void qore_dbg_set_thread_visibility_hook(const ResolvedCallReferenceNode* code) {

@@ -37,6 +37,7 @@
 #include "qore/intern/qore_list_private.h"
 
 #include <memory>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class StrictBooleanMapSelectOperatorNode : public QoreMapSelectOperatorNode {
@@ -62,7 +63,9 @@ FunctionalOperatorInterface* QoreMapSelectOperatorNode::getFunctionalIteratorImp
 }
 
 
-QoreString QoreMapSelectOperatorNode::map_str("map select operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreMapSelectOperatorNode_map_str_storage("map select operator expression");
+QoreString& QoreMapSelectOperatorNode::map_str = QoreMapSelectOperatorNode_map_str_storage.value;
 
 // if del is true, then the returned QoreString * should be mapd, if false, then it must not be
 QoreString *QoreMapSelectOperatorNode::getAsString(bool &del, int foff, ExceptionSink *xsink) const {

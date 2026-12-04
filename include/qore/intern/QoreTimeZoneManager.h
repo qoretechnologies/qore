@@ -981,6 +981,6 @@ public:
     DLLLOCAL static int checkRegion(const QoreString& region, bool is_path, ExceptionSink* xsink);
 };
 
-DLLLOCAL extern QoreTimeZoneManager QTZM;
+DLLLOCAL extern QoreTimeZoneManager& QTZM;
 
 #endif

@@ -31,8 +31,12 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreTransliterationOperatorNode::op_str("transliteration (=~ tr///) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreTransliterationOperatorNode_op_str_storage(
+    "transliteration (=~ tr///) operator expression");
+QoreString& QoreTransliterationOperatorNode::op_str = QoreTransliterationOperatorNode_op_str_storage.value;
 
 QoreValue QoreTransliterationOperatorNode::evalImpl(bool& needs_deref, ExceptionSink *xsink) const {
     // get ptr to current value (lvalue is locked for the scope of the LValueHelper object)

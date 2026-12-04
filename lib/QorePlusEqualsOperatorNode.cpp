@@ -37,8 +37,11 @@
 #include "qore/intern/QoreIRInterpreter.h"
 
 #include <optional>
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QorePlusEqualsOperatorNode::op_str("+= operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QorePlusEqualsOperatorNode_op_str_storage("+= operator expression");
+QoreString& QorePlusEqualsOperatorNode::op_str = QorePlusEqualsOperatorNode_op_str_storage.value;
 
 namespace {
 // how the += operator treats an lvalue type that does not hold a list at parse time
