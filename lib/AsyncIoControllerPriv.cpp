@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreSocketObject.h>
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/Http2Session.h"
@@ -64,7 +65,6 @@
 #include <limits>
 #include <memory>
 #include <unistd.h>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 //! the deadline of an operation's timeout; saturated, as the timeout can be up to the largest int (qore#6212)
 static inline int64 qore_io_timeout_date_us(int64 now_us, int64 timeout_us) {

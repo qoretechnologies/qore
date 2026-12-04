@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreLoggerBridge.h"
 #include "qore/intern/QoreAsyncIoLogger.h"
 #include "qore/intern/QoreForkHandlers.h"
@@ -39,7 +40,6 @@
 #endif
 #include <pthread.h>
 #include <cstring>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 std::atomic<int> qore_async_io_logger_count{0};
 

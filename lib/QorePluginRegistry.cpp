@@ -8,6 +8,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreBufferNode.h>
 #include <qore/QorePluginLLVM.h>
 #include <qore/QorePluginType.h>
@@ -34,7 +35,6 @@
 #include <sstream>
 #include <string>
 #include <vector>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 

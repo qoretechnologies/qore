@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreSandboxProvenance.h"
@@ -46,7 +47,6 @@
 #include <map>
 #include <mutex>
 #include <condition_variable>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // ---------------------------------------------------------------------------------------------------------------
 // Runtime scan accounting and scan waits; see design/dgc.md "Diagnosing scan contention"

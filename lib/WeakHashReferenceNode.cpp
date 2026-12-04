@@ -30,12 +30,12 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/QoreHashNodeIntern.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> WeakHashReferenceNode_nstr_storage("weak hash reference");

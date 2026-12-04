@@ -29,8 +29,8 @@
 */
 
 #include <qore/Qore.h>
-#include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreStatementTemps.h"
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> QoreRegexNMatchOperatorNode_op_str_storage(

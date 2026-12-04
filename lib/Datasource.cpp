@@ -32,6 +32,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreBufferNode.h>
 #include "qore/intern/qore_dbi_private.h"
 #include "qore/intern/qore_ds_private.h"
@@ -54,7 +55,6 @@
 #include <optional>
 #include <string>
 #include <vector>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 enum class DbiTypedStorage {

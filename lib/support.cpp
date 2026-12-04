@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreForkHandlers.h"
@@ -43,7 +44,6 @@
 #include <algorithm>
 #include <string>
 #include <vector>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 extern bool threads_initialized;
 

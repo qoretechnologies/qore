@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -39,7 +40,6 @@
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/LocalVar.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> QoreHashObjectDereferenceOperatorNode_op_str_storage(

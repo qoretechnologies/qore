@@ -29,10 +29,10 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <cmath>
 #include "qore/intern/QoreStatementTemps.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> QoreLogicalComparisonOperatorNode_logical_comparison_str_storage(

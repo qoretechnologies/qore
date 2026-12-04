@@ -30,6 +30,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/EncryptionTransforms.h"
 #include "qore/intern/ql_crypto.h"
 #include "qore/intern/QoreHashNodeIntern.h"
@@ -312,7 +313,6 @@ Transform* EncryptionTransforms::getCryptoTransform(const char* cipher, bool do_
 #include <openssl/encoder.h>
 #include <openssl/decoder.h>
 #include <openssl/safestack.h>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 /* Checks to see if algorithms are fetchable */
 #define IS_FETCHABLE(type, TYPE)                                \

@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/qore_string_private.h"
@@ -40,7 +41,6 @@
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreAOTBinary.h"
 #include "qore/intern/ParseNode.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 // Keep concrete bases so the IR slot-coverage guard can follow each lexical operator to its operand.

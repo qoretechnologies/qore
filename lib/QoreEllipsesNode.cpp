@@ -29,8 +29,8 @@
 */
 
 #include <qore/Qore.h>
-#include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/qore_program_private.h"
 
 // ASCII text without an encoding, which is the text of every default encoding (they are compatible with ASCII): a
 // static QoreString otherwise takes the default encoding of the time of its initialization, which depends on the order
