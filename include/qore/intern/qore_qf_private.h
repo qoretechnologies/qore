@@ -1175,10 +1175,15 @@ struct qore_qf_private {
 #ifdef DARWIN
         if (rc > 0) {
             clearFifoEndRead(seq);
-        } else if (!rc && limit && !fifo_end_read && qore_fd_poll_misses_hangup(fd)) {
-            fifo_end_read = true;
-            qore_fifo_end_read_set(fd);
-            // the read returned the end: the other Files of the pipe that were open take it (qore#8413)
+        } else if (!rc && limit && namedPipeRead()) {
+            if (!fifo_end_read) {
+                fifo_end_read = true;
+                qore_fifo_end_read_set(fd);
+            }
+            // the read returned the end: the other Files of the pipe that were open take it (qore#8413).  Every read
+            // that returns the end records it, also one of a File whose flag is still set from an earlier end: the
+            // end of a later writer is a new one, which the other Files did not see, as a read of data since forgot
+            // the earlier one
             qore_fifo_pipe_end_read_record(fd);
         }
 #else

@@ -183,6 +183,15 @@ std::atomic<uint64_t> fifo_seq{0};
 struct QoreFifoNotifyPipe {
     int read_fd = -1;
     int write_fd = -1;
+    //! the fork generation of the process that made the pipe (see qore_fork_get_generation()): in a child created
+    //! with fork(), the fork handler has closed the pipe without touching this thread-local object (a first access
+    //! to it could allocate there), so a pipe of an earlier generation is not used or closed again
+    unsigned generation = 0;
+
+    //! returns true if the pipe was made in this process
+    bool isOwn() const {
+        return read_fd >= 0 && generation == qore_fork_get_generation();
+    }
 
     ~QoreFifoNotifyPipe() {
         reset(true);
@@ -190,7 +199,10 @@ struct QoreFifoNotifyPipe {
 
     //! closes the pipe; @p forget also removes it from fifo_notify_pipes(), which takes the lock
     void reset(bool forget) noexcept {
-        if (read_fd < 0) {
+        if (!isOwn()) {
+            // none, or one that a child's fork handler has closed: its numbers can belong to other files now
+            read_fd = -1;
+            write_fd = -1;
             return;
         }
         if (forget) {
@@ -209,9 +221,12 @@ struct QoreFifoNotifyPipe {
 
     //! returns true if the pipe is there, making it if needed
     bool get() {
-        if (read_fd >= 0) {
+        if (isOwn()) {
             return true;
         }
+        // none, or one that a child's fork handler has closed (see generation)
+        read_fd = -1;
+        write_fd = -1;
         int fds[2];
         if (pipe(fds)) {
             return false;
@@ -236,6 +251,7 @@ struct QoreFifoNotifyPipe {
         }
         read_fd = fds[0];
         write_fd = fds[1];
+        generation = qore_fork_get_generation();
         return true;
     }
 
@@ -252,7 +268,8 @@ thread_local QoreFifoNotifyPipe fifo_notify_pipe;
 //! the fork handler of the lock, which also cleans up the waits in a child created with fork()
 /** The child has only the thread that called fork(): the waiters and the notification pipes of the other threads
     are gone, and the forking thread's pipe is shared with the parent's thread, whose signal it could take.  So the
-    child forgets the waiters, closes every notification pipe, and the forking thread makes a new one at its next wait.
+    child forgets the waiters and closes every notification pipe, and the forking thread makes a new one at its next
+    wait (its pipe is from an earlier fork generation then; see QoreFifoNotifyPipe).
     A leaf lock: its holders only update the registries and call fstat()
 */
 class QoreFifoForkHandler : public QoreForkStdMutex {
@@ -272,8 +289,8 @@ public:
             ::close(p.second);
         }
         fifo_notify_pipes().clear();
-        fifo_notify_pipe.read_fd = -1;
-        fifo_notify_pipe.write_fd = -1;
+        // the forking thread's own pipe is among those closed; its thread-local object is not touched here, as a
+        // first access to it could allocate: its fork generation makes it make a new one (see QoreFifoNotifyPipe)
     }
 };
 
