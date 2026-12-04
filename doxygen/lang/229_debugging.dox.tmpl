@@ -547,8 +547,8 @@ qdbg-remote localhost:8001 < commands.txt
 
     - A breakpoint is on a statement, so an expression with more than one call, such as <tt>f(g(x))</tt>, has one
       breakpoint location.
-    - Data breakpoints (see @ref debugging_data_breakpoints) watch changes only, not reads, and not the members of
-      objects, closure-bound variables or \c thread_local variables; they have no conditions or hit conditions.
+    - Data breakpoints (see @ref debugging_data_breakpoints) watch changes only, not reads, and cannot watch
+      \c thread_local variables.
     - Jumping to a line and restarting a frame
       (<a href="https://github.com/qoretechnologies/qore/issues/5566">issue 5566</a>) are not supported.
     - AOT-compiled code gets complete debug support only when it is compiled with <tt>qcc -g</tt>: code compiled
