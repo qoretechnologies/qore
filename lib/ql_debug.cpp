@@ -19724,7 +19724,8 @@ public:
             if (output.getType() == NT_HASH) {
                 QoreValue tv = output.get<const QoreHashNode>()->getKeyValue("tag");
                 if (tv.getType() == NT_STRING) {
-                    tag = tv.get<const QoreStringNode>()->c_str();
+                    QoreStringDataHelper s(tv);
+                    tag.assign(s.c_str(), s.size());
                 }
             }
             record(tag);
