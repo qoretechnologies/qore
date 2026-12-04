@@ -243,16 +243,18 @@ class DataFrameCsvAutoDateTest inherits QUnit::Test {
         df = DataFrame::DataFrame::readCSV(writeFile("a,b\n2026-12-04T15:30:00Z,PT1S\nx,2026-12-04T15:30:00Z\n"));
         assertEq(("string", "string"), df.dtypes());
 
-        # a field after the 100 rows that infer the type of the column that is not a date is null
+        # a field after row 100 that is not a date widens the column to string without dropping data (qore#8522)
         string body = "d\n";
         for (int i = 0; i < 150; ++i) {
             body += i == 120 ? "x\n" : "1970-01-01T00:00:00Z\n";
         }
-        list<auto> l = DataFrame::DataFrame::readCSV(writeFile(body)).getColumn("d");
+        df = DataFrame::DataFrame::readCSV(writeFile(body));
+        assertEq(("string",), df.dtypes());
+        list<auto> l = df.getColumn("d");
         assertEq(150, l.size());
-        assertEq(NOTHING, l[120]);
-        assertEq(0, l[119].getEpochMicroseconds());
-        assertEq(0, l[121].getEpochMicroseconds());
+        assertEq("x", l[120]);
+        assertEq("1970-01-01T00:00:00Z", l[119]);
+        assertEq("1970-01-01T00:00:00Z", l[121]);
     }
 
     autoTest() {

@@ -24,6 +24,7 @@
 #include <limits>
 #include <locale>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -346,7 +347,23 @@ public:
     static constexpr size_t BufSize = 65536;
 
     CsvRecordReader(std::ifstream& stream, const std::string& path, char sep, char quote)
-            : stream(stream), path(path), sep(sep), quote(quote), buf(std::make_unique<char[]>(BufSize)) {
+            : stream(&stream), path(path), sep(sep), quote(quote), buf(std::make_unique<char[]>(BufSize)),
+              buf_ptr(buf.get()) {
+    }
+
+    //! Zero-copy memory-buffer constructor for Pass 2 replay of non-seekable streams (qore#8522)
+    CsvRecordReader(const char* data, size_t data_len, const std::string& path, char sep, char quote)
+            : stream(nullptr), path(path), sep(sep), quote(quote), buf_ptr(data), len(data_len), eof(true) {
+    }
+
+    //! Returns the exact number of raw bytes consumed from the underlying stream so far
+    int64_t bytesConsumed() const {
+        return total_consumed;
+    }
+
+    //! Starts capturing all subsequent consumed raw bytes into \a out (for non-seekable Pass 1)
+    void startCapture(std::string* out) {
+        capture = out;
     }
 
     //! Reads one CSV record into \a fields.
@@ -473,17 +490,17 @@ public:
 
 private:
     bool fillBuffer(ExceptionSink* xsink) {
-        if (eof) {
+        if (!stream || eof) {
             return false;
         }
-        stream.read(buf.get(), static_cast<std::streamsize>(BufSize));
-        std::streamsize n = stream.gcount();
+        stream->read(buf.get(), static_cast<std::streamsize>(BufSize));
+        std::streamsize n = stream->gcount();
         if (n > 0) {
             pos = 0;
             len = static_cast<size_t>(n);
             return true;
         }
-        if (stream.bad()) {
+        if (stream->bad()) {
             xsink->raiseException("DATAFRAME-IO-ERROR",
                 "error reading CSV file '%s': %s", path.c_str(), strerror(errno));
             eof = true;
@@ -497,31 +514,38 @@ private:
         if (pos >= len && !fillBuffer(xsink)) {
             return false;
         }
-        c = buf[pos];
+        c = buf_ptr[pos];
         return true;
     }
 
     void consumeChar() {
         assert(pos < len);
+        if (capture) {
+            capture->push_back(buf_ptr[pos]);
+        }
         ++pos;
+        ++total_consumed;
     }
 
     bool nextChar(char& c, ExceptionSink* xsink) {
         if (!peekChar(c, xsink)) {
             return false;
         }
-        ++pos;
+        consumeChar();
         return true;
     }
 
-    std::ifstream& stream;
+    std::ifstream* stream;
     const std::string& path;
     char sep;
     char quote;
     std::unique_ptr<char[]> buf;
+    const char* buf_ptr = nullptr;
     size_t pos = 0;
     size_t len = 0;
     bool eof = false;
+    int64_t total_consumed = 0;
+    std::string* capture = nullptr;
     int64_t record_num = 0;
     int64_t line_num = 1;
 };
@@ -645,40 +669,59 @@ static bool isNullString(const std::string& s, const std::string& null_string) {
     return false;
 }
 
-//! The type of a column of a CSV file, as inferred from a sample of its fields
+//! The type of a column of a CSV file, as inferred from its fields
 struct CsvColumnType {
     ColumnType type;
     //! true for a date column of durations
     bool duration = false;
 };
 
-//! Infer column type from a sample of string values
-/** A column of integers is an int column, of integers and floats a float column, of the ISO-8601 dates that
-    writeCSV() writes a date column, of the ISO-8601 durations in seconds that it writes a date column of durations
-    (qore#8502), of the texts "true" and "false" that writeCSV() writes for a boolean a boolean column (qore#8506),
-    and any other column is a string column; null values are left out.
+//! Largest integer magnitude exactly representable in IEEE 754 binary64 (2^53)
+static constexpr int64_t MaxExactDoubleInt = INT64_C(1) << 53;
+
+//! Incremental column type inference state across all rows of a CSV file (qore#8522)
+/** A column of integers is an int column, of integers (within +/-2^53) and floats a float column, of the ISO-8601
+    dates that writeCSV() writes a date column, of the ISO-8601 durations in seconds that it writes a date column of
+    durations (qore#8502), of the texts "true" and "false" that writeCSV() writes for a boolean a boolean column
+    (qore#8506), and any other column is a string column; null values are left out.
 */
-static CsvColumnType inferCsvColumnType(const std::vector<std::string>& values,
-        const std::string& null_string) {
+struct CsvColumnInference {
     bool all_int = true;
     bool all_float = true;
     bool all_date = true;
     bool all_duration = true;
     bool all_bool = true;
     bool has_non_null = false;
+    //! true if an int64 with |v| > 2^53 was seen (cannot widen to float64 without losing precision)
+    bool has_imprecise_int = false;
 
-    for (const auto& v : values) {
-        if (isNullString(v, null_string)) {
-            continue;
+    //! Returns true once no typed candidate remains (column has widened to STRING)
+    bool isString() const {
+        return !all_int && !all_float && !all_date && !all_duration && !all_bool;
+    }
+
+    //! Observes a single raw field value
+    void observe(const std::string& v, const std::string& null_string) {
+        if (isString() || isNullString(v, null_string)) {
+            return;
         }
         has_non_null = true;
 
         int64_t ival;
-        if (all_int && !tryParseInt(v, ival)) {
-            all_int = false;
+        if (all_int || (all_float && !has_imprecise_int)) {
+            if (tryParseInt(v, ival)) {
+                if (ival < -MaxExactDoubleInt || ival > MaxExactDoubleInt) {
+                    has_imprecise_int = true;
+                }
+            } else {
+                all_int = false;
+            }
         }
         double fval;
         if (all_float && !tryParseFloat(v, fval)) {
+            all_float = false;
+        }
+        if (!all_int && has_imprecise_int) {
             all_float = false;
         }
         if (all_date && !tryParseCsvDate(v, ival)) {
@@ -691,32 +734,31 @@ static CsvColumnType inferCsvColumnType(const std::vector<std::string>& values,
         if (all_bool && !tryParseCsvBool(v, bval)) {
             all_bool = false;
         }
+    }
 
-        if (!all_int && !all_float && !all_date && !all_duration && !all_bool) {
-            return {ColumnType::STRING};
+    //! Resolves the final inferred column type after observing all rows
+    CsvColumnType finalize() const {
+        if (!has_non_null) {
+            return {ColumnType::FLOAT64};  // all null -> default to float
         }
+        if (all_int) {
+            return {ColumnType::INT64};
+        }
+        if (all_float) {
+            return {ColumnType::FLOAT64};
+        }
+        if (all_date) {
+            return {ColumnType::DATE};
+        }
+        if (all_duration) {
+            return {ColumnType::DATE, true};
+        }
+        if (all_bool) {
+            return {ColumnType::BOOL};
+        }
+        return {ColumnType::STRING};
     }
-
-    if (!has_non_null) {
-        return {ColumnType::FLOAT64};  // all null → default to float
-    }
-    if (all_int) {
-        return {ColumnType::INT64};
-    }
-    if (all_float) {
-        return {ColumnType::FLOAT64};
-    }
-    if (all_date) {
-        return {ColumnType::DATE};
-    }
-    if (all_duration) {
-        return {ColumnType::DATE, true};
-    }
-    if (all_bool) {
-        return {ColumnType::BOOL};
-    }
-    return {ColumnType::STRING};
-}
+};
 
 // Ensure Eigen VectorXd has capacity for at least n elements (doubling strategy)
 static void ensureFloatCapacity(Eigen::VectorXd& vec, int64_t needed) {
@@ -765,9 +807,8 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
         return;
     }
 
-    // a field after the sample that is not a value of the type of its column is null, with the value of a null cell
-    // of the type, as an empty field is (qore#8505): an integer out of the range of an int64 and a float out of the
-    // range of a double are not values of their type, as strtoll() and strtod() set ERANGE for them
+    // defensive fallback if a field unexpectedly fails to parse in Pass 2 (for example, if the file was
+    // modified in place between Pass 1 and Pass 2): store a null cell with the type's null sentinel
     switch (cd.type) {
         case ColumnType::INT64: {
             int64_t val;
@@ -813,6 +854,43 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
             break;
     }
 }
+
+#ifdef DEBUG
+static std::mutex g_csv_pass1_hook_mtx;
+static ResolvedCallReferenceNode* g_csv_pass1_hook = nullptr;
+
+QoreValue f_dbg_csv_set_pass1_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    ResolvedCallReferenceNode* new_cb = nullptr;
+    if (!v.isNullOrNothing()) {
+        new_cb = v.get<ResolvedCallReferenceNode>();
+        new_cb->ref();
+    }
+    ResolvedCallReferenceNode* old_cb = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_csv_pass1_hook_mtx);
+        old_cb = g_csv_pass1_hook;
+        g_csv_pass1_hook = new_cb;
+    }
+    if (old_cb) {
+        old_cb->deref(xsink);
+    }
+    return QoreValue();
+}
+
+void df_csv_clear_debug_hooks() {
+    ResolvedCallReferenceNode* old_cb = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_csv_pass1_hook_mtx);
+        old_cb = g_csv_pass1_hook;
+        g_csv_pass1_hook = nullptr;
+    }
+    if (old_cb) {
+        ExceptionSink xsink;
+        old_cb->deref(&xsink);
+    }
+}
+#endif
 
 QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNode* options,
         ExceptionSink* xsink) {
@@ -878,6 +956,9 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         return nullptr;
     }
 
+    // Detect seekability before CsvRecordReader buffers chunks from the stream
+    bool seekable = (file.tellg() != std::streampos(-1));
+
     CsvRecordReader reader(file, path, sep, quote_char);
     std::vector<std::string> tmp_fields;
     bool is_empty = false;
@@ -903,17 +984,30 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         }
     }
 
-    // --- Streaming two-phase approach ---
-    // Phase 1: Read a sample (first 100 rows) for type inference
-    static const int SAMPLE_SIZE = 100;
-    std::vector<std::vector<std::string>> sample_rows;
-    int64_t rows_read = 0;
+    // --- Streaming two-pass approach (qore#8522) ---
+    // Pass 1: Infer column types across all records read (up to max_rows), skipping nulls so a long null prefix
+    // never loses typed data and a later non-matching value widens the column type rather than dropping data.
+    // For seekable files this uses O(num_cols) memory; for non-seekable streams (e.g., pipes/FIFOs) raw data
+    // bytes are captured during Pass 1 and re-parsed zero-copy in Pass 2.
+    int64_t data_start_offset = reader.bytesConsumed();
+    std::string buffered_bytes;
+    if (!seekable) {
+        reader.startCapture(&buffered_bytes);
+    }
 
-    // the size is checked first, so that the record after the sample is not read here and lost (qore#8491)
-    while ((int64_t)sample_rows.size() < SAMPLE_SIZE
-            && (max_rows < 0 || rows_read < max_rows)) {
-        std::vector<std::string> fields;
-        if (!reader.readRecord(fields, is_empty, xsink)) {
+    size_t num_cols = 0;
+    std::vector<CsvColumnInference> inferences;
+    const std::string empty_field;
+    int64_t rows_seen = 0;
+    bool pass1_complete = true;
+
+    while (max_rows < 0 || rows_seen < max_rows) {
+        if ((rows_seen % 10000) == 0 && rows_seen > 0) {
+            if (qore_check_cancel(xsink, "reading CSV file")) {
+                return nullptr;
+            }
+        }
+        if (!reader.readRecord(tmp_fields, is_empty, xsink)) {
             if (*xsink) {
                 return nullptr;
             }
@@ -922,58 +1016,73 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         if (is_empty) {
             continue;
         }
-        sample_rows.push_back(std::move(fields));
-        ++rows_read;
+
+        if (rows_seen == 0) {
+            num_cols = tmp_fields.size();
+            if (col_names.empty()) {
+                for (size_t c = 0; c < num_cols; ++c) {
+                    col_names.push_back("col_" + std::to_string(c));
+                }
+            }
+            if (num_cols > col_names.size()) {
+                num_cols = col_names.size();
+            }
+            inferences.resize(num_cols);
+        }
+
+        bool all_string = true;
+        for (size_t c = 0; c < num_cols; ++c) {
+            const std::string& field = (c < tmp_fields.size()) ? tmp_fields[c] : empty_field;
+            inferences[c].observe(field, null_string);
+            if (!inferences[c].isString()) {
+                all_string = false;
+            }
+        }
+        ++rows_seen;
+
+        if (seekable && all_string && num_cols > 0) {
+            // Every column has already widened to STRING; no further inference needed on seekable files
+            pass1_complete = false;
+            break;
+        }
     }
 
-    if (sample_rows.empty()) {
+    if (rows_seen == 0) {
         return new QoreDataFrame();
     }
 
-    // Determine column count and names
-    size_t num_cols = sample_rows[0].size();
-    if (col_names.empty()) {
-        for (size_t c = 0; c < num_cols; ++c) {
-            col_names.push_back("col_" + std::to_string(c));
-        }
-    }
-    if (num_cols > col_names.size()) {
-        num_cols = col_names.size();
-    }
-
-    // Infer types from sample (transposed per-column view)
+    assert(inferences.size() == num_cols);
     std::vector<CsvColumnType> types(num_cols);
     for (size_t c = 0; c < num_cols; ++c) {
-        std::vector<std::string> sample_col;
-        sample_col.reserve(sample_rows.size());
-        for (const auto& row : sample_rows) {
-            sample_col.push_back(c < row.size() ? row[c] : "");
-        }
-        types[c] = inferCsvColumnType(sample_col, null_string);
+        types[c] = inferences[c].finalize();
     }
 
-    // Phase 2: Create column storage and populate from sample + stream remaining
-    auto* df = new QoreDataFrame();
+    // Pass 2: Create column storage and populate from file (or buffered_bytes if non-seekable)
+    std::unique_ptr<QoreDataFrame> df(new QoreDataFrame());
+    const size_t initial_reserve = static_cast<size_t>(rows_seen);
     for (size_t c = 0; c < num_cols; ++c) {
         auto cd = std::make_shared<ColumnData>();
         cd->type = types[c].type;
         cd->n_rows = 0;
+        cd->null_mask.reserve(initial_reserve);
         if (types[c].duration) {
             dataFrameSetDurationSchema(*cd);
         }
-        // Reserve for sample rows; columns grow dynamically after
         switch (types[c].type) {
             case ColumnType::INT64:
-                cd->int_data.reserve(sample_rows.size());
+                cd->int_data.reserve(initial_reserve);
+                break;
+            case ColumnType::FLOAT64:
+                ensureFloatCapacity(cd->float_data, rows_seen);
                 break;
             case ColumnType::STRING:
-                cd->str_data.reserve(sample_rows.size());
+                cd->str_data.reserve(initial_reserve);
                 break;
             case ColumnType::BOOL:
-                cd->bool_data.reserve(sample_rows.size());
+                cd->bool_data.reserve(initial_reserve);
                 break;
             case ColumnType::DATE:
-                cd->date_data.reserve(sample_rows.size());
+                cd->date_data.reserve(initial_reserve);
                 break;
             default:
                 break;
@@ -985,43 +1094,90 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         df->columns.push_back(std::move(col));
     }
 
-    // Populate from sample rows
-    for (const auto& row : sample_rows) {
-        for (size_t c = 0; c < num_cols; ++c) {
-            const std::string& field = (c < row.size()) ? row[c] : "";
-            appendFieldToColumn(*df->columns[c].data, field, null_string);
+    if (!seekable) {
+        CsvRecordReader mem_reader(buffered_bytes.data(), buffered_bytes.size(), path, sep, quote_char);
+        int64_t rows_read = 0;
+        while (rows_read < rows_seen) {
+            if ((rows_read % 10000) == 0 && rows_read > 0) {
+                if (qore_check_cancel(xsink, "reading CSV file")) {
+                    return nullptr;
+                }
+            }
+            if (!mem_reader.readRecord(tmp_fields, is_empty, xsink)) {
+                if (*xsink) {
+                    return nullptr;
+                }
+                break;
+            }
+            if (is_empty) {
+                continue;
+            }
+            for (size_t c = 0; c < num_cols; ++c) {
+                const std::string& field = (c < tmp_fields.size()) ? tmp_fields[c] : empty_field;
+                appendFieldToColumn(*df->columns[c].data, field, null_string);
+            }
+            ++rows_read;
         }
-    }
-    // Free sample memory
-    sample_rows.clear();
-    sample_rows.shrink_to_fit();
-
-    // Stream remaining rows directly into columns
-    while (max_rows < 0 || rows_read < max_rows) {
-        // Periodic cancellation check every 10K rows
-        if ((rows_read % 10000) == 0 && rows_read > 0) {
-            if (qore_check_cancel(xsink, "reading CSV file")) {
-                delete df;
-                return nullptr;
+        buffered_bytes.clear();
+        buffered_bytes.shrink_to_fit();
+    } else {
+#ifdef DEBUG
+        {
+            ResolvedCallReferenceNode* cb = nullptr;
+            {
+                std::lock_guard<std::mutex> lk(g_csv_pass1_hook_mtx);
+                cb = g_csv_pass1_hook;
+                g_csv_pass1_hook = nullptr;
+            }
+            if (cb) {
+                ValueHolder rv(cb->execValue(nullptr, xsink), xsink);
+                cb->deref(xsink);
+                if (*xsink) {
+                    return nullptr;
+                }
             }
         }
-        std::vector<std::string> fields;
-        if (!reader.readRecord(fields, is_empty, xsink)) {
-            if (*xsink) {
-                delete df;
-                return nullptr;
-            }
-            break;
-        }
-        if (is_empty) {
-            continue;
+#endif
+        file.clear();
+        file.seekg(static_cast<std::streamoff>(data_start_offset), std::ios::beg);
+        if (!file) {
+            xsink->raiseException("DATAFRAME-IO-ERROR",
+                "cannot seek file '%s': %s", path.c_str(), strerror(errno));
+            return nullptr;
         }
 
-        for (size_t c = 0; c < num_cols; ++c) {
-            const std::string& field = (c < fields.size()) ? fields[c] : "";
-            appendFieldToColumn(*df->columns[c].data, field, null_string);
+        // Bound Pass 2 to the rows Pass 1 inspected when Pass 1 reached EOF, so rows appended
+        // concurrently between passes cannot produce silent nulls in typed columns (qore#8522)
+        int64_t pass2_limit = max_rows;
+        if (pass1_complete && (pass2_limit < 0 || rows_seen < pass2_limit)) {
+            pass2_limit = rows_seen;
         }
-        ++rows_read;
+
+        CsvRecordReader reader2(file, path, sep, quote_char);
+        int64_t rows_read = 0;
+        while (pass2_limit < 0 || rows_read < pass2_limit) {
+            // Periodic cancellation check every 10K rows
+            if ((rows_read % 10000) == 0 && rows_read > 0) {
+                if (qore_check_cancel(xsink, "reading CSV file")) {
+                    return nullptr;
+                }
+            }
+            if (!reader2.readRecord(tmp_fields, is_empty, xsink)) {
+                if (*xsink) {
+                    return nullptr;
+                }
+                break;
+            }
+            if (is_empty) {
+                continue;
+            }
+
+            for (size_t c = 0; c < num_cols; ++c) {
+                const std::string& field = (c < tmp_fields.size()) ? tmp_fields[c] : empty_field;
+                appendFieldToColumn(*df->columns[c].data, field, null_string);
+            }
+            ++rows_read;
+        }
     }
     file.close();
 
@@ -1042,7 +1198,6 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
             }
             for (int64_t i = 0; i < col.data->n_rows; ++i) {
                 if (i && !(i % 100) && qore_check_cancel(xsink, "converting CSV string fields")) {
-                    delete df;
                     return nullptr;
                 }
                 if (col.data->isNull(i)) {
@@ -1051,7 +1206,6 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
                 std::string& cell = col.data->str_data[i];
                 std::string utf8;
                 if (dataFrameConvertUtf8Bytes(cell.data(), cell.size(), QCS_DEFAULT, utf8, xsink)) {
-                    delete df;
                     return nullptr;
                 }
                 cell = std::move(utf8);
@@ -1061,7 +1215,7 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
 
     // Set final row count from first column
     df->n_rows = df->columns.empty() ? 0 : df->columns[0].data->n_rows;
-    return df;
+    return df.release();
 }
 
 //! Writes the text of a string field, which is in the default encoding, quoted if it must be

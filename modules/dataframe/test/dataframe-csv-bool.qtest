@@ -33,7 +33,7 @@ class DataFrameCsvBoolTest inherits QUnit::Test {
         addTestCase("inference", \inferenceTest());
         addTestCase("columns that are not boolean", \notBoolTest());
         addTestCase("null cells", \nullTest());
-        addTestCase("fields after the sample", \lateTest());
+        addTestCase("fields after row 100", \lateTest());
         addTestCase("several columns", \multiColumnTest());
         addTestCase("options", \optionsTest());
         set_return_value(main());
@@ -96,7 +96,7 @@ class DataFrameCsvBoolTest inherits QUnit::Test {
         # a null string and an empty cell are left out
         assertEq("bool", typeOf(("true", "NA", "false", "null", '""')));
         assertEq((True, NOTHING, False, NOTHING), readColumn(("true", "NA", "false", '""')).getColumn("d"));
-        # the 100 rows of the sample
+        # 100 rows (the old sample window)
         list<string> l;
         for (int i = 0; i < SampleSize; ++i) {
             l += (i % 2) ? "true" : "false";
@@ -135,7 +135,7 @@ class DataFrameCsvBoolTest inherits QUnit::Test {
     }
 
     nullTest() {
-        # a null of the sample and its null mask
+        # null cells and their null mask
         DataFrame::DataFrame df = readColumn(('""', "true", "NA", "false"));
         assertEq(("bool",), df.dtypes());
         assertEq((NOTHING, True, NOTHING, False), df.getColumn("d"));
@@ -147,7 +147,7 @@ class DataFrameCsvBoolTest inherits QUnit::Test {
     }
 
     lateTest() {
-        # a field after the sample that is not true or false is a null cell, never false (qore#8505, qore#8506)
+        # a field after row 100 that is not true or false widens the column to string without dropping data (qore#8522)
         list<string> body;
         for (int i = 0; i < SampleSize; ++i) {
             body += "true";
@@ -165,19 +165,18 @@ class DataFrameCsvBoolTest inherits QUnit::Test {
             "true",
         );
         DataFrame::DataFrame df = readColumn(body + later);
-        assertEq(("bool",), df.dtypes());
+        assertEq(("string",), df.dtypes());
         list<auto> l = df.getColumn("d");
         assertEq(SampleSize + later.size(), l.size());
-        assertEq((NOTHING, False, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, True),
+        assertEq(("abc", "false", "True", "1", "0", "yes", "TRUE", " true", NOTHING, "true"),
             l[SampleSize..]);
-        # the sample is read as it is
-        assertEq(True, l[0]);
-        assertEq(True, l[SampleSize - 1]);
-        # a null cell is null whatever follows it
-        assertEq((NOTHING, True), readColumn(body + ("abc", "true")).getColumn("d")[SampleSize..]);
-        # the cells after a null cell are read as written
-        DataFrame::DataFrame dl = readColumn(body + ("false", "abc", "false"));
-        assertEq((False, NOTHING, False), dl.getColumn("d")[SampleSize..]);
+        # earlier rows keep their original text
+        assertEq("true", l[0]);
+        assertEq("true", l[SampleSize - 1]);
+        # a column with only true/false/null after row 100 stays bool
+        DataFrame::DataFrame db = readColumn(body + ("false", "NA", "true"));
+        assertEq(("bool",), db.dtypes());
+        assertEq((False, NOTHING, True), db.getColumn("d")[SampleSize..]);
     }
 
     multiColumnTest() {
@@ -186,15 +185,15 @@ class DataFrameCsvBoolTest inherits QUnit::Test {
         assertEq(("bool", "int64", "string", "float64"), df.dtypes());
         assertEq((True, False, True), df.getColumn("flag"));
         assertEq((1, 2, 3), df.getColumn("n"));
-        # a column of the sample with a late non-boolean field next to a column that is read as before
+        # a column with a late non-boolean field widens to string while sibling columns keep their inferred type
         list<string> rows = ("a,b",);
         for (int i = 0; i < SampleSize; ++i) {
             rows += "true,1";
         }
         rows += "maybe,2";
         DataFrame::DataFrame dm = DataFrame::DataFrame::readCSV(writeFile(rows.join("\n") + "\n"));
-        assertEq(("bool", "int64"), dm.dtypes());
-        assertEq((NOTHING, True), (dm.getColumn("a")[SampleSize], dm.getColumn("a")[0]));
+        assertEq(("string", "int64"), dm.dtypes());
+        assertEq(("maybe", "true"), (dm.getColumn("a")[SampleSize], dm.getColumn("a")[0]));
         assertEq(2, dm.getColumn("b")[SampleSize]);
     }
 
