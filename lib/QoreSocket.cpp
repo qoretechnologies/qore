@@ -18052,6 +18052,21 @@ QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, Exceptio
     return op->continuePoll(xsink);
 }
 
+void ServerInnerAbortGate::wait(QoreThreadLock& lock, const void* self) {
+    // the first abort can be waiting for this thread
+    if (qore_on_async_io_thread()) {
+        return;
+    }
+#ifdef DEBUG
+    // a test is told here that an abort waits for the aborts of the inner operations that another one took
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::ServerAbortWait, self);
+#endif
+    AutoLocker al(lock);
+    while (running) {
+        cond.wait(lock);
+    }
+}
+
 void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink) {
     if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
         qore_socket_poll_socket_operation_base_ops ops(*sock_op);
