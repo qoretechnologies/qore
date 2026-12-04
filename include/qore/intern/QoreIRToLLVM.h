@@ -408,6 +408,16 @@ public:
         }
     };
 
+    //! The string attribute of a lowered function with the PHI operands that the inline releases at its exits make
+    //! (decimal), which the JIT's size budget adds to its instructions (qore#8143)
+    /** A PHI is one instruction, but the PHI elimination and the register allocation of its operands grow with their
+        number: the exit of a function with deeply nested calls is reached from each call that can raise an
+        exception, and the temporaries, locals and iterators released inline there are merged with thousands of
+        operands each.  The attribute is set by the lowering of every function that has such releases, in the size
+        reference mode too, so the budget is checked on the operands of the inline form.
+    */
+    static constexpr const char* ExitPhiInputsAttr = "qore-exit-phi-inputs";
+
     //! Returns the reductions of the size of the code that this lowering made, those of its nested lowerings included
     const SizeReductions& getSizeReductions() const {
         return size_reductions;
@@ -1323,6 +1333,20 @@ private:
     //! QORE_IR_OPT_STATS
     size_t temp_release_inline_releases = 0;
     size_t temp_release_table_releases = 0;
+    //! the PHI operands that the inline releases at the exits of the function make: the temporaries released inline
+    //! at the exits (inlineExitCleanupCalls()) and the locals and iterators that its exits release inline
+    //! (prepareBoxedExitCleanupArray(), prepareIteratorCleanupArray()), each times the edges into its exit; given to
+    //! the JIT's size budget with the function attribute ExitPhiInputsAttr (qore#8143)
+    size_t exit_phi_inputs = 0;
+    //! adds \a count slots merged from \a edges edges each to exit_phi_inputs, saturating
+    void addExitPhiInputs(size_t count, size_t edges) {
+        if (!count || !edges) {
+            return;
+        }
+        const size_t max = std::numeric_limits<size_t>::max();
+        const size_t product = count > max / edges ? max : count * edges;
+        exit_phi_inputs = product > max - exit_phi_inputs ? max : exit_phi_inputs + product;
+    }
     //! the inline releases that the release sequences of the function made and that tables could make instead (of
     //! temporaries with an entry in invoke_cleanup_table: hasTempReleaseTableEntry()), which count against
     //! getTempCodeBudget() (checkTempReleaseInlineBudget(), qore#8411); a release that the ordered error-return edges

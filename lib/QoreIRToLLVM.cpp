@@ -5209,15 +5209,20 @@ bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t
     iterator_cleanup_unpositioned_table.clear();
     const size_t count = iterator_cleanup_allocas.size();
     const size_t budget = getExitPhiBudget();
-    if (!llvm_func || !budget || !count || !exits) {
+    // the inline form: one PHI operand for each iterator and exit edge, which the JIT's size budget counts
+    auto inline_form = [this, count, exits]() -> bool {
+        addExitPhiInputs(count, exits);
+        return false;
+    };
+    if (!llvm_func || !count || !exits) {
         return false;
     }
-    if (count > static_cast<size_t>(std::numeric_limits<unsigned>::max())) {
-        return false;
+    if (!budget || count > static_cast<size_t>(std::numeric_limits<unsigned>::max())) {
+        return inline_form();
     }
     if (exits <= budget / count) {
         // overflow-safe form of (count * exits <= budget)
-        return false;
+        return inline_form();
     }
     // qore_rt_iterator_cleanup_frame() walks the table forwards, matching the order of the inline sequence it
     // replaces: the iterators last created first (see emitIteratorCleanup())
@@ -5226,11 +5231,11 @@ bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t
                 && qore_check_cancel(nullptr, "JIT iterator cleanup slot registration")) {
             // nothing reads the table yet: the inline form stays
             iterator_cleanup_table.clear();
-            return false;
+            return inline_form();
         }
         if (!isCleanupFrameSlotCandidate(iterator_cleanup_allocas[i - 1])) {
             iterator_cleanup_table.clear();
-            return false;
+            return inline_form();
         }
         iterator_cleanup_table.add(iterator_cleanup_allocas[i - 1], 0);
     }
@@ -5539,11 +5544,16 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
     const std::vector<ExitReleaseEntry> slots = getExitReleaseSequence(true, true);
     const size_t count = slots.size();
     const size_t budget = getExitPhiBudget();
-    if (!llvm_func || !budget || !count || !exit_edges) {
+    // the inline form: one PHI operand for each local and exit edge, which the JIT's size budget counts
+    auto inline_form = [this, count, exit_edges]() -> bool {
+        addExitPhiInputs(count, exit_edges);
+        return false;
+    };
+    if (!llvm_func || !count || !exit_edges) {
         return false;
     }
-    if (count > static_cast<size_t>(std::numeric_limits<unsigned>::max())) {
-        return false;
+    if (!budget || count > static_cast<size_t>(std::numeric_limits<unsigned>::max())) {
+        return inline_form();
     }
     // The inline form costs one PHI per local for every edge reaching the shared
     // cleanup block once SROA promotes the slots, so that product -- not either
@@ -5551,7 +5561,7 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
     // budget the locals keep full SSA promotion.
     if (exit_edges <= budget / count) {
         // overflow-safe form of (count * exit_edges <= budget)
-        return false;
+        return inline_form();
     }
     // qore_rt_cleanup_run_frame() releases the entries in LIFO order, last local first, as the inline sequence
     // releases them; a local on the runtime stack is given by its LocalVar (by its slot in AOT code) tagged with
@@ -5561,7 +5571,7 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
                 && qore_check_cancel(nullptr, "JIT local cleanup slot registration")) {
             // nothing reads the table yet, so dropping it here leaves the inline per-local cleanup intact
             boxed_exit_cleanup_table.clear();
-            return false;
+            return inline_form();
         }
         // a closure-bound variable that is popped is tagged with QORE_FRAME_ENTRY_OBJECT as well (see
         // qore_rt_cleanup_run_frame())
@@ -5581,7 +5591,7 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
         }
         if (!isCleanupFrameSlotCandidate(slots[i].alloca)) {
             boxed_exit_cleanup_table.clear();
-            return false;
+            return inline_form();
         }
         if (slots[i].iterator) {
             boxed_exit_cleanup_table.add(slots[i].alloca, QORE_FRAME_ENTRY_ITERATOR);
@@ -8628,6 +8638,10 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
             }
             gating = gateExitCleanupCalls(llvm_func, remaining, big_fn_threshold);
         }
+    }
+    // the PHI operands of the inline releases count in the JIT's size budget
+    if (!kept) {
+        addExitPhiInputs(phi_inputs, 1);
     }
     // the temporaries that the PHI operand budget left to the calls are released inline in the size reference mode;
     // recorded whatever the form, as the split decides the form there too (gated, budget)
@@ -21862,6 +21876,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     temp_release_inline_releases = 0;
     temp_release_table_releases = 0;
     temp_release_budget_releases = 0;
+    exit_phi_inputs = 0;
     temp_release_inline_temps = getTempReleaseInlineTemps();
     invoke_alloca_map.clear();
     cleanup_alloca_value_ids.clear();
@@ -24828,6 +24843,10 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // the calls that release the temporaries at the exits are replaced with inline sequences where that pays
     // (qore#7905), before the slots of the tables move to the cleanup frame
     inlineExitCleanupCalls(module, llvm_func);
+    // the PHI operands of the inline releases at the exits, for the JIT's size budget (qore#8143)
+    if (exit_phi_inputs) {
+        llvm_func->addFnAttr(ExitPhiInputsAttr, std::to_string(exit_phi_inputs));
+    }
     // the releases of cleanup slots that cannot hold a value where they are made are removed, before the slots of the
     // tables move to the cleanup frame (qore#6392)
     removeEmptySlotReleases(llvm_func);

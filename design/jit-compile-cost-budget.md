@@ -133,6 +133,27 @@ lowering for every compile with reductions and, with `QORE_JIT_TIMING`, reports 
 is its lowered size plus its recorded reductions; debug builds assert it whenever the second lowering is made for a
 module whose reductions are only those of the slots and step events.
 
+## The PHI operands of the exits
+
+A PHI is one instruction, but the PHI elimination and the register allocation of its operands grow with their number.
+The exit of a function is reached from each of its calls that can raise an exception, and the temporaries, locals and
+iterators that its exits release inline are merged there with one operand for each edge. So the size of a function
+that the budget compares includes these operands (Refs qore#8143): its lowering counts them (`exit_phi_inputs`)
+and gives them to the budget with the function attribute `QoreIRToLLVM::ExitPhiInputsAttr`, which
+`qore_jit_module_sizes()` adds to the instructions of the function:
+- the temporaries released inline at the exits (`inlineExitCleanupCalls()`): each times the edges into the exit of its
+  call, once at an exit where several calls release it;
+- the locals and the iterators that the exits release inline (`prepareBoxedExitCleanupArray()`,
+  `prepareIteratorCleanupArray()`): their number times the edges into the exits.
+
+The size reference mode releases inline what the PHI operand budget of the exits
+(`QORE_JIT_EXIT_CLEANUP_PHI_INPUTS`) leaves to calls, so the budget counts the operands of the inline form. The 450
+nested closure call arguments of `qore/stack/CallStackGuard-3.qtest` lower to 51040 instructions (qore#8411 made them
+about 1700 smaller than the 52759 before it, under the level-3 cap of 52000) and have 72032 PHI operands in that form
+(32 temporaries x 2248 edges, and the return): they stay on the IR tier, as they did before qore#8411. Their native
+compilation took 5.7 s with the operands and over 60 s on a CI runner. The functions of the perf rows have at most
+2480 operands (`pv`, `pl`, `pt`).
+
 ## Slot simplification
 
 `QoreIRToLLVM::simplifyLocalSlots()` runs at the end of the lowering of each JIT function (not in AOT code, not in the

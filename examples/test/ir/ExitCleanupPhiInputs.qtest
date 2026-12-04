@@ -31,6 +31,10 @@
     - that a function with few edges into its exits keeps all of its inline releases;
     - that every function keeps its inline releases within each budget;
     - that a value that is not a number is ignored;
+    - that the JIT's size budget counts the PHI operands of the inline releases of the size reference mode: the
+      nested closure call arguments (about 51000 LLVM instructions and 72000 PHI operands) stay on the IR tier with
+      the default budget, as they did before qore#8411 made them smaller, while the functions with few exit edges
+      are compiled;
     - the results, exceptions and destruction order of the functions with each budget, in every execution mode and in
       AOT executables, against the AST interpreter.
 */
@@ -72,6 +76,7 @@ class ExitCleanupPhiInputsTest inherits QUnit::Test {
         addTestCase("a function with few exit edges keeps its inline releases", \ordinary());
         addTestCase("every function keeps its inline releases within the budget", \bounded());
         addTestCase("a value that is not a number is ignored", \invalid());
+        addTestCase("the JIT's size budget counts the PHI operands", \sizeBudget());
         addTestCase("execution modes match the interpreter", \modes());
         addTestCase("AOT executables match the interpreter", \aot());
         set_return_value(main());
@@ -101,7 +106,9 @@ class ExitCleanupPhiInputsTest inherits QUnit::Test {
         hash<ExecModeHarness::ModeRunResult> r = runResult(args, prefix);
         assertEq(0, r.rc, r.out);
         assertEq("", r.stderr, "stderr");
-        assertEq((), (select r.trace, $1 =~ /failed to compile/), "native compilation errors");
+        # apart from the functions that the size budget keeps on the IR tier (the nested closure call arguments)
+        assertEq((), (select r.trace, $1 =~ /failed to compile/ && $1 !~ /too large for native compilation/),
+            "native compilation errors");
         return r.stdout;
     }
 
@@ -319,6 +326,46 @@ class ExitCleanupPhiInputsTest inherits QUnit::Test {
             assertEq(0, st{name}.jit.split, name + " split at 100");
             assertEq(0, st{name}.jit.phi_inputs, name + " PHI operands at 100");
             assertEq("gated", st{name}.jit.kept, name + " kept at 100");
+        }
+    }
+
+    sizeBudget() {
+        hash<string, hash<string, hash<auto>>> st = getRunStats("");
+        # the size of each function of the fixture that the size reference mode lowered, with the budget of 1 LLVM
+        # instruction: its instructions and the PHI operands of its inline releases
+        hash<ExecModeHarness::ModeRunResult> r = runStats("");
+        hash<string, int> ref_sizes;
+        foreach string line in (r.trace) {
+            *list<*string> m = line.regexExtract("^\\[JIT\\] size reference lowering of '([A-Za-z_][A-Za-z0-9_]*)@"
+                "[0-9_]+': ([0-9]+) LLVM instructions");
+            if (m) {
+                ref_sizes{m[0]} = m[1].toInt();
+            }
+        }
+        foreach string name in (keys Nested) {
+            assertTrue(exists ref_sizes{name}, name + " size reference lowering");
+            assertGe(st{name}.ref.phi_inputs, ref_sizes{name}, name + " reference size with the PHI operands");
+        }
+        # with the default budget: the nested closure call arguments stay on the IR tier, the others are compiled
+        r = runResult((qore, "--exec-mode=jit", getFixture()));
+        assertEq(0, r.rc, r.out);
+        assertEq(getExpected(), r.stdout, "output");
+        list<string> skipped = select r.trace, $1 =~ /skipped native compilation of '[A-Za-z_]/;
+        list<string> closure = select skipped, $1 =~ /'closure_args@/;
+        assertGt(0, closure.size(), "closure_args stays on the IR tier: " + skipped.join("; "));
+        *list<*string> m = closure ? closure[0].regexExtract("LLVM budget exceeded; (?:at least )?([0-9]+) LLVM "
+            "instructions; limit ([0-9]+)\\)") : NOTHING;
+        assertTrue(exists m, "closure_args over the budget: " + skipped.join("; "));
+        if (m) {
+            int size = m[0].toInt();
+            int limit = m[1].toInt();
+            assertGt(limit, size, "closure_args over the budget");
+            # the PHI operands make it larger than the budget, not its instructions alone
+            assertGe(size - st.closure_args.ref.phi_inputs, limit, "closure_args within the budget without the PHI "
+                "operands");
+        }
+        foreach string name in (("ordinary", "objects")) {
+            assertEq((), (select skipped, $1.find("'" + name + "@") >= 0), name + " compiled");
         }
     }
 
