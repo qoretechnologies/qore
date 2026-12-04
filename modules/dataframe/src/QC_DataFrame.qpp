@@ -1372,8 +1372,9 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     form of a date or a duration is therefore a string, and a single non-null field in the sample that does not
     match keeps the whole column a string column of the text of its fields (ex: a column of timestamps with one
     field \c "soon", or of durations with one field \c "PT1M").  A column that mixes \c true or \c false with any other
-    text is a string column, as are \c True, \c TRUE, \c 1 and \c 0 (a column of those integers is an int column), and
-    no column that holds any value (\c auto) is made.  readCSV() takes no option that gives the type
+    text is a string column.  Only the lower-case texts \c true and \c false make a bool column: a column of \c True
+    and \c False, or of \c TRUE and \c FALSE, is a string column, and a column of \c 1 and \c 0 is an int column.
+    No column that holds any value (\c auto) is made.  readCSV() takes no option that gives the type
     of a column, so a column whose sample matches a type cannot be read as a string column.  Empty cells and
     recognized null strings ("NA", "N/A", "null", "NULL", "None" and the \c null_string option) are treated as null
     values.
@@ -1433,8 +1434,8 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
     integers, as a float64 column if they are integers and floats, as a date column if they are all absolute dates
     or all durations, as a bool column if they are all booleans, and as a string column of their text otherwise;
     an arbitrary-precision number is read as the integer or the float of its text.  A boolean is written as
-    \c true or \c false, which readCSV() reads back as a boolean (qore#8506).  A null value is written as an empty field, which is quoted
-    when it is the only field of its row, as readCSV() skips an empty line.
+    \c true or \c false, which readCSV() reads back as a boolean.  A null value is written as an empty field, which is
+    quoted when it is the only field of its row, as readCSV() skips an empty line.
 
     @par Example:
     @code{.py}
