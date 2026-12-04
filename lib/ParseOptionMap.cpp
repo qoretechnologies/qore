@@ -29,13 +29,18 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include <qore/ParseOptionMap.h>
 #include <qore/Restrictions.h>
 
-opt_map_t ParseOptionMap::map;
-rev_opt_map_t ParseOptionMap::rmap;
+// never destroyed: code run at exit can use them (qore#8518)
+static QoreNeverDestroyed<opt_map_t> ParseOptionMap_map_storage;
+opt_map_t& ParseOptionMap::map = ParseOptionMap_map_storage.value;
+static QoreNeverDestroyed<rev_opt_map_t> ParseOptionMap_rmap_storage;
+rev_opt_map_t& ParseOptionMap::rmap = ParseOptionMap_rmap_storage.value;
 
+static_assert(std::is_trivially_destructible_v<ParseOptionMap>, "ParseOptionMap has no destructor");
 static ParseOptionMap parse_option_map;
 
 #define DO_MAP(a, b) ParseOptionMap::map[(a)] = (b); ParseOptionMap::rmap[(b)] = (a);

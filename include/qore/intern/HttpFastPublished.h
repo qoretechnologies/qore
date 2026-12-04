@@ -120,6 +120,7 @@ private:
     };
 
     // constant-initialized: zero (nullptr and false) before any thread runs
+    static_assert(std::is_trivially_destructible_v<Registry>, "HttpFastHazards::Registry has no destructor");
     static inline Registry registry{};
 };
 

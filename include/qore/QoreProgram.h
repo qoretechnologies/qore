@@ -1521,9 +1521,9 @@ private:
     typedef std::map<int/*tid*/, int/*count*/> TidMap_t;
     TidMap_t tidMap;
     //! protects the list of all breakpoints; a breakpoint leaves it as its reference count reaches zero
-    static QoreRWLock lck_breakpoint; // to protect breakpoint manipulation
+    DLLLOCAL static QoreRWLock& lck_breakpoint; // to protect breakpoint manipulation
     //! all breakpoints, for resolveBreakpointId(); the list holds no references
-    static bkp_list_t breakpointList;
+    DLLLOCAL static bkp_list_t& breakpointList;
     static unsigned breakpointIdCounter;   // to generate breakpointId
     unsigned breakpointId;
 

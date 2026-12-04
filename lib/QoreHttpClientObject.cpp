@@ -35,6 +35,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreURL.h>
 #include <qore/QoreHttpClientObject.h>
 #include <qore/HttpClientConnectionManager.h>
@@ -1839,7 +1840,7 @@ struct qore_httpclient_priv {
     std::string default_path;
     int timeout = HTTPCLIENT_DEFAULT_TIMEOUT;
     header_map_t default_headers;
-    static header_map_t static_default_headers;
+    static header_map_t& static_default_headers;
     int connect_timeout_ms = HTTPCLIENT_DEFAULT_CONNECT_TIMEOUT;
 
     method_map_t additional_methods_map;
@@ -1850,7 +1851,7 @@ struct qore_httpclient_priv {
 
     // characters subject to percent encoding by Qore
     typedef std::map<char, const char*> pct_encoding_map_t;
-    static pct_encoding_map_t pct_encoding_map;
+    static pct_encoding_map_t& pct_encoding_map;
 
     // any local map for this object for additional characters to encode
     typedef std::set<char> pct_encoding_set_t;
@@ -3806,32 +3807,39 @@ struct qore_httpclient_priv {
 // Brotli, Zstd, and LZ4 are required since Qore 3.0
 #define QORE_HTTP_ACCEPT_ENCODING "br,zstd,deflate,gzip,bzip2"
 
-header_map_t qore_httpclient_priv::static_default_headers = {
-    {"Accept", "text/html"},
-    {"Content-Type", "text/html"},
-    {"Connection", "Keep-Alive"},
-    {"User-Agent", "Qore-HTTP-Client/" PACKAGE_VERSION},
-    {"Accept-Encoding", QORE_HTTP_ACCEPT_ENCODING},
-};
+// never destroyed: code run at exit can use them (qore#8518)
+static QoreNeverDestroyed<header_map_t> qore_httpclient_priv_static_default_headers_storage(
+    std::initializer_list<header_map_t::value_type>{
+        {"Accept", "text/html"},
+        {"Content-Type", "text/html"},
+        {"Connection", "Keep-Alive"},
+        {"User-Agent", "Qore-HTTP-Client/" PACKAGE_VERSION},
+        {"Accept-Encoding", QORE_HTTP_ACCEPT_ENCODING},
+    });
+header_map_t& qore_httpclient_priv::static_default_headers =
+    qore_httpclient_priv_static_default_headers_storage.value;
 
 // RFC-1738: encode space, <, >, ", #, %, {, }, |, \, ^, ~, [, ], `
-qore_httpclient_priv::pct_encoding_map_t qore_httpclient_priv::pct_encoding_map = {
-    {' ', "%20"},
-    {'<', "%3C"},
-    {'>', "%3E"},
-    {'"', "%22"},
-    {'#', "%23"},
-    {'%', "%25"},
-    {'{', "%7B"},
-    {'}', "%7D"},
-    {'|', "%7C"},
-    {'\\', "%5C"},
-    {'^', "%5E"},
-    {'~', "%7E"},
-    {'[', "%5B"},
-    {']', "%5D"},
-    {'`', "%60"},
-};
+static QoreNeverDestroyed<qore_httpclient_priv::pct_encoding_map_t> qore_httpclient_priv_pct_encoding_map_storage(
+    std::initializer_list<qore_httpclient_priv::pct_encoding_map_t::value_type>{
+        {' ', "%20"},
+        {'<', "%3C"},
+        {'>', "%3E"},
+        {'"', "%22"},
+        {'#', "%23"},
+        {'%', "%25"},
+        {'{', "%7B"},
+        {'}', "%7D"},
+        {'|', "%7C"},
+        {'\\', "%5C"},
+        {'^', "%5E"},
+        {'~', "%7E"},
+        {'[', "%5B"},
+        {']', "%5D"},
+        {'`', "%60"},
+    });
+qore_httpclient_priv::pct_encoding_map_t& qore_httpclient_priv::pct_encoding_map =
+    qore_httpclient_priv_pct_encoding_map_storage.value;
 
 // static initialization
 void qore_http_client_object_ops::static_init() {

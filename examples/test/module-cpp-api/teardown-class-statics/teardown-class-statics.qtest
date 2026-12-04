@@ -1,0 +1,56 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - static destructor ordering of class static data members at exit (qore#8518)
+# test-exec-mode: children - runs the native host executable that dlopens libqore after registering atexit()
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class TeardownClassStaticsTest
+
+#! Verifies that libqore's class static data members remain live in an atexit() handler that runs AFTER
+#! libqore's __cxa_atexit static destructors (qore#8518)
+class TeardownClassStaticsTest inherits QUnit::Test {
+    private {
+        string host_exe;
+        string probe_lib;
+        string libqore_dir;
+        FsUtil::TmpDir tmp_dir("teardown-class-statics-");
+    }
+
+    constructor() : QUnit::Test("TeardownClassStaticsTest", "1.0") {
+        string qore_exe = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_exe);
+        string build_dir = libqore_dir;
+        host_exe = build_dir + "/modules/teardownclassstatics/teardown-class-statics-host";
+        string ext = PlatformOS == "Darwin" ? ".dylib" : ".so";
+        probe_lib = build_dir + "/modules/teardownclassstatics/libteardownclassstaticsprobe" + ext;
+
+        addTestCase("class static data members remain usable after libqore static destructors", \atexitTest());
+        set_return_value(main());
+    }
+
+    atexitTest() {
+        assertTrue(is_file(host_exe), sprintf("host executable exists: %s (build target teardown-class-statics-host)",
+            host_exe));
+        assertTrue(is_file(probe_lib), sprintf("probe library exists: %s (build target teardownclassstaticsprobe)",
+            probe_lib));
+
+        string out_file = tmp_dir.path + "/out.log";
+        on_exit unlink(out_file);
+        string env = sprintf("LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s'", libqore_dir, libqore_dir);
+        int rc = system(sprintf("%s '%s' '%s' >'%s' 2>&1", env, host_exe, probe_lib, out_file));
+        string output = File::readTextFile(out_file);
+        if (rc != 0) {
+            printf("--- host exited with rc=%d ---\n%s--- end ---\n", rc, output);
+        }
+        assertEq(0, rc, "host executable exited cleanly after atexit checks");
+        assertRegex("teardown-class-statics: all checks passed", output, "all class static checks passed at exit");
+    }
+}

@@ -233,7 +233,9 @@ static bool show_errors = false;
 typedef std::set<const char*, ltstr> mod_set_t;
 static mod_set_t modset;
 
-QoreModuleDefContext::strset_t QoreModuleDefContext::vset;
+// never destroyed: code run at exit can use it (qore#8518)
+static QoreNeverDestroyed<QoreModuleDefContext::strset_t> QoreModuleDefContext_vset_storage;
+QoreModuleDefContext::strset_t& QoreModuleDefContext::vset = QoreModuleDefContext_vset_storage.value;
 
 static int module_load_check(const char* path) {
     mod_set_t::iterator i = modset.lower_bound(path);

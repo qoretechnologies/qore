@@ -1121,8 +1121,12 @@ public:
 QoreNeverDestroyed<ProgramThreadContainersForkHandler> program_thread_containers_fork_handler;
 }
 
+// never destroyed: code run at exit can use it (qore#8518)
+static QoreNeverDestroyed<qore_program_private_base::ThreadContainerShard[
+    1u << qore_program_private_base::ThreadContainerShardBits]> thread_container_shards_storage;
 qore_program_private_base::ThreadContainerShard
-    qore_program_private_base::thread_container_shards[1u << ThreadContainerShardBits];
+    (&qore_program_private_base::thread_container_shards)[1u << ThreadContainerShardBits]
+    = thread_container_shards_storage.value;
 
 void qore_set_program_parse_diagnostics_accumulated(QoreProgram& pgm) {
     qore_program_private::get(pgm)->setParseDiagnosticsAccumulated();
@@ -8512,15 +8516,18 @@ int QoreProgram::issueModuleCmd(const char* module, const char* cmd, ExceptionSi
     return *xsink ? -1 : 0;
 }
 
-QoreRWLock QoreBreakpoint::lck_breakpoint;
+// never destroyed: code run at exit can use them (qore#8518)
+static QoreNeverDestroyed<QoreRWLock> QoreBreakpoint_lck_breakpoint_storage;
+QoreRWLock& QoreBreakpoint::lck_breakpoint = QoreBreakpoint_lck_breakpoint_storage.value;
 // the breakpoint list can be used in a child process created with fork() (see QoreForkHandlers.h)
 QoreRWLock& qore_program_private::getBreakpointLockForFork() {
     return QoreBreakpoint::lck_breakpoint;
 }
 
-static QoreForkRWLock breakpoint_fork_handler(qore_program_private::getBreakpointLockForFork(), QFLR_LEAF,
-    "breakpoints");
-bkp_list_t QoreBreakpoint::breakpointList;
+static QoreNeverDestroyed<QoreForkRWLock> breakpoint_fork_handler(qore_program_private::getBreakpointLockForFork(),
+    QFLR_LEAF, "breakpoints");
+static QoreNeverDestroyed<bkp_list_t> QoreBreakpoint_breakpointList_storage;
+bkp_list_t& QoreBreakpoint::breakpointList = QoreBreakpoint_breakpointList_storage.value;
 unsigned QoreBreakpoint::breakpointIdCounter = 1;
 
 unsigned qore_breakpoint_ops::allocateBreakpointId() {

@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreSandboxManager.h>
 #include <qore/TypedHashDecl.h>
 #include "qore/intern/qore_program_private.h"
@@ -1940,7 +1941,10 @@ std::string QoreSandboxManager::getIsolationDomain() const {
 }
 
 // starts with a NUL character, so that QoreSandboxManager::setIsolationDomain() can never set it
-const std::string QoreSandboxComposition::MixedIsolationDomain("\0mixed", 6);
+// never destroyed: code run at exit can use it (qore#8518)
+static QoreNeverDestroyed<std::string> QoreSandboxComposition_MixedIsolationDomain_storage("\0mixed", 6);
+const std::string& QoreSandboxComposition::MixedIsolationDomain =
+    QoreSandboxComposition_MixedIsolationDomain_storage.value;
 
 int QoreSandboxComposition::foldIsolationDomain(const QoreSandboxManager* sm, std::string& domain) {
     domain.clear();

@@ -106,6 +106,12 @@ linked statically with libqore), so that an image loaded eagerly (`LD_BIND_NOW`)
 runtime identity check; where the symbol is absent the code marks the object with `qore_rt_object_slot_replace()` as
 before.  The declaration is a runtime-identity source, so such images require the matching runtime identity.
 
+`ParseOptionMap::map`/`rmap` (`qore/ParseOptionMap.h`), `QoreEncodingManager::emap`/`amap`/`mutex`
+(`qore/QoreEncoding.h`), and `QoreBreakpoint::lck_breakpoint`/`breakpointList` (`qore/QoreProgram.h`) are changed from
+`private` static data member objects to `private` `DLLLOCAL` static references to never-destroyed storage under API 2.4
+(#8518); all are `private` static members (no class layout, vtable, inline code, or exported API used by modules
+changes).
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
