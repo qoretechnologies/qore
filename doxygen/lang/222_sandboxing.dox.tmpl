@@ -1898,6 +1898,17 @@ authenticate();
     either: \c INVALID-FUNCTION-ACCESS).  A module that creates connection objects when they are first looked up
     must therefore create them in the host's context, or before restricted code can look them up.
 
+    The \c ConnectionProvider module declares the functional domains of its own code (\c NETWORK, \c FILESYSTEM,
+    \c EXTERNAL_INFO, \c THREAD_INFO, \c EMBEDDED_LOGIC, \c REFLECTION, \c PROCESS_CONTROL, \c THREAD_CONTROL and
+    \c THREAD_CLASS), as \c Util does (\c NETWORK, \c FILESYSTEM, \c EXTERNAL_INFO, \c EMBEDDED_LOGIC and
+    \c REFLECTION; see @ref util_3_0), and checks the caller where its code would use one of them for it: the
+    clients, pings and poll operations of its FTP, HTTP and file system connections are given only to code that may
+    use their domain itself, or that the host lent the connection, in whose methods the domain is lent; any other
+    connection that such code reaches, such as one that module code created in its initialization, or one that
+    library code uses for it, gives it none (\c PERMISSION-DENIED, see
+    @ref ConnectionProvider::AbstractConnection::checkCallerClientDomains()
+    "AbstractConnection::checkCallerClientDomains()").
+
     Library code that reads or writes a local path or file location that its caller gives checks the caller in the
     same way, before it uses the path or makes any other call for it: a path given in a request (the field of a data
     provider action's request, such as the \c file_path of a document upload) is the caller's input also when the

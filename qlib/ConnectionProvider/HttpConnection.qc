@@ -535,12 +535,16 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         @return a socket poll operation object that will allow the connection goal to be reached with polling
 
         @throw HTTP-NEGOTIATE-AUTH-ERROR the \c negotiate_auth option is set
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
+        lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
 
         @see supportsPollingApi()
 
         @since ConnectionProvider 1.7
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # the module's code starts the poll operation only for code that may use the network (qore#6954)
+        checkCallerClientDomains(DOM_NETWORK);
         checkRawHttpNegotiateUnsupported();
         if (opts.ping_method && opts.ping_path) {
             hash<auto> headers;
