@@ -1549,15 +1549,31 @@ optimization passes, before `sinkFrameSlotAddresses()` (the two JIT compile
 paths, `optimizeModule()`'s callers in `QoreJIT.cpp`, and `emitObjectFile()` of
 qcc), at every optimization level: in the call's place in the entry block,
 after the allocas that the inliner moved there, so the stack frame has the
-layout of the alloca. TailCallElim marks a call `tail` only if it cannot reach an
+layout of the alloca. The frame of an inlined callee is a call in the body of
+its caller, which becomes an alloca at the start of the entry block without the
+lifetime markers that the inliner gives the allocas that it moves (lifetime
+markers are only for allocas, and LLVM 22 rejects others): its slots are not shared with those of the other
+inlined frames, so a function that inlines several callees that have a frame
+takes the sum of their sizes on the stack, not the largest. The declaration is
+`nomerge`, so that SimplifyCFG never sinks two calls into one whose size is a
+phi; a call whose size is not a constant fails an assertion and, in a release
+build, the function is refused. TailCallElim marks a call `tail` only if it cannot reach an
 alloca of its caller, and it does not see the call as one, so it marks the
 memset of the frame and could mark the calls given the frame or made after it
 escapes; the lowering clears those markers with the walk of TailCallElim
 (`AllocaDerivedValueTracker`) on the new alloca, so a sibling call never runs
-after the stack frame that holds the slots is released. The optimized code is
-then that of the alloca (the machine code of the lab functions and of the bench
-loops is identical; `ir/JITCleanupFrameIntrinsic.qtest` compares the optimized
-IR of the JIT and of qcc with and without the intrinsic). A module that still
+after the stack frame that holds the slots is released. The optimized code
+differs from that of the alloca only in accesses to the frame: dead-store
+elimination drops a store that the caller cannot see after a return or an unwind
+only into an alloca, and GVN and EarlyCSE forward the zeros of the memset across
+calls only into an alloca that has not escaped yet, so with the intrinsic some
+`store i64 0` to slots before an exit stay, the slots that the stack-overflow path
+releases are loaded and released although they still hold the zeros of the memset,
+and the memset is not shortened to the slots that are read (`noalias` on the call
+does not change this). The machine code of the bench loops of the #8317 rows is
+identical apart from the large top-level code of `q` and `o`;
+`ir/JITCleanupFrameIntrinsic.qtest` checks that the optimized IR of the JIT and of
+qcc with and without the intrinsic differs only in frame accesses. A module that still
 declares `qore.frame.new` at code generation (a call would be an unresolved
 symbol) is refused (`checkCleanupFramesLowered()`, before `addIRModule()` and in
 `codegenModuleToObjectOnce()`): the JIT keeps the function on the IR tier and

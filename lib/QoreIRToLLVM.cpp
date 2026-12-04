@@ -1058,6 +1058,9 @@ llvm::Function* QoreIRToLLVM::getCleanupFrameFunction(llvm::Module& module) {
     // which makes the frame, and orders nothing else around it
     fn->addFnAttr(llvm::Attribute::NoUnwind);
     fn->addFnAttr(llvm::Attribute::WillReturn);
+    // two calls are never merged into one (SimplifyCFG sinks the calls of two blocks into one call that takes a phi of
+    // their arguments): the size of each frame stays a constant, which the lowering requires
+    fn->addFnAttr(llvm::Attribute::NoMerge);
     fn->setMemoryEffects(llvm::MemoryEffects::inaccessibleMemOnly());
     return fn;
 }

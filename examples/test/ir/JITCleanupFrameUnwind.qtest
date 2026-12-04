@@ -91,10 +91,12 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
             string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -O%d --strip-source -o %s %s "
                 "2>&1", quote(libdir), quote(libdir), quote(qcc), level, quote(exe), quote(source)), \status);
             assertEq(0, status, out.substr(-2000));
-            out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s 2>&1", quote(libdir), quote(libdir),
-                quote(exe)), \status);
-            assertEq(0, status, out);
-            assertEq(ast, out, "AOT O" + level);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s %s", quote(libdir), quote(libdir), quote(exe)), NOTHING, "QORE_JIT_TIMING=1");
+            ExecModeHarness::check_loader_warnings(r);
+            assertEq(0, r.rc, r.out);
+            assertEq("", r.stderr, "stderr: " + r.out);
+            assertEq(ast, r.stdout, "AOT O" + level);
         }
     }
 
@@ -117,6 +119,7 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
         assertRegex("c11", r.stdout, "a caught exception");
         assertRegex("~d6", r.stdout, "an object released by the exception");
         assertRegex("E", r.stdout, "the on_error handler ran");
+        assertRegex("^rec:-?[0-9]+\nrec:NEG\n", r.stdout, "the self calls");
         return r.stdout;
     }
 
@@ -207,6 +210,25 @@ string sub big(int n) {
         }
         code += "    s = sprintf(\"%d\", r);
     return s;
+}
+
+# a self call in a tail position, whose temporaries and iterator are released before the call
+int sub rec(int n, int acc) {
+    acc += (\"t\" + string(n)).size();
+    foreach string k in (new HashKeyIterator({\"a\" + n: n})) {
+        acc += k.size() + may_throw(n - 50);
+    }
+    if (n <= 0) {
+        return acc;
+    }
+    return rec(n - 1, acc);
+}
+
+printf(\"rec:%d\\n\", rec(40, 0));
+try {
+    printf(\"rec:%d\\n\", rec(80, 0));
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"rec:%s\\n\", ex.err);
 }
 
 foreach int c in (" + (map string($1), Args).join(", ") + ") {

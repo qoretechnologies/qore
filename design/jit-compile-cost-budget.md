@@ -246,8 +246,12 @@ of #8317 (LLVM 21):
 |rtstack-400 (2826 slots)|26.02e9|22.71e9|-12.7%|22.73e9
 |calls-400 (2004 slots)|16.67e9|15.10e9|-9.4%|15.19e9
 
-The machine code of these functions and of their 800-statement forms is identical with either frame (llc -O2), as is
-the optimized IR apart from the form of the alloca. `noalias` on the result of the call gave the same code at a
+The machine code of these functions and of their 800-statement forms is identical with either frame (llc -O2) when
+lowered in the lab, as is the optimized IR apart from the form of the alloca. In the JIT and in qcc, a function whose
+locals stay on the runtime stack keeps some accesses to the frame that the alloca loses, as dead-store elimination,
+GVN and EarlyCSE use rules that hold only for allocas (see the cleanup frame in
+[`qore-jit-aot-current-state.md`](qore-jit-aot-current-state.md)): dead stores of zero to slots before the exits, the
+release of slots that still hold the zeros of the memset on the stack-overflow path, and the whole memset. `noalias` on the result of the call gave the same code at a
 slightly higher cost (22.72e9 for rtstack-400), so it is not used. Hiding the frame with
 `llvm.launder.invariant.group` saved about as much but changed the code: the launder is an escape of the frame at the
 entry, so TailCallElim marked no call after it. The lowering instead clears the `tail` markers that TailCallElim gave

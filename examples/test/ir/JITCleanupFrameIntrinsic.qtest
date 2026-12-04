@@ -165,8 +165,9 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
                 continue;
             }
             string line = i.key;
-            bool frame_access = line =~ /^  %v = getelementptr inbounds (nuw )?i8, ptr %v, i64 [0-9]+$/
-                || line =~ /^  call void @llvm\.memset\.p0\.i64\(ptr noundef nonnull align 8 dereferenceable\([0-9]+\) %v, i8 0, i64 [0-9]+, i1 false\)$/
+            # slot addresses are byte offsets from LLVM 19 on, slot indexes before
+            bool frame_access = line =~ /^  %v = getelementptr inbounds (nuw )?i(8|64), ptr %v, i64 [0-9]+$/
+                || line =~ /^  call void @llvm\.memset\.p0\.i64\(ptr [a-z0-9() ]*%v, i8 0, i64 [0-9]+, i1 false\)$/
                 || line =~ /^  %v = alloca i64, i64 [0-9]+, align 8$/;
             if (i.value > 0) {
                 frame_access = frame_access || line =~ /^  store i64 0, ptr %v, align 8$/
@@ -176,6 +177,8 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
             }
             assertTrue(frame_access, sprintf("%s: only accesses of the frame differ: %y (%d)", lbl, line, i.value));
         }
+        # the slots of big() number in the hundreds: the extra accesses are those of a few exits and of the
+        # stack-overflow path, not one or more for each slot
         assertTrue(extra < 64, sprintf("%s: a few more accesses of the frame: %d", lbl, extra));
     }
 
@@ -186,10 +189,19 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
         *list<*string> frame = (dump =~ x/\n  (%cleanup_frame[0-9]*) = alloca /);
         assertEq(1, frame.size(), "the frame alloca: " + dump.substr(0, 2000));
         string name = frame[0] ?? "";
-        # every call given the frame itself, as the memset is
-        list<string> calls = select dump.split("\n"), $1 =~ /call / && ($1.find(name + ",") >= 0
-            || $1.find(name + ")") >= 0);
-        assertTrue(calls.size() >= 1, "the memset of the frame: " + name);
+        list<string> lines = dump.split("\n");
+        # the frame and the slot addresses made from it
+        hash<string, bool> addrs = {name: True};
+        foreach string line in (lines) {
+            *list<*string> gep = (line =~ x/^\s*(%[^ ]+) = getelementptr [^,]+, ptr ([^ ,]+), /);
+            if (gep && addrs{gep[1]}) {
+                addrs{gep[0]} = True;
+            }
+        }
+        assertTrue(addrs.size() > 1, "the slot addresses of the frame: " + name);
+        # every call given the frame or a slot address, as the memset and the release helpers are
+        list<string> calls = select lines, $1 =~ /call / && hasArg($1, keys addrs);
+        assertTrue(calls.size() >= 2, "the memset of the frame and the calls given slot addresses: " + name);
         foreach string call in (calls) {
             assertFalse(call =~ /^\s*(%[^ ]+ = )?tail call /, "not a tail call: " + call);
         }
@@ -197,6 +209,16 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
         assertEq(1, m.size(), "the lowering of big(): " + r.stderr.substr(0, 2000));
         assertTrue((m[0] ?? "0").toInt() >= 1, "the markers that TailCallElim gave the calls given the frame were "
             "cleared");
+    }
+
+    #! returns True if the call in \a line is given one of \a names as an argument
+    private static bool hasArg(string line, list<string> names) {
+        foreach string n in (names) {
+            if (line.find(n + ",") >= 0 || line.find(n + ")") >= 0) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! negative: with QORE_JIT_DISABLE_FRAME_INTRINSIC the frame is an alloca at once, and nothing is lowered
@@ -338,13 +360,14 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
         return {"out": out};
     }
 
-    #! runs a program compiled by qcc and returns its output
+    #! runs a program compiled by qcc, checks that it writes nothing to stderr, and returns its output on stdout
     private string runProgram(string exe) {
-        int status;
-        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s 2>&1", quote(libdir),
-            quote(libdir), quote(exe)), \status);
-        assertEq(0, status, out);
-        return out;
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s %s", quote(libdir), quote(libdir), quote(exe)), NOTHING, "QORE_JIT_TIMING=1");
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
     }
 
     private static string quote(string value) {

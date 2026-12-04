@@ -2994,16 +2994,17 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
         return false;
     }
 
+    // no cleanup frame is left to lower: a call of qore.frame.new would be an unresolved symbol (qore#8380)
+    if (!QoreIRToLLVM::checkCleanupFramesLowered(*module, error)) {
+        return false;
+    }
+
     // every module is added with a resource tracker of its own, so that it can be removed from the JIT again, with the
     // symbols it defines and its code: by a detached compile, or when its owners are gone (qore#5772)
     llvm::orc::ResourceTrackerSP rt = jit->getMainJITDylib().createResourceTracker();
     // the functions of other units that the module links to, which must stay while it does
     std::vector<std::string> linked = getLinkedSymbols(*module);
 
-    // no cleanup frame is left to lower: a call of qore.frame.new would be an unresolved symbol (qore#8380)
-    if (!QoreIRToLLVM::checkCleanupFramesLowered(*module, error)) {
-        return false;
-    }
     // Add the module to the JIT
     auto tsm = llvm::orc::ThreadSafeModule(std::move(module), std::move(ctx));
     auto err = jit->addIRModule(rt, std::move(tsm));
@@ -3778,16 +3779,17 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
         return false;
     }
 
+    // no cleanup frame is left to lower: a call of qore.frame.new would be an unresolved symbol (qore#8380)
+    if (!QoreIRToLLVM::checkCleanupFramesLowered(*module, error)) {
+        return false;
+    }
+
     // every module is added with a resource tracker of its own, so that it can be removed from the JIT again, with the
     // symbols it defines and its code: by a detached compile, or when its owners are gone (qore#5772)
     llvm::orc::ResourceTrackerSP rt = jit->getMainJITDylib().createResourceTracker();
     // the functions of earlier units that the module only declares and links to, which must stay while it does
     std::vector<std::string> linked = getLinkedSymbols(*module);
 
-    // no cleanup frame is left to lower: a call of qore.frame.new would be an unresolved symbol (qore#8380)
-    if (!QoreIRToLLVM::checkCleanupFramesLowered(*module, error)) {
-        return false;
-    }
     // Add the module to the JIT
     auto tsm = llvm::orc::ThreadSafeModule(std::move(module), std::move(ctx));
     auto err = jit->addIRModule(rt, std::move(tsm));
