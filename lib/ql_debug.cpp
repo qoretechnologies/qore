@@ -30337,6 +30337,58 @@ static QoreValue f_dbg_program_intern_runtime_location(const QoreListNode* param
     return new QoreStringNode(loc->getFile());
 }
 
+//! Debug-only: stops the next comparison of a value watched by a data breakpoint (qore#5565)
+/** The comparison stops after the watched value has been read and before it is copied and compared, with no lock held,
+    until dbg_release_data_breakpoint_gate() is called; dbg_wait_data_breakpoint_gate() waits until it has stopped.
+    DEBUG builds only.
+*/
+static QoreValue f_dbg_arm_data_breakpoint_gate(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_arm_data_watch_compare_gate();
+    return QoreValue();
+}
+
+//! Debug-only: waits up to the given number of milliseconds for a comparison to stop at the gate armed with
+//! dbg_arm_data_breakpoint_gate(); returns True if one did; DEBUG builds only
+static QoreValue f_dbg_wait_data_breakpoint_gate(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_wait_data_watch_compare_gate(get_param_value(params, 0).getAsBigInt());
+}
+
+//! Debug-only: lets the comparison stopped at the gate armed with dbg_arm_data_breakpoint_gate() go on, and disarms
+//! the gate; DEBUG builds only
+static QoreValue f_dbg_release_data_breakpoint_gate(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_release_data_watch_compare_gate();
+    return QoreValue();
+}
+
+//! Debug-only: stops the next write of a member of an object that a data breakpoint watches (qore#5565)
+/** The write stops once it has been noted for the data breakpoints, which is after the value is stored, until
+    dbg_release_data_breakpoint_note_gate() is called; dbg_wait_data_breakpoint_note_gate() waits until it has
+    stopped.  DEBUG builds only.
+*/
+static QoreValue f_dbg_arm_data_breakpoint_note_gate(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_arm_data_watch_note_gate();
+    return QoreValue();
+}
+
+//! Debug-only: waits up to the given number of milliseconds for a write to stop at the gate armed with
+//! dbg_arm_data_breakpoint_note_gate(); returns True if one did; DEBUG builds only
+static QoreValue f_dbg_wait_data_breakpoint_note_gate(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_wait_data_watch_note_gate(get_param_value(params, 0).getAsBigInt());
+}
+
+//! Debug-only: lets the write stopped at the gate armed with dbg_arm_data_breakpoint_note_gate() go on, and disarms
+//! the gate; DEBUG builds only
+static QoreValue f_dbg_release_data_breakpoint_note_gate(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_release_data_watch_note_gate();
+    return QoreValue();
+}
+
 //! Debug-only: stops the next parse of the Program once it has started (issue #6206)
 /** The parse (Program::parse(), Program::parsePending() or Program::parseCommit()) stops after it has been marked
     as in progress, until dbg_release_parse_start_gate() is called; dbg_wait_parse_start_gate() waits until it has
@@ -49579,6 +49631,18 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_program_intern_runtime_location", f_dbg_program_intern_runtime_location, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, stringTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo,
         QORE_PARAM_NO_ARG, "file", bigIntTypeInfo, QORE_PARAM_NO_ARG, "line");
+    qns.addBuiltinVariant("dbg_arm_data_breakpoint_gate", f_dbg_arm_data_breakpoint_gate, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_wait_data_breakpoint_gate", f_dbg_wait_data_breakpoint_gate, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_release_data_breakpoint_gate", f_dbg_release_data_breakpoint_gate, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_arm_data_breakpoint_note_gate", f_dbg_arm_data_breakpoint_note_gate, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_wait_data_breakpoint_note_gate", f_dbg_wait_data_breakpoint_note_gate, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_release_data_breakpoint_note_gate", f_dbg_release_data_breakpoint_note_gate,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_arm_parse_start_gate", f_dbg_arm_parse_start_gate, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", boolTypeInfo, QORE_PARAM_NO_ARG,
         "fail");

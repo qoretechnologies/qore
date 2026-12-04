@@ -1646,6 +1646,12 @@
     host-chosen datasource (see @ref sandbox_raw_datasource_host_duties and <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Data Breakpoints
+    A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local or closure-bound
+    variable, a member of an object or an element of its value, with conditions and hit conditions
+    (@ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"), also in \c qdbg (\c watch),
+    Visual Studio Code and \c qdbg-mcp (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
+
     @par Checked Method Overrides (\@override)
     Instance methods can be marked with \c \@override to require at parse time that an accessible inherited variant
     with an exact matching resolved parameter signature exists, catching stale overrides that would otherwise silently
@@ -2674,6 +2680,7 @@
     - @ref debugcmdlineintro "DebugCmdLine" module
       - conditional breakpoints, logpoints, exception filters, the \c eval command and the commands of other
         debuggers, and JSON output for coding agents (see @ref debugging_qdbg)
+      - the \c watch command for data breakpoints (see @ref debugging_data_breakpoints)
       - \c qdbg-server listens on \c 127.0.0.1 by default and can require a token (see @ref debugging_remote)
       - see @ref dcl_v0_1_3 for all changes
 
@@ -2683,6 +2690,7 @@
     - @ref debugprogramcontrolintro "DebugProgramControl" module
       - stopped threads read and set variables and evaluate expressions; breakpoints have conditions, hit conditions
         and log messages
+      - data breakpoints, which all clients share (see @ref debugging_data_breakpoints)
       - see @ref dc_v0_1_3 for all changes
 
     - @ref debugutilintro "DebugUtil" module
@@ -3092,8 +3100,8 @@
       - see @ref util_3_0 for all changes
 
     - @ref vscdebugadapterintro "VscDebugAdapter" module
-      - variables shown as trees, expression evaluation, conditional breakpoints, logpoints, column breakpoints and
-        step-in targets in Visual Studio Code (see @ref debugging_vscode)
+      - variables shown as trees, expression evaluation, conditional breakpoints, logpoints, column breakpoints, data
+        breakpoints and step-in targets in Visual Studio Code (see @ref debugging_vscode)
       - see @ref vda_v0_3 for all changes
 
     - @ref websocketclientintro "WebSocketClient" module
