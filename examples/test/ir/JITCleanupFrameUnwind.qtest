@@ -74,7 +74,7 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
             assertEq(ast, r.stdout, "O" + level);
             checkBigCompiled(r, "O" + level);
             # the frame of big() was made with the intrinsic and lowered
-            checkFrame(r.stderr, "big@", "O" + level);
+            checkFrame(r.stderr, "big@[^ ]+", "O" + level);
         }
     }
 
@@ -89,7 +89,7 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
             hash<ExecModeHarness::ModeRunResult> r = run(sprintf("QORE_JIT_EXIT_CLEANUP_INLINE_CAP=0 "
                 "QORE_IR_OPT_STATS=1 QORE_JIT_OPT_LEVEL=%d %s --enable-debug --exec-mode=jit", level, qore_bin));
             assertEq(ast, r.stdout, "O" + level);
-            checkFrame(r.stderr, "rec@", "O" + level);
+            checkFrame(r.stderr, "rec@[^ ]+", "O" + level);
         }
         TmpDir dir("qore-frame-unwind-");
         string source = dir.path + "/unwind.qr";
@@ -104,7 +104,9 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
                 "QORE_IR_OPT_STATS=1 %s -O%d --strip-source -o %s %s 2>&1", quote(libdir), quote(libdir), quote(qcc),
                 level, quote(exe), quote(source)), \status);
             assertEq(0, status, out.substr(-2000));
-            checkFrame(out, "rec_", "qcc -O" + level);
+            # the function and its fast entry each have a frame
+            checkFrame(out, "rec_int_int__h[0-9a-f]+", "qcc -O" + level);
+            checkFrame(out, "rec_int_int__h[0-9a-f]+_fast_h[0-9a-f]+", "qcc -O" + level);
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
                 "DYLD_LIBRARY_PATH=%s %s", quote(libdir), quote(libdir), quote(exe)), NOTHING, "QORE_JIT_TIMING=1");
             ExecModeHarness::check_loader_warnings(r);
@@ -114,16 +116,16 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
         }
     }
 
-    #! checks that the function whose name starts with \a prefix made its frame with the intrinsic and lowered it
+    #! checks that the function whose whole name matches the regular expression \a name made its frame with the
+    #! intrinsic and lowered it
     /** Both lines are required, so that a function that gets no frame (its cleanup inline, as with a higher inline
         cap) fails instead of checking nothing
     */
-    private checkFrame(string stats, string prefix, string lbl) {
-        string name = prefix + "[^ ]*";
+    private checkFrame(string stats, string name, string lbl) {
         assertRegex("IR-OPT-LLVM: cleanup-frame function=" + name + " slots=[1-9][0-9]* .* frame=intrinsic", stats,
-            lbl + ": " + prefix + " made its frame with qore.frame.new");
+            lbl + ": " + name + " made its frame with qore.frame.new");
         assertRegex("IR-OPT-LLVM: cleanup-frame-lowered function=" + name + " slots=[1-9][0-9]* ", stats,
-            lbl + ": the frame of " + prefix + " was lowered");
+            lbl + ": the frame of " + name + " was lowered");
     }
 
     testAot() {
