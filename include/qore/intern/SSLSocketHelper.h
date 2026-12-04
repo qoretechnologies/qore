@@ -235,7 +235,14 @@ public:
     DLLLOCAL X509* getPeerCertificate() const;
     DLLLOCAL long verifyPeerCertificate() const;
 
-    //! Sets the verification mode; returns -1 if the configured CA locations cannot be loaded
+    //! The return value of setVerifyMode() when the host that the certificate must be valid for cannot be set
+    static constexpr int VERIFY_HOST_ERROR = -2;
+
+    //! Sets the verification mode
+    /** @return 0 for success, -1 if the configured CA locations cannot be loaded, or @ref VERIFY_HOST_ERROR if
+        \a target cannot be set as the host that the certificate of the peer must be valid for (qore#8464): OpenSSL 4.0
+        refuses some names that earlier versions take, such as a fully qualified name with its trailing dot
+    */
     DLLLOCAL int setVerifyMode(int mode, bool accept_all_certs, const std::string& target);
 
     DLLLOCAL bool captureRemoteCert() const;
