@@ -26,13 +26,14 @@
 
     qore#7011: a queued task that runs on a handler pool that outlived its controller, after the controller was
     deleted, cannot call the controller: the task of an HTTP/1.1 request ends the request's dispatch, that of an
-    HTTP/2 or HTTP/3 request cancels the request's preparation, and other code submitted with submitToHandlerPool() runs
-    without the controller.  The end of such a task is not an unhandled exception of the pool's thread, which the
+    HTTP/2 or HTTP/3 request cancels the request's preparation, the terminal work of the server (submitted with
+    submitToHandlerPoolOrGiveBack()) runs without the controller, and other code submitted with submitToHandlerPool()
+    is dropped (qore#8088).  The end of such a task is not an unhandled exception of the pool's thread, which the
     process reported on stderr.
 
     Each case of HttpServerHandlerPoolOutlivesController.qtest that runs such a task is run in a child process in each
     execution mode; the child checks that the task's accounting ends (the request's count ends or its preparation is
-    canceled, the submitted code runs once) and that the request's handler does not run, and this test checks that
+    canceled, terminal work runs once, other work does not run) and that the request's handler does not run, and this test checks that
     its stderr has no unhandled exception but one: the child makes the start of every thread of the process fail
     while its controller stops (the default stack size is too large to allocate), and a ThreadPool whose own thread
     starts a worker then reports the failed start as an unhandled THREAD-CREATION-FAILURE exception of that thread
@@ -58,10 +59,13 @@ class HttpServerHandlerPoolDeletedControllerTaskTest inherits QUnit::Test {
             "h1: a queued request that runs after the controller was deleted ends its count",
             "h2: a queued request that runs after the controller was deleted cancels its preparation",
             "h3: a queued request that runs after the controller was deleted cancels its preparation",
-            "a queued task of submitToHandlerPool() that runs after the controller was deleted runs once",
+            "a queued task of submitToHandlerPool() that runs after the controller was deleted is dropped",
+            "a queued task of submitToHandlerPoolOrGiveBack() that runs after the controller was deleted runs once",
             "h2: a queued request that the pool cancels after the controller was deleted cancels its preparation",
             "h3: a queued request that the pool cancels after the controller was deleted cancels its preparation",
-            "a queued task of submitToHandlerPool() that the pool cancels after the controller was deleted runs once",
+            "a queued task of submitToHandlerPool() that the pool cancels after the controller was deleted is dropped",
+            "a queued task of submitToHandlerPoolOrGiveBack() that the pool cancels after the controller was deleted "
+                "runs once",
         );
 
         #! the execution modes of the children
