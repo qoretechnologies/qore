@@ -383,10 +383,13 @@ public:
         //! reductions then do not bound the difference to the code of the size reference mode, as a copy repeats
         //! them and a removal drops them
         size_t body_changes = 0;
+        //! the instructions that simplifyLocalSlots() removed, exactly, by the name of the function they were removed
+        //! from (qore#8317)
+        std::map<std::string, size_t> slot_saved;
 
         //! true if a reduction was made
         bool any() const {
-            return table_exits || step_events;
+            return table_exits || step_events || !slot_saved.empty();
         }
 
         //! adds the reductions of another lowering
@@ -396,6 +399,9 @@ public:
             step_saved_min += r.step_saved_min;
             step_saved_max += r.step_saved_max;
             body_changes += r.body_changes;
+            for (const auto& [name, count] : r.slot_saved) {
+                slot_saved[name] += count;
+            }
         }
     };
 
@@ -3354,6 +3360,37 @@ private:
     // on large functions.  Called once per function, after all lowering and
     // finalization is complete but before IR verification.
     void emitLifetimeAnnotations(llvm::Function* llvm_func);
+
+    //! Removes the loads and stores of the scalar slots of a lowered function that cannot change what the function
+    //! does (qore#8317)
+    /** The slots are the allocas of the entry block whose only users are simple loads and stores of their own type
+        (and lifetime markers).  The lowering stores in them at places that the flow of their values does not need:
+        every slot is cleared in the entry block, a local's cleanup slots are released again at each exit of its scope
+        after the statements that put values in them have released them, a fresh slot's old value is read before the
+        first value is stored in it, and a native local is reset at the exit of the function.  Each such store is a
+        definition of the slot, and the promotion of the slots to SSA values (SROA, mem2reg) computes the iterated
+        dominance frontier of each slot by walking the dominator subtree of each block that defines it: in long
+        straight-line code, the rest of the function, so that the compile time grew with locals x blocks.
+
+        For each slot, with walks over the blocks (the walks of all slots visit at most SlotWalkPerBlock blocks for
+        each block of the function and SlotWalkBudget more; a slot whose walk exceeds that is left as it is):
+        - a load that no store of a value other than the zero of its type reaches (from such a store, every path to
+          it passes another store) reads zero when a store of zero dominates every other use of the slot: it is
+          replaced with zero, and the calls of qore_rt_decref() and qore_rt_decref_nothrow() given its value, which
+          release nothing, are removed;
+        - a store from which no load can be reached before another store of the slot is removed.
+
+        Not in AOT code nor in the size reference mode (setSizeReferenceMode()); the instructions removed are recorded
+        exactly in SizeReductions::slot_saved.  QORE_JIT_DISABLE_SLOT_SIMPLIFY disables it.  QORE_IR_OPT_STATS prints
+        what it did for each function (slot-simplify).
+        @return the number of instructions removed
+    */
+    size_t simplifyLocalSlots(llvm::Function* llvm_func);
+    //! The blocks that the walks of simplifyLocalSlots() may visit for each block of the function
+    static constexpr size_t SlotWalkPerBlock = 32;
+    //! The blocks that the walks of simplifyLocalSlots() may visit in a function in addition to SlotWalkPerBlock for
+    //! each of its blocks
+    static constexpr size_t SlotWalkBudget = 4096;
 
     // Phase 2B — incremental idom update.  Called at each new LLVM basic
     // block entry during lowering.  Records the block's immediate
