@@ -2351,6 +2351,20 @@ DLLLOCAL void qore_dbg_disarm_local_var_instantiation_failure();
 */
 DLLLOCAL void qore_dbg_take_background_start_failures(int64& thread_params, int64& local_param,
         int64& closure_param);
+
+//! Makes the \a n-th instantiation of a local variable in the current thread from now on (1 for the next one) fail
+//! with std::bad_alloc, as when the thread's local or closure variable stack cannot allocate a new block (qore#8447)
+/** Counts the instantiations of local and closure-bound variables of the thread that take a value or none
+    (LocalVar::instantiate()); \a n <= 0 disarms it
+*/
+DLLLOCAL void qore_dbg_fail_local_var_instantiation(int64 n);
+
+//! Returns the instantiations of local variables that the debug hook failed in the current thread since the last
+//! call, and resets the counts (qore#8447)
+/** @param local the instantiations on the local variable stack that failed
+    @param closure the instantiations of closure-bound variables that failed
+*/
+DLLLOCAL void qore_dbg_take_local_var_instantiation_failures(int64& local, int64& closure);
 #endif
 
 //! Pops a sandbox policy barrier pushed with @ref qore_push_sandbox_policy_barrier()
@@ -5019,6 +5033,9 @@ DLLLOCAL void qore_raise_native_local_set_error(const char* name, ExceptionSink*
 DLLLOCAL QoreHashNode* thread_get_local_vars(int frame, ExceptionSink* xsink);
 //! Returns the number of local variables on the current thread's runtime stack of the current Program, for tests
 DLLLOCAL int64 thread_get_local_var_count(ExceptionSink* xsink);
+//! Returns the number of closure-bound variables on the current thread's runtime stack of the current Program, for
+//! tests
+DLLLOCAL int64 thread_get_closure_var_count(ExceptionSink* xsink);
 // returns 0 = OK, 1 = no such variable, -1 exception setting variable
 DLLLOCAL int thread_set_local_var_value(int frame, const char* name, const QoreValue& val, ExceptionSink* xsink);
 // returns 0 = OK, 1 = no such variable, -1 exception setting variable

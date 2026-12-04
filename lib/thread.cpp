@@ -3740,8 +3740,18 @@ bool qore_dbg_background_thread_params_fail() {
     return false;
 }
 
+//! true if the failure armed in the current thread was armed by qore_dbg_fail_local_var_instantiation() (qore#8447),
+//! false if by qore_dbg_arm_background_param_failure(): each counts its failures apart
+static thread_local bool dbg_local_var_failure_armed_by_test = false;
+//! the instantiations of local variables on the local variable stack that qore_dbg_fail_local_var_instantiation()
+//! failed in this thread
+static thread_local int64 dbg_local_var_instantiation_failures = 0;
+//! the instantiations of closure-bound variables that qore_dbg_fail_local_var_instantiation() failed in this thread
+static thread_local int64 dbg_closure_var_instantiation_failures = 0;
+
 void qore_dbg_arm_background_param_failure() {
     dbg_local_var_instantiation_countdown = dbg_background_param_fail.exchange(0, std::memory_order_seq_cst);
+    dbg_local_var_failure_armed_by_test = false;
 }
 
 void qore_dbg_disarm_local_var_instantiation_failure() {
@@ -3753,9 +3763,24 @@ static bool qore_dbg_local_var_instantiation_fails(bool closure) {
     if (!dbg_local_var_instantiation_countdown || --dbg_local_var_instantiation_countdown) {
         return false;
     }
-    (closure ? dbg_background_closure_param_failures : dbg_background_local_param_failures)
-        .fetch_add(1, std::memory_order_seq_cst);
+    if (dbg_local_var_failure_armed_by_test) {
+        ++(closure ? dbg_closure_var_instantiation_failures : dbg_local_var_instantiation_failures);
+    } else {
+        (closure ? dbg_background_closure_param_failures : dbg_background_local_param_failures)
+            .fetch_add(1, std::memory_order_seq_cst);
+    }
     return true;
+}
+
+void qore_dbg_fail_local_var_instantiation(int64 n) {
+    dbg_local_var_instantiation_countdown = n > 0 ? n : 0;
+    dbg_local_var_failure_armed_by_test = true;
+}
+
+void qore_dbg_take_local_var_instantiation_failures(int64& local, int64& closure) {
+    local = dbg_local_var_instantiation_failures;
+    closure = dbg_closure_var_instantiation_failures;
+    dbg_local_var_instantiation_failures = dbg_closure_var_instantiation_failures = 0;
 }
 
 void qore_dbg_take_background_start_failures(int64& thread_params, int64& local_param, int64& closure_param) {
@@ -5602,6 +5627,11 @@ int64 thread_get_local_var_count(ExceptionSink* xsink) {
     // the stack that thread_instantiate_lvar() pushes local variables on
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
     return tlpd ? static_cast<int64>(tlpd->lvstack.getVarCount()) : 0;
+}
+
+int64 thread_get_closure_var_count(ExceptionSink* xsink) {
+    ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
+    return tlpd ? static_cast<int64>(tlpd->cvstack.getVarCount()) : 0;
 }
 
 // returns 0 = OK, 1 = no such variable or inaccessible frame, -1 exception setting variable
