@@ -29,6 +29,7 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         addTestCase("binary embedded NUL rejection", \testBinaryEmbeddedNul());
         addTestCase("explicit-length tagged scalar parsing (embedded NUL and trailing bytes)",
             \testExplicitLengthTaggedScalars());
+        addTestCase("strict tagged null and bool parsing", \testTaggedNullBoolStrictness());
         set_return_value(main());
     }
 
@@ -615,5 +616,61 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         number rt_num = 3.5n;
         assertEq(rt_num, parse_yaml(make_yaml(rt_num)));
         assertEq(Type::Number, parse_yaml(make_yaml(rt_num)).type());
+    }
+
+    testTaggedNullBoolStrictness() {
+        # qore#8443: !!null and !sqlnull accept only YAML 1.2 core-schema null forms
+        foreach string form in (("", "''", "\"\"", "~", "null", "Null", "NULL")) {
+            assertEq(NOTHING, parse_yaml("v: !!null " + form + "\n").v,
+                sprintf("!!null %s -> NOTHING", form));
+            assertEq(Type::NothingType, parse_yaml("v: !!null " + form + "\n").v.type(),
+                sprintf("!!null %s type", form));
+            assertEq(NULL, parse_yaml("v: !sqlnull " + form + "\n").v,
+                sprintf("!sqlnull %s -> NULL", form));
+            assertEq(Type::NullType, parse_yaml("v: !sqlnull " + form + "\n").v.type(),
+                sprintf("!sqlnull %s type", form));
+        }
+        # invalid !!null and !sqlnull payloads must raise bounded YAML-PARSER-ERROR
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !!null \"junk\"\n", "label": "!!null junk", "want": "cannot parse null value 'junk'"},
+            {"yaml": "v: !!null \"nULL\"\n", "label": "!!null mixed case", "want": "cannot parse null value 'nULL'"},
+            {"yaml": "v: !!null \"null\\0x\"\n", "label": "!!null NUL", "want": "cannot parse null value 'null\\x00x'"},
+            {"yaml": "v: !!null \" \"\n", "label": "!!null space", "want": "cannot parse null value ' '"},
+            {"yaml": "v: !sqlnull \"junk\"\n", "label": "!sqlnull junk", "want": "cannot parse null value 'junk'"},
+            {"yaml": "v: !sqlnull \"nULL\"\n", "label": "!sqlnull mixed case", "want": "cannot parse null value 'nULL'"},
+            {"yaml": "v: !sqlnull \"null\\0x\"\n", "label": "!sqlnull NUL", "want": "cannot parse null value 'null\\x00x'"},
+            {"yaml": "v: !sqlnull \"~x\"\n", "label": "!sqlnull ~x", "want": "cannot parse null value '~x'"},
+        )) {
+            hash<ExceptionInfo> ex = expectYamlParseError(tc.yaml, tc.label);
+            assertEq(tc.want, ex.desc, tc.label + " desc");
+        }
+        # >64-byte invalid !!null / !sqlnull is bounded
+        string long_null = "junk" + strmul("n", 196);
+        hash<ExceptionInfo> ex = expectYamlParseError("v: !!null " + long_null + "\n", "long !!null");
+        assertEq("cannot parse null value '" + long_null.substr(0, 64) + "'... (200 bytes)", ex.desc, "long !!null desc");
+        ex = expectYamlParseError("v: !sqlnull " + long_null + "\n", "long !sqlnull");
+        assertEq("cannot parse null value '" + long_null.substr(0, 64) + "'... (200 bytes)", ex.desc, "long !sqlnull desc");
+
+        # qore#8443: !!bool accepts all YAML 1.2 core-schema boolean forms
+        foreach string form in (("true", "True", "TRUE")) {
+            assertScalar("!!bool " + form, True);
+            assertScalar("!!bool '" + form + "'", True);
+        }
+        foreach string form in (("false", "False", "FALSE")) {
+            assertScalar("!!bool " + form, False);
+            assertScalar("!!bool '" + form + "'", False);
+        }
+        # non-core-schema boolean forms and NUL-suffixed capitalized forms must still be rejected
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !!bool \"tRuE\"\n", "label": "!!bool mixed case"},
+            {"yaml": "v: !!bool \"fAlSe\"\n", "label": "!!bool mixed false"},
+            {"yaml": "v: !!bool \"yes\"\n", "label": "!!bool yes"},
+            {"yaml": "v: !!bool \"no\"\n", "label": "!!bool no"},
+            {"yaml": "v: !!bool \"1\"\n", "label": "!!bool 1"},
+            {"yaml": "v: !!bool \"True\\0x\"\n", "label": "!!bool True + NUL"},
+            {"yaml": "v: !!bool \"FALSE\\0x\"\n", "label": "!!bool FALSE + NUL"},
+        )) {
+            expectYamlParseError(tc.yaml, tc.label);
+        }
     }
 }
