@@ -1382,6 +1382,11 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     double (ex: \c 1e999); in a date column, a field that is not a timestamp as above, or that is not a duration as
     above in a date column of durations.  Every field of a string column is read as its text.
 
+    Quoted fields follow RFC 4180: a field is quoted only when the quote character appears at the start of the field;
+    doubled quote characters inside a quoted field represent a literal quote character, and embedded LF, CR, and CRLF
+    line breaks are preserved verbatim.  Unquoted records may end with LF, CRLF, or bare CR.  An unterminated quoted
+    field at end-of-file raises \c DATAFRAME-IO-ERROR.
+
     @par Example:
     @code{.py}
     DataFrame df = DataFrame::readCSV("/path/to/data.csv");
@@ -1389,7 +1394,8 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     DataFrame tsv = DataFrame::readCSV("data.tsv", tsv_options);
     @endcode
 
-    @throw DATAFRAME-IO-ERROR if the path has a NUL character or the file cannot be opened
+    @throw DATAFRAME-IO-ERROR if the path has a NUL character, the file cannot be opened, a read error occurs, or a
+    quoted field is unterminated at end-of-file
     @throw DATAFRAME-ENCODING-ERROR if the \c null_string option has a character that the default character
     encoding cannot represent
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow the file to be read
@@ -1431,7 +1437,10 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
     or all durations, and as a string column of their text otherwise, which includes a column of booleans, as
     readCSV() infers no boolean column; an arbitrary-precision number is read as the integer or the float of its
     text.  A boolean is written as \c true or \c false.  A null value is written as an empty field, which is quoted
-    when it is the only field of its row, as readCSV() skips an empty line.
+    when it is the only field of its row, as readCSV() skips an empty line.  Column names and string fields
+    containing the separator, double quote, CR, or LF are enclosed in double quotes with internal double quotes
+    doubled (RFC 4180).  Files are written in binary mode with LF record endings (including on Windows) so that
+    embedded line breaks inside quoted fields are preserved verbatim.
 
     @par Example:
     @code{.py}

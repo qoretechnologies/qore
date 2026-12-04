@@ -1,0 +1,273 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires dataframe
+
+%exec-class DataFrameCsvQuotedNewlinesTest
+
+class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("qore-df-csv-quoted-nl-");
+        int seq = 0;
+    }
+
+    constructor() : Test("DataFrame CSV quoted newlines", "1.0", \ARGV) {
+        addTestCase("round trip embedded LF, CR, CRLF and quotes", \roundTripEmbeddedNewlinesTest());
+        addTestCase("writeCSV quotes fields containing CR (string and auto)", \writeQuotesCrTest());
+        addTestCase("quoted header names with newlines and quotes", \quotedHeaderTest());
+        addTestCase("stray quotes in unquoted fields (RFC 4180)", \strayQuotesInUnquotedFieldsTest());
+        addTestCase("blank header line and bare-CR record endings", \blankHeaderAndBareCrRecordsTest());
+        addTestCase("quoted field, escaped quote, and CRLF spanning 64 KiB boundary", \chunkBoundaryTest());
+        addTestCase("quoted newlines across 100-row sample/stream boundary", \sampleStreamBoundaryTest());
+        addTestCase("skip_rows, max_rows, header=False, custom sep/quote", \optionsWithQuotedNewlinesTest());
+        addTestCase("unterminated quote raises DATAFRAME-IO-ERROR with line and record", \unterminatedQuoteTest());
+        set_return_value(main());
+    }
+
+    private string nextPath(string tag) {
+        return tmp.path + DirSep + sprintf("%s-%d.csv", tag, ++seq);
+    }
+
+    private writeRaw(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+        f.close();
+    }
+
+    private string readRaw(string path) {
+        File f();
+        f.open2(path, O_RDONLY);
+        return f.read(-1);
+    }
+
+    private roundTripEmbeddedNewlinesTest() {
+        # Single-column exact repro from qore#8507
+        string p1 = nextPath("single");
+        list<string> single_vals = ("a\nb", "c", "d\re", "f\r\ng", "\n", "\r", "\r\n", "say \"hi\"\nline2");
+        (new DataFrame::DataFrame({"s": single_vals})).writeCSV(p1);
+        DataFrame::DataFrame r1 = DataFrame::DataFrame::readCSV(p1);
+        assertEq(single_vals.size(), r1.numRows(), "single-column row count preserved");
+        assertEq(single_vals, r1.getColumn("s"), "single-column LF/CR/CRLF/quote values preserved");
+
+        # Multi-column with mixed types and embedded LF, CR, CRLF, quotes, commas
+        string p2 = nextPath("multi");
+        list<int> ids = (1, 2, 3, 4);
+        list<string> texts = (
+            "line1\nline2",
+            "cr1\rcr2",
+            "crlf1\r\ncrlf2",
+            "a, \"quoted\"\nwith\rboth\r\nend",
+        );
+        list<float> vals = (1.5, 2.5, 3.5, 4.5);
+        (new DataFrame::DataFrame({"id": ids, "text": texts, "val": vals})).writeCSV(p2);
+        DataFrame::DataFrame r2 = DataFrame::DataFrame::readCSV(p2);
+        assertEq(4, r2.numRows(), "multi-column row count preserved");
+        assertEq(("id", "text", "val"), r2.columnNames(), "column names preserved");
+        assertEq(ids, r2.getColumn("id"), "int column preserved");
+        assertEq(texts, r2.getColumn("text"), "multi-column text values preserved");
+        assertEq(vals, r2.getColumn("val"), "float column preserved");
+    }
+
+    private writeQuotesCrTest() {
+        string p = nextPath("write-cr");
+        (new DataFrame::DataFrame({"s": ("a\rb", "plain")})).writeCSV(p);
+        string raw = readRaw(p);
+        assertEq("s\n\"a\rb\"\nplain\n", raw, "writeCSV() quotes a field containing bare CR");
+
+        # AUTO column containing strings with CR and LF also quotes them via writeCsvText()
+        string p_auto = nextPath("write-cr-auto");
+        (new DataFrame::DataFrame({"a": (1, "x\ry", "m\nn")})).writeCSV(p_auto);
+        string raw_auto = readRaw(p_auto);
+        assertEq("a\n1\n\"x\ry\"\n\"m\nn\"\n", raw_auto, "writeCSV() quotes AUTO string cells containing CR/LF");
+        DataFrame::DataFrame r_auto = DataFrame::DataFrame::readCSV(p_auto);
+        assertEq(3, r_auto.numRows(), "AUTO column with CR/LF round-trips row count");
+        assertEq(("1", "x\ry", "m\nn"), r_auto.getColumn("a"), "AUTO column with CR/LF round-trips values");
+    }
+
+    private quotedHeaderTest() {
+        string p = nextPath("header-rt");
+        list<string> cols = ("col\n1", "col\r2", "col\r\n3", "col,\"4\"");
+        hash<auto> data = {
+            cols[0]: (1, 2),
+            cols[1]: ("x\ny", "z"),
+            cols[2]: ("p\rq", "r"),
+            cols[3]: ("m\r\nn", "o"),
+        };
+        (new DataFrame::DataFrame(data)).writeCSV(p);
+        DataFrame::DataFrame r = DataFrame::DataFrame::readCSV(p);
+        assertEq(cols, r.columnNames(), "quoted header names round-trip unchanged");
+        assertEq(2, r.numRows(), "row count with quoted headers");
+        assertEq(("x\ny", "z"), r.getColumn(cols[1]), "data under quoted header preserved");
+        assertEq(("p\rq", "r"), r.getColumn(cols[2]), "CR data under quoted header preserved");
+        assertEq(("m\r\nn", "o"), r.getColumn(cols[3]), "CRLF data under quoted header preserved");
+    }
+
+    private strayQuotesInUnquotedFieldsTest() {
+        # Single stray quote in an unquoted field must be treated literally, not open quoted mode
+        string p1 = nextPath("stray-single");
+        writeRaw(p1, "a,b\n1,5\" pipe\n2,x\n3,y\n");
+        DataFrame::DataFrame r1 = DataFrame::DataFrame::readCSV(p1);
+        assertEq(3, r1.numRows(), "single stray quote preserves all 3 rows");
+        assertEq((1, 2, 3), r1.getColumn("a"), "single stray quote col a");
+        assertEq(("5\" pipe", "x", "y"), r1.getColumn("b"), "single stray quote preserved literally");
+
+        # Two stray quotes across different rows must not swallow intermediate rows
+        string p2 = nextPath("stray-double");
+        writeRaw(p2, "a,b\n1,5\" pipe\n2,x\n3,6\" bolt\n4,z\n");
+        DataFrame::DataFrame r2 = DataFrame::DataFrame::readCSV(p2);
+        assertEq(4, r2.numRows(), "two stray quotes across rows preserve all 4 rows");
+        assertEq((1, 2, 3, 4), r2.getColumn("a"), "two stray quotes col a");
+        assertEq(("5\" pipe", "x", "6\" bolt", "z"), r2.getColumn("b"), "two stray quotes preserved literally");
+
+        # Preamble comment with stray quote skipped via skip_rows
+        string p3 = nextPath("stray-skip");
+        writeRaw(p3, "# 12\" pipes\na,b\n1,x\n");
+        DataFrame::DataFrame r3 = DataFrame::DataFrame::readCSV(p3, <DataFrame::CsvOptions>{"skip_rows": 1});
+        assertEq(1, r3.numRows(), "skip_rows skips preamble containing stray quote");
+        assertEq((1,), r3.getColumn("a"), "skip_rows stray quote col a");
+        assertEq(("x",), r3.getColumn("b"), "skip_rows stray quote col b");
+    }
+
+    private blankHeaderAndBareCrRecordsTest() {
+        # Blank header line falls back to col_0, col_1, ...
+        string p1 = nextPath("blank-header");
+        writeRaw(p1, "\n1,2\n3,4\n");
+        DataFrame::DataFrame r1 = DataFrame::DataFrame::readCSV(p1);
+        assertEq(("col_0", "col_1"), r1.columnNames(), "blank header line generates col_0..col_N");
+        assertEq(2, r1.numRows(), "blank header line reads 2 data rows");
+        assertEq((1, 3), r1.getColumn("col_0"), "blank header col_0");
+        assertEq((2, 4), r1.getColumn("col_1"), "blank header col_1");
+
+        # Bare-CR (\r) record endings in unquoted data
+        string p2 = nextPath("bare-cr-records");
+        writeRaw(p2, "a,b\r1,x\r2,y\r");
+        DataFrame::DataFrame r2 = DataFrame::DataFrame::readCSV(p2);
+        assertEq(("a", "b"), r2.columnNames(), "bare-CR header parsed");
+        assertEq(2, r2.numRows(), "bare-CR unquoted data has 2 rows");
+        assertEq((1, 2), r2.getColumn("a"), "bare-CR col a");
+        assertEq(("x", "y"), r2.getColumn("b"), "bare-CR col b");
+    }
+
+    private chunkBoundaryTest() {
+        # Place an escaped quote pair ("") EXACTLY across byte 65535..65536 of the 64 KiB read buffer:
+        # "id,body\n" (8 bytes) + "1,\"" (3 bytes) = 11 bytes before field content -> 65524 'x' bytes
+        # puts the first '"' of '""' at offset 65535 and the second '"' at offset 65536.
+        string p1 = nextPath("chunk-escaped-quote");
+        string prefix1 = strmul("x", 65524);
+        string big1 = prefix1 + "\"\r\n" + strmul("y", 100) + "\n" + strmul("z", 100) + "\r" + "tail";
+        (new DataFrame::DataFrame({"id": (1, 2), "body": (big1, "after")})).writeCSV(p1);
+        string raw1 = readRaw(p1);
+        assertEq("\"\"", substr(raw1, 65535, 2), "escaped quote pair lands exactly at bytes 65535..65536");
+        DataFrame::DataFrame r1 = DataFrame::DataFrame::readCSV(p1);
+        assertEq(2, r1.numRows(), "chunk-spanning quoted field stays one row");
+        assertEq((1, 2), r1.getColumn("id"), "ids across chunk boundary");
+        assertEq(big1, r1.getColumn("body")[0], "quoted field with escaped quote split at 65535..65536 preserved");
+        assertEq("after", r1.getColumn("body")[1], "row following chunk-spanning field preserved");
+
+        # Place an embedded CRLF inside a quoted field EXACTLY across byte 65535..65536
+        string p2 = nextPath("chunk-quoted-crlf");
+        string big2 = strmul("q", 65524) + "\r\nafter_crlf";
+        (new DataFrame::DataFrame({"id": (1, 2), "body": (big2, "row2")})).writeCSV(p2);
+        string raw2 = readRaw(p2);
+        assertEq("\r\n", substr(raw2, 65535, 2), "embedded CRLF lands exactly at bytes 65535..65536");
+        DataFrame::DataFrame r2 = DataFrame::DataFrame::readCSV(p2);
+        assertEq(2, r2.numRows(), "embedded CRLF split across 64 KiB boundary stays one row");
+        assertEq(big2, r2.getColumn("body")[0], "embedded CRLF split at 65535..65536 preserved");
+        assertEq("row2", r2.getColumn("body")[1], "row after split embedded CRLF preserved");
+
+        # Place an unquoted CRLF record terminator EXACTLY across byte 65535..65536
+        string p3 = nextPath("chunk-crlf-eol");
+        # header "s\r\n" is 3 bytes; 65532 'a' bytes puts "\r" at offset 65535 and "\n" at 65536
+        string row1 = strmul("a", 65532);
+        string raw3 = "s\r\n" + row1 + "\r\nrow2\r\n";
+        assertEq("\r\n", substr(raw3, 65535, 2), "record terminator CRLF lands exactly at bytes 65535..65536");
+        writeRaw(p3, raw3);
+        DataFrame::DataFrame r3 = DataFrame::DataFrame::readCSV(p3);
+        assertEq(2, r3.numRows(), "CRLF record terminator split across 64 KiB boundary");
+        assertEq(row1, r3.getColumn("s")[0], "row before split CRLF preserved");
+        assertEq("row2", r3.getColumn("s")[1], "row after split CRLF preserved");
+    }
+
+    private sampleStreamBoundaryTest() {
+        # 105 rows: rows 1..100 in Phase 1 (type-inference sample), rows 101..105 in Phase 2 (streaming)
+        string p = nextPath("sample-stream");
+        list<int> ids = ();
+        list<string> notes = ();
+        for (int i = 1; i <= 105; ++i) {
+            push ids, i;
+            if (i == 1 || i == 100 || i == 101 || i == 105) {
+                push notes, sprintf("row %d\nline2\rline3\r\nend", i);
+            } else {
+                push notes, sprintf("row %d", i);
+            }
+        }
+        (new DataFrame::DataFrame({"id": ids, "note": notes})).writeCSV(p);
+        DataFrame::DataFrame r = DataFrame::DataFrame::readCSV(p);
+        assertEq(105, r.numRows(), "105 rows preserved across sample/stream boundary");
+        assertEq(ids, r.getColumn("id"), "all 105 ids preserved");
+        assertEq(notes, r.getColumn("note"), "all 105 notes preserved across sample/stream boundary");
+    }
+
+    private optionsWithQuotedNewlinesTest() {
+        # skip_rows skips a multi-line quoted preamble record as 1 record
+        string p1 = nextPath("skip-max");
+        writeRaw(p1, "\"preamble\nline2\",ignored\n"
+            "a,b\n"
+            "1,\"r1\nnext\"\n"
+            "2,\"r2\r\nnext\"\n"
+            "3,\"r3\rnext\"\n");
+        DataFrame::DataFrame r1 = DataFrame::DataFrame::readCSV(p1,
+            <DataFrame::CsvOptions>{"skip_rows": 1, "max_rows": 2});
+        assertEq(2, r1.numRows(), "skip_rows=1 skips multi-line record and max_rows=2 stops at 2");
+        assertEq((1, 2), r1.getColumn("a"), "col a with skip_rows + max_rows");
+        assertEq(("r1\nnext", "r2\r\nnext"), r1.getColumn("b"), "col b with skip_rows + max_rows");
+
+        # header=False + custom separator and quote_char
+        string p2 = nextPath("nohdr-custom");
+        writeRaw(p2, "10;'hello\n''world'''\n20;'foo\r\nbar'\n");
+        DataFrame::DataFrame r2 = DataFrame::DataFrame::readCSV(p2,
+            <DataFrame::CsvOptions>{"header": False, "separator": ";", "quote_char": "'"});
+        assertEq(2, r2.numRows(), "header=False custom sep/quote row count");
+        assertEq((10, 20), r2.getColumn("col_0"), "col_0 values");
+        assertEq(("hello\n'world'", "foo\r\nbar"), r2.getColumn("col_1"), "col_1 values with custom quote");
+    }
+
+    private unterminatedQuoteTest() {
+        # Unterminated quote in header (line 1, record 1)
+        string p_hdr = nextPath("unterm-hdr");
+        writeRaw(p_hdr, "\"unclosed_header,b\n1,2\n");
+        assertThrows("DATAFRAME-IO-ERROR", "starting at line 1 \\(record 1\\)",
+            \DataFrame::DataFrame::readCSV(), (p_hdr,),
+            "unterminated quote in header reports line 1 (record 1)");
+
+        # Unterminated quote in Phase 1 after a multi-line quoted record:
+        # line 1 (record 1): a,b
+        # lines 2-3 (record 2): 1,"r1\nl2"
+        # line 4 (record 3): 2,"unclosed\nline5
+        string p_r1 = nextPath("unterm-r1");
+        writeRaw(p_r1, "a,b\n1,\"r1\nl2\"\n2,\"unclosed\nline5\n");
+        assertThrows("DATAFRAME-IO-ERROR", "starting at line 4 \\(record 3\\)",
+            \DataFrame::DataFrame::readCSV(), (p_r1,),
+            "unterminated quote in Phase 1 reports physical line 4 (record 3)");
+
+        # Unterminated quote in Phase 2 (row 102, past 100-row sample -> line 103, record 103)
+        string p_r2 = nextPath("unterm-r2");
+        string content = "a,b\n";
+        for (int i = 1; i <= 101; ++i) {
+            content += sprintf("%d,ok\n", i);
+        }
+        content += "102,\"unclosed_in_stream\nmore";
+        writeRaw(p_r2, content);
+        assertThrows("DATAFRAME-IO-ERROR", "starting at line 103 \\(record 103\\)",
+            \DataFrame::DataFrame::readCSV(), (p_r2,),
+            "unterminated quote in Phase 2 reports line 103 (record 103)");
+    }
+}
