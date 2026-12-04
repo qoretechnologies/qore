@@ -671,6 +671,11 @@ public class HttpAsyncSocketIoController {
           to start the thread that stops the pool
         - \c "pool-thread-tried": that thread was started, or could not be
         - \c "pool-stop-direct": no thread could be started, and the stop stops the pool in its own thread
+        - \c "submissions-made": a stop that waited for the submissions of connection operations that passed their
+          stopping check (see dbgSetStopSubmitWaitHook()) has seen them made, before it cancels the operations (not
+          called when the wait failed with an error, which is logged); the threads of the submissions go on, and a
+          test can hold the stop (and the destructor that runs it) until they have reached a point that it checks
+          (qore#8510)
 
         It is process-wide (it is called by every controller in the process), so only trusted code with process
         control can set it, and the method exists only in a debug build of the library
@@ -6502,6 +6507,12 @@ public class HttpAsyncSocketIoController {
             submitting.waitForZero();
         } catch (hash<ExceptionInfo> ex) {
             logShutdownException("waiting for the pending submissions of connection operations", ex);
+            return;
+        }
+        # test hook (a debug build of the library only): the submissions that the stop waited for have been made, and
+        # their threads go on (qore#8510)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
+            callStopPhaseHook("submissions-made");
         }
     }
 
