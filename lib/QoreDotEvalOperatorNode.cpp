@@ -195,8 +195,10 @@ static QORE_INTERN_ALWAYS_INLINE int qore_check_method_lookup_by_name(QoreObject
         ExceptionSink* xsink) {
     const qore_class_private* obj_class_priv = qore_class_private::get(*obj_class);
     const qore_class_private* runtime_class = runtime_get_class();
-    // a lookup that found a method for the object's class from the same class context finds it again
-    const bool cacheable = cache && obj_class_priv->runtimeMethodLookupIsStable();
+    // a lookup that found a method for the object's class from the same class context finds it again, also in another
+    // Program while it is alive (qore#8451)
+    const bool stable = cache && obj_class_priv->runtimeMethodLookupIsStable();
+    const bool cacheable = cache && (stable || obj_class_priv->runtimeMethodCheckCacheableSlow());
     if (cacheable && cache->hit(obj_class, runtime_class)) {
         return 0;
     }
@@ -223,7 +225,7 @@ static QORE_INTERN_ALWAYS_INLINE int qore_check_method_lookup_by_name(QoreObject
     bool found_method = false;
     int rc = obj_class_priv->checkMethodForEval(obj, name, class_ctx, xsink, &found_method);
     if (!rc && found_method && cacheable) {
-        cache->set(obj_class, runtime_class, epoch);
+        cache->set(obj_class, runtime_class, epoch, !stable);
     }
     return rc;
 }

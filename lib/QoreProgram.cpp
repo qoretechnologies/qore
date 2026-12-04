@@ -3180,6 +3180,11 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
             // no foreign thread can enter the Program from now on (see canEnterIntern()): the decision above is
             // final, and is made before any of the Program's data is destroyed
             foreign_teardown_tid = foreignThreadsLeftIntern() || foreign_wait_deadline_us ? q_gettid() : 0;
+            if (foreign_teardown_tid) {
+                // the lookup now refuses the other foreign threads: the checks of method calls cached for classes of
+                // this Program are not found from now on (runtimeMethodCheckCacheable(), qore#8451)
+                qore_bump_method_dispatch_epoch();
+            }
             need_cleanup = true;
         }
     }
@@ -3240,6 +3245,9 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         updateFastClosedIntern();
         // mark the program so that only code from this thread can run during data destruction
         ptid = q_gettid();
+        // the checks of method calls cached for classes of this Program are not found from now on, as the lookup now
+        // fails for other threads (runtimeMethodCheckCacheable(), qore#8451)
+        qore_bump_method_dispatch_epoch();
         // the fast paths that run the code of its variants without entering it take the call path from now on,
         // which refuses the calls of other threads and of other Programs (qore#5822)
         markUserVariantsDeleted();
