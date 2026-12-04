@@ -39719,11 +39719,12 @@ static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
                 return id;
             case NT_FLOAT:
                 id.kind = AOTExprKind::CONST_FLOAT;
-                // Use snprintf with enough precision for round-trip fidelity
+                // with enough precision for round-trip fidelity, as "%.17g" in the C locale: the decimal point does
+                // not depend on the locale (qore#8421)
                 {
-                    char fbuf[64];
-                    snprintf(fbuf, sizeof(fbuf), "%.17g", v.getAsFloat());
-                    id.ref1 = fbuf;
+                    QoreString fbuf;
+                    q_concat_float_g(fbuf, v.getAsFloat(), 17);
+                    id.ref1 = fbuf.c_str();
                 }
                 return id;
             case NT_BOOLEAN:
@@ -40074,9 +40075,10 @@ static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
     }
     if (auto* f = dynamic_cast<const QoreBigFloatNode*>(node)) {
         id.kind = AOTExprKind::CONST_FLOAT;
-        char fbuf[64];
-        snprintf(fbuf, sizeof(fbuf), "%.17g", f->getValue());
-        id.ref1 = fbuf;
+        // as "%.17g" in the C locale: the decimal point does not depend on the locale (qore#8421)
+        QoreString fbuf;
+        q_concat_float_g(fbuf, f->getValue(), 17);
+        id.ref1 = fbuf.c_str();
         return id;
     }
     if (dynamic_cast<const QoreNothingNode*>(node)) {

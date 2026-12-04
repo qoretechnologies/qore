@@ -1,0 +1,168 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the numeric locale of the C library (setlocale(LC_NUMERIC)) in AOT compilation and loading
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class AOTFloatConstantLocaleTest
+
+#! The float constants of an AOT module do not depend on the numeric locale of the process (qore#8421)
+/** Most float constants of an AOT module are written as binary values, but a constant that a value holds in a node
+    (a negative float whose bits are those of a tag of a value, ex: -5e307) is written as text in an expression slot;
+    it was written with the decimal point of the numeric locale of the compiling process and read with that of the
+    loading process, so with a locale whose decimal point is a comma, which an embedding application or a native
+    extension can set, the constant was wrong.  The test compiles a module in its own process with
+    dbg_aot_compile_module() and loads it with load_module() in a locale with a decimal comma and in the C locale.
+*/
+class AOTFloatConstantLocaleTest inherits QUnit::Test {
+    public {
+        #! locales whose decimal point is a comma, by the names of glibc and macOS
+        const Locales = (
+            "de_DE.UTF-8", "de_DE.utf8", "de_DE", "fr_FR.UTF-8", "fr_FR.utf8", "fr_FR", "de_AT.UTF-8", "de_AT.utf8",
+            "it_IT.UTF-8", "it_IT.utf8", "es_ES.UTF-8", "es_ES.utf8", "nl_NL.UTF-8", "nl_NL.utf8", "ru_RU.UTF-8",
+            "ru_RU.utf8",
+        );
+
+        #! the source of a module with float constants in expression slots (a find expression) and in code
+        const Source = "%modern
+%new-style
+module MODNAME {
+    version = \"1.0\";
+    desc = \"float constants in an AOT module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+}
+
+public namespace MODNAME {
+const C = 0.75;
+auto sub id(auto v) { return v; }
+auto sub dflt(auto v = 4.5) { return v; }
+class Holder {
+    public { auto m = 5.5; float fm = 6.25; }
+    auto get(auto v) { return v; }
+}
+public list<auto> sub run() {
+    hash<auto> q = {\"v\": (1.1, 1.3, 2.75)};
+    list<auto> l = find %v in q where (%v > 1.25);
+    float f = 1.25;
+    auto a = 1.5;
+    Holder h();
+    hash<auto> hh = {\"x\": 7.25, \"y\": (8.5, \"s\")};
+    string s = \"v\" + 9.75;
+    auto sw;
+    switch (a) {
+        case 1.5: sw = 10.5; break;
+        default: sw = 0;
+    }
+    # a negative float whose bits are those of a tag of a value is held in a node, and its constant is written as
+    # text in the module
+    float big = -5e307;
+    auto bsw;
+    switch (big) {
+        case -5e307: bsw = -7.5e307; break;
+        default: bsw = 0;
+    }
+    return (l, f * 2, 2.75 + 0.5, -0.5e-3 * 2, a, id(2.25), dflt(), h.m, h.fm, h.get(3.75), hh, s, C, sw,
+        call_function(\\id(), 11.25), sprintf(\"%y\", 12.5), bsw);
+}
+}
+";
+
+        #! what run() returns
+        const Expected = ((1.3, 2.75), 2.5, 3.25, -0.001, 1.5, 2.25, 4.5, 5.5, 6.25, 3.75, {"x": 7.25, "y": (8.5, "s")},
+            "v9.75", 0.75, 10.5, 11.25, "12.5", -7.5e307);
+    }
+
+    private {
+        #! the locale with a decimal comma, if one is available
+        *string locale;
+        #! why the test is skipped, if it is
+        *string skip_reason;
+    }
+
+    constructor() : QUnit::Test("AOT float constants and the numeric locale", "1.0") {
+        addTestCase("compiled with a decimal comma", \compiledWithComma());
+        addTestCase("loaded with a decimal comma", \loadedWithComma());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            skip_reason = "the library has no debug builtins (dbg_set_numeric_locale(), dbg_aot_compile_module())";
+            return;
+        }
+        foreach string name in (Locales) {
+            *hash<auto> h = call_function("dbg_set_numeric_locale", name);
+            if (h && h.decimal_point == ",") {
+                locale = h.locale;
+                break;
+            }
+        }
+        call_function("dbg_set_numeric_locale", "C");
+        if (!locale) {
+            skip_reason = "no locale with a decimal comma is installed";
+        }
+    }
+
+    globalTearDown() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_set_numeric_locale", "C");
+        }
+    }
+
+    #! compiles the module in this process, in the locale given; returns the path of the module
+    private string compile(string dir, string name, string in_locale) {
+        string src = dir + DirSep + name + ".qm";
+        File f();
+        f.open2(src, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(replace(Source, "MODNAME", name));
+        f.close();
+        string qmod = dir + DirSep + name + ".qmod";
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_numeric_locale", in_locale);
+        *string err;
+        {
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+            on_exit call_function("dbg_set_numeric_locale", "C");
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+            err = call_function("dbg_aot_compile_module", "single", src, qmod);
+        }
+        assertNothing(err, "compiled " + name);
+        assertTrue(is_file(qmod), "the module " + qmod + " was written");
+        return qmod;
+    }
+
+    #! loads the module in this process, in the locale given, and returns the result of its run()
+    private list<auto> loadAndRun(string qmod, string name, string in_locale) {
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_numeric_locale", in_locale);
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        on_exit call_function("dbg_set_numeric_locale", "C");
+        load_module(qmod);
+        return call_function(name + "::run");
+    }
+
+    compiledWithComma() {
+        if (skip_reason) {
+            testSkip(skip_reason);
+        }
+        TmpDir tmp("qore-aot-float-locale-c-");
+        string qmod = compile(tmp.path, "FloatLocaleCompiledMod", locale);
+        assertEq(Expected, loadAndRun(qmod, "FloatLocaleCompiledMod", "C"));
+    }
+
+    loadedWithComma() {
+        if (skip_reason) {
+            testSkip(skip_reason);
+        }
+        TmpDir tmp("qore-aot-float-locale-l-");
+        string qmod = compile(tmp.path, "FloatLocaleLoadedMod", "C");
+        assertEq(Expected, loadAndRun(qmod, "FloatLocaleLoadedMod", locale));
+    }
+}
