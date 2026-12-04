@@ -3463,6 +3463,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the return type of a method call that is resolved at run time (an argument has no type at parse time) includes
+      the variants of the parent classes that the class does not override, so assigning the result of a variant that
+      the parent class declares no longer fails with a false \c PARSE-TYPE-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8489">issue 8489</a>)
+
     - @ref integer_overflow "integer arithmetic wraps at 64 bits and shift counts are taken modulo 64". A
       @ref range_operator "range", @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" or a list slice can end at the smallest or
       the largest integer instead of running out of memory, and @ref <int>::toBase() "<int>::toBase()" converts the
