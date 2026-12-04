@@ -3788,7 +3788,7 @@ int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsink) {
 
 namespace {
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
-    std::vector<QoreObject*>* collect = nullptr, bool* governed = nullptr);
+    QoreRegisteredObjectList* collect = nullptr, bool* governed = nullptr);
 }
 
 int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor) {
@@ -3905,7 +3905,7 @@ public:
 
         @param collect the objects visited
     */
-    QoreDetachedValueCheck(std::vector<QoreObject*>& collect, std::string* desc = nullptr)
+    QoreDetachedValueCheck(QoreRegisteredObjectList& collect, std::string* desc = nullptr)
             : desc(desc), deep(true), collect(&collect) {
     }
 
@@ -4050,8 +4050,9 @@ private:
     size_t* shared_count = nullptr;
     //! see stopped()
     bool stopped_by_limit = false;
-    //! the objects visited, referenced, if the walk collects them (qore#7882)
-    std::vector<QoreObject*>* collect = nullptr;
+    //! the objects visited and the variables that closures captured, referenced, if the walk collects them
+    //! (qore#7882, qore#7937)
+    QoreRegisteredObjectList* collect = nullptr;
     //! more than 0 while the values that are visited are not collected (the contents of a Queue)
     int no_collect = 0;
 
@@ -4082,8 +4083,24 @@ private:
     void collectObject(const QoreObject* obj) {
         if (collect && !no_collect) {
             // added before it is referenced, so that a failed allocation leaves no reference behind
-            collect->push_back(const_cast<QoreObject*>(obj));
+            collect->objects.push_back(const_cast<QoreObject*>(obj));
             obj->ref();
+        }
+    }
+
+    //! adds the variables that a closure captured to the ones that the walk collects; may throw std::bad_alloc
+    void collectCells(const QoreClosureBase* closure) {
+        if (!collect || no_collect) {
+            return;
+        }
+        const cvv_vec_t* cvec = closure->getCvec();
+        if (!cvec) {
+            return;
+        }
+        for (ClosureVarValue* cvv : *cvec) {
+            // added before it is referenced, so that a failed allocation leaves no reference behind
+            collect->cells.push_back(cvv);
+            cvv->ref();
         }
     }
 
@@ -4273,6 +4290,9 @@ private:
         // the values that a closure captured (and the object that it is bound to), which it runs with for every
         // later caller
         if (const QoreClosureBase* closure = dynamic_cast<const QoreClosureBase*>(ref)) {
+            // the variables that it captured are marked as registered with the objects, once the walk has passed: a
+            // later write to one of them is checked (qore#7937)
+            collectCells(closure);
             ValueList captured;
             if (closure->getCapturedValuesForCheck(captured.values)) {
                 return fail("a closure whose captured values cannot be read now");
@@ -5128,6 +5148,13 @@ private:
             // a captured reference is not followed, as a reference is not anywhere else in the walk; with a lock held,
             // a variable whose lock another thread holds is waited for with no lock held
             const ClosureVarValue* busy = nullptr;
+            // the variables that the closure captured are registered before their values are read, so that a write
+            // that the read did not see is checked (qore#7937)
+            if (const cvv_vec_t* cvec = closure->getCvec()) {
+                for (const ClosureVarValue* cvv : *cvec) {
+                    cvv->setRegistered();
+                }
+            }
             // (a checked walk reads the references too, and refuses them)
             // the object that the closure is bound to is left out, and followed below by the rule of bound objects
             int rc = closure->getCapturedValuesForCheck(captured.values, !checked, no_wait ? &busy : nullptr, false);
@@ -5428,7 +5455,7 @@ bool qore_caller_under_isolation_domain() {
 //! refused for the private data of a builtin class that declares no rule, which cannot be walked (\a desc set;
 //! qore#7882)
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
-        std::vector<QoreObject*>* collect, bool* governed) {
+        QoreRegisteredObjectList* collect, bool* governed) {
     assert(values || !count);
     // restricted code, or code that acts for it, is refused whatever it registers; fails closed
     if (qore_caller_is_restricted()) {
@@ -5473,7 +5500,7 @@ bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool d
 }
 
 void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
-    if (objects.empty()) {
+    if (objects.empty() && cells.empty()) {
         return;
     }
     ExceptionSink xs;
@@ -5481,11 +5508,20 @@ void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
         o->deref(xsink ? xsink : &xs);
     }
     objects.clear();
+    for (ClosureVarValue* c : cells) {
+        c->deref(xsink ? xsink : &xs);
+    }
+    cells.clear();
     // an exception of a destructor that a released object runs is not the caller's when there is no sink
     xs.clear();
 }
 
 void QoreRegisteredObjectList::markPending() {
+    // a captured variable is registered from now on: a write that the second walk does not see is checked, as the
+    // write of a member of a pending object is (qore#7937)
+    for (const ClosureVarValue* c : cells) {
+        c->setRegistered();
+    }
     for (QoreObject* o : objects) {
         qore_object_private* opriv = qore_object_private::get(*o);
         // an object that is registered already keeps its state: one that is done holds only objects that are done
@@ -6038,7 +6074,7 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
     // the objects of the values that the check walked (qore#7882)
     QoreRegisteredObjectList walked;
     bool governed = false;
-    int rc = qore_process_wide_registration_decision(values, count, &desc, &walked.objects, &governed);
+    int rc = qore_process_wide_registration_decision(values, count, &desc, &walked, &governed);
     if (!rc) {
         if (!governed) {
             // a registration of code that no sandbox governs marks the graph of its values too: what governed code
@@ -6080,7 +6116,7 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
             }
             for (int round = 0; ; ++round) {
                 again.release(xsink);
-                rc = qore_process_wide_registration_decision(values, count, &desc, &again.objects);
+                rc = qore_process_wide_registration_decision(values, count, &desc, &again);
                 if (rc) {
                     break;
                 }
@@ -6097,6 +6133,15 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
                 }
 #endif
                 size_t new_objects = 0;
+                // a variable that a closure of the value captured that the first walk did not see (governed code
+                // attached the closure between the walks) is marked now, and the values are walked again, as for a
+                // new object (qore#7937)
+                for (ClosureVarValue* c : again.cells) {
+                    if (!c->isRegistered()) {
+                        c->setRegistered();
+                        ++new_objects;
+                    }
+                }
                 for (QoreObject* o : again.objects) {
                     if (marked.insert(o).second) {
                         // kept referenced with the others until the end, so that its address is not reused
