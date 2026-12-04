@@ -11944,7 +11944,8 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
 
         // flags: bit 0 = pub, bit 1 = final, bit 2 = injected import,
         // bit 3 = reexported import, bit 4 = raw generic accepts,
-        // bit 5 = raw generic construction, bit 6 = declaration belongs to the serialized Program
+        // bit 5 = raw generic construction, bit 6 = declaration belongs to the serialized Program,
+        // bit 7 = the class is deprecated (v57, qore#8172)
         uint16_t flags = 0;
         if (priv->pub) {
             flags |= 0x0001;
@@ -11968,6 +11969,9 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
         }
         if (priv->declaredBy(writer.serialization_program)) {
             flags |= QORE_AOT_CLASS_DECLARED_BY_PROGRAM;
+        }
+        if (priv->deprecated) {
+            flags |= QORE_AOT_CLASS_DEPRECATED;
         }
         writer.writeU16(flags);
 
@@ -18626,6 +18630,11 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
         priv->inject = (flags & 0x0004) != 0;
         if (flags & 0x0008) {
             priv->reexport = true;
+        }
+        // a reference to a deprecated class in code parsed against the image gives the DEPRECATED warning, as with
+        // the source (qore#8172)
+        if ((flags & QORE_AOT_CLASS_DEPRECATED) && reader.getHeader().version >= QORE_AOT_DEPRECATED_CLASS_VERSION) {
+            priv->deprecated = true;
         }
         if (!type_params.empty()) {
             for (const QoreGenericTypeParam& type_param : type_params) {

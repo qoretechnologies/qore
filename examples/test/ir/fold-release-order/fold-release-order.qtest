@@ -114,6 +114,11 @@
     read by a later select when next() raises (ff_stage_phi_sel_next); ff_direct and ff_body gave the order of the AST
     interpreter already.
 
+    issue #8242: native code (the JIT and AOT executables) of a line of fixes of fused pipelines released the last
+    element of a map-select over an iterator whose predicate was a Phi that can only give the element
+    (<tt>($1.n == "x" ? $1 : $1)</tt>) after the iterator.  The tp_* cases run such a map-select, one with
+    <tt>($1 ?? $1)</tt>, a select, a hash map-select and a map-select with a handler.
+
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
     body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
     destructor, before a raise, in a foreach statement, in two and three operators (two and three maps with their
@@ -473,6 +478,11 @@ class FoldReleaseOrderTest inherits QUnit::Test {
                 " rel oe1x+oe2x+oe3x",
             "fn_foldr_h: rel of3+of2; rel of1; rel of2; rel of3; result of3+of2+of1; rel of3+of2+of1",
             "fn_foldr_both_h: rel og3+og2; rel og1; rel og2; rel og3; result og3+og2+og1; rel og3+og2+og1",
+            "tp_msel: rel ta1; rel ta2; rel ta3; rel iterator ta; result ta1,ta2,ta3",
+            "tp_msel_coal: rel tc1; rel tc2; rel tc3; rel iterator tc; result tc1,tc2,tc3",
+            "tp_sel: rel iterator te; result te1,te2,te3; rel te1; rel te2; rel te3",
+            "tp_hmsel: rel tf1; rel tf2; rel tf3; rel iterator tf; result tf1,tf2,tf3",
+            "tp_msel_h: rel tg1; rel tg2; rel tg3; rel iterator tg; result tg1,tg2,tg3",
         );
 
         #! the line of the case that the debugger dismisses with a debugger attached (the "debug" argument)

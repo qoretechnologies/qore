@@ -1,0 +1,227 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - AOT module images loaded by the module loader and qcc executables
+# test-exec-mode: children - every check runs a child interpreter that sets its own --exec-mode, or AOT
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    A deprecated class keeps its deprecated flag in an AOT image (qore#8172): a reference to a deprecated class of a
+    user module gives the same DEPRECATED warning whether the module is loaded from its source (.qm) or from its AOT
+    image (.qmod), and a program compiled with qcc that imports its own deprecated class into a Program that parses
+    code at run time gets the warning for it, as when it is interpreted; a class that is not deprecated gives none
+*/
+
+%modern
+%no-child-restrictions
+
+%requires QUnit
+%requires ../TestInterpreter.qm
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTDeprecatedClassesTest
+
+class AOTDeprecatedClassesTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string libqore_dir;
+        string env;
+
+        #! the warnings that the references of the module script give, in the order of its lines
+        const ModuleExpected = (
+            "DEPRECATED: reference to deprecated class 'DepClass'",
+            "DEPRECATED: reference to deprecated class 'DepClass'",
+            "DEPRECATED: reference to deprecated class 'DepClass'",
+        );
+
+        #! the lines of the warnings of the module script
+        const ModuleLines = (4, 7, 8);
+
+        #! the output of the module script
+        const ModuleResult = "result: 7";
+
+        #! the output of the program that parses code at run time
+        const ProgramResult = "runtime warnings: [\"DEPRECATED: reference to deprecated class 'OwnOld'\"]";
+    }
+
+    constructor() : QUnit::Test("AOTDeprecatedClassesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler() ?? libqore_dir + "/qcc";
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+
+        addTestCase("module -O0", \moduleTest(), "-O0");
+        addTestCase("module -O3", \moduleTest(), "-O3");
+        addTestCase("program -O0", \programTest(), "-O0");
+        addTestCase("program -O3", \programTest(), "-O3");
+
+        set_return_value(main());
+    }
+
+    private string moduleCode() {
+        return "%modern
+
+module AOTDepClassMod {
+    version = \"1.0\";
+    desc = \"AOT deprecated class regression module\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public namespace AOTDepClassMod {
+    public deprecated class DepClass {
+        public {
+            const X = 1;
+        }
+
+        static int sm() {
+            return 2;
+        }
+    }
+
+    public class PlainClass {
+        public {
+            const Y = 3;
+        }
+
+        static int sm() {
+            return 1;
+        }
+    }
+}
+";
+    }
+
+    #! returns a script that references the deprecated class on lines 4, 7 and 8 and the other class on the others
+    private string moduleScript(bool disable) {
+        return "%modern\n"
+            + "%requires AOTDepClassMod\n"
+            + (disable ? "%disable-warning deprecated\n" : "#\n")
+            + "int sub run() { AOTDepClassMod::DepClass d(); return 0; }\n"
+            "int sub run2() {\n"
+            "    AOTDepClassMod::PlainClass p();\n"
+            "    int rv = AOTDepClassMod::DepClass::sm() + AOTDepClassMod::PlainClass::sm();\n"
+            "    rv += AOTDepClassMod::DepClass::X;\n"
+            "    return rv + AOTDepClassMod::PlainClass::Y;\n"
+            "}\n"
+            "int rv;\n"
+            "for (int i = 0; i < 3; ++i) { rv = run() + run2(); }\n"
+            "printf(\"result: %d\\n\", rv);\n";
+    }
+
+    #! returns a program with a deprecated class and another class that it imports into a Program that parses code
+    private string programCode() {
+        return "%modern
+%no-child-restrictions
+
+deprecated class OwnOld {
+}
+
+class OwnNew {
+}
+
+list<string> sub run() {
+    Program p(PO_NEW_STYLE);
+    p.importClass(\"OwnOld\");
+    p.importClass(\"OwnNew\");
+    *hash<ExceptionInfo> wh = p.parse(\"OwnOld o(); OwnNew n();\", \"rt\", WARN_DEPRECATED);
+    list<string> rv = ();
+    for (; wh; wh = wh.next) {
+        rv += wh.err + \": \" + (wh.desc =~ x/^([^;]*);/)[0];
+    }
+    return rv;
+}
+
+list<string> l;
+for (int i = 0; i < 3; ++i) {
+    l = run();
+}
+printf(\"runtime warnings: %y\\n\", l);
+";
+    }
+
+    private writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(data);
+        f.close();
+    }
+
+    #! returns the DEPRECATED warnings of the output, without their locations and hints
+    private list<string> warnings(string out) {
+        list<string> rv = ();
+        foreach string line in (out.split("\n")) {
+            *string w = (line =~ x/warning: (DEPRECATED: [^;]*);/)[0];
+            if (w) {
+                rv += w;
+            }
+        }
+        return rv;
+    }
+
+    moduleTest(string opt) {
+        TmpDir tmp("qore-aot-deprecated-class-");
+        string src_dir = tmp.path + "/src";
+        string qmod_dir = tmp.path + "/qmod";
+        mkdir(src_dir);
+        mkdir(qmod_dir);
+
+        string qm_path = src_dir + "/AOTDepClassMod.qm";
+        writeFile(qm_path, moduleCode());
+        string warn_path = tmp.path + "/warn.q";
+        writeFile(warn_path, moduleScript(False));
+        string quiet_path = tmp.path + "/quiet.q";
+        writeFile(quiet_path, moduleScript(True));
+
+        string qmod_path = qmod_dir + "/AOTDepClassMod.qmod";
+        string compile_out = ExecModeHarness::run_any(sprintf("%s %s -m --strip-source %s -o %s %s", env, qcc_bin,
+            opt, qmod_path, qm_path));
+        assertTrue(is_file(qmod_path), "compiled module: " + compile_out);
+
+        list<hash<auto>> forms = ({"label": "AOT " + opt, "dir": qmod_dir},);
+        # the module's source is loaded once
+        if (opt == "-O0") {
+            unshift forms, {"label": "source", "dir": src_dir};
+        }
+        foreach hash<auto> form in (forms) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string label = form.label + " " + mode;
+                string cmd = sprintf("%s QORE_MODULE_DIR=%s %s -b --exec-mode=%s", env, form.dir, qore_bin, mode);
+                string out = ExecModeHarness::run(cmd + " " + warn_path, NativeCheck::Jit);
+                assertRegex(ModuleResult, out, label + ": " + out);
+                # only the references to the deprecated class warn
+                assertEq(ModuleExpected, warnings(out), label + ": the references warn: " + out);
+                list<int> lines = map $1.toInt(), (out =~ x/warn\.q:([0-9]+):[0-9]+: warning: DEPRECATED/g);
+                assertEq(ModuleLines, lines, label + ": warning lines: " + out);
+
+                out = ExecModeHarness::run(cmd + " " + quiet_path, NativeCheck::Jit);
+                assertRegex(ModuleResult, out, label + " (disabled): " + out);
+                assertNRegex("DEPRECATED", out, label + ": %disable-warning deprecated: " + out);
+            }
+        }
+    }
+
+    programTest(string opt) {
+        TmpDir tmp("qore-aot-deprecated-class-pgm-");
+        string script = tmp.path + "/pgm.q";
+        writeFile(script, programCode());
+
+        # the program is interpreted once
+        if (opt == "-O0") {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string out = ExecModeHarness::run(sprintf("%s %s -b --exec-mode=%s %s", env, qore_bin, mode, script),
+                    NativeCheck::Jit);
+                assertEq(ProgramResult, trim(out), mode);
+            }
+        }
+
+        string exe = tmp.path + "/pgm";
+        string compile_out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
+        assertTrue(is_file(exe), "qcc " + opt + " compiles the program: " + compile_out);
+        # the compiled program's own deprecated class keeps its flag: the class that it imports into the Program
+        # that parses the code at run time warns, and the other class does not
+        assertEq(ProgramResult, trim(ExecModeHarness::run_any(sprintf("%s %s", env, exe))), "AOT " + opt);
+    }
+}

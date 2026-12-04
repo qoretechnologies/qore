@@ -4,8 +4,9 @@
 # operators whose body raises an exception, with and without a handler in the function: the order in which their
 # accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
 # (qore#7930, qore#7976, qore#7974, qore#8006, qore#8050, qore#8076, qore#8095, qore#8096), and folds whose expression
-# gives the accumulator through a Phi on the normal path (qore#8075).  With the argument "debug", the cases run with a
-# debugger attached, so that the functions of an AOT executable run their debug IR, the frames hold the values of their
+# gives the accumulator through a Phi on the normal path (qore#8075), and operators whose predicate is a Phi that can
+# only give the element (qore#8242).  With the argument "debug", the cases run with a debugger attached, so that the
+# functions of an AOT executable run their debug IR, the frames hold the values of their
 # returns, and the debugger dismisses the DIVISION-BY-ZERO of foldl_dismiss (the statement is left, and the function
 # goes on after it)
 
@@ -1329,6 +1330,27 @@ sub fn_same_pf() {
     auto r = foldl g(($1 ?? $1).n, $2.n, "none"), (map new H($1.n + "x"), new It("oe"));
     log += "result " + r.n;
 }
+# a map-select, a select and a hash map-select over an iterator whose predicate is a Phi that can only give the
+# element: the redundant Phi elimination replaces it with the element, and the last element is released before the
+# iterator, when its next() ends, also by native code (qore#8242)
+sub tp_msel() { list r = map $1.n, new LIt("ta", 3), ($1.n == "x" ? $1 : $1); log += "result " + r.join(","); }
+sub tp_msel_coal() { list r = map $1.n, new LIt("tc", 3), ($1 ?? $1); log += "result " + r.join(","); }
+sub tp_sel() {
+    list r = select new LIt("te", 3), ($1.n == "x" ? $1 : $1);
+    log += "result " + (map $1.n, r).join(",");
+}
+sub tp_hmsel() {
+    hash r = map {$1.n: True}, new LIt("tf", 3), ($1.n == "x" ? $1 : $1);
+    log += "result " + r.keys().join(",");
+}
+sub tp_msel_h() {
+    try {
+        list r = map $1.n, new LIt("tg", 3), ($1.n == "x" ? $1 : $1);
+        log += "result " + r.join(",");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
 # a raise in the fold's own frame, which the debugger dismisses
 sub foldl_dismiss() {
     int zero = 0;
@@ -1384,6 +1406,7 @@ const Cases = (
     "fn_both_new",
     "fn_same", "fn_same_cond", "fn_same_elem", "fn_same_foldr", "fn_same_pf",
     "fn_foldr_h", "fn_foldr_both_h",
+    "tp_msel", "tp_msel_coal", "tp_sel", "tp_hmsel", "tp_msel_h",
     "foldl_dismiss",
 );
 
