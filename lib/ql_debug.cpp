@@ -185,6 +185,7 @@
 #include <array>
 #include <set>
 #include <system_error>
+#include <typeinfo>
 #include <thread>
 #include <latch>
 
@@ -29876,60 +29877,120 @@ static QoreValue f_dbg_sandbox_deny_all_fail_set_manager(const QoreListNode* par
     return rv.release();
 }
 
-//! Makes the reopening of a closed standard descriptor on the null device fail in this thread while it is in scope
-//! (qore#8347)
-class DbgStandardRefillFailHelper {
+//! Sets the plan of qore_refill_standard_descriptors() in this thread while it is in scope (qore#8347)
+class DbgStandardRefillPlanHelper {
 public:
-    DLLLOCAL DbgStandardRefillFailHelper() : old(qore_dbg_set_standard_refill_fails(true)) {
+    DLLLOCAL DbgStandardRefillPlanHelper(QoreDbgStandardRefillPlan& plan)
+            : old(qore_dbg_set_standard_refill_plan(&plan)) {
     }
 
-    DLLLOCAL ~DbgStandardRefillFailHelper() {
-        qore_dbg_set_standard_refill_fails(old);
+    DLLLOCAL ~DbgStandardRefillPlanHelper() {
+        qore_dbg_set_standard_refill_plan(old);
     }
 
-    DbgStandardRefillFailHelper(const DbgStandardRefillFailHelper&) = delete;
-    DbgStandardRefillFailHelper& operator=(const DbgStandardRefillFailHelper&) = delete;
+    DbgStandardRefillPlanHelper(const DbgStandardRefillPlanHelper&) = delete;
+    DbgStandardRefillPlanHelper& operator=(const DbgStandardRefillPlanHelper&) = delete;
 
 private:
-    bool old;
+    QoreDbgStandardRefillPlan* old;
 };
 
 //! Calls \a call while the reopening of a closed standard descriptor on the null device fails in this thread
 //! (qore#8347)
 static QoreValue f_dbg_standard_refill_fail(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const ResolvedCallReferenceNode* call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
-    DbgStandardRefillFailHelper fail;
+    QoreDbgStandardRefillPlan plan;
+    plan.open_fails = true;
+    DbgStandardRefillPlanHelper ph(plan);
     return call->invoke(nullptr, xsink);
 }
 
-//! Gives a new Program a sandbox manager with the C++ API while the reopening of a closed standard descriptor on the
-//! null device fails (qore#8347)
-/** Returns a hash with \c threw (std::system_error was thrown), \c error (its error code, or 0) and \c sandboxed
-    (qore_program_is_sandboxed() of the Program afterwards); the failure is only seen while a standard descriptor is
-    closed
+//! Gives \a pgm the manager \a sm with a variant of QoreProgram::setSandboxManager() of the C++ API (qore#8347)
+/** \a api is \c "void" for setSandboxManager(QoreSandboxManager*) or \c "xsink" for
+    setSandboxManager(QoreSandboxManager*, ExceptionSink*); with \a fail, the reopening of a closed standard
+    descriptor on the null device fails.  Returns a hash with \c threw (a C++ exception left the call: its type name is
+    \c exception) and \c rc (the return value of the \c "xsink" variant); an exception that the \c "xsink" variant
+    raised is left in \a xsink
 */
-static QoreValue f_dbg_standard_refill_fail_set_manager(const QoreListNode* params, RuntimeConfig& rc,
+static QoreValue f_dbg_standard_refill_set_manager(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    // the Program is released however the function ends
-    auto pgm_deleter = [xsink](QoreProgram* p) {
-        p->waitForTerminationAndDeref(xsink);
-    };
-    std::unique_ptr<QoreProgram, decltype(pgm_deleter)> pgm(
-        new QoreProgram(QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS)), pgm_deleter);
-    ReferenceHolder<QoreSandboxManager> sm(new QoreSandboxManager, xsink);
+    const QoreObject* pobj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(pobj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    const QoreObject* smobj = get_param_value(params, 1).get<const QoreObject>();
+    ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
+        smobj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!sm) {
+        return QoreValue();
+    }
+    const QoreStringNode* api = get_param_value(params, 2).get<const QoreStringNode>();
+    bool fail = get_param_value(params, 3).getAsBool();
+    QoreDbgStandardRefillPlan plan;
+    plan.open_fails = fail;
     bool threw = false;
-    int error = 0;
+    const char* exception = "";
+    int64 rv_rc = 0;
     try {
-        DbgStandardRefillFailHelper fail;
-        pgm->setSandboxManager(*sm);
-    } catch (const std::system_error& e) {
+        DbgStandardRefillPlanHelper ph(plan);
+        if (*api == "xsink") {
+            rv_rc = pgm->setSandboxManager(*sm, xsink);
+        } else {
+            pgm->setSandboxManager(*sm);
+        }
+    } catch (const std::exception& e) {
         threw = true;
-        error = e.code().value();
+        exception = typeid(e).name();
     }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("threw", threw, xsink);
-    rv->setKeyValue("error", error, xsink);
-    rv->setKeyValue("sandboxed", qore_program_is_sandboxed(pgm.get()), xsink);
+    rv->setKeyValue("exception", new QoreStringNode(exception), xsink);
+    rv->setKeyValue("rc", rv_rc, xsink);
+    return rv.release();
+}
+
+//! Runs qore_refill_standard_descriptors() with a plan of faults and concurrent changes of the descriptor table
+//! (qore#8347)
+/** The keys of \a plan are the members of QoreDbgStandardRefillPlan (\c open_fails, \c setfd_fails, \c getfd_eintr,
+    \c open_eintr, \c race_fd, \c race_path, \c race_close_mask).  Returns a hash with \c rc, \c err and \c desc (the
+    exception raised, if any; it is not raised), \c race_opened_fd, and the faults left unused (\c getfd_eintr,
+    \c open_eintr, \c race_fd)
+*/
+static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreHashNode* h = get_param_value(params, 0).get<const QoreHashNode>();
+    QoreDbgStandardRefillPlan plan;
+    plan.open_fails = h->getKeyValue("open_fails").getAsBool();
+    plan.setfd_fails = h->getKeyValue("setfd_fails").getAsBool();
+    plan.getfd_eintr = static_cast<int>(h->getKeyValue("getfd_eintr").getAsBigInt());
+    plan.open_eintr = static_cast<int>(h->getKeyValue("open_eintr").getAsBigInt());
+    QoreValue race_fd = h->getKeyValue("race_fd");
+    plan.race_fd = race_fd.isNothing() ? -1 : static_cast<int>(race_fd.getAsBigInt());
+    QoreStringValueHelper race_path(h->getKeyValue("race_path"));
+    if (!race_path->empty()) {
+        plan.race_path = race_path->c_str();
+    }
+    plan.race_close_mask = static_cast<int>(h->getKeyValue("race_close_mask").getAsBigInt());
+    ExceptionSink refill_xsink;
+    int refill_rc;
+    {
+        DbgStandardRefillPlanHelper ph(plan);
+        refill_rc = qore_refill_standard_descriptors(&refill_xsink);
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("rc", refill_rc, xsink);
+    if (refill_xsink) {
+        QoreValue ex = refill_xsink.getExceptionErr();
+        rv->setKeyValue("err", ex.refSelf(), xsink);
+        QoreValue desc = refill_xsink.getExceptionDesc();
+        rv->setKeyValue("desc", desc.refSelf(), xsink);
+        refill_xsink.clear();
+    }
+    rv->setKeyValue("race_opened_fd", plan.race_opened_fd, xsink);
+    rv->setKeyValue("getfd_eintr", plan.getfd_eintr, xsink);
+    rv->setKeyValue("open_eintr", plan.open_eintr, xsink);
+    rv->setKeyValue("race_fd", plan.race_fd, xsink);
     return rv.release();
 }
 
@@ -49954,8 +50015,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_standard_refill_fail", f_dbg_standard_refill_fail, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
-    qns.addBuiltinVariant("dbg_standard_refill_fail_set_manager", f_dbg_standard_refill_fail_set_manager,
-        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_standard_refill_set_manager", f_dbg_standard_refill_set_manager, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
+        QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm", stringTypeInfo, QORE_PARAM_NO_ARG, "api",
+        boolTypeInfo, QORE_PARAM_NO_ARG, "fail");
+    qns.addBuiltinVariant("dbg_standard_refill_run", f_dbg_standard_refill_run, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, hashTypeInfo, QORE_PARAM_NO_ARG, "plan");
     // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
     // refused (its policy cannot be resolved) can still describe a capture of its sandbox
     qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,
