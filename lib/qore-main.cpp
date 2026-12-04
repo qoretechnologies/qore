@@ -46,6 +46,9 @@
 #include "qore/intern/qore_stdio.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#ifndef _Q_WINDOWS
+#include "qore/intern/qore_relocated_dirs.h"
+#endif
 
 #include <atomic>
 #include <cerrno>
@@ -70,7 +73,10 @@
 #elif defined(__linux__)
 #include <dlfcn.h>
 #include <link.h>
+#elif !defined(_Q_WINDOWS)
+#include <dlfcn.h>
 #endif
+#include <climits>
 
 // initialized flag
 std::atomic<bool> qore_initialized = {false};
@@ -106,6 +112,32 @@ const QoreStringMaker mpfrInfo("runtime: %s built with: %s (%d.%d.%d)", mpfr_get
 
 OSSL_PROVIDER* ssl_prov_legacy = nullptr,
     * ssl_prov_default = nullptr;
+
+// the directories of a relocated installation, from the install marker beside the loaded libqore (qore#8434; see
+// qore_relocated_dirs.h and module_relocated_install in the documentation)
+#if !defined(_Q_WINDOWS) && defined(QORE_INSTALL_MARKER_NAME) && defined(QORE_INSTALL_LIBDIR) \
+    && defined(QORE_INSTALL_MODULE_DIR) && defined(QORE_INSTALL_MODULE_VER_DIR) \
+    && defined(QORE_INSTALL_USER_MODULE_DIR) && defined(QORE_INSTALL_USER_MODULE_VER_DIR)
+// an address in libqore's own image: a hidden function, as the address of an exported one (qore_init()) can be the
+// PLT entry of an executable that takes it
+static void qore_relocated_install_anchor() {
+}
+
+static const qore_reloc_detail::RelocatedInstallDirs qore_relocated_install_dirs(
+    QORE_INSTALL_MARKER_NAME,
+    VERSION,
+    QORE_INSTALL_LIBDIR,
+    QORE_INSTALL_MODULE_DIR,
+    QORE_INSTALL_MODULE_VER_DIR,
+    QORE_INSTALL_USER_MODULE_DIR,
+    QORE_INSTALL_USER_MODULE_VER_DIR,
+    qore_module_dir,
+    qore_module_ver_dir,
+    qore_user_module_dir,
+    qore_user_module_ver_dir,
+    qore_install_prefix,
+    reinterpret_cast<const void*>(&qore_relocated_install_anchor));
+#endif
 
 #if defined(DARWIN) || defined(__linux__)
 static bool qore_is_libqore_basename(const char* path) {

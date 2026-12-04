@@ -3448,18 +3448,18 @@ void QoreModuleManager::addStandardModulePaths() {
    moduleDirList.addDirList(QoreEnvironmentValue("QORE_MODULE_DIR").c_str());
 
    // append version-specific binary/AOT module directory
-   if (strcmp(MODULE_VER_DIR, USER_MODULE_VER_DIR))
-      moduleDirList.push_back(module_dir_prefix(MODULE_VER_DIR));
+   if (strcmp(qore_module_ver_dir, qore_user_module_ver_dir))
+      moduleDirList.push_back(module_dir_prefix(qore_module_ver_dir));
 
    // append version-specific user module source directory
-   moduleDirList.push_back(module_dir_prefix(USER_MODULE_VER_DIR));
+   moduleDirList.push_back(module_dir_prefix(qore_user_module_ver_dir));
 
    // append qore module directory
-   if (strcmp(MODULE_DIR, USER_MODULE_DIR))
-      moduleDirList.push_back(module_dir_prefix(MODULE_DIR));
+   if (strcmp(qore_module_dir, qore_user_module_dir))
+      moduleDirList.push_back(module_dir_prefix(qore_module_dir));
 
    // append user-module source directory
-   moduleDirList.push_back(module_dir_prefix(USER_MODULE_DIR));
+   moduleDirList.push_back(module_dir_prefix(qore_user_module_dir));
 }
 
 void ModuleManager::addStandardModulePaths() {

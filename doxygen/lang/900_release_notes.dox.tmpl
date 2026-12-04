@@ -1664,6 +1664,12 @@
     become separate overloads (see @ref override_methods;
     <a href="https://github.com/qoretechnologies/qore/issues/8386">issue 8386</a>).
 
+    @par Relocated Installations Find Their Modules
+    On UNIX systems, an installation moved or copied to another prefix loads its modules and expands
+    <tt>${QORE_PREFIX}</tt> from that prefix, recognized by the install marker that <tt>cmake --install</tt> writes
+    beside \c libqore (see @ref module_relocated_install;
+    <a href="https://github.com/qoretechnologies/qore/issues/8434">issue 8434</a>).
+
     @par Strict List and Hash Element Reads
     @ref <list>::at() "<list>::at()" and @ref <hash>::at() "<hash>::at()" raise \c LIST-INDEX-ERROR or
     \c HASH-KEY-ERROR for a missing element instead of returning @ref nothing, and @ref <list>::get() "<list>::get()"

@@ -2344,7 +2344,7 @@ bool expand_module_path_macros(const std::string& in, std::string& out, std::str
             } else if (name == "QORE_VERSION") {
                 expansion = QORE_VERSION;
             } else if (name == "QORE_PREFIX") {
-                expansion = QORE_INSTALL_PREFIX;
+                expansion = qore_install_prefix;
             } else if (name == "QORE_MODULE_VERSION") {
                 owned = qore_module_api_version_str();
                 expansion = owned.c_str();
