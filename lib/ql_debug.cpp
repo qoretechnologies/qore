@@ -32031,9 +32031,16 @@ static QoreValue f_dbg_release_detached_async_io_sockets(const QoreListNode* par
     The arming is stored on the shared mutation context, so arming a DatasourcePool covers whichever
     pooled connection the calling thread is allocated.
 
+    A statement that a mutation observer callback issues in the thread (re-entrantly, under the same declaration)
+    is not the declared operation: by default it never takes the arming, so the abort reaches the declared
+    operation's own statement at the armed boundary; with \a observer_statement only such a statement takes it, and
+    the operation's own statement does not (issue #8358).
+
     @param ds the Datasource or DatasourcePool to arm
     @param op_id the exact declared operation identity to abort on; an empty string disarms
     @param when the boundary; see @ref sql_mutation_debug_fault_codes
+    @param observer_statement True to abort a statement that a mutation observer callback issues under the
+    operation's declaration in the thread instead of the operation's own statement
  */
 static QoreValue f_dbg_ds_arm_connection_abort(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -32047,6 +32054,7 @@ static QoreValue f_dbg_ds_arm_connection_abort(const QoreListNode* params, Runti
     // helper must stay in scope for as long as "op_id" is used below
     QoreStringDataHelper op_id(get_param_value(params, 1));
     const int when = (int)get_param_value(params, 2).getAsBigInt();
+    const bool observer_statement = get_param_value(params, 3).getAsBool();
 
     QoreObject* o = const_cast<QoreObject*>(obj);
 
@@ -32059,7 +32067,8 @@ static QoreValue f_dbg_ds_arm_connection_abort(const QoreListNode* params, Runti
         return QoreValue();
     }
     if (mds) {
-        qore_datasource_ops(mds).getOrCreateMutationContext()->dbgArmFault(op_id ? op_id.c_str() : nullptr, when);
+        qore_datasource_ops(mds).getOrCreateMutationContext()->dbgArmFault(op_id ? op_id.c_str() : nullptr, when,
+            observer_statement);
         return QoreValue();
     }
 
@@ -32070,7 +32079,7 @@ static QoreValue f_dbg_ds_arm_connection_abort(const QoreListNode* params, Runti
     }
     if (dsp) {
         // the pool owns the context under its own lock, so it does the arming itself
-        dsp->dbgArmConnectionAbort(op_id ? op_id.c_str() : nullptr, when);
+        dsp->dbgArmConnectionAbort(op_id ? op_id.c_str() : nullptr, when, observer_statement);
         return QoreValue();
     }
 
@@ -49167,10 +49176,11 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_release_detached_async_io_sockets", f_dbg_release_detached_async_io_sockets,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_ds_arm_connection_abort", f_dbg_ds_arm_connection_abort,
-        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 4,
         QC_ABSTRACTDATASOURCE->getTypeInfo(), QORE_PARAM_NO_ARG, "ds",
         stringTypeInfo, QORE_PARAM_NO_ARG, "op_id",
-        bigIntTypeInfo, QORE_PARAM_NO_ARG, "when");
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "when",
+        boolTypeInfo, QoreValue(false), "observer_statement");
     qns.addBuiltinVariant("dbg_dsp_add_next_wait", f_dbg_dsp_add_next_wait,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
         QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool",
