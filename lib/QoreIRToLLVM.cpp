@@ -1158,11 +1158,11 @@ static size_t clearCleanupFrameTailMarkers(llvm::Function& fn, llvm::AllocaInst*
     while (!blocks.empty()) {
         const llvm::BasicBlock* block = blocks.back();
         blocks.pop_back();
-        for (const llvm::BasicBlock* succ : llvm::successors(block)) {
+        qoreForEachSuccessor(block, [&](const llvm::BasicBlock* succ) {
             if (escaped.insert(succ).second) {
                 blocks.push_back(succ);
             }
-        }
+        });
     }
     size_t cleared = 0;
     for (llvm::BasicBlock& block : fn) {
