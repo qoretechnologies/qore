@@ -39,7 +39,8 @@ static int64_t ticketNow() {
 }
 
 QuicSessionTicketCache& QuicSessionTicketCache::instance() {
-    static QuicSessionTicketCache cache;
+    // never destroyed: code run at exit can still connect (qore#8450)
+    static QuicSessionTicketCache& cache = *new QuicSessionTicketCache;
     return cache;
 }
 

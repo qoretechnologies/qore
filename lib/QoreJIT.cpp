@@ -79,6 +79,7 @@
 #include "qore/intern/QoreIR.h"
 #include "qore/intern/Function.h"
 #include "qore/intern/QoreIRInterpreter.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 // Thread-local flag to detect when JIT cleared the stack location for exception safety
 thread_local bool jit_cleared_stack_location = false;
@@ -114,10 +115,11 @@ void qore_llvm_register_all_targets() {
     llvm::InitializeAllAsmParsers();
 }
 
-QoreOnceInit qore_llvm_targets(qore_llvm_register_all_targets);
+static QoreNeverDestroyed<QoreOnceInit> qore_llvm_targets_storage(qore_llvm_register_all_targets);
+QoreOnceInit& qore_llvm_targets = qore_llvm_targets_storage.value;
 //! fork() waits for a thread registering the targets, so that the registry is consistent in the child
-QoreForkStdMutex qore_llvm_targets_fork_handler(qore_llvm_targets.getMutex(), QFLR_LLVM_TARGET_INIT,
-    "llvm_target_init");
+QoreNeverDestroyed<QoreForkStdMutex> qore_llvm_targets_fork_handler(qore_llvm_targets.getMutex(),
+    QFLR_LLVM_TARGET_INIT, "llvm_target_init");
 }
 
 void qore_llvm_initialize_targets() {

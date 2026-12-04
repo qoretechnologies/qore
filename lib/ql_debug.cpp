@@ -34,6 +34,7 @@
 #include <qore/QoreFuture.h>
 #include <qore/AsyncCompletionAction.h>
 #include "qore/intern/QoreClosureNode.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/RuntimeConfig.h"
@@ -3233,8 +3234,10 @@ static void ut_fork_signal_block_waiter(UnitTestCounters& c) {
         // signal handling is disabled: there is no signal thread and no block
         return;
     }
-    static std::mutex m;
-    static std::condition_variable cv;
+    static QoreNeverDestroyed<std::mutex> m_storage;
+    static std::mutex& m = m_storage.value;
+    static QoreNeverDestroyed<std::condition_variable> cv_storage;
+    static std::condition_variable& cv = cv_storage.value;
     static bool waiting;
     waiting = false;
     struct HookHelper {
@@ -3423,8 +3426,10 @@ static void ut_fork_smart_lock_sites(UnitTestCounters& c) {
     use QoreLazyValue and QoreEnvFlag instead, which have no guard.
 */
 static void ut_fork_lazy_value_in_first_use(UnitTestCounters& c) {
-    static std::mutex m;
-    static std::condition_variable cv;
+    static QoreNeverDestroyed<std::mutex> m_storage;
+    static std::mutex& m = m_storage.value;
+    static QoreNeverDestroyed<std::condition_variable> cv_storage;
+    static std::condition_variable& cv = cv_storage.value;
     static bool computing = false;
     static bool release = false;
     static pid_t parent_pid = 0;
@@ -7841,10 +7846,13 @@ private:
         // the queries of an earlier case that were sent but not read, such as those of a lookup destroyed before
         // the server read them, are not counted for this one
         dns.drain();
-        static const std::string v4("\x7f\x00\x00\x01", 4);
+        static const QoreNeverDestroyed<std::string> v4_storage("\x7f\x00\x00\x01", 4);
+        static const std::string& v4 = v4_storage.value;
         // a unique local address (fd00::/8), which RFC 6724 orders by the routes of the host: after or before the
         // IPv4 address, as c-ares sorts the answer of a lookup
-        static const std::string v6("\xfd\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", 16);
+        static const QoreNeverDestroyed<std::string> v6_storage(
+            "\xfd\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", 16);
+        static const std::string& v6 = v6_storage.value;
         // the addresses that a lookup that is answered at once gives
         std::string expected;
         ExceptionSink xsink;
@@ -7877,8 +7885,11 @@ private:
 
     //! The answers of the flip case: A fails and AAAA is not found at first, then both have an address
     static answer_t flipAnswers() {
-        static const std::string v4("\x7f\x00\x00\x01", 4);
-        static const std::string v6("\xfd\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", 16);
+        static const QoreNeverDestroyed<std::string> v4_storage("\x7f\x00\x00\x01", 4);
+        static const std::string& v4 = v4_storage.value;
+        static const QoreNeverDestroyed<std::string> v6_storage(
+            "\xfd\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", 16);
+        static const std::string& v6 = v6_storage.value;
         auto first_a = std::make_shared<bool>(true);
         auto first_aaaa = std::make_shared<bool>(true);
         return [first_a, first_aaaa] (const Query& q) {
@@ -7915,7 +7926,9 @@ private:
         // the queries of an earlier case that were sent but not read, such as those of a lookup destroyed before
         // the server read them, are not counted for this one
         dns.drain();
-        static const std::string v6("\xfd\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", 16);
+        static const QoreNeverDestroyed<std::string> v6_storage(
+            "\xfd\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", 16);
+        static const std::string& v6 = v6_storage.value;
         // without a query cache, which would answer the lookup started again with the address of the check
         QoreDbgCaresQueryOptions opts;
         opts.tries = 1;
@@ -7963,7 +7976,8 @@ private:
         // the queries of an earlier case that were sent but not read, such as those of a lookup destroyed before
         // the server read them, are not counted for this one
         dns.drain();
-        static const std::string v4("\x7f\x00\x00\x01", 4);
+        static const QoreNeverDestroyed<std::string> v4_storage("\x7f\x00\x00\x01", 4);
+        static const std::string& v4 = v4_storage.value;
         QoreDbgCaresQueryOptions opts;
         opts.tries = 1;
         opts.timeout_ms = 30000;
@@ -8015,7 +8029,8 @@ private:
         // the queries of an earlier case that were sent but not read, such as those of a lookup destroyed before
         // the server read them, are not counted for this one
         dns.drain();
-        static const std::string v4("\x7f\x00\x00\x01", 4);
+        static const QoreNeverDestroyed<std::string> v4_storage("\x7f\x00\x00\x01", 4);
+        static const std::string& v4 = v4_storage.value;
         QoreDbgCaresQueryOptions opts;
         opts.tries = 1;
         opts.timeout_ms = 30000;
@@ -8110,7 +8125,8 @@ private:
         // an IPv6 lookup with AI_V4MAPPED asks for AAAA records only: the name itself is asked for the record type
         // that the lookup asked for, so an A record of the name does not hide the failure for AAAA
         {
-            static const std::string v4("\x0a\x01\x02\x03", 4);
+            static const QoreNeverDestroyed<std::string> v4_storage("\x0a\x01\x02\x03", 4);
+            static const std::string& v4 = v4_storage.value;
             dns.queries.clear();
             ExceptionSink xsink;
             {
@@ -8286,7 +8302,8 @@ private:
     */
     static void synchronousTransport(UnitTestCounters& c, DnsServer& dns) {
         dns.drain();
-        static const std::string v4("\x0a\x01\x02\x05", 4);
+        static const QoreNeverDestroyed<std::string> v4_storage("\x0a\x01\x02\x05", 4);
+        static const std::string& v4 = v4_storage.value;
         QoreDbgCaresQueryOptions opts;
         opts.tries = 1;
         opts.timeout_ms = 30000;
@@ -8353,7 +8370,8 @@ private:
     */
     static void lateAnswer(UnitTestCounters& c, DnsServer& dns) {
         dns.drain();
-        static const std::string v4("\x0a\x01\x02\x06", 4);
+        static const QoreNeverDestroyed<std::string> v4_storage("\x0a\x01\x02\x06", 4);
+        static const std::string& v4 = v4_storage.value;
         QoreDbgCaresQueryOptions opts;
         opts.tries = 1;
         opts.timeout_ms = 30000;
@@ -8389,7 +8407,8 @@ private:
 
     //! A lookup over TCP writes its query once its connection is made, and gets its answer
     static void tcpLookup(UnitTestCounters& c) {
-        static const std::string v4("\x0a\x01\x02\x08", 4);
+        static const QoreNeverDestroyed<std::string> v4_storage("\x0a\x01\x02\x08", 4);
+        static const std::string& v4 = v4_storage.value;
         int lfd = ::socket(AF_INET, SOCK_STREAM, 0);
         UT_ASSERT(c, lfd >= 0, "c-ares TCP lookup: the listener is made");
         if (lfd < 0) {
@@ -8572,8 +8591,11 @@ private:
     */
     static void answersInLaterSocket(UnitTestCounters& c, DnsServer& dns) {
         dns.drain();
-        static const std::string v4("\x0a\x01\x02\x07", 4);
-        static const std::string v6("\x20\x01\x0d\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x07", 16);
+        static const QoreNeverDestroyed<std::string> v4_storage("\x0a\x01\x02\x07", 4);
+        static const std::string& v4 = v4_storage.value;
+        static const QoreNeverDestroyed<std::string> v6_storage(
+            "\x20\x01\x0d\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x07", 16);
+        static const std::string& v6 = v6_storage.value;
         QoreDbgCaresQueryOptions opts;
         opts.tries = 1;
         opts.timeout_ms = 300;
@@ -35414,8 +35436,10 @@ static bool ut_rc_assign_failing(RuntimeConfig& dst, const RuntimeConfig& src) {
 //! thread's canonical RuntimeConfig (rc_get_tls_ref()) stays a view of its thread-local storage, which the thread's
 //! data (rc_get_tls_impl()) and rc_tls_swap_element() use, when it is assigned or moved from
 static void ut_runtime_config_assignment(UnitTestCounters& c) {
-    static const QoreProgramLocation loc_a("ut_runtime_config_assignment", 1, 1);
-    static const QoreProgramLocation loc_b("ut_runtime_config_assignment", 2, 2);
+    static const QoreNeverDestroyed<QoreProgramLocation> loc_a_storage("ut_runtime_config_assignment", 1, 1);
+    static const QoreProgramLocation& loc_a = loc_a_storage.value;
+    static const QoreNeverDestroyed<QoreProgramLocation> loc_b_storage("ut_runtime_config_assignment", 2, 2);
+    static const QoreProgramLocation& loc_b = loc_b_storage.value;
 
     // an owned target keeps its state, or has the source's, if the allocation of a copy fails
     {

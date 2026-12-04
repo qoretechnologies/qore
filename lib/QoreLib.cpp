@@ -60,6 +60,7 @@
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <algorithm>
 #include <atomic>
@@ -2931,9 +2932,10 @@ void q_strerror(QoreString &str, int err) {
 
 #else
    // global static lock for strerror() access
-   static QoreThreadLock strerror_m;
+   // never destroyed: code run at exit can still format errors (qore#8450)
+   static QoreNeverDestroyed<QoreThreadLock> strerror_m;
 
-   AutoLocker al(strerror_m);
+   AutoLocker al(strerror_m.value);
    str.concat(strerror(err));
 #endif
 }

@@ -30,6 +30,7 @@
 */
 
 #include "qore/intern/QoreRuntimeDiagnostic.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/AssertStatement.h"
 #include "qore/intern/QoreJITIncludes.h"
 #include "qore/intern/QoreHandlerRun.h"
@@ -2081,8 +2082,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_string(const char* str) {
 
 // the keys converted by qore_rt_aot_key(), owned for the lifetime of the process: the slot of an image keeps a pointer
 // to its key
-static std::mutex qore_aot_key_lock;
-static std::vector<std::unique_ptr<char[]>> qore_aot_keys;
+static QoreNeverDestroyed<std::mutex> qore_aot_key_lock_storage;
+static std::mutex& qore_aot_key_lock = qore_aot_key_lock_storage.value;
+static QoreNeverDestroyed<std::vector<std::unique_ptr<char[]>>> qore_aot_keys_storage;
+static std::vector<std::unique_ptr<char[]>>& qore_aot_keys = qore_aot_keys_storage.value;
 
 extern "C" DLLEXPORT const char* qore_rt_aot_key(QoreAotKeySlot* slot, ExceptionSink* xsink) {
     if (__atomic_load_n(&slot->state, __ATOMIC_ACQUIRE)) {
@@ -15720,9 +15723,14 @@ extern "C" DLLEXPORT void qore_rt_push_native_inline_call_frame_aot(void* storag
 //! the table of the frame names of AOT-compiled code and its lock, a leaf lock that a child of fork() gets free
 //! (qore#7554); not function-local statics, whose guard a child could inherit held, and whose handler would be
 //! registered at the first use
-static std::mutex native_call_names_lock;
-static std::unordered_map<std::string, std::unique_ptr<const std::string>> native_call_names;
-static QoreForkStdMutex native_call_names_fork_handler(native_call_names_lock, QFLR_LEAF, "native_call_names");
+static QoreNeverDestroyed<std::mutex> native_call_names_lock_storage;
+static std::mutex& native_call_names_lock = native_call_names_lock_storage.value;
+static QoreNeverDestroyed<std::unordered_map<std::string, std::unique_ptr<const std::string>>>
+    native_call_names_storage;
+static std::unordered_map<std::string, std::unique_ptr<const std::string>>& native_call_names
+    = native_call_names_storage.value;
+static QoreNeverDestroyed<QoreForkStdMutex> native_call_names_fork_handler(native_call_names_lock, QFLR_LEAF,
+    "native_call_names");
 
 //! Returns the frame name for a name given by AOT-compiled code, which lives for the rest of the process
 static const std::string* qore_rt_intern_native_call_name(const char* name) {
@@ -18024,7 +18032,8 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_closure_program_has_module_lifetim
 
 //! the name of the frame of a closure call, as an AST call of a closure names it (see
 //! qore_rt_push_native_closure_call_frame())
-static const std::string qore_rt_closure_call_name("<anonymous closure>");
+static const QoreNeverDestroyed<std::string> qore_rt_closure_call_name_storage("<anonymous closure>");
+static const std::string& qore_rt_closure_call_name = qore_rt_closure_call_name_storage.value;
 
 //! returns true if a closure of the given class has a call path that the call-reference entries can take
 /** Only a closure created outside a method (QoreClosureNode, exactly: an object closure, QoreObjectClosureNode,
@@ -26217,11 +26226,15 @@ struct AOTRegexCacheKeyHash {
 };
 
 //! the compiled regexes of AOT pattern operands; see qore_rt_get_cached_aot_regex()
-std::unordered_map<AOTRegexCacheKey, std::unique_ptr<QoreRegex>, AOTRegexCacheKeyHash> aot_regex_cache;
+static QoreNeverDestroyed<std::unordered_map<AOTRegexCacheKey, std::unique_ptr<QoreRegex>, AOTRegexCacheKeyHash>>
+    aot_regex_cache_storage;
+std::unordered_map<AOTRegexCacheKey, std::unique_ptr<QoreRegex>, AOTRegexCacheKeyHash>& aot_regex_cache
+    = aot_regex_cache_storage.value;
 //! protects aot_regex_cache; a leaf lock
-std::mutex aot_regex_cache_mutex;
+static QoreNeverDestroyed<std::mutex> aot_regex_cache_mutex_storage;
+std::mutex& aot_regex_cache_mutex = aot_regex_cache_mutex_storage.value;
 //! the cache can be used in a child process created with fork() (see QoreForkHandlers.h)
-QoreForkStdMutex aot_regex_cache_fork_handler(aot_regex_cache_mutex, QFLR_LEAF, "aot_regex_cache");
+QoreNeverDestroyed<QoreForkStdMutex> aot_regex_cache_fork_handler(aot_regex_cache_mutex, QFLR_LEAF, "aot_regex_cache");
 }
 
 //! Returns a compiled regex for an AOT pattern operand, compiling it at most once per process
@@ -28356,7 +28369,7 @@ public:
     }
 };
 
-QoreAOTMethodDispatchReclaimForkHandler aot_method_dispatch_reclaim_fork_handler;
+QoreNeverDestroyed<QoreAOTMethodDispatchReclaimForkHandler> aot_method_dispatch_reclaim_fork_handler;
 }
 
 //! the method and variant of a matching cache entry; no method if none matched

@@ -34,6 +34,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 class QoreClass;
 class qore_class_private;
@@ -122,9 +123,10 @@ private:
     //! the offset of a field in an object of the class
     template <typename T>
     DLLLOCAL static uint32_t getOffset(T QoreCallTargetCheckCache::* field) {
-        static const QoreCallTargetCheckCache probe;
-        return static_cast<uint32_t>(reinterpret_cast<const char*>(&(probe.*field))
-            - reinterpret_cast<const char*>(&probe));
+        // never destroyed: code run at exit can still compile code (qore#8450)
+        static const QoreNeverDestroyed<QoreCallTargetCheckCache> probe;
+        return static_cast<uint32_t>(reinterpret_cast<const char*>(&(probe.value.*field))
+            - reinterpret_cast<const char*>(&probe.value));
     }
 
     mutable std::atomic<uint32_t> seq{0};

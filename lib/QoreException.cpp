@@ -34,6 +34,7 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 
 #include <qore/safe_dslist>
@@ -437,8 +438,9 @@ QoreException* QoreException::rethrow() {
     if (loc) {
         l->insert(QoreThreadList::getCallStackHash(CT_RETHROW, fn, *loc), nullptr);
     } else {
-        static QoreProgramLocation default_loc;
-        l->insert(QoreThreadList::getCallStackHash(CT_RETHROW, fn, default_loc), nullptr);
+        // never destroyed: code run at exit can still rethrow (qore#8450)
+        static const QoreNeverDestroyed<QoreProgramLocation> default_loc;
+        l->insert(QoreThreadList::getCallStackHash(CT_RETHROW, fn, default_loc.value), nullptr);
     }
     return e.release();
 }

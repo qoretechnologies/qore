@@ -106,3 +106,9 @@ StatementBlock::execImpl LVListInstantiator::~LVListInstantiator
 # call, so that set() stays as GCC compiles it for its other callers
 executeInterpreterInlineIRMethodTarget QoreSourceProgramHolder::setInline
 tryExecuteInterpreterInlineIRStaticMethod QoreSourceProgramHolder::setInline
+# the location of the statement, in each AST statement's run (qore#8450: the constructor was called out of line when
+# the unit grew elsewhere, +37 instructions per iteration of the fc ast row; with the constructor pinned alone, GCC
+# called swap_runtime_statement_location out of line instead, so its call is flattened: rc_swap_thread_location)
+AbstractStatement::exec RuntimeConfigLocationHelper::RuntimeConfigLocationHelper
+AbstractStatement::exec RuntimeConfigLocationHelper::~RuntimeConfigLocationHelper
+AbstractStatement::exec swap_runtime_statement_location
