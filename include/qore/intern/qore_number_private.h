@@ -192,8 +192,10 @@ struct qore_number_private : public qore_number_private_intern {
             mpfr_set_decimal64) number before MPFR can work with it.
         */
 
-        QoreStringMaker str("%.17g", f);
-        mpfr_set_str(num, str.getBuffer(), 10, QORE_MPFR_RND);
+        // as "%.17g" in the C locale: the decimal point does not depend on the locale (qore#8421)
+        QoreString str;
+        q_concat_float_g(str, f, 17);
+        mpfr_set_str(num, str.c_str(), 10, QORE_MPFR_RND);
     }
 
     DLLLOCAL qore_number_private(int64 i) {

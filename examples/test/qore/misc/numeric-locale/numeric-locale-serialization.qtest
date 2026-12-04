@@ -101,6 +101,10 @@ class NumericLocaleSerializationTest inherits QUnit::Test {
             assertEq(-1, str.find(","), "string(" + str + ") has no comma");
             same(string sub () { return sprintf("%g %e %f %.3f", f, f, f, f); }, sprintf("sprintf() of %y", f));
         }
+        # a number made from a float
+        foreach float f in (Floats) {
+            same(number sub () { return number(f); }, sprintf("number(%y)", f));
+        }
         foreach number n in (Numbers) {
             same(string sub () { return sprintf("%g %e %f", n, n, n); }, sprintf("sprintf() of %y", n));
             same(string sub () { return string(n); }, sprintf("string(%y)", n));
@@ -165,6 +169,15 @@ class NumericLocaleSerializationTest inherits QUnit::Test {
         }
         # a list of values separated by commas is not changed
         assertEq("[1.25,-0.5]", same(string sub () { return make_json((1.25, -0.5)); }, "make_json() of a list"));
+
+        # TOON
+        hash<auto> h = {"a": 1.25, "b": (1.5, 2.75), "c": -0.5e-3, "d": 1.25n};
+        string toon = same(string sub () { return make_toon(h); }, "make_toon()");
+        assertRegex("a: 1\\.25", toon, "make_toon() of 1.25");
+        list<auto> l = both(auto sub () { return parse_toon(toon); });
+        assertEq(l[0], l[1], "parse_toon() in both locales");
+        assertEq(1.25, l[1].a, "parse_toon() a");
+        assertEq((1.5, 2.75), l[1].b, "parse_toon() b");
     }
 
     yaml() {

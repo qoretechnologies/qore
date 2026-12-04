@@ -6623,7 +6623,8 @@ static QoreAOTContext* buildContextFromSlotMap(
             }
             case AOTExprKind::CONST_FLOAT: {
                 const char* sv = reader.readStringRef(ptr);
-                ctx->exprs[i] = toBitsNB(QoreValue(strtod(sv ? sv : "0", nullptr)));
+                // the text is that of "%.17g" in the C locale (qore#8421)
+                ctx->exprs[i] = toBitsNB(QoreValue(q_strtod(sv ? sv : "0")));
                 continue;
             }
             case AOTExprKind::CONST_BOOL: {

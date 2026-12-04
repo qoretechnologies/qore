@@ -13,11 +13,12 @@
 %exec-class AOTFloatConstantLocaleTest
 
 #! The float constants of an AOT module do not depend on the numeric locale of the process (qore#8421)
-/** The float constants of the expression slots of an AOT module were written as text with the decimal point of the
-    numeric locale of the compiling process and read with that of the loading process; with a locale whose decimal
-    point is a comma, which an embedding application or a native extension can set, a constant was written as
-    \c "1,25" or read as 1.0.  The test compiles a module in its own process with dbg_aot_compile_module() and loads
-    it with load_module() in a locale with a decimal comma and in the C locale.
+/** Most float constants of an AOT module are written as binary values, but a constant that a value holds in a node
+    (a negative float whose bits are those of a tag of a value, ex: -5e307) is written as text in an expression slot;
+    it was written with the decimal point of the numeric locale of the compiling process and read with that of the
+    loading process, so with a locale whose decimal point is a comma, which an embedding application or a native
+    extension can set, the constant was wrong.  The test compiles a module in its own process with
+    dbg_aot_compile_module() and loads it with load_module() in a locale with a decimal comma and in the C locale.
 */
 class AOTFloatConstantLocaleTest inherits QUnit::Test {
     public {
@@ -59,15 +60,23 @@ public list<auto> sub run() {
         case 1.5: sw = 10.5; break;
         default: sw = 0;
     }
+    # a negative float whose bits are those of a tag of a value is held in a node, and its constant is written as
+    # text in the module
+    float big = -5e307;
+    auto bsw;
+    switch (big) {
+        case -5e307: bsw = -7.5e307; break;
+        default: bsw = 0;
+    }
     return (l, f * 2, 2.75 + 0.5, -0.5e-3 * 2, a, id(2.25), dflt(), h.m, h.fm, h.get(3.75), hh, s, C, sw,
-        call_function(\\id(), 11.25), sprintf(\"%y\", 12.5));
+        call_function(\\id(), 11.25), sprintf(\"%y\", 12.5), bsw);
 }
 }
 ";
 
         #! what run() returns
         const Expected = ((1.3, 2.75), 2.5, 3.25, -0.001, 1.5, 2.25, 4.5, 5.5, 6.25, 3.75, {"x": 7.25, "y": (8.5, "s")},
-            "v9.75", 0.75, 10.5, 11.25, "12.5");
+            "v9.75", 0.75, 10.5, 11.25, "12.5", -7.5e307);
     }
 
     private {
