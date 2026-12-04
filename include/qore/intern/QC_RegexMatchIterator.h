@@ -98,6 +98,8 @@ private:
     bool m_valid = false;
     bool exhausted = false;
     bool utf_validated = false;
+    //! the state of the matches on the subject, which look for the code unit that a match needs once (qore#8508)
+    QorePcre2SubjectScan scan;
 };
 
 #endif
