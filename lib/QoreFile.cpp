@@ -66,10 +66,14 @@
 
 #ifdef DEBUG
 std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hook{nullptr};
+std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hold_hook{nullptr};
 std::atomic<qore_dbg_file_read_ready_hook_t> qore_dbg_file_read_ready_hook{nullptr};
 
 void qore_dbg_fd_wait(int fd) {
     if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hook.load()) {
+        hook(fd);
+    }
+    if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hold_hook.load()) {
         hook(fd);
     }
 }

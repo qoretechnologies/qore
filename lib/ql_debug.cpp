@@ -40135,6 +40135,82 @@ static QoreValue f_dbg_hold_file_read_ready(const QoreListNode* params, RuntimeC
     return QoreValue();
 }
 
+namespace {
+//! the armed hold of dbg_hold_fd_wait(); one at a time
+struct FdWaitHold {
+    std::mutex m;
+    int fd = -1;
+    //! the Counters, with a reference each, or nullptr if no hold is armed
+    Counter* held = nullptr;
+    Counter* release = nullptr;
+};
+
+FdWaitHold fd_wait_hold;
+
+//! runs in the waiting thread, which can hold the File's lock; disarms itself, so it holds one wait
+void dbg_hold_fd_wait_hook(int fd) {
+    FdWaitHold& h = fd_wait_hold;
+    ExceptionSink xsink;
+    ReferenceHolder<Counter> held(&xsink);
+    ReferenceHolder<Counter> release(&xsink);
+    {
+        std::lock_guard<std::mutex> l(h.m);
+        if (!h.held || h.fd != fd) {
+            return;
+        }
+        held = h.held;
+        release = h.release;
+        h.held = nullptr;
+        h.release = nullptr;
+        h.fd = -1;
+        qore_dbg_fd_wait_hold_hook.store(nullptr);
+    }
+    held->dec(&xsink);
+    if (!xsink) {
+        release->waitForZero(&xsink);
+    }
+    if (xsink) {
+        printd(0, "dbg_hold_fd_wait(): %s\n", xsink.getExceptionErr().getTypeName());
+        xsink.clear();
+    }
+}
+}
+
+//! holds the next wait of a read of a File for the descriptor, right before it waits
+/** The waiting thread decrements \a held, and then waits for \a release to reach zero before it waits for the
+    descriptor; on Darwin, the wait for a named pipe has been registered then (see qore_fifo_wait_register()).  Tests
+    use this to make another reader of the pipe read its end while the read is about to wait, after it has checked for
+    the end (qore#8413).  The hold is made once; a hold armed before is replaced.
+
+    @param fd the descriptor
+    @param held decremented once the read is held
+    @param release the wait continues when this Counter reaches zero
+*/
+static QoreValue f_dbg_hold_fd_wait(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int fd = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    ReferenceHolder<Counter> held(get_counter_arg(params, 1, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> old_held(xsink);
+    ReferenceHolder<Counter> old_release(xsink);
+    {
+        FdWaitHold& h = fd_wait_hold;
+        std::lock_guard<std::mutex> l(h.m);
+        old_held = h.held;
+        old_release = h.release;
+        h.fd = fd;
+        h.held = held.release();
+        h.release = release.release();
+        qore_dbg_fd_wait_hold_hook.store(dbg_hold_fd_wait_hook);
+    }
+    return QoreValue();
+}
+
 #ifndef _Q_WINDOWS
 //! makes the next rename_no_replace() take the hard-link fallback, and optionally fail and replace its target
 /** The next call of rename_no_replace() (in any thread) takes the hard-link fallback as if the system had no atomic
@@ -46134,6 +46210,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fd_wait_notify_clear", f_dbg_fd_wait_notify_clear, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo);
     qns.addBuiltinVariant("dbg_hold_file_read_ready", f_dbg_hold_file_read_ready, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "fd", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
+    qns.addBuiltinVariant("dbg_hold_fd_wait", f_dbg_hold_fd_wait, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "fd", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
 #ifndef _Q_WINDOWS
