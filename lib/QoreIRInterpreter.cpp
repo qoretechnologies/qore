@@ -5971,8 +5971,8 @@ static __attribute__((noinline, cold)) void qore_ir_fast_call_param_mismatch(con
 //! the result of instantiateInterpreterFastCallParams() for an argument that does not match its parameter
 /** The parameter type error is in the exception sink; a caller that can make the call through the generic call path
     clears it and does so, which gives the outcome of the AST interpreter, which resolves the variant again with the
-    arguments (issue #5686); an inlined call of a closure or a method, which has entered the Program of its code, raises
-    that outcome itself (qore_ir_inline_call_param_mismatch(), qore#8395)
+    arguments (issue #5686); an inlined call of a function, a closure or a method, which has entered the Program of its
+    code, raises that outcome itself (qore_ir_inline_call_param_mismatch(), qore#8395)
 */
 static constexpr int QORE_IR_FAST_CALL_PARAM_MISMATCH = -2;
 
@@ -8018,6 +8018,37 @@ static QORE_INTERN_NOINLINE bool qore_ir_execute_inline_body_in_call_program_con
         nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
 }
 
+//! Gives the parameter type error of an inlined call of a function, a closure or a method the outcome of the AST
+//! interpreter
+/** RUNTIME-OVERLOAD-ERROR when the signature does not accept the arguments (issues #5686, #5864); raised in the
+    caller's frame, as the AST interpreter raises it before it calls the code: the frame of the inlined call is taken off
+    the call stack meanwhile (it is linked to the caller's frame, as RuntimeConfigStackHelper restores one).  An inlined
+    call raises it in the Program that it entered rather than leaving the call to the generic call path, which would
+    enter the Program again (qore#8395)
+*/
+static __attribute__((noinline, cold)) void qore_ir_inline_call_param_mismatch(const QoreFunction* func,
+        const QoreTypeInfo* receiver_type_info, QoreStackLocation& stack_loc, unsigned nargs, const uint64_t* args,
+        ExceptionSink* xsink) {
+    update_runtime_stack_location(stack_loc.getNext());
+    qore_ir_fast_call_param_mismatch(func, receiver_type_info, nargs, args, xsink);
+    update_runtime_stack_location(&stack_loc);
+}
+
+//! Raises the error of the regular call path for an inlined call whose body failed without an exception
+/** QoreIRInterpreter::execute() fails only with an exception raised in the sink given to it, which every inline caller
+    gives (asserted by the callers); in a release build, the error that UserVariantBase::evalIntern() raises for such a
+    failure is the outcome of the call, which has entered the Program of its code and run its body, and so is not made
+    again by the generic call path (qore#8395)
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_inline_call_silent_fail(const char* name,
+        ExceptionSink* xsink) {
+    if (xsink) {
+        xsink->raiseException("IR-EXECUTION-ERROR",
+            "specialized IR execution of '%s' failed without raising an exception; this is a bug in the IR "
+            "interpreter (silent AST fallback disabled)", name ? name : "<fn>");
+    }
+}
+
 //! Runs a plain function inline in the interpreter, if it can
 /** @param thread_data the current thread's data (RuntimeLocationCache::thread_data), for the switch of the object and
     class context (CalleeContextHelper)
@@ -8096,12 +8127,11 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
     qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);
-        if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
-            // the generic call path gives the outcome of the AST interpreter (issue #5686)
-            xsink->clear();
-            return false;
-        }
         if (bind_rc < 0) {
+            // the error of the AST interpreter is raised here, in the Program entered (qore#8395)
+            if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
+                qore_ir_inline_call_param_mismatch(inst->func, nullptr, stack_loc, nargs, args, xsink);
+            }
             result = QoreValue();
             return true;
         }
@@ -8154,10 +8184,11 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
     if (param_scope) {
         param_scope->cleanup();
     }
-    if (!ok && !(xsink && *xsink)) {
-        ir_return_value.discard(xsink);
+    // execute() fails only with an exception raised in the sink given to it (see qore_ir_inline_call_silent_fail())
+    assert(ok || (xsink && *xsink));
+    if (!ok && !(xsink && *xsink)) [[unlikely]] {
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-        return false;
+        qore_ir_inline_call_silent_fail(uvb->getCallName().c_str(), xsink);
     }
     // the references that the caller gave to the call are released in the callee's frame
     if constexpr (GIVEN) {
@@ -8190,20 +8221,6 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool interpreterInlineMethodCallDen
         ? inst_variant : qore_method_private::get(*method)->getFunction()->first();
     return access_variant && qore_object_private::checkSandboxedMethodCall(self,
         METHV_const(access_variant)->getAccess(), method->getName(), xsink);
-}
-
-//! Gives the parameter type error of an inlined call of a closure or a method the outcome of the AST interpreter
-/** RUNTIME-OVERLOAD-ERROR when the signature does not accept the arguments (issues #5686, #5864); raised in the
-    caller's frame, as the AST interpreter raises it before it calls the closure or the method: the frame of the inlined
-    call is taken off the call stack meanwhile (it is linked to the caller's frame, as RuntimeConfigStackHelper restores
-    one)
-*/
-static __attribute__((noinline, cold)) void qore_ir_inline_call_param_mismatch(const QoreFunction* func,
-        const QoreTypeInfo* receiver_type_info, QoreStackLocation& stack_loc, unsigned nargs, const uint64_t* args,
-        ExceptionSink* xsink) {
-    update_runtime_stack_location(stack_loc.getNext());
-    qore_ir_fast_call_param_mismatch(func, receiver_type_info, nargs, args, xsink);
-    update_runtime_stack_location(&stack_loc);
 }
 
 #ifdef DEBUG
@@ -8362,12 +8379,11 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         param_scope->cleanup();
     }
     // execute() fails only with an exception raised in the sink given to it, which every caller of this function
-    // gives; the regular call path raises an error for a failure without one (UserVariantBase::evalIntern())
+    // gives (see qore_ir_inline_call_silent_fail())
     assert(ok || (xsink && *xsink));
-    if (!ok && !(xsink && *xsink)) {
-        ir_return_value.discard(xsink);
+    if (!ok && !(xsink && *xsink)) [[unlikely]] {
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-        return false;
+        qore_ir_inline_call_silent_fail(uvb->getCallName().c_str(), xsink);
     }
     // the references that the caller gave to the call are released in the callee's frame
     if constexpr (GIVEN) {
@@ -8722,12 +8738,13 @@ static bool tryExecuteInterpreterInlineIRStaticMethod(QoreIRCallStaticDirectInst
     qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);
-        if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
-            // the generic call path gives the outcome of the AST interpreter (issue #5686)
-            xsink->clear();
-            return false;
-        }
         if (bind_rc < 0) {
+            // the error of the AST interpreter is raised here, in the Program entered (qore#8395)
+            if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
+                qore_ir_inline_call_param_mismatch(inst->method
+                    ? qore_method_private::get(*inst->method)->getFunction() : nullptr, nullptr, stack_loc, nargs,
+                    args, xsink);
+            }
             result = QoreValue();
             return true;
         }
@@ -8770,10 +8787,11 @@ static bool tryExecuteInterpreterInlineIRStaticMethod(QoreIRCallStaticDirectInst
     if (param_scope) {
         param_scope->cleanup();
     }
-    if (!ok && !(xsink && *xsink)) {
-        ir_return_value.discard(xsink);
+    // execute() fails only with an exception raised in the sink given to it (see qore_ir_inline_call_silent_fail())
+    assert(ok || (xsink && *xsink));
+    if (!ok && !(xsink && *xsink)) [[unlikely]] {
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-        return false;
+        qore_ir_inline_call_silent_fail(uvb->getCallName().c_str(), xsink);
     }
     // the references that the caller gave to the call are released in the callee's frame
     if constexpr (GIVEN) {

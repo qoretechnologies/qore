@@ -31,8 +31,21 @@ public class Target {
     int take(object t) { return t ? 1 : 0; }
     int rec(code cb, int d) { return d ? cb(self, d - 1) + 1 : 0; }
     int hi(hash<string, int> h) { return h.size(); }
+    static int scode(code<int(string)> c) { return c(\"ab\"); }
 }
 public Target sub mk() { return new Target(); }
+int sub fcode(code<int(string)> c) { return c(\"ab\"); }
+# the function and the class that a caller calls directly, which run in this Program
+sub export_to(Program p) { p.importFunction(\"fcode\"); p.importClass(\"Target\"); }
+";
+
+        #! a caller of the functions and the static methods of the target, which it imports (see TargetCode)
+        const DirectCallerCode = "
+code sub mkc(code n) { n(); return sub () {}; }
+int sub fc(code c) { return fcode(c); }
+int sub fe(code n) { return fcode(mkc(n)); }
+int sub sc(code c) { return Target::scode(c); }
+int sub se(code n) { return Target::scode(mkc(n)); }
 ";
 
         const CallerCode = "
@@ -111,6 +124,8 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
         addTestCase("a call that declines to run inline after its lookup enters once", \declineTest());
         addTestCase("a call whose arguments do not match the method enters once", \mismatchTest());
         addTestCase("a call of a capability from a restricted Program enters once", \capabilityTest());
+        addTestCase("a direct call of a function or a static method whose arguments do not match enters once",
+            \directMismatchTest());
         set_return_value(main());
     }
 
@@ -211,7 +226,7 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
                         try {
                             caller.callFunction(c.value[0], o, c.value[1]);
                         } catch (hash<ExceptionInfo> ex) {
-                            err = sprintf("%s: %s (%s:%d)", ex.err, ex.desc, ex.file, ex.line);
+                            err = describeError(ex);
                         }
                         hash<auto> e = dbg_get_program_entry_stats(pc);
                         actual{c.key} += sprintf("%s entries=%d exits=%d", err, e.entries - b.entries,
@@ -228,6 +243,81 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
                         foreach string r in (i.value) {
                             assertRegex("(?s)^RUNTIME-OVERLOAD-ERROR: .* entries=" + entries + " exits=" + entries
                                 + "$", r, label + ": " + i.key);
+                        }
+                    }
+                } else {
+                    assertEq(ref, actual, label);
+                }
+            }
+        }
+%endif
+    }
+
+    #! the error, its location and the call stack where it was raised (the function, file and line of each frame)
+    private static string describeError(hash<ExceptionInfo> ex) {
+        list<string> stack = map sprintf("%s@%s:%d", $1.function, $1.file, $1.line), ex.callstack;
+        return sprintf("%s: %s (%s:%d) [%s]", ex.err, ex.desc, ex.file, ex.line, stack.join(" < "));
+    }
+
+    #! a direct call of a function or a static method of another Program (imported into the caller) whose argument its
+    #! parameter does not accept (a call reference whose signature it does not have, which the call resolved at parse
+    #! time accepts until it runs) raises the error of the AST interpreter in the Program that it entered, which it
+    #! enters once, as an AST caller does: the interpreter, which runs the call of the function inline, entered it a
+    #! second time for the generic call path (qore#8395); a static method of an imported class is called through the
+    #! generic call path, so its rows check that its outcome is that of the AST interpreter
+    directMismatchTest() {
+%ifndef QoreDebug
+        testSkip("Program entry statistics need a debug build");
+%else
+        foreach ExecMode target_mode in (TargetModes) {
+            hash<string, list<string>> ref;
+            foreach ExecMode caller_mode in (CallerModes) {
+                string label = sprintf("target %s, caller %s", target_mode, caller_mode);
+                Program target(PO_MODERN);
+                target.setExecMode(target_mode);
+                target.parse(TargetCode, "target");
+                ProgramControl pc = ProgramControl::resolveProgramId(target.getProgramId());
+                code ok = int sub (string s) { return s.size(); };
+                Program caller(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+                caller.setExecMode(caller_mode);
+                target.callFunction("export_to", caller);
+                caller.parse(DirectCallerCode, "caller");
+                # each call site runs once with an argument that its parameter accepts, so that it can run inline
+                int evaluated = 0;
+                code n = sub () { ++evaluated; };
+                assertEq(2, caller.callFunction("fc", ok), label + ": warm-up");
+                assertEq(2, caller.callFunction("sc", ok), label + ": warm-up");
+                code bad = sub () {};
+                hash<string, list<auto>> calls = {
+                    "function": ("fc", bad),
+                    "function, an argument that runs code": ("fe", n),
+                    "static method": ("sc", bad),
+                    "static method, an argument that runs code": ("se", n),
+                };
+                hash<string, list<string>> actual;
+                foreach hash<auto> c in (calls.pairIterator()) {
+                    for (int i = 0; i < 3; ++i) {
+                        hash<auto> b = dbg_get_program_entry_stats(pc);
+                        string err = "none";
+                        try {
+                            caller.callFunction(c.value[0], c.value[1]);
+                        } catch (hash<ExceptionInfo> ex) {
+                            err = describeError(ex);
+                        }
+                        hash<auto> e = dbg_get_program_entry_stats(pc);
+                        actual{c.key} += sprintf("%s entries=%d exits=%d", err, e.entries - b.entries,
+                            e.exits - b.exits);
+                    }
+                }
+                # each argument that runs code ran once for each call
+                assertEq(6, evaluated, label + ": arguments evaluated");
+                if (caller_mode == EM_AST) {
+                    # the outcome of the AST interpreter, which the other callers give
+                    ref = actual;
+                    foreach hash<auto> i in (actual.pairIterator()) {
+                        foreach string r in (i.value) {
+                            assertRegex("(?s)^RUNTIME-OVERLOAD-ERROR: .* entries=1 exits=1$", r,
+                                label + ": " + i.key);
                         }
                     }
                 } else {
