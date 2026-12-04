@@ -13,10 +13,15 @@
       was a partial duration); a duration needs the upper-case designators of ISO 8601, so \c p1d stays a string
     - a \c !duration scalar that is not an ISO 8601 duration raises \c YAML-PARSER-ERROR (it was a zero or partial
       duration)
-    - \c YAML-PARSER-ERROR messages for invalid \c !!timestamp, \c !duration, \c !!float, \c !!bool, and out-of-range
-      octal/hexadecimal integer scalars now quote at most 64 input bytes on a UTF-8 character boundary (with control,
-      quote, backslash, and malformed bytes escaped and a \c "... (N bytes)" length marker when truncated), matching
-      the bounded \c INVALID-DATE diagnostics of @ref Qore::date(string) "date(string)"
+    - \c YAML-PARSER-ERROR messages for invalid \c !!timestamp, \c !!float, and \c !!bool scalars now quote at most 64
+      input bytes on a UTF-8 character boundary (with control, quote, backslash, and malformed bytes escaped and a
+      \c "... (N bytes)" length marker when truncated; they previously quoted the complete scalar)
+    - \c !!int scalars now parse \c 0x hexadecimal and \c 0o octal integers (previously \c atoll() returned \c 0) and
+      reject trailing bytes, leading or trailing whitespace, empty values, embedded NUL bytes, and out-of-range values
+      with \c YAML-PARSER-ERROR (untagged plain decimal integers out of 64-bit range still resolve as arbitrary-precision
+      numbers); \c !!timestamp, \c !!bool, \c !duration, and \c !number scalars now parse using the explicit scalar
+      length and reject embedded NUL bytes, truncated date fields (such as \c 2026-01-), and trailing garbage with
+      \c YAML-PARSER-ERROR
     - a mapping key with a NUL character, which a hash key cannot hold, raises \c YAML-PARSER-ERROR, which gives the
       key and the byte offset of the NUL character: the key was cut at the NUL character and could replace the value
       of another key

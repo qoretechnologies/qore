@@ -27,6 +27,8 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         addTestCase("timestamp fractional precision", \testTimestampFraction());
         addTestCase("bounded duration and timestamp parse errors", \testBoundedDateAndDurationErrors());
         addTestCase("binary embedded NUL rejection", \testBinaryEmbeddedNul());
+        addTestCase("explicit-length tagged scalar parsing (embedded NUL and trailing bytes)",
+            \testExplicitLengthTaggedScalars());
         set_return_value(main());
     }
 
@@ -494,7 +496,7 @@ class YamlScalarResolutionTest inherits QUnit::Test {
     }
 
     testBinaryEmbeddedNul() {
-        # !!binary must reject embedded NUL bytes anywhere in the base64 payload (qore#8446)
+        # !!binary must reject embedded NUL bytes before accepted padding (qore#8446)
         foreach string yaml in ((
             "v: !!binary \"QUJD\\0QUJD\"\n",
             "v: !!binary \"QUJD\\0\"\n",
@@ -506,5 +508,112 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         }
         # valid !!binary still decodes normally
         assertScalar("!!binary \"QUJD\"", binary("ABC"));
+    }
+
+    testExplicitLengthTaggedScalars() {
+        # qore#8437: !!timestamp must reject embedded NULs at every termination point
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !!timestamp \"2026-01-01\\0junk\"", "label": "ts date + NUL"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00\\0junk\"", "label": "ts hms + NUL"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00.123\\0junk\"", "label": "ts frac + NUL"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00Z\\0junk\"", "label": "ts Z + NUL"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00+02\\0junk\"", "label": "ts tz-h + NUL"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00+02:00\\0junk\"", "label": "ts tz-hm + NUL"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00+02:00:00\\0junk\"", "label": "ts tz-hms + NUL"},
+        )) {
+            hash<ExceptionInfo> ex = expectYamlParseError(tc.yaml, tc.label);
+            assertTrue(ex.desc.find("\\x00") > 0, sprintf("%s escapes NUL: %Y", tc.label, ex.desc));
+        }
+
+        # qore#8437: !!timestamp must reject non-digit year/month/day and truncated separators
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !!timestamp \"20x6-01-01\"", "label": "ts non-digit year"},
+            {"yaml": "v: !!timestamp \"2026-x1-01\"", "label": "ts non-digit month"},
+            {"yaml": "v: !!timestamp \"2026-01-x1\"", "label": "ts non-digit day"},
+            {"yaml": "v: !!timestamp \"2026-\"", "label": "ts truncated after year-"},
+            {"yaml": "v: !!timestamp \"2026-01-\"", "label": "ts truncated after month-"},
+            {"yaml": "v: !!timestamp \"2026-01-01T\"", "label": "ts truncated after T"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:\"", "label": "ts truncated after hour:"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:\"", "label": "ts truncated after min:"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00.\"", "label": "ts truncated after dot"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00+\"", "label": "ts truncated after +"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00+02:\"", "label": "ts truncated after tz-h:"},
+            {"yaml": "v: !!timestamp \"2026-01-01T12:30:00+02:00:\"", "label": "ts truncated after tz-m:"},
+        )) {
+            expectYamlParseError(tc.yaml, tc.label);
+        }
+
+        # qore#8437: !duration must reject embedded NULs
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !duration \"P1D\\0x\"", "label": "duration P1D + NUL"},
+            {"yaml": "v: !duration \"PT1H\\0junk\"", "label": "duration PT1H + NUL"},
+        )) {
+            hash<ExceptionInfo> ex = expectYamlParseError(tc.yaml, tc.label);
+            assertTrue(ex.desc.find("\\x00") > 0, sprintf("%s escapes NUL: %Y", tc.label, ex.desc));
+        }
+
+        # qore#8437: !!bool must reject embedded NULs and trailing bytes
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !!bool \"true\\0junk\"", "label": "bool true + NUL"},
+            {"yaml": "v: !!bool \"false\\0x\"", "label": "bool false + NUL"},
+        )) {
+            hash<ExceptionInfo> ex = expectYamlParseError(tc.yaml, tc.label);
+            assertTrue(ex.desc.find("\\x00") > 0, sprintf("%s escapes NUL: %Y", tc.label, ex.desc));
+        }
+        assertEq(True, parse_yaml("v: !!bool true").v);
+        assertEq(False, parse_yaml("v: !!bool false").v);
+
+        # qore#8437: !!int must reject trailing garbage, embedded NULs, empty/whitespace, and overflow
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !!int \"42\\0junk\"", "label": "int + NUL", "want": "\\x00"},
+            {"yaml": "v: !!int \"42abc\"", "label": "int + trailing garbage", "want": "cannot parse integer value '42abc'"},
+            {"yaml": "v: !!int \"\"", "label": "empty int", "want": "cannot parse integer value ''"},
+            {"yaml": "v: !!int \" 42\"", "label": "leading space int", "want": "cannot parse integer value ' 42'"},
+            {"yaml": "v: !!int \"42 \"", "label": "trailing space int", "want": "cannot parse integer value '42 '"},
+            {"yaml": "v: !!int \"-\"", "label": "bare minus int", "want": "cannot parse integer value '-'"},
+            {"yaml": "v: !!int \"0x\"", "label": "bare 0x int", "want": "cannot parse integer value '0x'"},
+            {"yaml": "v: !!int \"0x1G\"", "label": "bad hex digit int", "want": "cannot parse integer value '0x1G'"},
+            {"yaml": "v: !!int \"0o8\"", "label": "bad octal digit int", "want": "cannot parse integer value '0o8'"},
+            {"yaml": "v: !!int \"-0x10\"", "label": "signed hex int", "want": "cannot parse integer value '-0x10'"},
+            {"yaml": "v: !!int \"99999999999999999999999999999\"", "label": "int overflow", "want": "is out of range"},
+            {"yaml": "v: !!int \"0x1FFFFFFFFFFFFFFFF\"", "label": "hex int overflow", "want": "is out of range"},
+            {"yaml": "v: !!int \"0o1000000000000000000000\"", "label": "octal int overflow", "want": "is out of range"},
+        )) {
+            hash<ExceptionInfo> ex = expectYamlParseError(tc.yaml, tc.label);
+            assertTrue(ex.desc.find(tc.want) >= 0, sprintf("%s desc (%Y) contains %Y", tc.label, ex.desc, tc.want));
+        }
+
+        # valid !!int values
+        assertEq(42, parse_yaml("v: !!int 42").v);
+        assertEq(-42, parse_yaml("v: !!int -42").v);
+        assertEq(42, parse_yaml("v: !!int +42").v);
+        assertEq(0, parse_yaml("v: !!int 0").v);
+        assertEq(16, parse_yaml("v: !!int 0x10").v);
+        assertEq(8, parse_yaml("v: !!int 0o10").v);
+        assertEq(MAXINT, parse_yaml("v: !!int 9223372036854775807").v);
+        assertEq(MININT, parse_yaml("v: !!int -9223372036854775808").v);
+
+        # qore#8437: !number must parse with explicit length and reject NULs, trailing bytes, and empty strings
+        foreach hash<auto> tc in ((
+            {"yaml": "v: !number \"1.5\\0junk\"", "label": "number + NUL", "want": "\\x00"},
+            {"yaml": "v: !number \"1.5junk\"", "label": "number + trailing garbage",
+                "want": "cannot parse number value '1.5junk'"},
+            {"yaml": "v: !number \"\"", "label": "empty number", "want": "cannot parse number value ''"},
+            {"yaml": "v: !number \"3.5n{bad}\"", "label": "number bad precision",
+                "want": "cannot parse number value '3.5n{bad}'"},
+            {"yaml": "v: !number \"@inf@junk\"", "label": "number inf + garbage",
+                "want": "cannot parse number value '@inf@junk'"},
+        )) {
+            hash<ExceptionInfo> ex = expectYamlParseError(tc.yaml, tc.label);
+            assertTrue(ex.desc.find(tc.want) >= 0, sprintf("%s desc (%Y) contains %Y", tc.label, ex.desc, tc.want));
+        }
+        # valid !number values including emitter's 3.5n{128} form and round-trip
+        assertEq(3.5n, parse_yaml("v: !number 3.5n{128}").v);
+        assertEq(Type::Number, parse_yaml("v: !number 3.5n{128}").v.type());
+        assertEq(1.5n, parse_yaml("v: !number 1.5").v);
+        assertEq(-2.25n, parse_yaml("v: !number -2.25n").v);
+        number rt_num = 3.5n;
+        assertEq(rt_num, parse_yaml(make_yaml(rt_num)));
+        assertEq(Type::Number, parse_yaml(make_yaml(rt_num)).type());
     }
 }
