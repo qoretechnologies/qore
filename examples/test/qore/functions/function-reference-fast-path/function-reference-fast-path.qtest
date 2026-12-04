@@ -31,8 +31,10 @@
     module's function made by the script and by the module, a reference to a function of a deleted Program,
     references that another Program made to its own functions or that Program::getCallReference() took (qore#8342:
     their results, exceptions, the Programs of the callee's frames, the callee's name lookup, recursion across the
-    Programs, the refusal after the Program's deletion, and a Program with other parse options, whose references take
-    the generic call path), and the sandbox matrix (references made by sandboxed code and called by trusted code and the reverse, references reached
+    Programs, the refusal after the Program's deletion, a Program with other parse options, whose references take
+    the generic call path, a Program with a restriction of the caller's, whose code is refused what it denies, and a
+    reference that Program::getCallReference() gave to a borrower with the same restrictions, whose calls are lent
+    calls), and the sandbox matrix (references made by sandboxed code and called by trusted code and the reverse, references reached
     through a Program lent to sandboxed code, references bound to the sandbox, references that trusted code took to the
     functions of a sandboxed Program, whose policy and wall-time budget apply).  Its output must be the AST
     interpreter's (FunctionReferenceFastPath.expected) in every execution mode, on the IR tier and in programs compiled

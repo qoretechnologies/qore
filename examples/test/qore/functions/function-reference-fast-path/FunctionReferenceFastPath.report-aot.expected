@@ -58,3 +58,5 @@ sandbox-bound reference: generic
 trusted sandbox-bound reference: generic
 sandboxed Program's function through Program::getCallReference(): generic
 sandboxed Program's function with a wall-time budget: generic
+restricted Program's reference called by a Program with its restrictions: fast
+lent reference called by a borrower with the same restrictions: fast

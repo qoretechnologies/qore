@@ -57,4 +57,6 @@ lent Program called by trusted code: read:secret
 sandbox-bound reference: FILESYSTEM-ACCESS-DENIED
 trusted sandbox-bound reference: read:secret
 sandboxed Program's function through Program::getCallReference(): FILESYSTEM-ACCESS-DENIED
-sandboxed Program's function with a wall-time budget: 20100 SANDBOX-TIMEOUT {wall_time_limit: 200}
+sandboxed Program's function with a wall-time budget: 20100 SANDBOX-TIMEOUT {wall_time_limit: 1000}
+restricted Program's reference called by a Program with its restrictions: INVALID-FUNCTION-ACCESS
+lent reference called by a borrower with the same restrictions: the borrower's directory
