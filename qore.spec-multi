@@ -47,6 +47,14 @@ BuildRequires: flex >= 2.5.35
 BuildRequires: bison
 BuildRequires: git
 BuildRequires: python3 >= 3.11
+%if !0%{?suse_version}
+# debugedit 5.0 stops at the indexed DWARF 5 forms that LLVM writes in AOT modules
+# ("Unknown DWARF DW_FORM_0x25", DW_FORM_strx1) and skips their debug units.
+# Leap 16 ships 5.0, which does no harm there: qcc records the final debug-source
+# paths (the -ffile-prefix-map of rpm/build-env.sh) and install-aot-sources.py
+# installs the AOT sources, so those units need no rewriting.
+BuildRequires: debugedit >= 5.1
+%endif
 %if %{with tests}
 BuildRequires: gdb
 %endif

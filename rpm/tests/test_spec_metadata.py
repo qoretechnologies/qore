@@ -79,6 +79,17 @@ class SpecMetadataTest(unittest.TestCase):
         self.assertEqual("1", subprocess.check_output(
             ["rpm", "--eval", expression], text=True).strip())
 
+    def test_debugedit_minimum_except_on_suse(self):
+        # debugedit 5.0 stops at LLVM's indexed DWARF 5 forms; SUSE ships 5.0, where AOT modules need no rewriting
+        for defines, required in (([], True), (["--define", "suse_version 1600"], False),
+                                  (["--undefine", "suse_version"], True)):
+            with self.subTest(defines=defines):
+                requirements = set(subprocess.check_output(
+                    ["rpmspec", *defines, "-q", "--buildrequires", str(SPEC)], text=True).splitlines())
+                suse = subprocess.check_output(["rpm", *defines, "--eval", "%{?suse_version}"], text=True).strip()
+                self.assertEqual(required and not suse, "debugedit >= 5.1" in requirements)
+                self.assertFalse(any(r.startswith("debugedit") and r != "debugedit >= 5.1" for r in requirements))
+
     def test_fedora_postprocessor_fixes_are_build_dependencies_only(self):
         fedora = subprocess.check_output(["rpm", "--eval", "%{?fedora}"], text=True).strip()
         fixes = {"add-determinism(qore-tempfile-fix) = 1",
