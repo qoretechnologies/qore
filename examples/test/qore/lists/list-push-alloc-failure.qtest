@@ -3,11 +3,26 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 
 %exec-class ListPushAllocFailureTest
+
+#! counts the objects of the test that are made and destroyed
+/** The member of a Counted object: it is made before the arguments of the object's constructor, so an object whose
+    construction fails while they are made is counted, and one that is not released then is found
+*/
+class CountToken {
+    constructor() {
+        ++Counted::created;
+    }
+
+    destructor() {
+        ++Counted::destroyed;
+    }
+}
 
 class Counted {
     public {
@@ -17,12 +32,15 @@ class Counted {
         static int destroyed = 0;
     }
 
-    constructor() {
-        ++Counted::created;
+    public {
+        #! the key of the object for sorting
+        int id;
+        #! counts the object
+        CountToken token = new CountToken();
     }
 
-    destructor() {
-        ++Counted::destroyed;
+    constructor(int id = 0) {
+        self.id = id;
     }
 }
 
@@ -33,7 +51,8 @@ class Counted {
     statement is made with them, so an object thrown was not destroyed.  Other code that pushed a value that it had
     referenced to a list that could grow had the same order: auto_cast(), the arguments of call_function(), the
     concatenation of typed lists, the implicit argument of map, a list made of a single value and the call of a
-    closure with one argument in native code.
+    closure with one argument in native code.  An object whose construction failed for lack of memory, as when the
+    arguments of its constructor could not be made, was not released either.
 
     Each test case makes every allocation of a list's or a string's storage of the operation fail in turn and checks
     that every object that the operation made is destroyed, whether the operation fails or not
@@ -41,8 +60,8 @@ class Counted {
 class ListPushAllocFailureTest inherits QUnit::Test {
     public {
         #! the most allocations that the sweep makes fail, one at a time: it ends at the first allocation that the
-        #! operation does not make
-        const Allocations = 200;
+        #! operation does not make, which must come before it (the operations of the test make up to about 400)
+        const Allocations = 2000;
     }
 
     constructor() : QUnit::Test("ListPushAllocFailure", "1.0", \ARGV) {
@@ -54,6 +73,10 @@ class ListPushAllocFailureTest inherits QUnit::Test {
         addTestCase("the implicit argument of map", \mapImplicitArg());
         addTestCase("a list made of a single value", \listOfValue());
         addTestCase("a closure called with one argument", \closureOneArg());
+        addTestCase("a stable sort", \sortStable());
+        addTestCase("splice and extract", \spliceList());
+        addTestCase("moves of entries that weak references designate", \weakEntryMoves());
+        addTestCase("a hash map and select", \hashMapSelect());
         addTestCase("the operations succeed", \operationsSucceed());
         set_return_value(main());
     }
@@ -66,6 +89,13 @@ class ListPushAllocFailureTest inherits QUnit::Test {
     #! returns the objects given
     static list<auto> takeArgs() {
         return argv;
+    }
+
+    #! returns a list that holds a new object
+    /** a list: its copy allocates the storage of a list, which dbg_fail_allocation() makes fail
+    */
+    static list<auto> holderOf(int id) {
+        return (new Counted(id),);
     }
 
     #! makes the given allocation of a list's or a string's storage that follows fail
@@ -92,6 +122,8 @@ class ListPushAllocFailureTest inherits QUnit::Test {
         # a warm-up run: the code paths of the operation make what they allocate once before the failures are armed
         op();
         int failures = 0;
+        # set when the operation succeeds with every allocation that it makes armed in turn
+        bool completed;
         for (int n = 1; n <= Allocations; ++n) {
             Counted::created = Counted::destroyed = 0;
             *string err;
@@ -121,11 +153,14 @@ class ListPushAllocFailureTest inherits QUnit::Test {
             assertEq(Counted::created, Counted::destroyed, sprintf("%s: allocation %d: %d object(s) made, %s "
                 "error; every object made is destroyed", label, n, Counted::created, err ?? "no"));
             if (done) {
+                completed = True;
                 break;
             }
         }
         ListPushAllocFailureTest::disarm();
         assertGt(0, failures, label + ": an allocation of the operation fails");
+        assertTrue(completed, sprintf("%s: the sweep reaches the end of the operation within %d allocations", label,
+            Allocations));
     }
 
     throwList() {
@@ -196,6 +231,48 @@ class ListPushAllocFailureTest inherits QUnit::Test {
         });
     }
 
+    sortStable() {
+        sweep("sort_stable()", sub () {
+            # 40 entries: the halves of the merge sort grow past their first storage
+            list<object<Counted>> l = map new Counted(40 - $1), xrange(40);
+            list<auto> s = sort_stable(l, int sub (Counted a, Counted b) { return a.id <=> b.id; });
+        });
+    }
+
+    spliceList() {
+        sweep("splice", sub () {
+            # more than 15 entries removed: the list of the removed entries grows past its first storage
+            list<auto> l = map new Counted(), xrange(40);
+            splice l, 2, 20;
+            list<auto> e = extract l, 1, 17;
+            # a replacement that makes the list longer
+            splice l, 1, 1, map new Counted(), xrange(30);
+            e = extract l, 0, 20, map new Counted(), xrange(25);
+        });
+    }
+
+    weakEntryMoves() {
+        sweep("weak entries", sub () {
+            # a list or hash that a weak reference designates is copied when it is moved to a new list (qore#7342):
+            # the copy can fail after the moves of the entries before it
+            list<auto> l = map ListPushAllocFailureTest::holderOf($1), xrange(20);
+            list<auto> w1 := l[3];
+            list<auto> w2 := l[8];
+            list<auto> e = extract l, 2, 10;
+            list<auto> l2 = map ListPushAllocFailureTest::holderOf(20 - $1), xrange(20);
+            list<auto> w3 := l2[4];
+            list<auto> s = sort_stable(l2, int sub (list<auto> a, list<auto> b) { return a[0].id <=> b[0].id; });
+        });
+    }
+
+    hashMapSelect() {
+        sweep("hash map and select", sub () {
+            list<object<Counted>> l = (new Counted(1), new Counted(2), new Counted(3));
+            hash<auto> h = map {$1.id: $1}, l;
+            list<auto> s = select l, $1.id > 1;
+        });
+    }
+
     operationsSucceed() {
         Counted::created = Counted::destroyed = 0;
         {
@@ -210,6 +287,32 @@ class ListPushAllocFailureTest inherits QUnit::Test {
             assertEq(l1, l4);
             list<auto> l5 = auto_cast((l1[0], l1[1]));
             assertEq(2, l5.size());
+            list<auto> s = sort_stable((new Counted(2), new Counted(1)), int sub (Counted a, Counted b) {
+                return a.id <=> b.id; });
+            assertEq((1, 2), map $1.id, s);
+            list<auto> sl = (1, 2, 3, 4, 5);
+            list<auto> e = extract sl, 1, 2, (7, 8, 9);
+            assertEq((2, 3), e);
+            assertEq((1, 7, 8, 9, 4, 5), sl);
+            # a list that a weak reference designates is moved as a copy (qore#7342): the original, which nothing
+            # else holds, is released, and the weak reference with it
+            list<auto> wl = ((1,), (2,), (3,));
+            list<auto> w := wl[1];
+            list<auto> we = extract wl, 1, 1;
+            assertEq(((2,),), we);
+            assertEq(((1,), (3,)), wl);
+            assertEq((), w);
+            list<auto> ws = sort_stable(((3,), (1,), (2,)), int sub (list<auto> a, list<auto> b) {
+                return a[0] <=> b[0];
+            });
+            assertEq(((1,), (2,), (3,)), ws);
+            # a single replacement value that a weak reference designates is stored (as a copy of its own)
+            hash<auto> rh = {"a": 1};
+            hash<auto> wrh := rh;
+            list<auto!> rl = (1, 2, 3);
+            list<auto> re = extract rl, 1, 1, rh;
+            assertEq((2,), re);
+            assertEq((1, {"a": 1}, 3), rl);
             try {
                 ListPushAllocFailureTest::throwThree();
             } catch (hash<ExceptionInfo> ex) {
@@ -219,6 +322,6 @@ class ListPushAllocFailureTest inherits QUnit::Test {
             }
         }
         assertEq(Counted::created, Counted::destroyed, "every object is destroyed");
-        assertEq(6, Counted::created, "the objects made");
+        assertEq(8, Counted::created, "the objects made");
     }
 }

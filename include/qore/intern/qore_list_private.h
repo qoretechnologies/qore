@@ -660,7 +660,9 @@ struct qore_list_private {
     DLLLOCAL static QoreListNode* mergeWithoutTypeConversion(ReferenceHolder<QoreListNode>& rv, const qore_list_private& list) {
         // the storage is grown before the values are referenced: a std::bad_alloc leaves no value owned by nobody
         // (qore#8468)
-        rv->priv->reserve(rv->priv->length + list.length);
+        if (list.length) {
+            rv->priv->reserve(rv->priv->length + list.length);
+        }
         for (size_t i = 0; i < list.length; ++i) {
             QoreValue v = list.entry[i];
             if (!rv->priv->complexTypeInfo) {
@@ -720,6 +722,48 @@ struct qore_list_private {
     */
     DLLLOCAL void pushIntern(QoreValue val) {
         initEntry(length, val);
+    }
+
+    //! stores a value moved from another list at the end of the list without the share test of pushIntern(), which
+    //! cannot fail then: the storage holds the entry, and the caller replaced the values that a new holder takes as
+    //! copies of their own with the copies (copyWeakSharedEntries(), qore#8468)
+    DLLLOCAL void pushInternShared(QoreValue val) {
+        initEntryShared(length, val);
+    }
+
+    //! replaces each list or hash among the entries [\a start, \a end) that a new holder takes as a copy of its own
+    //! (qore_weak_shared(), qore#7342) with the copy, before the entries are moved to another list
+    /** The move then stores the entries with pushInternShared(), which cannot fail: the copy that pushIntern() made
+        while the entries were moved could fail with std::bad_alloc after it released the original, which the list
+        still held, and the entries moved before it, which the list held as well, were released again with the new
+        list (qore#8468).  A copy that cannot be made here fails with std::bad_alloc and leaves its entry and those
+        after it unchanged; those before it hold their copies, as a move stores them: the values of the list stay the
+        same, but a weak reference to an original that the list alone held no longer designates it.
+    */
+    DLLLOCAL void copyWeakSharedEntries(size_t start, size_t end) {
+        if (!qore_weak_container_holders.load(std::memory_order_relaxed)) {
+            return;
+        }
+        for (size_t i = start; i < end; ++i) {
+            // only a value that needs a scan can be a container that a weak reference designates, as in
+            // qore_store_needs_scan()
+            if (!entry[i].isPlainPointer() || !needs_scan(entry[i].getPtr()) || !qore_weak_shared(entry[i])) {
+                continue;
+            }
+            QoreValue orig = entry[i];
+            // the copy is made with a reference of its own to the original, which qore_weak_share_copy() releases
+            QoreValue copy = qore_weak_share_copy(orig.refSelf(), nullptr);
+            bool orig_scan = needs_scan(orig);
+            bool copy_scan = needs_scan(copy);
+            entry[i] = copy;
+            if (orig_scan != copy_scan) {
+                incScanCount(copy_scan ? 1 : -1);
+            }
+            // the copy holds the values of the original, so releasing the original runs no destructor
+            ExceptionSink xsink;
+            orig.discard(&xsink);
+            assert(!xsink);
+        }
     }
 
     //! grows the storage for one more entry, if needed, so that pushIntern() does not grow it; memory that cannot be
@@ -846,9 +890,13 @@ struct qore_list_private {
         } else
             end = offset + len;
 
-        QoreListNode* rv = extract ? getCopy() : nullptr;
+        // the list of the removed entries is made with its storage before the entries are moved to it: a
+        // std::bad_alloc then leaves this list unchanged and releases the new one (qore#8468)
+        ReferenceHolder<QoreListNode> rvh(makeRemovedEntryList(len, extract), nullptr);
+        copyWeakSharedEntries(offset, end);
+        QoreListNode* rv = rvh.release();
 
-        // dereference all entries that will be removed or add to return value list
+        // dereference all entries that will be removed or add to return value list; the moves cannot fail
         for (size_t i = offset; i < end; i++) {
             removeEntry(entry[i], rv);
         }
@@ -925,15 +973,32 @@ struct qore_list_private {
         } else
             end = offset + len;
 
-        QoreListNode* rv = extract ? getCopy() : nullptr;
+        // get number of entries to insert
+        size_t n = l.getType() == NT_LIST ? l.get<const QoreListNode>()->size() : 1;
 
-        // dereference all entries that will be removed or add to return value list
+        // the storage of this list for the new entries and the list of the removed entries are allocated before the
+        // entries are moved: a std::bad_alloc then leaves this list unchanged and releases the new values and the new
+        // list (qore#8468)
+        if (n > len) {
+            reserve(length - len + n);
+        }
+        ReferenceHolder<QoreListNode> rvh(makeRemovedEntryList(len, extract), nullptr);
+        copyWeakSharedEntries(offset, end);
+        // a single value that a weak reference designates is stored as a copy of its own (qore#7342), which is made
+        // before the entries are moved as well: its failure releases the value, which the holder no longer owns
+        bool value_scan = false;
+        if (l.getType() != NT_LIST) {
+            QoreValue v = holder.release();
+            value_scan = qore_store_needs_scan(v);
+            holder = v;
+        }
+        QoreListNode* rv = rvh.release();
+
+        // dereference all entries that will be removed or add to return value list; the moves cannot fail
         for (size_t i = offset; i < end; i++) {
             removeEntry(entry[i], rv);
         }
 
-        // get number of entries to insert
-        size_t n = l.getType() == NT_LIST ? l.get<const QoreListNode>()->size() : 1;
         // difference
         if (n > len) { // make bigger
             size_t ol = length;
@@ -954,8 +1019,9 @@ struct qore_list_private {
         // add in new entries
         if (l.getType() != NT_LIST) {
             entry[offset] = holder.release();
-            if (qore_store_needs_scan(entry[offset]))
+            if (value_scan) {
                 incScanCount(1);
+            }
         }
         else {
             qore_list_private* lst = holder->get<const QoreListNode>()->priv;
@@ -1094,13 +1160,29 @@ struct qore_list_private {
         }
     }
 
-    DLLLOCAL void removeEntry(QoreValue& v, QoreListNode*& rv) {
+    //! returns the list for the \a len entries that a splice removes, with its storage, or nullptr if it needs none
+    /** A copy of this list's type if the entries are extracted, otherwise a new list if there are entries to remove
+    */
+    DLLLOCAL QoreListNode* makeRemovedEntryList(size_t len, bool extract) const {
+        if (!extract && !len) {
+            return nullptr;
+        }
+        ReferenceHolder<QoreListNode> rv(extract ? getCopy() : new QoreListNode(autoTypeInfo), nullptr);
+        if (len) {
+            rv->priv->reserve(len);
+        }
+        return rv.release();
+    }
+
+    //! moves an entry to the list of the removed entries; the caller made its storage (makeRemovedEntryList()) and
+    //! the copies of the entries that a new holder copies (copyWeakSharedEntries())
+    DLLLOCAL void removeEntry(QoreValue& v, QoreListNode* rv) {
         if (needs_scan(v)) {
             incScanCount(-1);
         }
-        if (!rv)
-            rv = new QoreListNode(autoTypeInfo);
-        rv->priv->pushIntern(v);
+        // makeRemovedEntryList() made the list
+        assert(rv);
+        rv->priv->pushInternShared(v);
     }
 
     DLLLOCAL int getLValue(size_t ind, LValueHelper& lvh, bool for_remove, ExceptionSink* xsink);
@@ -1162,7 +1244,10 @@ private:
 public:
 
     // mergesort for controlled and interruptible sorts (stable)
-    DLLLOCAL int mergesort(const ResolvedCallReferenceNode* fr, bool ascending, ExceptionSink* xsink);
+    //! sorts the list with a stable merge sort; \a copy_weak is false in the recursive calls, whose entries the first
+    //! call made the copies of (copyWeakSharedEntries())
+    DLLLOCAL int mergesort(const ResolvedCallReferenceNode* fr, bool ascending, ExceptionSink* xsink,
+            bool copy_weak = true);
 
     // quicksort for controlled and interruptible sorts (unstable)
     DLLLOCAL int qsort(const ResolvedCallReferenceNode* fr, size_t left, size_t right, bool ascending,

@@ -7479,7 +7479,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_push_implicit_arg(uint64_t value_bits, Exc
     QoreValue value = fromBits(value_bits);
     // a value of NOTHING gives no list, as the AST interpreter's SingleArgvContextHelper and the IR interpreter do, so
     // that $$ is NOTHING (qore#5804); NULL is a value.  The single-element list is one of the thread's spare lists, if
-    // it has one (qore#5694); it is pushed with pushIntern() to preserve complex types (e.g., hash<string, bool>)
+    // it has one (qore#5694); it is pushed with pushHeld() to preserve complex types (e.g., hash<string, bool>)
     // a value that owns nothing (an int, for example) needs no reference; an enum value holds a reference to its
     // declaration without a node, and needsRef() is true for it as for a node (qore#7917)
     const QoreListNode* old_argv = thread_push_single_implicit_arg(value.needsRef() ? value.refSelf() : value, false,

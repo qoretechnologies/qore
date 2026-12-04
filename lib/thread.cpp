@@ -7834,8 +7834,12 @@ SingleArgvContextHelper::SingleArgvContextHelper(QoreValue val, ExceptionSink* n
     old_argv = td->current_implicit_arg;
     QoreListNode* argv;
     if (!val.isNothing()) {
-        argv = new QoreListNode(autoTypeInfo);
-        argv->push(val, n_xsink);
+        // the holders release the value and the list when the list cannot be made or cannot grow (std::bad_alloc),
+        // which fails the constructor (qore#8468)
+        ValueHolder holder(val, n_xsink);
+        ReferenceHolder<QoreListNode> argv_holder(new QoreListNode(autoTypeInfo), n_xsink);
+        argv_holder->push(holder.release(), n_xsink);
+        argv = argv_holder.release();
     } else {
         argv = nullptr;
     }

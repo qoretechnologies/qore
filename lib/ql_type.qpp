@@ -65,7 +65,9 @@ public:
             dst.reset(new QoreListNode(autoTypeInfo));
             // the storage of the copy is allocated before its values are referenced: add() then does not grow it, and
             // a std::bad_alloc leaves no value owned by nobody (qore#8468)
-            qore_list_private::get(*static_cast<QoreListNode*>(dst.get()))->reserve(src_list->size());
+            if (!src_list->empty()) {
+                qore_list_private::get(*static_cast<QoreListNode*>(dst.get()))->reserve(src_list->size());
+            }
         } else {
             assert(get_node_type(src) == NT_HASH);
             hash_iter.reset(new ConstHashIterator(static_cast<const QoreHashNode*>(src)));
@@ -215,7 +217,9 @@ static QoreListNode* auto_cast_list(const QoreListNode* l, unsigned depth) {
     qore_list_private* list_priv = qore_list_private::get(**rv);
     // the storage is allocated before the values are converted: the pushes below do not grow it, and a std::bad_alloc
     // leaves no value owned by nobody (qore#8468)
-    list_priv->reserve(l->size());
+    if (!l->empty()) {
+        list_priv->reserve(l->size());
+    }
 
     const QoreTypeInfo* vtype = nullptr;
     bool vcommon = false;

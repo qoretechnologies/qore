@@ -5076,9 +5076,10 @@ DLLLOCAL void thread_set_implicit_args(QoreListNode* argv);
     SingleArgvContextHelper.
 
     @param val the value of the list, whose reference the list takes over
-    @param canonical true to push the value as the IR interpreter pushes it (qore_list_private::pushCanonical()),
-    false to push it as native code pushes it (qore_list_private::pushIntern())
-    @param xsink for an exception that the push raises
+    @param canonical true to push the value as the IR interpreter pushes it (qore_list_private::pushCanonicalRaising()),
+    false to push it as native code pushes it (qore_list_private::pushHeld(), which keeps its complex type)
+    @param xsink for an exception that the push raises: a new list that cannot grow raises MEMORY-ALLOCATION-ERROR,
+    releases the value and is set as the implicit arguments without it (qore#8468)
 
     @return the old implicit arguments, which the thread no longer holds: the caller restores them with
     thread_pop_implicit_args()
