@@ -73,15 +73,17 @@ public class DebugToolChild {
         });
     }
 
-    #! Ends the child if it runs, and waits for its end
-    /** Can be called more than once; an error leaves the child to be ended by a later call
+    #! Ends the running tool and its process tree, and waits for the tool
+    /** Calls Process::terminateTree() while the tool is running. Tools must join their workers before exiting, as
+        a reaped process can no longer identify its tree. Can be called more than once. An error leaves the tool
+        available to a later call.
     */
     end() {
         if (ended) {
             return;
         }
         if (p.running()) {
-            p.terminate();
+            p.terminateTree();
         }
         p.wait();
         ended = True;

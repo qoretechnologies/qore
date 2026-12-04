@@ -4,9 +4,9 @@
 #
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# A child of DebugToolRunner ends when the process that started it is killed (SIGKILL): before the child runs its
-# command, once it runs it before DebugToolRunner::start() returns, and after; the kill_on_parent_exit option of the
-# process module kills it (Linux: the parent-death signal; macOS: a watcher in the child's process group).  The end is
+# The helper is killed at the executed command's first output, in the parent's on_success callback, or after
+# DebugToolRunner::start() returns. The process module's kill_on_parent_exit option ends the child on Linux
+# (parent-death signal) and macOS (a watcher in the child's process group). The end is
 # seen as the end of a pipe whose write end the helper and its child hold, and whose read end only the test holds: no
 # timer, and no process that outlives the helper can be missed
 
@@ -36,7 +36,7 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
 
     constructor() : Test("DebugToolRunnerKill", "1.0", \ARGV) {
         addTestCase("the process module has the kill_on_parent_exit option", \optionTest());
-        addTestCase("the child ends when its parent is killed before it runs its command", \killedParentTest(),
+        addTestCase("the child ends if its parent is killed as its command starts", \killedParentTest(),
             "exec");
         addTestCase("the child ends when its parent is killed before start() returns", \killedParentTest(),
             "success");
@@ -80,7 +80,7 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
         DebugToolRunner::checkKillOnParentExit();
     }
 
-    # the helper starts a child (sleep) whose standard output is the helper's, a pipe whose read end only the test
+    # the helper starts a child whose standard output is the helper's, a pipe whose read end only the test
     # holds, and is killed at the point given; the pipe ends when the helper and the child have ended
     killedParentTest(string point) {
         TmpDir tmp("qore-dtr-kill-");
@@ -98,6 +98,7 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
         }
         InputStream out = helper_proc.getStdoutStream();
         string text = "";
+        string marker = {"after": "started\n", "exec": "exec\n", "success": ""}{point};
         bool killed;
         while (True) {
             # waits for output or the end of the pipe, without a time limit: a process that outlived the helper keeps
@@ -107,7 +108,7 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
                 break;
             }
             text += b.toString();
-            if (point == "after" && !killed && text =~ /started\n/) {
+            if (marker && !killed && text =~ /\n/) {
                 # the hard end of the helper
                 helper_proc.terminate();
                 killed = True;
@@ -116,8 +117,7 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
         helper_proc.wait();
         assertEq(SIGKILL, helper_proc.termSignal(), sprintf("the helper was killed; output: %y; stderr: %y", text,
             helper_proc.readStderr(65536, 0) ?? ""));
-        # the helper is killed before start() returns, unless the test kills it after
-        assertEq(point == "after", text =~ /started\n/, text);
+        assertEq(marker, text);
     }
 
     # an error ending a child does not keep stopAll() from ending the other children; the child that was not ended is
@@ -168,6 +168,18 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
         assertNothing(first_out.read(1));
         # nothing is left to end
         runner.stopAll();
+
+        # The grandchild holds stdout open. After end(), closing stdin releases a surviving
+        # grandchild even on failure, and its final byte distinguishes it from a closed pipe.
+        InputStream tree_out;
+        {
+            DebugToolChild tree = runner.start(qore_exe, (helper, "tree"), tmp.path, {}, {"stdout_stream": True});
+            on_exit tree.p.closeStdin();
+            tree_out = tree.p.getStdoutStream();
+            assertEq("R", tree_out.read(1).toString());
+            tree.end();
+        }
+        assertNothing(tree_out.read(1), "end() also ended the tool's descendant");
 
         # negative: a command that cannot be run
         assertThrows("PROCESS-CONSTRUCTOR-ERROR", \runner.run(), (tmp.path, {}, (tmp.path + "/no-such-command",)));

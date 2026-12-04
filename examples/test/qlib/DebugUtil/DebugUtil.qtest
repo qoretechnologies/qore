@@ -1,5 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - ResponseSync signals a condition variable across threads while a response waiter blocks
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 
@@ -458,13 +460,19 @@ public class DebugUtilTest inherits QUnit::Test {
 
         # cross-thread deliver/wait
         {
-            ResponseSync sync();
+            BlockedResponseSync sync();
             sync.prepare();
+            on_exit if (sync.blocked.getCount()) {
+                sync.blocked.dec();
+            }
             background sub() {
-                usleep(10ms);
+                sync.blocked.waitForZero();
                 sync.deliver({"status": "done"});
             }();
-            *auto result = sync.waitForResponse(2s);
+            int start = clock_getmicros_monotonic();
+            *auto result = sync.waitForResponse(ResponseWaitLimit);
+            assertLt(ResponseWaitBound.durationMicroseconds(), clock_getmicros_monotonic() - start,
+                "delivery woke the blocked waiter before its timeout");
             assertEq("done", result.status);
         }
 
