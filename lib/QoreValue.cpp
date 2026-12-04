@@ -297,10 +297,8 @@ void qore_value_ops::opaqueRegisterImpl(QoreValue* b) {
     // Registration is balanced against the strong references held THROUGH opaque values, not
     // against the number of assignments: every copy of an opaque value takes its own reference, so
     // every copy must take its own registration, or the first release would untrack a target that
-    // other copies still hold.
-    if (!b->isOpaque()) {
-        return;
-    }
+    // other copies still hold.  opaqueRegister() calls this for an opaque value only.
+    assert(b->isOpaque());
     AbstractQoreNode* n = reinterpret_cast<AbstractQoreNode*>(b->payload());
     // an object knows its own Program; a hash or a list does not, so the Program responsible for
     // breaking a cycle through it is the one that created the reference
@@ -313,9 +311,8 @@ void qore_value_ops::opaqueRegisterImpl(QoreValue* b) {
 }
 
 void qore_value_ops::opaqueDeregisterImpl(QoreValue* b) {
-    if (!b->isOpaque()) {
-        return;
-    }
+    // opaqueDeregister() calls this for an opaque value only
+    assert(b->isOpaque());
     // the registry records the owning Program, so the release path needs only the target
     qore_program_private::deregisterOpaqueTarget(reinterpret_cast<AbstractQoreNode*>(b->payload()));
 }
