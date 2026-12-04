@@ -259,7 +259,9 @@ class FailureSignal inherits LoggerAppenderWithLayout {
     }
 
     processEventImpl(int type, auto params) {
-        if (type == EVENT_LOG && params =~ /Failed to submit connection op|OBJECT-ALREADY-DELETED/) {
+        # "Error starting ..." is logged by handleRequestResult() when the submission of the operation of a response
+        # fails (qore#8510)
+        if (type == EVENT_LOG && params =~ /Failed to submit connection op|Error starting |OBJECT-ALREADY-DELETED/) {
             failed.push(params);
         }
     }
@@ -538,6 +540,15 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
                 }
             });
         on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDispatchResultHook");
+        # a dispatch of A that ends on its error path calls no result hook: the hold below ends then too, and the case
+        # fails at once on the missing result
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetRunningDispatchEndHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (gettid() == a_tid && a_handled.getCount()) {
+                    a_handled.dec();
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetRunningDispatchEndHook");
         # the hook is not called when the controller was deleted: once the stop of the destructor has seen A's
         # submission made, it waits until A's result has been handled, so that the destructor cannot end before A's
         # thread reaches the hook (qore#8510); only a stop that waited for a submission reaches this phase

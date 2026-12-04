@@ -672,7 +672,8 @@ public class HttpAsyncSocketIoController {
         - \c "pool-thread-tried": that thread was started, or could not be
         - \c "pool-stop-direct": no thread could be started, and the stop stops the pool in its own thread
         - \c "submissions-made": a stop that waited for the submissions of connection operations that passed their
-          stopping check (see dbgSetStopSubmitWaitHook()) has seen them made, before it cancels the operations; the
+          stopping check (see dbgSetStopSubmitWaitHook()) has seen them made, before it cancels the operations (not
+          called when the wait failed with an error, which is logged); the
           threads of the submissions go on, and a test can hold the stop (and the destructor that runs it) until they
           have reached a point that it checks (qore#8510)
 
@@ -6506,6 +6507,7 @@ public class HttpAsyncSocketIoController {
             submitting.waitForZero();
         } catch (hash<ExceptionInfo> ex) {
             logShutdownException("waiting for the pending submissions of connection operations", ex);
+            return;
         }
         # test hook (a debug build of the library only): the submissions that the stop waited for have been made, and
         # their threads go on (qore#8510)
@@ -8313,7 +8315,7 @@ public class HttpAsyncSocketIoController {
                     cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
                 }
                 submitConnectionOp(uh, cinfo);
-            } catch (hash<ExceptionInfo> ex) {
+                        } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "Error starting fused send+read for %y: %s: %s",
                     uh, ex.err, ex.desc);
                 try { sock.close(); } catch () {}
