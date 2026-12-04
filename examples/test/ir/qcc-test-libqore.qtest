@@ -40,6 +40,7 @@ class QccTestLibqoreTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("QccTestLibqoreTest", "1.0", \ARGV) {
         addTestCase("a build without qcc: no qcc from the PATH", \noQccBuildTest());
+        addTestCase("only an executable sibling qualifies as an inferred compiler", \siblingPermissionsTest());
         addTestCase("compiler overrides use the documented precedence", \overrideOrderTest());
         addTestCase("a required compiler skips its case when unavailable", \requiredCompilerTest());
         addTestCase("the constant ownership suite skips a build without qcc", \ownershipSuiteWithoutQccTest());
@@ -208,6 +209,42 @@ class QccTestLibqoreTest inherits QUnit::Test {
         return run(sprintf("env -u QCC -u QORE_QCC -u QORE_QCC_EXECUTABLE -u QCC_BIN -u QORE_BIN "
             "-u QORE_BINARY -u QORE_EXECUTABLE %s %s %s", env, shellQuote(TestInterpreter::qore_interpreter()),
             shellQuote(probe)));
+    }
+
+    siblingPermissionsTest() {
+        if (!Option::HAVE_IS_EXECUTABLE) {
+            testSkip("this platform cannot inspect executable permissions");
+        }
+        string dir = tmp.path + "/sibling";
+        string bin = tmp.path + "/path";
+        mkdir(dir);
+        mkdir(bin);
+        string sibling = dir + "/qcc";
+        string installed = bin + "/qcc";
+        File f();
+        foreach string compiler in ((sibling, installed)) {
+            f.open2(compiler, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("#!/bin/sh\nexit 0\n");
+            f.close();
+        }
+        chmod(installed, 0755);
+        chmod(sibling, 0644);
+        string env = "QORE_BINARY=" + shellQuote(dir + "/qore") + " PATH=" + shellQuote(bin + ":" + ENV.PATH);
+        string probe = "print(TestInterpreter::qcc_compiler() ?? \"<none>\");";
+        hash<auto> r = selectCompiler(env, probe);
+        assertEq(0, r.status, r.out);
+        assertEq(installed, trim(r.out), "an installed interpreter can find an executable on PATH");
+
+        f.open2(dir + "/CMakeCache.txt", O_WRONLY | O_CREAT | O_TRUNC);
+        f.close();
+        r = selectCompiler(env, probe);
+        assertEq(0, r.status, r.out);
+        assertEq("<none>", trim(r.out), "a configured build with a non-executable qcc cannot use PATH");
+
+        chmod(sibling, 0755);
+        r = selectCompiler(env, probe);
+        assertEq(0, r.status, r.out);
+        assertEq(sibling, trim(r.out), "making the sibling executable makes it the build compiler");
     }
 
     overrideOrderTest() {
