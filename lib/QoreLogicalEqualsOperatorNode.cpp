@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/intern/QorePluginRegistry.h>
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
@@ -36,7 +37,6 @@
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class StrictBooleanLogicalEqualsOperatorNode : public QoreLogicalEqualsOperatorNode {

@@ -29,13 +29,13 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QorePluginRegistry.h"
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/LocalVar.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> QoreSquareBracketsRangeOperatorNode_op_str_storage("x[m..n] operator expression");

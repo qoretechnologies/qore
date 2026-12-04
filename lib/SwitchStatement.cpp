@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include <qore/QoreEnumDecl.h>
 #include "qore/intern/SwitchStatement.h"
@@ -48,7 +49,6 @@
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 CaseNode::~CaseNode() {
     val.discard(nullptr);

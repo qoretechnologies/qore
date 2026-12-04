@@ -31,6 +31,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 // inherit_module_sandbox_manager() derefs a QoreSandboxManager; QoreProgram.h only forward-declares
 // it, so this translation unit needs the definition to compile outside a single-compilation-unit
 // build
@@ -3419,7 +3420,6 @@ bool QoreModuleManager::mayChangeModulePath(const QoreProgram* pgm) {
 #ifdef MODULES_RELATIVE_PATH
 #ifdef _Q_WINDOWS
 #include <windows.h>
-#include "qore/intern/QoreNeverDestroyed.h"
 #endif
 #endif
 std::string module_dir_prefix(const char * path) {

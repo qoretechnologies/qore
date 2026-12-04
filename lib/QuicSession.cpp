@@ -31,6 +31,7 @@
 
 #include <climits>
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreAbstractLoggerInterface.h>
 #include <qore/QoreSSLCertificate.h>
 #include <qore/QoreSSLPrivateKey.h>
@@ -79,7 +80,6 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // Static session ID counter
 std::atomic<int64_t> QuicSession::next_session_id_{1};

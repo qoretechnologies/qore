@@ -29,9 +29,9 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreStatementTemps.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class StrictBooleanLogicalNotOperatorNode : public QoreLogicalNotOperatorNode {

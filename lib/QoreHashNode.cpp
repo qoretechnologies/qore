@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/QoreAllocFailure.h"
@@ -68,7 +69,6 @@
 
 #if defined(__linux__)
 #include <sys/random.h>
-#include "qore/intern/QoreNeverDestroyed.h"
 #endif
 
 static const char* qore_hash_type_name = "hash";

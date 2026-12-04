@@ -29,9 +29,9 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/qore_date_private.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 int qore_date_multiply_equals(LValueHelper& v, const QoreValue& rhs, ExceptionSink* xsink) {
     ValueHolder product(qore_date_private::multiply(v.getValue(), rhs, xsink), xsink);

@@ -31,6 +31,7 @@
 
 #include "qore/intern/LexicalReflection.h"
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreRuntimeDiagnostic.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -65,7 +66,6 @@
 
 #include <cassert>
 #include <cstring>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 //! QORE_DISABLE_DIRECT_OBJECT_CALLS, read once when the library is loaded (testing only; see
 //! qore_direct_object_calls_disabled())

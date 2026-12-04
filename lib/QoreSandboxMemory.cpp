@@ -32,6 +32,7 @@
 // Sandbox memory accounting: see "Phase 4: memory" in design/sandbox-resource-limits.md
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreThreadList.h"
@@ -45,7 +46,6 @@
 #include <new>
 #include <unordered_map>
 #include <utility>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 thread_local constinit QoreSandboxMemTls qore_sb_mem = {nullptr, 0};
 

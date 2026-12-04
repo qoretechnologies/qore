@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
@@ -43,7 +44,6 @@
 #include <vector>
 #include <pthread.h>
 #include <unistd.h>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 DLLLOCAL const pthread_mutexattr_t* qore_recursive_mutex_attr();
 

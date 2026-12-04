@@ -32,6 +32,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/FastRouteGuard.h"
 #include "qore/intern/JITRuntime.h"
 #include "qore/intern/QoreStatementTemps.h"
@@ -156,7 +157,6 @@
 #include <sys/event.h>
 #elif defined(__linux__)
 #include <sys/eventfd.h>
-#include "qore/intern/QoreNeverDestroyed.h"
 #endif
 #endif
 
@@ -3200,7 +3200,9 @@ bool qore_thread_has_no_type_epoch() {
 
 //! signals the entries of threads into the builtin waits (see dbg_type_wait_entered())
 static std::mutex qore_type_wait_entry_lock;
-static std::condition_variable qore_type_wait_entry_cond;
+//! never destroyed, like the lock and the fork handler that recreates it in a child process (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> qore_type_wait_entry_cond_storage;
+static std::condition_variable& qore_type_wait_entry_cond = qore_type_wait_entry_cond_storage.value;
 //! a process-wide lock: a thread that enters a quiescent wait at the moment of fork() holds it, and the child's first
 //! quiescent wait waited forever for it (qore#7549; see design/fork-handlers.md)
 static QoreNeverDestroyed<QoreForkStdMutex> qore_type_wait_entry_fork_handler(qore_type_wait_entry_lock,

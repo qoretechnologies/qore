@@ -29,8 +29,8 @@
 */
 
 #include <qore/Qore.h>
-#include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreStatementTemps.h"
 
 namespace {
 class StrictBooleanLogicalOrOperatorNode : public QoreLogicalOrOperatorNode {
