@@ -528,6 +528,9 @@ static std::atomic<int64_t> quic_test_send_count{0};
 
 //! Serializes the advances of the QUIC test clock: an advance parks the I/O threads of the controller, which one
 //! caller at a time does (see AsyncIoControllerPriv::dbgParkIoThreads())
+/** It has no fork handler: a process must not fork while an advance runs, or the child finds it locked (and the I/O
+    threads of the parent parked), and its own advances wait forever
+*/
 static std::mutex quic_test_advance_m;
 
 int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
@@ -694,8 +697,8 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
             }
         }
     }
-    xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the connections still processed packets after 100 passes; the "
-        "QUIC test clock was not advanced");
+    xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the connections still processed packets, or the worker threads of "
+        "the asynchronous I/O controller were still busy, after 100 passes; the QUIC test clock was not advanced");
     return -1;
 }
 

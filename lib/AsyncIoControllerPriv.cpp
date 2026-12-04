@@ -8464,8 +8464,9 @@ bool AsyncIoControllerPriv::dbgParkIoThreads(int timeout_ms) {
     return true;
 }
 
-bool AsyncIoControllerPriv::dbgWaitParkPending(int timeout_ms) {
-    int64 deadline_us = q_get_monotonic_us() + (int64)timeout_ms * 1000;
+bool AsyncIoControllerPriv::dbgWaitParkPending(int64 timeout_ms) {
+    // a timeout beyond a year is a year, so that the deadline cannot overflow
+    int64 deadline_us = q_get_monotonic_us() + std::min(timeout_ms, (int64)365 * 86400 * 1000) * 1000;
     AutoLocker al(dbg_park_m);
     while (!dbg_park.load(std::memory_order_acquire)) {
         int64 remaining_us = deadline_us - q_get_monotonic_us();
