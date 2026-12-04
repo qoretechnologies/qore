@@ -25,7 +25,6 @@ class AOTDebugCatchTablesTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir;
-        string qcc_bin;
         FsUtil::TmpDir tmp("aot-debug-catch-tables-");
         string script;
 
@@ -62,7 +61,6 @@ background sub () {
 
     constructor() : Test("AOT debug IR catch tables", "1.0", \ARGV) {
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         addTestCase("the source with a debugger", \sourceDebug());
         addTestCase("a qcc executable with a debugger", \aotDebug());
         set_return_value(main());
@@ -94,11 +92,8 @@ background sub () {
     }
 
     aotDebug() {
-        if (!is_file(qcc_bin) && qcc_bin != "qcc") {
-            testSkip("qcc is not available");
-        }
         string exe = tmp.path + "/catch-scope-handlers-debug";
-        string out = run(sprintf("%s -O0 -g -o %s %s", qcc_bin, exe, script), True);
+        string out = run(sprintf("%s -O0 -g -o %s %s", TestInterpreter::require_qcc_compiler(), exe, script), True);
         assertTrue(is_file(exe), "qcc compiles the program: " + out);
         string expected = run(sprintf("%s --exec-mode=ast %s plain", qore_bin, script));
         assertEq(expected, run(exe + " debug"), "the debug IR of the executable");

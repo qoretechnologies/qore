@@ -35,14 +35,12 @@ class DefaultLvalueOperatorsTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string expected;
     }
 
     constructor() : QUnit::Test("DefaultLvalueOperators", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         for (int i = 0; i < 4; ++i) {
             expected += sprintf("%d: %s\n", i, Line);
         }
@@ -71,6 +69,7 @@ class DefaultLvalueOperatorsTest inherits QUnit::Test {
             "%s 2>&1", env, qore_bin, file)), "tiered, promoted");
         foreach string opt in (("-O0", "-O3")) {
             string exe = file + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
                 file));
             assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));

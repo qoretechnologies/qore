@@ -14,15 +14,12 @@
 class AOTStreamingOperatorsTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTStreamingOperatorsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("AOT qmod preserves streaming operators",
             \testAOTQmodStreamingOperators());
@@ -151,6 +148,7 @@ public namespace AOTStreamingNoFusionMod {
     }
 
     private compileModule(string src_path, string qmod_path) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "QORE_LIBDIR=%s %s -m --strip-source -o %s %s 2>&1",
             libqore_dir, qcc_bin, qmod_path, src_path));

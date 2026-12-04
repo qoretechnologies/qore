@@ -64,7 +64,6 @@
 class AOTOpaqueReferenceOwnershipTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
 
         #! The execution tiers the same source must agree on; "ast" is the reference tier
@@ -126,8 +125,6 @@ sub report(string name, auto value) {
     constructor() : QUnit::Test("AOTOpaqueReferenceOwnershipTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("a sole opaque reference to a self member survives every tier", \testSelfMember());
         addTestCase("a sole opaque reference to another object's member survives every tier",
@@ -191,6 +188,7 @@ sub report(string name, auto value) {
 
         # AOT: the tier every .qmod and every Qorus module actually uses
         string exe_path = tmp.path + "/opaque";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s QORE_LIBDIR=%s %s -o %s %s",
             qore_env, libqore_dir, qcc_bin, exe_path, src_path));
         assertTrue(is_file(exe_path), name + ": the source compiles with qcc: " + compile_out);
