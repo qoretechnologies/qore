@@ -46,6 +46,8 @@ class ModuleIsolationTest inherits QUnit::Test {
         *string isonote;
         #! the file of the module isomodb
         string isomodb_file;
+        #! true if the module isomode is built (on ELF platforms; see examples/test/module-cpp-api/CMakeLists.txt)
+        bool have_isomode;
         #! whether the last host program run has a copy of QCS_DEFAULT
         *bool host_copy;
         #! the default encoding of the last worker run
@@ -84,6 +86,8 @@ class ModuleIsolationTest inherits QUnit::Test {
         string dir = dirname(dirname(isomoda_file));
         # isomodb is built as isomoda (ex: isomoda/isomoda-api-2.4.qmod)
         isomodb_file = dir + DirSep + "isomodb" + DirSep + replace(basename(isomoda_file), "isomoda", "isomodb");
+        have_isomode = is_file(dir + DirSep + "isomode" + DirSep + replace(basename(isomoda_file), "isomoda",
+            "isomode"));
         string tools = dir + DirSep + "isomalloc" + DirSep;
         if (is_file(tools + "libqoreisomalloc.so")) {
             isomalloc = tools + "libqoreisomalloc.so";
@@ -268,6 +272,11 @@ class ModuleIsolationTest inherits QUnit::Test {
     }
 
     testLargeNoteSegment() {
+        # isomode has an ELF note: it is built on ELF platforms, and Linux always has it
+        if (!have_isomode && !linux) {
+            testSkip(sprintf("the module with a large note segment is built on ELF platforms only, not on %s",
+                PlatformOS));
+        }
         hash<string, hash<auto>> res = run(("isomoda", "isomode"));
         bool iso = isolation(res);
         assertEq(iso, res.isomode.isolated, "the module flags note after a note of 8 KiB is read");
