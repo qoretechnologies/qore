@@ -4961,7 +4961,8 @@ add_custom_target(install-qore-bootstrap
 add_custom_target(qore-qlib-aot)
 if (QORE_BUILD_AOT_MODULES)
     # every target that builds a file that the component installs: each module's .qmod and its optional-module
-    # variants, as QORE_USER_MODULE_AOT_RULES() registers them (qore#8499)
+    # variants, as QORE_USER_MODULE_AOT_RULES() registers them (qore#8499); read here, so this must follow every
+    # qore_user_module() and qore_external_user_module() call
     get_property(_qore_qlib_aot_targets GLOBAL PROPERTY QORE_QMOD_INSTALL_COMPONENT_TARGETS)
     if (_qore_qlib_aot_targets)
         add_dependencies(qore-qlib-aot ${_qore_qlib_aot_targets})
