@@ -8261,6 +8261,31 @@ static bool is_run_once_init_function(llvm::StringRef name) {
         || name.starts_with("__module_del::");
 }
 
+//! The block where the edges into the exit that the block \a bb belongs to merge: the first block with other than one
+//! predecessor on the way back from \a bb (qore#8143)
+/** The way back is bounded: a chain of blocks with one predecessor each that does not end is a cycle, which no path
+    from the entry reaches.
+*/
+static const llvm::BasicBlock* exit_cleanup_merge_block(const llvm::BasicBlock* bb) {
+    constexpr unsigned max_steps = 64;
+    for (unsigned step = 0; step < max_steps; ++step) {
+        const llvm::BasicBlock* pred = bb->getSinglePredecessor();
+        if (!pred) {
+            break;
+        }
+        bb = pred;
+    }
+    return bb;
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::getExitCleanupPhiInputBudget() {
+    static constinit QoreLazyValue<size_t> phi_input_setting([]() -> size_t {
+        return qore_jit_size_setting("QORE_JIT_EXIT_CLEANUP_PHI_INPUTS", DefaultExitCleanupPhiInputs);
+    });
+    return phi_input_setting.get();
+}
+
 // documented in QoreIRToLLVM.h
 void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func) {
     std::vector<ExitCleanupCall> calls;
@@ -8319,6 +8344,57 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
         std::nth_element(release_orders.begin(), release_orders.begin() + cap, release_orders.end());
         split = std::min(split, release_orders[cap]);
     }
+    // the edges that merge at the exit of each call: a temporary released inline there is an SSA value merged with
+    // one PHI operand for each of them (once at an exit where several calls release it: the first release empties
+    // the slot), and a function whose exit is reached from every call that can raise an exception has thousands
+    // (qore#8143); the PHI operands of the inline releases of the temporaries before the split are at most
+    // getExitCleanupPhiInputBudget(), except in the size reference mode, whose code the JIT's size budget is measured
+    // on and which this split reduces
+    const size_t phi_budget = size_reference_mode ? 0 : getExitCleanupPhiInputBudget();
+    const size_t cap_split = split;
+    size_t max_fan_in = 0;
+    // the temporaries before the split and the exits that release them, by the registration order of the
+    // temporaries, with the edges into each exit
+    struct ExitRelease {
+        size_t order;
+        const llvm::BasicBlock* merge;
+        size_t fan_in;
+        bool operator<(const ExitRelease& o) const {
+            return order != o.order ? order < o.order : std::less<const llvm::BasicBlock*>()(merge, o.merge);
+        }
+        bool operator==(const ExitRelease& o) const {
+            return order == o.order && merge == o.merge;
+        }
+    };
+    std::vector<ExitRelease> exit_releases;
+    if (!slot_missing && split) {
+        for (const ExitCleanupCall& c : calls) {
+            const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
+            const llvm::BasicBlock* merge = exit_cleanup_merge_block(c.call->getParent());
+            const size_t fan_in = std::max(size_t(1), static_cast<size_t>(llvm::pred_size(merge)));
+            max_fan_in = std::max(max_fan_in, fan_in);
+            for (unsigned j = c.first; j < c.first + c.count; ++j) {
+                const size_t order = getOrder(table.slots[j]);
+                if (order < split) {
+                    exit_releases.push_back(ExitRelease{order, merge, fan_in});
+                }
+            }
+        }
+        std::sort(exit_releases.begin(), exit_releases.end());
+        exit_releases.erase(std::unique(exit_releases.begin(), exit_releases.end()), exit_releases.end());
+    }
+    if (phi_budget) {
+        // the first temporary whose releases make the PHI operands exceed the budget is released by the calls, and
+        // the ones after it as well
+        size_t total = 0;
+        for (const ExitRelease& r : exit_releases) {
+            total += r.fan_in;
+            if (total > phi_budget) {
+                split = r.order;
+                break;
+            }
+        }
+    }
     // the releases of each call that are inline: the first ones of its run
     std::vector<unsigned> inline_count(calls.size(), 0);
     size_t inline_releases = 0;
@@ -8340,6 +8416,14 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
 #endif
         inline_count[i] = p;
         inline_releases += p;
+    }
+    // the PHI operands of the inline releases
+    size_t phi_inputs = 0;
+    for (const ExitRelease& r : exit_releases) {
+        if (r.order >= split) {
+            break;
+        }
+        phi_inputs += r.fan_in;
     }
     const size_t budget = getCleanupPhiBudget();
     const char* kept = nullptr;
@@ -8545,6 +8629,11 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
             gating = gateExitCleanupCalls(llvm_func, remaining, big_fn_threshold);
         }
     }
+    // the temporaries that the PHI operand budget left to the calls are released inline in the size reference mode;
+    // recorded whatever the form, as the split decides the form there too (gated, budget)
+    if (split < cap_split) {
+        ++size_reductions.table_exits;
+    }
     if (stats) {
         // removed and flagged: the calls that gateExitCleanupCalls() removed and guarded; inline: the releases put
         // in the place of the calls; split: the temporaries (in registration order) released inline; seq-inline and
@@ -8557,6 +8646,12 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
             gating.frame_writes, kept ? size_t(0) : inline_releases, kept ? size_t(0) : split,
             temp_release_inline_releases, temp_release_table_releases, kept ? " kept=" : "", kept ? kept : "",
             gating.fail ? " gate-fail=" : "", gating.fail ? gating.fail : "");
+        // reference: 1 in the size reference mode; fan-in: the most edges into the exit of a call (0 if the cap
+        // leaves no temporary inline); cut: the temporaries that the PHI operand budget left to the calls;
+        // phi-inputs: the PHI operands of the inline releases
+        fprintf(stderr, "IR-OPT-LLVM: temp-exit-phi function=%s reference=%d fan-in=%zu phi-budget=%zu cut=%zu "
+            "phi-inputs=%zu\n", llvm_func->getName().str().c_str(), size_reference_mode ? 1 : 0, max_fan_in,
+            phi_budget, cap_split - split, kept ? size_t(0) : phi_inputs);
     }
 }
 

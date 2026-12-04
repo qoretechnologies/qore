@@ -357,8 +357,9 @@ public:
         without making more functions compile natively (see qore_jit_reference_instruction_count() in QoreJIT.cpp).
         Every lowering that reduces the size of the code that the JIT generates must emit the form it replaces in
         this mode, and record the reduction otherwise (see getSizeReductions()): the step events of a debugger
-        (emitDebugStepHook()) and the release of the locals and iterators with the cleanup table below
-        getCleanupPhiBudget() (getExitPhiBudget()) do.
+        (emitDebugStepHook()), the release of the locals and iterators with the cleanup table below
+        getCleanupPhiBudget() (getExitPhiBudget()) and the release of temporaries at the exits with the calls that
+        the PHI operand budget makes (getExitCleanupPhiInputBudget()) do.
     */
     void setSizeReferenceMode(bool v) {
         size_reference_mode = v;
@@ -370,7 +371,9 @@ public:
         with the cleanup table has no such bound.
     */
     struct SizeReductions {
-        //! the releases of locals or iterators with the cleanup table that the size reference mode makes inline
+        //! the releases of locals or iterators with the cleanup table that the size reference mode makes inline, and
+        //! the functions whose exits release temporaries with calls that the size reference mode releases inline
+        //! (getExitCleanupPhiInputBudget())
         size_t table_exits = 0;
         //! the step events of a debugger made with the step-event helper
         size_t step_events = 0;
@@ -1198,9 +1201,15 @@ private:
         sequence over all of them (qore#8350).  The split is by registration order, the same at every exit, so that a
         slot is either released inline everywhere, and stays an SSA value, or by the calls, which make it a slot of
         the cleanup frame; a temporary or an exit more adds inline releases up to the cap and entries of the tables
-        after it, without a step where the form of the function changes.  gateExitCleanupCalls() removes, guards and
-        narrows the calls that stay, as it does for all the calls of a function that keeps them (gated, budget,
-        big-fn).
+        after it, without a step where the form of the function changes.  A slot released inline is merged at the exit
+        of each call with one PHI operand for each edge into it (the predecessors of exit_cleanup_merge_block(); once at
+        an exit where several calls release it), thousands in a function whose exit is reached from each of its calls
+        that can raise an exception, where the PHI elimination and the register allocation of those operands made the
+        compile time grow with temporaries x edges (qore#8143): the split is also before the first temporary whose
+        inline releases, weighted with those edges, make the PHI operands exceed getExitCleanupPhiInputBudget(), except
+        in the size reference mode, for which the reduction is recorded (SizeReductions::table_exits).
+        gateExitCleanupCalls() removes, guards and narrows the calls that stay, as it does for all the calls of a
+        function that keeps them (gated, budget, big-fn).
 
         The calls stay for all their releases (kept) when the cap is 0 (gated), other code than the calls reads
         invoke_cleanup_table or exit_temp_cleanup_table (other-reads), the inline sequences would exceed
@@ -1214,7 +1223,10 @@ private:
         the number of the temporaries released inline (split), the releases of the release sequences (seq-inline,
         seq-table: emitTempReleaseSequence()), the reason that a function keeps the calls: gated, budget, init,
         other-reads, optnone, big-fn, slot (a slot that is no entry-block alloca of the function) or cancelled, and
-        what the gating did (gated, removed, flagged, narrowed, frame-writes) or why it did not (gate-fail).
+        what the gating did (gated, removed, flagged, narrowed, frame-writes) or why it did not (gate-fail), and on a
+        line of its own (temp-exit-phi) whether it is the lowering of the size reference mode (reference), the most
+        edges into the exit of a call (fan-in), the PHI operand budget (phi-budget), the temporaries that it left to
+        the calls (cut) and the PHI operands of the inline releases (phi-inputs).
     */
     void inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func);
 
@@ -1272,6 +1284,13 @@ private:
     //! (QORE_JIT_EXIT_CLEANUP_INLINE_CAP; DefaultExitCleanupInlineCap by default; 0 gates every call); the same in
     //! every mode
     static size_t getExitCleanupInlineCap();
+    //! The default of getExitCleanupPhiInputBudget()
+    static constexpr size_t DefaultExitCleanupPhiInputs = 4096;
+    //! Returns the most PHI operands of the inline releases of the calls of a function that inlineExitCleanupCalls()
+    //! puts in their place, each release weighted with the edges that merge at the exit of its call
+    //! (QORE_JIT_EXIT_CLEANUP_PHI_INPUTS; DefaultExitCleanupPhiInputs by default; 0: no limit); not applied in the
+    //! size reference mode (qore#8143)
+    static size_t getExitCleanupPhiInputBudget();
 
     //! Returns the number of LLVM blocks from which a function is compiled without optimization
     //! (QORE_AOT_BIG_FN_THRESHOLD, which qcc sets from --big-fn-threshold), or 0 if none is

@@ -1415,6 +1415,32 @@ the inline releases of the cap and its compile cost stays bounded by it, at the
 price of a call for the newer temporaries at each exit, and functions of 32 or
 more temporaries within the cap are now inline.
 
+**The PHI operands of the inline releases (Refs qore#8143).** A temporary
+released inline at an exit is an SSA value merged there with one PHI operand
+for each edge into the exit: the predecessors of the first block with other
+than one predecessor on the way back from the block of the call
+(`exit_cleanup_merge_block()`), once at an exit where several calls release it
+(the first release empties the slot). The exit of a function is reached from each of its
+calls that can raise an exception, so a function with deeply nested calls has
+thousands of such edges: the 450 nested closure calls of
+`qore/stack/CallStackGuard-3.qtest` had 2247, and the 32 temporaries that the
+cap released inline made 32 PHIs of 2247 operands each (73703 PHI operands
+after `opt -O3`), whose PHI elimination and register allocation (60% of `llc`)
+made its native compilation 2.6 times as long as with the calls (2.88 s against
+1.11 s for `opt` and `llc`, growing 2.8 times per doubling of the nesting).
+So the split is also before the first temporary (in registration order) whose
+inline releases, each weighted with the edges into the exit of its call, make
+the PHI operands exceed `getExitCleanupPhiInputBudget()`
+(`QORE_JIT_EXIT_CLEANUP_PHI_INPUTS`, 4096 by default; 0: no limit). The size
+reference mode, whose code the JIT's size budget is measured on, does not
+apply it, and the lowering records the reduction (`SizeReductions::table_exits`),
+so that the JIT's budget is checked on the inline form. `QORE_IR_OPT_STATS`
+prints whether the lowering is that of the size reference mode (`reference`),
+the most edges into an exit (`fan-in`), the budget, the temporaries that
+it left to the calls (`cut`) and the PHI operands of the inline releases
+(`phi-inputs`) on a `temp-exit-phi` line; `ir/ExitCleanupPhiInputs.qtest`
+checks them.
+
 The release sequences of the statements and of the exception edges
 (`emitTempReleaseSequence()`, and the ordered error-return edges of
 `finalizeOrderedErrorReturnEdges()`, whose shared releases (qore#7174) stay
