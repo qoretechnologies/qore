@@ -37,12 +37,53 @@
 #include <cstdlib>
 #include <cstring>
 
+#ifdef HAVE_VALGRIND_VALGRIND_H
+#include <valgrind/valgrind.h>
+#endif
+
+namespace {
+//! Returns true when the current process is running under any Valgrind tool (qore#8475)
+bool qore_running_under_valgrind() {
+#ifdef HAVE_VALGRIND_VALGRIND_H
+    if (RUNNING_ON_VALGRIND) {
+        return true;
+    }
+#endif
+#ifdef __linux__
+    // Linux-only fallback when built without <valgrind/valgrind.h>: Valgrind's launcher prepends
+    // vgpreload_core-<arch>-linux.so to LD_PRELOAD (macOS Valgrind uses DYLD_INSERT_LIBRARIES).
+    QoreEnvironmentValue preload_holder("LD_PRELOAD");
+    const char* preload = preload_holder.c_str();
+    if (preload && std::strstr(preload, "vgpreload_core-")) {
+        return true;
+    }
+#endif
+    return false;
+}
+}
+
 // read once, at the first call; set QORE_PCRE2_NO_JIT before starting Qore, including embedded runtimes
 bool qore_pcre2_jit_enabled() {
     static constinit QoreLazyValue<bool> enabled_setting([]() -> bool {
         QoreEnvironmentValue value_holder("QORE_PCRE2_NO_JIT");
         const char* value = value_holder.c_str();
-        return !value || std::strcmp(value, "1");
+        if (value) {
+            if (!std::strcmp(value, "1")) {
+                return false;
+            }
+            // An explicit "0" forces PCRE2 JIT on even under Valgrind (for example, to memcheck
+            // Qore's JIT-only paths against a PCRE2 built with --enable-valgrind).
+            if (!std::strcmp(value, "0")) {
+                return true;
+            }
+        }
+        // PCRE2's JIT SIMD fast-forward engine (upstream src/pcre2_jit_simd_inc.h, disabled only when
+        // PCRE2 itself is built with --enable-valgrind / SUPPORT_VALGRIND) performs aligned vector loads
+        // past the subject end within the aligned block and masks off the trailing bytes.  Distribution
+        // libpcre2 packages are built without SUPPORT_VALGRIND, so Valgrind memcheck reports false-positive
+        // uninitialised-value errors on spare buffer capacity with unsymbolized JIT frames (qore#8475).
+        // Fall back to PCRE2's interpreter automatically when running under any Valgrind tool.
+        return !qore_running_under_valgrind();
     });
     const bool enabled = enabled_setting.get();
     return enabled;

@@ -1652,6 +1652,12 @@
     (@ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"), also in \c qdbg (\c watch),
     Visual Studio Code and \c qdbg-mcp (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
 
+    @par Automatic PCRE2 JIT Disabling Under Valgrind
+    %Qore now disables PCRE2 regular-expression JIT automatically under any Valgrind tool to avoid false-positive
+    uninitialised-value reports from PCRE2's SIMD fast-forward loops; set \c QORE_PCRE2_NO_JIT=0 to force PCRE2 JIT on
+    under Valgrind or \c QORE_PCRE2_NO_JIT=1 to disable it explicitly (see @ref environment_variables;
+    <a href="https://github.com/qoretechnologies/qore/issues/8475">issue 8475</a>).
+
     @par Checked Method Overrides (\@override)
     Instance methods can be marked with \c \@override to require at parse time that an accessible inherited variant
     with an exact matching resolved parameter signature exists, catching stale overrides that would otherwise silently
