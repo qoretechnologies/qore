@@ -28136,6 +28136,17 @@ static std::atomic<bool> dbg_conditional_access_callable{true};
 //! Debug-only: the number of calls of the check of DbgConditionalAccess (qore#8285)
 static std::atomic<int64> dbg_conditional_access_check_count{0};
 
+//! Debug-only: true if the check of DbgConditionalAccess raises a C++ exception, as a faulty module check could; the
+//! variants with QCF_CONDITIONAL_ACCESS are then taken as ones that cannot be called now (qore#8463)
+static std::atomic<bool> dbg_conditional_access_throws{false};
+
+//! Debug-only: true if the variants of DbgConditionalAccess with QCF_CONDITIONAL_ACCESS can be called now: they can
+//! be when the test says so and the check does not raise an exception (qore#8463)
+static bool dbg_conditional_access_accepts() {
+    return dbg_conditional_access_callable.load(std::memory_order_relaxed)
+        && !dbg_conditional_access_throws.load(std::memory_order_relaxed);
+}
+
 //! the module data of an external variant of DbgConditionalAccess and DbgConditionalAccessNoCheck (qore#8285)
 struct DbgConditionalAccessVariant {
     //! what the variant returns: its parameter types
@@ -28158,13 +28169,17 @@ static const DbgConditionalAccessVariant dbg_ca_nc_auto = {"auto", false, false}
 static const DbgConditionalAccessVariant dbg_ca_nc_str2 = {"string2", true, false};
 
 //! the check of DbgConditionalAccess: called by the run-time variant search for its variants with
-//! QCF_CONDITIONAL_ACCESS only, which the assertions verify; counts its calls (qore#8285)
-static bool dbg_conditional_access_check(const QoreClass& qc, const void* ptr) noexcept {
+//! QCF_CONDITIONAL_ACCESS only, which the assertions verify; counts its calls (qore#8285); raises a C++ exception when
+//! dbg_conditional_access_set_throws() says so, which the library catches (qore#8463)
+static bool dbg_conditional_access_check(const QoreClass& qc, const void* ptr) {
     assert(ptr);
     assert(static_cast<const DbgConditionalAccessVariant*>(ptr)->conditional);
     assert(static_cast<const DbgConditionalAccessVariant*>(ptr)->checked);
     assert(!strcmp(qc.getName(), "DbgConditionalAccess"));
     dbg_conditional_access_check_count.fetch_add(1, std::memory_order_relaxed);
+    if (dbg_conditional_access_throws.load(std::memory_order_relaxed)) {
+        throw std::runtime_error("dbg_conditional_access_check(): the test makes the check fail");
+    }
     return dbg_conditional_access_callable.load(std::memory_order_relaxed);
 }
 
@@ -28174,7 +28189,7 @@ static bool dbg_conditional_access_check(const QoreClass& qc, const void* ptr) n
 static QoreValue dbg_conditional_access_call(const void* ptr, const char* what, ExceptionSink* xsink) {
     const DbgConditionalAccessVariant* v = static_cast<const DbgConditionalAccessVariant*>(ptr);
     assert(v);
-    if (v->conditional && v->checked && !dbg_conditional_access_callable.load(std::memory_order_relaxed)) {
+    if (v->conditional && v->checked && !dbg_conditional_access_accepts()) {
         xsink->raiseException("DBG-CONDITIONAL-ACCESS-ERROR", "%s(%s) cannot be called now", what, v->name);
         return QoreValue();
     }
@@ -28231,6 +28246,13 @@ static QoreValue f_dbg_conditional_access_set_callable(const QoreListNode* param
         ExceptionSink* xsink) {
     return dbg_conditional_access_callable.exchange(get_param_value(params, 0).getAsBool(),
         std::memory_order_relaxed);
+}
+
+//! Debug-only: dbg_conditional_access_set_throws(bool throws): sets whether the check of DbgConditionalAccess raises
+//! a C++ exception; returns the previous setting (qore#8463)
+static QoreValue f_dbg_conditional_access_set_throws(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return dbg_conditional_access_throws.exchange(get_param_value(params, 0).getAsBool(), std::memory_order_relaxed);
 }
 
 //! Debug-only: dbg_conditional_access_checks(): the number of calls of the check of DbgConditionalAccess so far
@@ -48165,6 +48187,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addSystemClass(dbg_make_conditional_access_class(false, QDOM_DEBUG_HOOK));
     qns.addBuiltinVariant("dbg_conditional_access_set_callable", f_dbg_conditional_access_set_callable, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "callable");
+    qns.addBuiltinVariant("dbg_conditional_access_set_throws", f_dbg_conditional_access_set_throws, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "throws");
     qns.addBuiltinVariant("dbg_conditional_access_checks", f_dbg_conditional_access_checks, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 0);
     qns.addBuiltinVariant("dbg_new_object_call_bound", f_dbg_new_object_call_bound, QCF_NO_FLAGS,

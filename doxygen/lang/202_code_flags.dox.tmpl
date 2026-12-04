@@ -152,8 +152,9 @@ binary frame = ws_encode_frame(message: payload, opcode: WSOP_Text, masked: Fals
       (\c NAMED-CALL-NOT-SUPPORTED) if another variant that the run-time search can select has other parameter names
       at the positions of its arguments
     - <b>the check</b>: it is called from any thread, concurrently, without any lock held, so it must be thread safe and
-      cheap (such as a read of a cached flag); it must not call %Qore code, and it cannot raise an exception (its type
-      is \c noexcept).  Only the variants with the flag are checked, so the calls of a function or method without
+      cheap (such as a read of a cached flag); it must not call %Qore code, and it must not raise an exception (one
+      that escapes a check without an exception specification is caught, and the variant is then taken as one that
+      cannot be called now; a check declared \c noexcept that throws terminates the process).  Only the variants with the flag are checked, so the calls of a function or method without
       such a variant pay nothing for it; a run-time search that considers a variant with the flag is not cached by call sites, also when another
       variant is selected.  A variant is checked with the check of the class that it was added to: the variants of a
       subclass with the subclass's check, and the variants that a copy of the class shares with the class with the
