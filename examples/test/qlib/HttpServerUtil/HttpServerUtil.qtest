@@ -113,16 +113,16 @@ public class HttpServerUtilTest inherits QUnit::Test {
         assertEq("http://[fe80::1%eth0]:8080", http_get_url_from_bind("[fe80::1%eth0]:8080"));
         # the path of a UNIX domain socket is given with every reserved character encoded, so a ':' in it is not
         # read as a port or an IPv6 address, and the URL gives the path back
-        assertEq("http://socket=%2Ftmp%2Fqore.sock", http_get_url_from_bind("/tmp/qore.sock"));
-        foreach string path in (("/tmp/a:b", "/tmp/a:1", "/tmp/a b", "/tmp/x%y", "/tmp/a@b", "/tmp/a#b?c", "/tmp/a:1@b%2F",
-            "/tmp/u:p@h:80/x%y?q#f", "/tmp/a%2F")) {
+        assertEq("http://socket=%2Frun%2Fqore.sock", http_get_url_from_bind("/run/qore.sock"));
+        foreach string path in (("/run/a:b", "/run/a:1", "/run/a b", "/run/x%y", "/run/a@b", "/run/a#b?c",
+            "/run/a:1@b%2F", "/run/u:p@h:80/x%y?q#f", "/run/a%2F")) {
             string url = http_get_url_from_bind(path);
             assertNRegex("\\[", url, path);
             assertEq(path, parse_url(url).host, path);
         }
-        assertEq("http://socket=%2Ftmp%2Fa%3Ab", http_get_url_from_bind("/tmp/a:b"));
+        assertEq("http://socket=%2Frun%2Fa%3Ab", http_get_url_from_bind("/run/a:b"));
         # an absolute path is not parsed as a URL: its '@' is not user information (qore#8429)
-        assertEq("http://socket=%2Ftmp%2Fa%3A1%40b%252F", http_get_url_from_bind("/tmp/a:1@b%2F"));
+        assertEq("http://socket=%2Frun%2Fa%3A1%40b%252F", http_get_url_from_bind("/run/a:1@b%2F"));
 
         assertEq("passenger", http_mask_data("passenger"));
         assertEq("pass: <masked>...", http_mask_data("pass: 1"));
