@@ -37,9 +37,11 @@ namespace QoreDataFrameNS {
 static constexpr size_t CsvFloatBufSize = 32;
 
 //! Writes the text of a float cell of a CSV file to the buffer and returns its length
-/** A finite value is written as the shortest text that reads back as the same double (std::to_chars() without a
-    precision), so that readCSV() gives the value that was written (qore#8491); ".0" is added to a value written
-    without a decimal point or an exponent, so that a float column of integral values is read back as a float column.
+/** A finite value is written as the text of std::to_chars() without a precision, the shortest text that reads back as
+    the same double, so that readCSV() gives the value that was written (qore#8491), with ".0" appended to an integral
+    value written without an exponent, so that a float column of integral values is read back as a float column; the
+    text with ".0" is then not the shortest one (ex: "10000.0" for 1e4, as std::to_chars() writes "10000", which is
+    shorter than "1e+04").
     std::to_chars() does not depend on the locale (qore#8471).  NaN and the infinities are written as \c "nan",
     \c "-nan", \c "inf" and \c "-inf", as q_concat_float_g() writes them, which strtod() reads back.
 */
