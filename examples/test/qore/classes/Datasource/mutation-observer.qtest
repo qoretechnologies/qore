@@ -155,6 +155,8 @@ public class MutationObserverTest inherits QUnit::Test {
         addTestCase("armed abort after commit is durably ambiguous",
             \armedAbortAfterCommitAmbiguousTest());
         addTestCase("armed abort skips an observer's own statement", \armedAbortObserverStatementTest());
+        addTestCase("an abort armed for an observer's statement is taken by it, not by the operation's",
+            \armedAbortForObserverStatementTest());
         addTestCase("armed abort on a pool", \armedAbortPoolTest());
         addTestCase("armed abort argument checking", \armedAbortArgumentTest());
         addTestCase("armed abort on a prepared statement", \armedAbortStatementTest());
@@ -397,9 +399,9 @@ public class MutationObserverTest inherits QUnit::Test {
     /** dbg_ds_arm_connection_abort() is registered only in debug builds, so it is called by name:
         a release-build test run sees an unresolved function and skips instead of failing to parse.
     */
-    private armAbort(Datasource ds, string op_id, int when) {
+    private armAbort(Datasource ds, string op_id, int when, bool observer_statement = False) {
         try {
-            call_function("dbg_ds_arm_connection_abort", ds, op_id, when);
+            call_function("dbg_ds_arm_connection_abort", ds, op_id, when, observer_statement);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "NO-FUNCTION" || ex.err == "UNDEFINED-FUNCTION-CALL") {
                 testSkip("debug build required for dbg_ds_arm_connection_abort()");
@@ -498,6 +500,48 @@ public class MutationObserverTest inherits QUnit::Test {
             assertEq(1, ds.exec("insert into t values (1)"));
         }
         assertEq((1,), obs.fence_results);
+        assertEq(SQL_MUTATION_OUTCOME_OK, obs.withEvent(SQL_MUTATION_EVENT_POST_EXEC)[0].outcome);
+        ds.rollback();
+    }
+
+    #! an abort armed for an observer's statement is taken by the statement that the observer runs itself under the
+    #! operation's declaration; the operation's own statement passes the same boundary without taking it (issue #8358)
+    armedAbortForObserverStatementTest() {
+        Datasource ds = getDs();
+        obs.fence = ds;
+
+        {
+            SqlMutationDeclaration decl(ds, OpInfo);
+            armAbort(ds, OpInfo.op_id, FaultAfterExec, True);
+            # the observer's statement at PRE_EXEC takes the abort; its exception leaves the call
+            assertThrows("DBI:DBG:CONNECTION-ABORTED", \ds.exec(), "insert into t values (1)");
+        }
+        # the observer's statement did not complete, and the operation's own statement never ran
+        assertEq((), obs.fence_results);
+        assertEq((), (map $1, obs.withEvent(SQL_MUTATION_EVENT_POST_EXEC),
+            $1.outcome == SQL_MUTATION_OUTCOME_LOST_CONNECTION));
+
+        # the arming was consumed by the observer's statement: the next attempt runs, with the observer's statement
+        obs.reset();
+        obs.fence = ds;
+        ds.open();
+        {
+            SqlMutationDeclaration decl(ds, OpInfo);
+            assertEq(1, ds.exec("insert into t values (1)"));
+        }
+        assertEq((1,), obs.fence_results);
+        assertEq(SQL_MUTATION_OUTCOME_OK, obs.withEvent(SQL_MUTATION_EVENT_POST_EXEC)[0].outcome);
+        ds.rollback();
+
+        # an abort armed for an observer's statement is not taken by an operation whose observer runs none
+        obs.reset();
+        {
+            SqlMutationDeclaration decl(ds, OpInfo);
+            armAbort(ds, OpInfo.op_id, FaultAfterExec, True);
+            assertEq(1, ds.exec("insert into t values (1)"));
+            # disarmed: the arming was not consumed
+            armAbort(ds, "", FaultAfterExec);
+        }
         assertEq(SQL_MUTATION_OUTCOME_OK, obs.withEvent(SQL_MUTATION_EVENT_POST_EXEC)[0].outcome);
         ds.rollback();
     }

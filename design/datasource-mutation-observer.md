@@ -459,7 +459,7 @@ Test matrix:
 installed and is not a real driver.  For that case a debug build registers one builtin:
 
 ```qore
-dbg_ds_arm_connection_abort(AbstractDatasource ds, string op_id, int when);
+dbg_ds_arm_connection_abort(AbstractDatasource ds, string op_id, int when, bool observer_statement = False);
 ```
 
 It arms a one-shot connection abort for an exact declared `op_id`, at either
@@ -468,9 +468,11 @@ It arms a one-shot connection abort for an exact declared `op_id`, at either
 `commit_in_progress` flag set, giving `COMMIT_AMBIGUOUS`).  An arming that does not match the
 current operation's `op_id` is left untouched, and a match consumes it.  A statement that an observer
 callback issues itself (a write fence that reads a row at `PRE_EXEC`, for example) runs under the
-same declaration but is not the declared operation: it never takes the arming, as its events are not
-dispatched either, so the abort reaches the application statement at the boundary it was armed for
-(#8358).
+same declaration but is not the declared operation: by default it never takes the arming, as its
+events are not dispatched either, so the abort reaches the application statement at the boundary it
+was armed for.  With `observer_statement` set, only such an observer statement takes the arming, and
+the application statement passes the boundary without it, so a test can lose the connection in the
+observer's own statement (#8358; the pool release test of #8226 does).
 
 Three properties make this a real outcome rather than a simulated one:
 
