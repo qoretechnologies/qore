@@ -34,6 +34,7 @@
 
 #ifdef HAVE_POLL
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <mutex>
@@ -43,9 +44,12 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #ifdef DARWIN
+#include <libproc.h>
 #include <sys/param.h>
+#include <sys/proc_info.h>
 #include <sys/select.h>
 // select(2) takes descriptors at and above FD_SETSIZE only in its _DARWIN_C_SOURCE (or _DARWIN_UNLIMITED_SELECT)
 // variant; the default one fails with EINVAL
@@ -97,14 +101,86 @@ struct QoreFifoEndRead {
     ino_t ino;
 };
 
+//! a named pipe, by its file and the time that it was made, so that a pipe made later with the same inode is not
+//! taken for it
+struct QoreFifoId {
+    dev_t dev;
+    ino_t ino;
+    struct timespec birth;
+
+    explicit QoreFifoId(const struct stat& st) : dev(st.st_dev), ino(st.st_ino), birth(st.st_birthtimespec) {
+    }
+
+    bool operator==(const QoreFifoId& other) const {
+        return dev == other.dev && ino == other.ino && birth.tv_sec == other.birth.tv_sec
+            && birth.tv_nsec == other.birth.tv_nsec;
+    }
+};
+
 //! the named pipes whose end a read has returned, by descriptor, under the lock
 std::mutex fifo_end_read_lock;
 std::unordered_map<int, QoreFifoEndRead> fifo_end_read_fds;
 //! the number of entries, read without the lock: a process that has none never takes the lock
 std::atomic<size_t> fifo_end_read_count{0};
+//! the named pipes whose end a read of any File has returned, and that no read has returned data from since, under
+//! the lock (see qore_fifo_pipe_end_read())
+std::vector<QoreFifoId> fifo_end_read_pipes;
+//! the number of pipes, read without the lock: a process that has none never takes the lock
+std::atomic<size_t> fifo_end_read_pipe_count{0};
 // a leaf lock: its holders only update the map and call fstat(); a child created with fork() can use it (see
 // QoreForkHandlers.h)
 QoreForkStdMutex fifo_end_read_fork_handler(fifo_end_read_lock, QFLR_LEAF, "fifo_end_read");
+
+//! returns the position of the pipe in fifo_end_read_pipes, or the end; the lock must be held
+std::vector<QoreFifoId>::iterator qore_fifo_find_pipe(const QoreFifoId& id) {
+    return std::find(fifo_end_read_pipes.begin(), fifo_end_read_pipes.end(), id);
+}
+
+//! removes the pipe from fifo_end_read_pipes; the lock must be held
+void qore_fifo_erase_pipe(const QoreFifoId& id) {
+    auto i = qore_fifo_find_pipe(id);
+    if (i != fifo_end_read_pipes.end()) {
+        fifo_end_read_pipes.erase(i);
+        fifo_end_read_pipe_count.store(fifo_end_read_pipes.size(), std::memory_order_release);
+    }
+}
+
+//! returns the status of the descriptor if it is a named pipe whose end may be recorded; false otherwise
+bool qore_fifo_stat(int fd, struct stat& st) {
+    return fd >= 0 && !fstat(fd, &st) && qore_stat_poll_misses_hangup(st);
+}
+
+//! returns true if a descriptor of the process other than @p fd refers to the pipe, or if that cannot be found out
+bool qore_fifo_other_descriptor(int fd, const QoreFifoId& id) {
+    pid_t pid = getpid();
+    int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nullptr, 0);
+    if (size <= 0) {
+        return true;
+    }
+    std::vector<struct proc_fdinfo> fds;
+    try {
+        // room for descriptors opened meanwhile
+        fds.resize(static_cast<size_t>(size) / sizeof(struct proc_fdinfo) + 16);
+    } catch (std::bad_alloc&) {
+        return true;
+    }
+    size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds.data(), static_cast<int>(fds.size() * sizeof(struct proc_fdinfo)));
+    if (size <= 0) {
+        return true;
+    }
+    size_t count = static_cast<size_t>(size) / sizeof(struct proc_fdinfo);
+    for (size_t i = 0; i < count; ++i) {
+        int other = fds[i].proc_fd;
+        if (other == fd || fds[i].proc_fdtype != PROX_FDTYPE_VNODE) {
+            continue;
+        }
+        struct stat st;
+        if (!fstat(other, &st) && S_ISFIFO(st.st_mode) && QoreFifoId(st) == id) {
+            return true;
+        }
+    }
+    return false;
+}
 }
 
 void qore_fifo_end_read_set(int fd) {
@@ -115,11 +191,17 @@ void qore_fifo_end_read_set(int fd) {
     std::lock_guard<std::mutex> lock(fifo_end_read_lock);
     try {
         fifo_end_read_fds[fd] = QoreFifoEndRead{st.st_dev, st.st_ino};
+        fifo_end_read_count.store(fifo_end_read_fds.size(), std::memory_order_release);
+        if (qore_stat_poll_misses_hangup(st)) {
+            QoreFifoId id(st);
+            if (qore_fifo_find_pipe(id) == fifo_end_read_pipes.end()) {
+                fifo_end_read_pipes.push_back(id);
+                fifo_end_read_pipe_count.store(fifo_end_read_pipes.size(), std::memory_order_release);
+            }
+        }
     } catch (std::bad_alloc&) {
-        // the waits then miss the end, as before; the File's own reads still see it
-        return;
+        // the waits and the other readers then miss the end, as before; the File's own reads still see it
     }
-    fifo_end_read_count.store(fifo_end_read_fds.size(), std::memory_order_release);
 }
 
 void qore_fifo_end_read_clear(int fd) {
@@ -129,6 +211,56 @@ void qore_fifo_end_read_clear(int fd) {
     std::lock_guard<std::mutex> lock(fifo_end_read_lock);
     fifo_end_read_fds.erase(fd);
     fifo_end_read_count.store(fifo_end_read_fds.size(), std::memory_order_release);
+}
+
+bool qore_fifo_pipe_end_read(int fd) {
+    if (!fifo_end_read_pipe_count.load(std::memory_order_acquire)) {
+        return false;
+    }
+    struct stat st;
+    if (!qore_fifo_stat(fd, st)) {
+        return false;
+    }
+    QoreFifoId id(st);
+    std::lock_guard<std::mutex> lock(fifo_end_read_lock);
+    return qore_fifo_find_pipe(id) != fifo_end_read_pipes.end();
+}
+
+void qore_fifo_pipe_end_read_clear(int fd) {
+    if (!fifo_end_read_pipe_count.load(std::memory_order_acquire)) {
+        return;
+    }
+    struct stat st;
+    if (!qore_fifo_stat(fd, st)) {
+        return;
+    }
+    QoreFifoId id(st);
+    std::lock_guard<std::mutex> lock(fifo_end_read_lock);
+    qore_fifo_erase_pipe(id);
+}
+
+void qore_fifo_descriptor_closing(int fd) {
+    if (!fifo_end_read_pipe_count.load(std::memory_order_acquire)) {
+        return;
+    }
+    struct stat st;
+    if (!qore_fifo_stat(fd, st)) {
+        return;
+    }
+    QoreFifoId id(st);
+    {
+        std::lock_guard<std::mutex> lock(fifo_end_read_lock);
+        if (qore_fifo_find_pipe(id) == fifo_end_read_pipes.end()) {
+            return;
+        }
+    }
+    // the descriptors are listed without the lock; a pipe that another descriptor of the process still reads stays
+    // recorded
+    if (qore_fifo_other_descriptor(fd, id)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(fifo_end_read_lock);
+    qore_fifo_erase_pipe(id);
 }
 
 //! marks the descriptors to be read whose end a read has returned; returns their number

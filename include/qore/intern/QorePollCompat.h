@@ -103,6 +103,36 @@ DLLLOCAL void qore_fifo_end_read_set(int fd);
 //! Forgets that a read returned the end of the descriptor (see qore_fifo_end_read_set()) (Darwin only)
 DLLLOCAL void qore_fifo_end_read_clear(int fd);
 
+//! Returns true if a read of a File in this process has returned the end of the descriptor's named pipe, and no
+//! read has returned data from the pipe since (Darwin only)
+/** The kernel's state of the end of a named pipe is the pipe's, not the descriptor's: once a read of any of its
+    descriptors has returned the end, select(2) reports it on none of them, while read(2) of each of them returns 0
+    at once as long as the pipe has no writer (qore#8413).  qore_fifo_end_read_set() therefore also records the pipe
+    (its device, inode and creation time), and a File whose own reads have not returned the end takes the end that
+    another File has read as its own (see qore_qf_private::fifo_end_read): its reads and waits return the end then
+    unless the pipe has data at once.
+
+    A probe of the pipe with a nonblocking read cannot be used instead: on Darwin, a read of a named pipe that returns
+    nothing, also a nonblocking read that fails with EAGAIN, clears the pipe's end, and the end of a writer that
+    closes the pipe during that read is lost for every reader.  So the end that a reader in another process has read
+    is not seen.
+
+    The pipes are recorded until a read returns data from the pipe (qore_fifo_pipe_end_read_clear()), or until no
+    descriptor of the process refers to the pipe any more (qore_fifo_descriptor_closing()).
+*/
+DLLLOCAL bool qore_fifo_pipe_end_read(int fd);
+
+//! Forgets that a read returned the end of the descriptor's named pipe (see qore_fifo_pipe_end_read()) (Darwin only)
+/** Called when a read of the pipe returns data, or a nonblocking read finds that it has a writer
+*/
+DLLLOCAL void qore_fifo_pipe_end_read_clear(int fd);
+
+//! Called before a File closes the descriptor or replaces it (Darwin only)
+/** Forgets the end of the descriptor's named pipe (see qore_fifo_pipe_end_read()) if no other descriptor of the
+    process refers to the pipe; the descriptors of the process are listed only when the pipe is recorded
+*/
+DLLLOCAL void qore_fifo_descriptor_closing(int fd);
+
 //! Returns 1 if the descriptor is readable now, 0 if not, -1 with errno set for an error (Darwin only)
 /** A check with select(2) and no timeout that does not report the ends recorded with qore_fifo_end_read_set(): a
     File whose read returned the end of a named pipe uses it to tell a new writer's data from the end

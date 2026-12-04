@@ -202,7 +202,12 @@ const S_ISVTX = S_ISVTX;
     as the read starts to wait, while \c select(2) reports it; there, the reads of a named pipe or a socket wait
     until it is readable before they read it, including the reads of lines, characters and binary integers (see
     <a href="https://github.com/qoretechnologies/qore/issues/8008">issue #8008</a>).  Regular files, anonymous pipes
-    and devices are read at once.
+    and devices are read at once.  The end is returned by the reads of every file of the pipe in the process, also
+    once a read of another one has returned it, and @ref Qore::ReadOnlyFile::isDataAvailable() "isDataAvailable()"
+    reports it.  On macOS, no wait reports the end of a named pipe once a read of any of its descriptors has returned
+    it, so the end that a file of the process has read is taken as the end of the others (see
+    <a href="https://github.com/qoretechnologies/qore/issues/8413">issue #8413</a>); the end that a reader in another
+    process has read is not seen there.
 
     @anchor file_close_on_exec
     The descriptors of files opened with this class and with @ref Qore::File "File", of sockets created or accepted by

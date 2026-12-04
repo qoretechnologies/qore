@@ -1256,6 +1256,9 @@ bool qore_qf_private::classifyReadWait() const {
 }
 
 int qore_qf_private::waitReadable(ExceptionSink* xsink) const {
+    // the end that a read of another File of the pipe has returned is taken as this one's, as no wait reports it
+    // (qore#8413)
+    adoptFifoEndRead();
     if (fifo_end_read) {
         int flags = fcntl(fd, F_GETFL, 0);
         if (flags >= 0 && (flags & O_NONBLOCK)) {
