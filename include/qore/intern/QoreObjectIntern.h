@@ -764,6 +764,14 @@ public:
     static constexpr uint8_t WG_MEMBER_WRITE = WG_SHARED | WG_WATCHED | WG_REGISTERED | WG_REGISTERED_PENDING;
     //! write_gate: the bits of the object's state as an object for every Program of the process (getShareBits())
     static constexpr uint8_t WG_SHARE_BITS = WG_SHARED | WG_REGISTERED;
+    // the bits of the debugger (qore#5565) and of the shared and registered state (qore#6843, qore#6749, qore#7882)
+    // share the byte: each is a bit of its own, so that setting or clearing one never changes another (the sum of
+    // the bits equals their union only if no two of them overlap)
+    static_assert(WG_SHARED + WG_WATCHED + WG_PROCESS_CONSTANT + WG_REGISTERED + WG_REGISTERED_PENDING
+        == (WG_SHARED | WG_WATCHED | WG_PROCESS_CONSTANT | WG_REGISTERED | WG_REGISTERED_PENDING),
+        "the write_gate bits must not overlap");
+    static_assert((WG_MEMBER_WRITE & WG_PROCESS_CONSTANT) == 0 && (WG_SHARE_BITS & ~WG_MEMBER_WRITE) == 0,
+        "every share bit takes a member write off its fast path; a process constant is tested where it is written");
 
     QoreObject* obj;
 
