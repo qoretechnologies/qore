@@ -79,7 +79,6 @@ class InlineHandlerSecondRequest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script;
         string env;
         #! the lines of the tagged statements of the script
@@ -93,7 +92,6 @@ class InlineHandlerSecondRequest inherits QUnit::Test {
     constructor() : QUnit::Test("InlineHandlerSecondRequest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         script = get_script_dir() + "/second-request.q";
         list<string> lines = ReadOnlyFile::readTextFile(script).split("\n");
@@ -177,6 +175,7 @@ class InlineHandlerSecondRequest inherits QUnit::Test {
         }
         string exe = join_paths(dir.path, sprintf("second-request-O%d", opt));
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s %s -O%d -g -o %s %s 2>&1", env, qcc_bin, opt, exe, script), \rc);
         assertEq(0, rc, sprintf("qcc -O%d: exit status (output: %s)", opt, out.substr(-2000)));
         if (rc || !is_file(exe)) {
