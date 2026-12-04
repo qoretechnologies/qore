@@ -335,6 +335,10 @@ Var::Var(Var* ref, bool ro, bool is_thread_local, const char* import_as) : loc(r
         is_ref(true),
         name(import_as ? import_as : ref->name),
         typeInfo(ref->typeInfo), pub(false), is_thread_local(false) {
+    // a Program that imports a thread_local variable keeps the values of the threads (see clearLocal())
+    if (ref->is_thread_local) {
+        ref->tl_importers.fetch_add(1, std::memory_order_acq_rel);
+    }
     ref->ROreference();
     // set local reference
     val.v.setPtr(ref, ro);
@@ -700,7 +704,12 @@ void Var::del(ExceptionSink* xsink) {
 
     if (is_ref) {
         printd(4, "Var::~Var() refptr: %p\n", val.v.getPtr());
-        val.v.getPtr()->deref(xsink);
+        Var* target = val.v.getPtr();
+        if (target->is_thread_local) {
+            assert(target->tl_importers.load(std::memory_order_relaxed));
+            target->tl_importers.fetch_sub(1, std::memory_order_acq_rel);
+        }
+        target->deref(xsink);
         // clear type so no further deleting will be done
     } else {
         val.removeValue(true).discard(xsink);

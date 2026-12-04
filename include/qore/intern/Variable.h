@@ -313,6 +313,10 @@ private:
     const QoreProgram* tl_pgm = nullptr;
     //! the ID of tl_pgm, which identifies it: its address can be reused by a Program created after it was deleted
     qore_program_id_t tl_pgm_id = 0;
+    //! the number of Programs' references that import this thread_local variable (Var(Var*, ...)), see clearLocal()
+    /** Not the reference count, which other holders raise too (a data breakpoint, a comparison of one) at any time
+    */
+    std::atomic<unsigned> tl_importers{0};
 
     //! What a reference to a trusted module's public variable records about the import (qore#5664)
     struct ModuleVarImport {
@@ -496,8 +500,10 @@ public:
     DLLLOCAL void clearLocal(ExceptionSink* xsink) {
         // a thread_local variable that no other Program imports is used by no thread when its Program clears it, so
         // the values of every thread are released, while the Program can still run their destructors; the values of
-        // the other threads of an imported one are released when the last Program holding it releases it (del())
-        if (is_thread_local && reference_count() == 1) {
+        // the other threads of an imported one are released when the last Program holding it releases it (del()); the
+        // importers are counted, not the references: the reference of another holder (a data breakpoint added while
+        // the Program leaves its debugger) must not keep the values of the threads past the Program (qore#5565)
+        if (is_thread_local && !tl_importers.load(std::memory_order_acquire)) {
             write_flags |= VAR_FINALIZED;
             printd(5, "Var::clearLocal() clearing thread_local '%s' %p\n", name.c_str(), this);
             release_thread_local_var(tl_serial, xsink);
