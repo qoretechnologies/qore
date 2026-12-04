@@ -41,6 +41,27 @@
 
 struct qore_socket_private;
 
+//! Sets the host name or IP address that the certificate of the peer must be valid for (qore#3808)
+/** As SSL_set1_host(), which OpenSSL 4.0 deprecates for SSL_set1_dnsname() and SSL_set1_ipaddr() (qore#8464):
+    with OpenSSL 4.0 and later, the expected DNS names and IP addresses are cleared, then \a host is the expected IP
+    address if it parses as one and otherwise the expected DNS name, as OpenSSL 4.0's own SSL_set1_host() does; with
+    an earlier OpenSSL, SSL_set1_host() is called
+
+    @return 1 for success, 0 if \a host cannot be set
+*/
+DLLLOCAL inline int qore_ssl_set1_host(SSL* ssl, const char* host) {
+#if OPENSSL_VERSION_NUMBER >= 0x40000000L
+    (void)SSL_set1_dnsname(ssl, nullptr);
+    (void)SSL_set1_ipaddr(ssl, nullptr);
+    if (!host) {
+        return 1;
+    }
+    return SSL_set1_ipaddr(ssl, host) || SSL_set1_dnsname(ssl, host);
+#else
+    return SSL_set1_host(ssl, host);
+#endif
+}
+
 typedef enum {
     READ,
     WRITE,

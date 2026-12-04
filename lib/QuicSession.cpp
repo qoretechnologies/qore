@@ -1709,7 +1709,7 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
     // accepted, whatever host it was issued for
     if (ssl_verify_mode != SSL_VERIFY_NONE && !accept_all) {
         SSL_set_hostflags(ssl_, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-        if (!SSL_set1_host(ssl_, host)) {
+        if (!qore_ssl_set1_host(ssl_, host)) {
             xsink->raiseException("QUIC-SSL-ERROR", "failed to set the host name '%s' for certificate verification",
                 host);
             return -1;

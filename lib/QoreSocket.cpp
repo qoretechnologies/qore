@@ -7110,9 +7110,9 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
         // accepted, even if the hostname does not match; see:
         // https://gist.github.com/theopolis/aeaa8e4808f6b09328dd6996a2ed6c34
         SSL_set_hostflags(ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-        if (!SSL_set1_host(ssl, target.c_str())) {
+        if (!qore_ssl_set1_host(ssl, target.c_str())) {
             // FIXME: openssl docs do not specify what can cause the SSL_set1_host() call to fail
-            printd(0, "DEBUG: SSL_set1_host() %s failed\n", target.c_str());
+            printd(0, "DEBUG: qore_ssl_set1_host() %s failed\n", target.c_str());
         }
     }
 

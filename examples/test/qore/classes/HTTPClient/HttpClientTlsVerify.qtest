@@ -220,6 +220,7 @@ WKEuKQ7xuGuAiIESuSDBsSg=
         addTestCase("Socket CA locations", \socketTest());
         addTestCase("HTTPClient CA options", \httpClientTest());
         addTestCase("HTTPClient CA with HTTP/3", \http3Test());
+        addTestCase("certificate IP addresses over TCP and HTTP/3", \ipAddressTest());
         addTestCase("HTTP/3 session tickets", \http3TicketTest());
         addTestCase("HTTP/3 clock step back", \http3ClockStepBackTest());
         addTestCase("HttpClientIo CA options", \httpClientIoTest());
@@ -528,6 +529,48 @@ WKEuKQ7xuGuAiIESuSDBsSg=
             "timeout": 10s});
         hc.acceptAllCertificates();
         assertEq("verified", hc.get("/"));
+    }
+
+    #! A server reached at an IP address is verified against the IP addresses of its certificate (qore#8464)
+    /** OpenSSL 4.0 replaced SSL_set1_host() with SSL_set1_dnsname() and SSL_set1_ipaddr(); a target that is an IP
+        address must be accepted when the certificate is issued for it and rejected otherwise, as for a host name
+    */
+    ipAddressTest() {
+        # TCP: the certificate of the good listener is issued for 127.0.0.1 too
+        Socket s();
+        s.setSslVerifyMode(SSL_VERIFY_PEER);
+        s.setSslCaLocations(ca_file);
+        s.connectSSL("127.0.0.1:" + good_port, 10s);
+        assertEq("X509_V_OK", s.verifyPeerCertificate());
+        s.close();
+
+        s = new Socket();
+        s.setSslVerifyMode(SSL_VERIFY_PEER);
+        s.setSslCaLocations(ca_file);
+        *hash<ExceptionInfo> ex;
+        try {
+            s.connectSSL("127.0.0.1:" + wrong_port, 10s);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("SOCKET-SSL-ERROR", ex.err, "TCP wrong IP address");
+        assertRegex("IP address mismatch", ex.desc, "TCP wrong IP address");
+
+        # HTTP/3
+        HTTPClient hc({"url": "https://127.0.0.1:" + quic_good_port, "http_version": "3.0", "ssl_verify_cert": True,
+            "ssl_ca_file": ca_file, "timeout": 10s});
+        assertEq("verified", hc.get("/"), "HTTP/3 IP address");
+
+        hc = new HTTPClient({"url": "https://127.0.0.1:" + quic_wrong_port, "http_version": "3.0",
+            "ssl_verify_cert": True, "ssl_ca_file": ca_file, "timeout": 10s});
+        remove ex;
+        try {
+            hc.get("/");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("SOCKET-SSL-ERROR", ex.err, "HTTP/3 wrong IP address");
+        assertRegex("IP address mismatch", ex.desc, "HTTP/3 wrong IP address");
     }
 
     #! A QUIC connection survives the clock going back while it is open
