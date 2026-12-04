@@ -64,14 +64,12 @@ class GenericClassInitTypeParamScopeTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string dir;
     }
 
     constructor() : QUnit::Test("GenericClassInitTypeParamScope", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         dir = get_script_dir() + DirSep + "generic-class-init-type-param-scope";
 
         addTestCase("a generic class initialized while generic code is parsed has its own types in every mode",
@@ -83,6 +81,7 @@ class GenericClassInitTypeParamScopeTest inherits QUnit::Test {
         TmpDir tmp("qore-generic-class-init-type-param-scope-");
         string env = sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=5 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s",
             libqore_dir, libqore_dir);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
         foreach hash<auto> i in (Expected.pairIterator()) {
             string label = i.key;
             string file = dir + DirSep + label + ".q";
@@ -96,6 +95,9 @@ class GenericClassInitTypeParamScopeTest inherits QUnit::Test {
             assertEq(i.value, backquote(sprintf("%s %s --enable-debug --exec-mode=tiered --jit-ir-threshold=1 "
                 "--jit-jit-threshold=1 %s 2>&1", env, qore_bin, file)), label + ": tiered, promoted");
 
+            if (!qcc_bin) {
+                continue;
+            }
             foreach string opt in (("-O0", "-O3")) {
                 string exe = tmp.path + DirSep + label + opt;
                 string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,

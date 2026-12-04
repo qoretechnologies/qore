@@ -41,7 +41,6 @@ class ForeachClosureVarRecursionTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script_dir;
         string worker;
     }
@@ -49,7 +48,6 @@ class ForeachClosureVarRecursionTest inherits QUnit::Test {
     constructor() : QUnit::Test("ForeachClosureVarRecursion", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         script_dir = get_script_dir();
         worker = script_dir + DirSep + "foreach-closure-var-recursion-worker.qr";
 
@@ -78,6 +76,7 @@ class ForeachClosureVarRecursionTest inherits QUnit::Test {
         TmpDir tmp("qore-foreach-closure-var-recursion-");
         compileModule(tmp.path);
         string exe = tmp.path + DirSep + "foreach";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -o %s %s 2>&1", libqore_dir, tmp.path,
             qcc_bin, exe, worker));
         assertTrue(is_file(exe), "compiled the executable: " + out);
@@ -88,6 +87,7 @@ class ForeachClosureVarRecursionTest inherits QUnit::Test {
     #! compiles the module with qcc in the given directory
     private compileModule(string dir) {
         string qmod = dir + DirSep + ModuleName + ".qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, qmod,
             script_dir + DirSep + ModuleName + ".qm"));
         assertTrue(is_file(qmod), "compiled the module: " + out);

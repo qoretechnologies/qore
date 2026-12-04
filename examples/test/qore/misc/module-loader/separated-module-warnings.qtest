@@ -36,7 +36,6 @@ class SeparatedModuleWarningsTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         int seq = 0;
     }
@@ -44,8 +43,6 @@ class SeparatedModuleWarningsTest inherits QUnit::Test {
     constructor() : QUnit::Test("SeparatedModuleWarningsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("the module loader parses each file with the warning mask of the .qm file", \loaderModern());
         addTestCase("a warning disabled in the .qm file stays disabled in the module loader", \loaderQmDisabled());
@@ -189,6 +186,7 @@ class SeparatedModuleWarningsTest inherits QUnit::Test {
 
     #! runs qcc with the given arguments and returns its output
     private string qcc(string args) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s %s %s 2>&1", libqore_dir, libqore_dir,
             qcc_bin, QccOpts, args));
     }

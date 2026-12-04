@@ -86,14 +86,12 @@ class DeletedProgramTypesTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string probes;
     }
 
     constructor() : QUnit::Test("DeletedProgramTypes", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         probes = ReadOnlyFile::readTextFile(get_script_dir() + DirSep + "deleted-program-types" + DirSep
             + "probes.q");
 
@@ -186,6 +184,7 @@ class DeletedProgramTypesTest inherits QUnit::Test {
 
         string env = sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=5 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s",
             libqore_dir, libqore_dir);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
         foreach string file in (top, child) {
             string label = basename(file);
             foreach string mode in (ExecModes) {
@@ -198,6 +197,9 @@ class DeletedProgramTypesTest inherits QUnit::Test {
             assertEq(Expected, backquote(sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 "
                 "--jit-jit-threshold=1 %s 2>&1", env, qore_bin, file)), label + ": tiered, promoted");
 
+            if (!qcc_bin) {
+                continue;
+            }
             foreach string opt in (("-O0", "-O3")) {
                 string exe = file + opt;
                 string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
@@ -393,6 +395,7 @@ class DeletedProgramTypesTest inherits QUnit::Test {
         foreach string name in (modules) {
             string qmod = tmp.path + DirSep + name + ".qmod";
             int status;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s --module -o %s %s/%s.qm 2>&1", env,
                 compile_path, qcc_bin, qmod, dir, name), \status);
             assertEq(0, status, out);

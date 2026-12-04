@@ -33,7 +33,6 @@
 class AOTNumberPrecisionTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
 
         #! Shapes that reach a serialized number by a different route in the object.
@@ -97,8 +96,6 @@ printf(\"prec-default=%d\\n\", (1n).prec());
     constructor() : QUnit::Test("AOTNumberPrecisionTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("an AOT-folded number equals the same value computed at run time",
             \testFoldedNumberEqualsRuntimeValue());
@@ -129,6 +126,7 @@ printf(\"prec-default=%d\\n\", (1n).prec());
 
     #! Compiles the probe with ordinary optimized qcc and returns the executable's output.
     private string runAot(string source, string out) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile = run(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -o %s %s",
             libqore_dir, libqore_dir, qcc_bin, out, source));
         assertTrue(is_file(out), "the probe compiles to an AOT executable: " + compile);
@@ -161,6 +159,7 @@ foreach number n in (values()) {
         string env = sprintf("QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s", tmp.path, libqore_dir);
         string expected = run(sprintf("%s %s -b --exec-mode=ast %s", env, qore_bin, probe));
         assertEq(8, split("\n", trim(expected)).size(), expected);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string output = run(sprintf("%s %s -m --aot-metadata-compression=none -o %s %s",
             env, qcc_bin, artifact, module));
         assertTrue(is_file(artifact), output);
