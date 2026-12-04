@@ -1533,6 +1533,24 @@ DLLLOCAL extern QoreClass* QC_PSEUDONOTHING;
 
 DLLLOCAL bool node_has_effect(const AbstractQoreNode* n);
 
+//! Installs the C locale on the calling thread for the lifetime of the object, where uselocale() is available
+/** uselocale() is per-thread, so unlike setlocale() this cannot disturb any other thread; the C library and MPFR
+    functions that format or parse numbers with the decimal point of the locale use \c '.' while it is installed,
+    whatever locale an embedding application or a module has set (issue 1556, qore#8421).
+*/
+class QoreClassicLocaleHelper {
+public:
+    DLLLOCAL QoreClassicLocaleHelper();
+    DLLLOCAL ~QoreClassicLocaleHelper();
+
+    DLLLOCAL QoreClassicLocaleHelper(const QoreClassicLocaleHelper&) = delete;
+    DLLLOCAL QoreClassicLocaleHelper& operator=(const QoreClassicLocaleHelper&) = delete;
+
+private:
+    //! the locale of the thread before, as a locale_t, or nullptr if none was installed
+    void* prev = nullptr;
+};
+
 DLLLOCAL QoreString* q_fix_decimal(QoreString* str, size_t offset);
 DLLLOCAL QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset);
 

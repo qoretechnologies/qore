@@ -397,6 +397,9 @@ struct qore_number_private : public qore_number_private_intern {
         would be longer than INT_MAX characters
     */
     DLLLOCAL int sprintf(QoreString& str, const char* fmt) const {
+        // MPFR and the C library write the decimal point of the locale: an embedding application or a module can set
+        // one that is not '.' with setlocale() (qore#8421)
+        QoreClassicLocaleHelper classic;
 #ifdef HAVE_MPFR_SPRINTF
         //printd(5, "qore_number_private::sprintf() fmt: '%s'\n", fmt);
         int len = mpfr_snprintf(0, 0, fmt, num);

@@ -64,6 +64,7 @@
 #  define QORE_ASSERT_MUTABLE(self) ((void)0)
 #endif
 #include <cerrno>
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <iconv.h>
@@ -2319,15 +2320,19 @@ QoreString::QoreString(double f) : priv(new qore_string_private) {
     priv->allocated = MAX_FLOAT_STRING_LEN + 1;
     priv->ownedBuffer() = qore_string_ctor_alloc(priv, sizeof(char) * priv->allocated);
     priv->sb.sync(priv->allocated);
-    priv->len = ::snprintf(priv->ownedBuffer(), MAX_FLOAT_STRING_LEN, "%.9g", f);
     if (std::isnan(f)) [[unlikely]] {
         // the C library of macOS writes a negative NaN without its sign; glibc writes it (see q_concat_float())
         priv->len = ::snprintf(priv->ownedBuffer(), MAX_FLOAT_STRING_LEN, "%s", std::signbit(f) ? "-nan" : "nan");
+    } else {
+        // as "%.9g" in the C locale: the decimal point does not depend on the locale (issue 1556, qore#8421)
+        std::to_chars_result rv = std::to_chars(priv->ownedBuffer(), priv->ownedBuffer() + MAX_FLOAT_STRING_LEN, f,
+            std::chars_format::general, 9);
+        assert(rv.ec == std::errc());
+        *rv.ptr = '\0';
+        priv->len = rv.ptr - priv->ownedBuffer();
     }
-    // snprintf() always terminates the string
     priv->encoding = QCS_DEFAULT;
-    // issue 1556: external modules that call setlocale() can change
-    // the decimal point character used here from '.' to ','
+    // concatenates ".0" to a value without a decimal point or an exponent
     q_fix_decimal(this, 0);
 }
 

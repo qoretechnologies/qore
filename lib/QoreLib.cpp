@@ -66,12 +66,14 @@
 #include <cinttypes>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <climits>
 #include <clocale>
 #include <cstring>
 #include <ctime>
 #include <locale>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -4228,42 +4230,56 @@ static locale_t q_get_classic_locale() {
     static locale_t classic = newlocale(LC_ALL_MASK, "C", (locale_t)0);
     return classic;
 }
-
-//! Installs the classic locale on the calling thread for the lifetime of the object.
-/** uselocale() is per-thread, so unlike setlocale() this cannot disturb any other thread.
-*/
-class QoreClassicLocaleHelper {
-public:
-    DLLLOCAL QoreClassicLocaleHelper() {
-        locale_t classic = q_get_classic_locale();
-        if (classic != (locale_t)0) {
-            prev = uselocale(classic);
-        }
-    }
-
-    DLLLOCAL ~QoreClassicLocaleHelper() {
-        if (prev != (locale_t)0) {
-            uselocale(prev);
-        }
-    }
-
-    DLLLOCAL QoreClassicLocaleHelper(const QoreClassicLocaleHelper&) = delete;
-    DLLLOCAL QoreClassicLocaleHelper& operator=(const QoreClassicLocaleHelper&) = delete;
-
-private:
-    locale_t prev = (locale_t)0;
-};
 #endif
+
+QoreClassicLocaleHelper::QoreClassicLocaleHelper() {
+#ifdef HAVE_USELOCALE
+    locale_t classic = q_get_classic_locale();
+    if (classic != (locale_t)0) {
+        prev = static_cast<void*>(uselocale(classic));
+    }
+#endif
+}
+
+QoreClassicLocaleHelper::~QoreClassicLocaleHelper() {
+#ifdef HAVE_USELOCALE
+    if (prev) {
+        uselocale(static_cast<locale_t>(prev));
+    }
+#endif
+}
+
+QoreString& q_concat_float_g(QoreString& str, double f, int precision) {
+    if (std::isnan(f)) [[unlikely]] {
+        // written here so that the text of a NaN does not depend on the C++ library
+        str.concat(std::signbit(f) ? "-nan" : "nan");
+        return str;
+    }
+    if (precision < 0) {
+        precision = 6;
+    }
+    // "%.*g" writes at most the significant digits, a sign, a decimal point and an exponent ("e-308")
+    size_t size = static_cast<size_t>(precision) + 16;
+    char small[64];
+    std::unique_ptr<char[]> large;
+    char* buf = small;
+    if (size > sizeof(small)) {
+        large.reset(new char[size]);
+        buf = large.get();
+    }
+    std::to_chars_result rv = std::to_chars(buf, buf + size, f, std::chars_format::general, precision);
+    assert(rv.ec == std::errc());
+    str.concat(buf, rv.ptr - buf);
+    return str;
+}
 
 double q_strtod(const char* str) {
     if (!str) {
         return 0.0;
     }
-#ifdef HAVE_USELOCALE
     // an external module or embedding application that called setlocale() must not be able to
     // change the decimal point character this conversion accepts (issue 1556)
     QoreClassicLocaleHelper classic;
-#endif
     // strtod() is used rather than a std::istringstream extraction because the set of characters
     // the stream's num_get facet accumulates before conversion is implementation-defined, and
     // libstdc++ and libc++ disagree on it: "1x" converted to 1.0 on one and 0.0 on the other,
@@ -4628,7 +4644,8 @@ double qore_plus_equals_nonfloat_float_operand(const QoreValue v) {
     if (v.isShortString()) {
         char buf[8];
         v.getShortString(buf);
-        return strtod(buf, nullptr);
+        // as for a string node: the decimal point does not depend on the locale (qore#8421)
+        return q_strtod(buf);
     }
     if (v.isFloat()) {
         return v.getDouble();
@@ -5685,9 +5702,12 @@ QoreString& q_concat_float_printf(QoreString& str, const char* fmt, double f) {
 
 QoreString& q_concat_float(QoreString& str, double f) {
     size_t offset = str.size();
-    q_concat_float_printf(str, "%.9g", f);
-    // issue 1556: external modules that call setlocale() can change the decimal point character from '.' to ','
-    q_fix_decimal(&str, offset);
+    // the decimal point does not depend on the locale (issue 1556, qore#8421)
+    q_concat_float_g(str, f, 9);
+    // concatenate ".0" to a value without a decimal point or an exponent, as q_fix_decimal() does
+    if (!strchrs(str.c_str() + offset, ".e")) {
+        str.concat(".0");
+    }
     return str;
 }
 
