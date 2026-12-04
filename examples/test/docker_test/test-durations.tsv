@@ -3407,7 +3407,10 @@ examples/test/qore/security/sandbox-uncontrolled-api-refusal.qtest	2.0	2.0	-	3.0
 examples/test/qore/security/sandbox-unix-path-length.qtest	0.0	1.0	-	0.0	1.0	0.0	-	0.0	-	0.0	0.0
 examples/test/qore/security/sandbox-unix-socket-pinned.qtest	0.0	0.0	-	0.0	0.0	0.0	-	0.0	-	0.0	0.0
 examples/test/qore/security/sandboxed-encoding-registry.qtest	0.0	1.0	-	0.0	1.0	-	-	0.0	-	1.0	0.0
-examples/test/qore/security/sandboxed-exception-report.qtest	47.0	40.0	-	-	-	24.0	-	-	-	61.0	56.0
+examples/test/qore/security/SandboxedExceptionReport-1.qtest	12.0	10.0	-	-	-	6.0	-	-	-	15.0	14.0
+examples/test/qore/security/SandboxedExceptionReport-2.qtest	12.0	10.0	-	-	-	6.0	-	-	-	15.0	14.0
+examples/test/qore/security/SandboxedExceptionReport-3.qtest	12.0	10.0	-	-	-	6.0	-	-	-	15.0	14.0
+examples/test/qore/security/SandboxedExceptionReport-4.qtest	12.0	10.0	-	-	-	6.0	-	-	-	15.0	14.0
 examples/test/qore/security/shared-object/shared-object-cross-module.qtest	2.0	1.0	-	-	-	1.0	-	-	-	1.0	1.0
 examples/test/qore/security/shared-object/shared-object-external-members.qtest	2.0	1.0	-	-	-	1.0	-	-	-	1.0	2.0
 examples/test/qore/security/shared-object/shared-object-scope-frames.qtest	2.0	3.0	-	-	-	2.0	-	-	-	4.0	2.0
