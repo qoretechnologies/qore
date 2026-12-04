@@ -33,10 +33,12 @@
 #include "qore/intern/qore_date_private.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <charconv>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <sys/time.h>
 
 const char *STATIC_UTC = "UTC";
@@ -98,6 +100,124 @@ static bool is_utc_designator(char c) {
     return c == 'Z' || c == 'z';
 }
 
+//! The most bytes of a date or duration string that an INVALID-DATE message quotes (qore#8401)
+static constexpr size_t QORE_DATE_ERROR_INPUT_MAX = 64;
+//! The most bytes of a date or duration string that are read for an INVALID-DATE message: those quoted, and the rest
+//! of a character that the bound splits
+static constexpr size_t QORE_DATE_ERROR_INPUT_READ = QORE_DATE_ERROR_INPUT_MAX + 3;
+
+//! Appends a byte of the input to a quote in an error message: a printable ASCII character as it is (a quote or a
+//! backslash escaped with a backslash), a control character, DEL or a byte that is not ASCII as \\xNN
+static void append_date_error_byte(std::string& out, unsigned char c) {
+    if (c == '\'' || c == '\\') {
+        out += '\\';
+        out += static_cast<char>(c);
+    } else if (c < 0x20 || c >= 0x7f) {
+        static constexpr char hex[] = "0123456789abcdef";
+        out += "\\x";
+        out += hex[c >> 4];
+        out += hex[c & 0xf];
+    } else {
+        out += static_cast<char>(c);
+    }
+}
+
+//! Returns the length of the well-formed UTF-8 character (RFC 3629) of more than one byte at the start of \a str,
+//! which has \a avail bytes, or 0 if there is none there
+static size_t date_error_utf8_char_len(const unsigned char* str, size_t avail) {
+    unsigned char c = str[0];
+    size_t k;
+    // the range of the byte after the lead byte, which excludes overlong forms, surrogates and code points past
+    // U+10FFFF
+    unsigned char lo = 0x80, hi = 0xbf;
+    if (c >= 0xc2 && c <= 0xdf) {
+        k = 2;
+    } else if (c >= 0xe0 && c <= 0xef) {
+        k = 3;
+        if (c == 0xe0) {
+            lo = 0xa0;
+        } else if (c == 0xed) {
+            hi = 0x9f;
+        }
+    } else if (c >= 0xf0 && c <= 0xf4) {
+        k = 4;
+        if (c == 0xf0) {
+            lo = 0x90;
+        } else if (c == 0xf4) {
+            hi = 0x8f;
+        }
+    } else {
+        return 0;
+    }
+    if (k > avail || str[1] < lo || str[1] > hi) {
+        return 0;
+    }
+    for (size_t i = 2; i < k; ++i) {
+        if ((str[i] & 0xc0) != 0x80) {
+            return 0;
+        }
+    }
+    return k;
+}
+
+//! Returns the quote of a date or duration string for an INVALID-DATE message: the string in single quotes, or, if it
+//! is longer than QORE_DATE_ERROR_INPUT_MAX bytes, its bytes up to the bound, without a character that the bound
+//! would split, followed by "..." and the length of the string, so that the size of the message does not depend on
+//! the size of the input (qore#8401)
+/** A well-formed UTF-8 character is quoted as it is, and any other byte as append_date_error_byte() gives it, so
+    that the message is valid UTF-8 whatever the encoding of the string (an ASCII-compatible encoding is parsed
+    without conversion).
+
+    @param str the string, of which at least the first min(\a len, QORE_DATE_ERROR_INPUT_READ) bytes are readable
+    @param len the length of the string in bytes
+*/
+static std::string date_error_input(const char* str, size_t len) {
+    const unsigned char* s = reinterpret_cast<const unsigned char*>(str);
+    size_t limit = std::min(len, QORE_DATE_ERROR_INPUT_MAX);
+    // the bytes that can be read to find a character that the bound splits
+    size_t avail = std::min(len, QORE_DATE_ERROR_INPUT_READ);
+    std::string out;
+    out.reserve(limit * 4 + 40);
+    out += '\'';
+    size_t i = 0;
+    while (i < limit) {
+        size_t k = s[i] > 0x7f ? date_error_utf8_char_len(s + i, limit - i) : 0;
+        if (k) {
+            out.append(str + i, k);
+            i += k;
+            continue;
+        }
+        // a byte that starts a character that the bound splits ends the quote
+        if (s[i] > 0x7f && limit < len && date_error_utf8_char_len(s + i, avail - i) > 0) {
+            break;
+        }
+        append_date_error_byte(out, s[i]);
+        ++i;
+    }
+    out += '\'';
+    if (i < len) {
+        out += "... (";
+        out += std::to_string(len);
+        out += " bytes)";
+    }
+    return out;
+}
+
+//! Returns the quote of a date or duration string for an INVALID-DATE message (see date_error_input(const char*,
+//! size_t))
+static std::string date_error_input(const char* str) {
+    return date_error_input(str, strlen(str));
+}
+
+//! Returns the quote of one byte of a date or duration string for an INVALID-DATE message (see
+//! append_date_error_byte()): a byte that is not ASCII, as part of a character, is escaped
+static std::string date_error_char(char c) {
+    std::string out(1, '\'');
+    append_date_error_byte(out, static_cast<unsigned char>(c));
+    out += '\'';
+    return out;
+}
+
 //! Returns true if a zone designator starts at the position: the UTC designator, a UTC offset, \c UTC or \c GMT,
 //! also after a space
 static bool is_zone_start(const char* p) {
@@ -126,9 +246,11 @@ static int read_utc_offset(const char* str, const char*& p, bool allow_seconds, 
     if (!isdigit(*p)) {
         if (xsink) {
             if (*p) {
-                xsink->raiseException("INVALID-DATE", "cannot parse date/time string '%s'; encountered unknown char '%c' when parsing the UTC offset", str, *p);
+                xsink->raiseException("INVALID-DATE", "cannot parse date/time string %s; encountered unknown char "
+                    "%s when parsing the UTC offset", date_error_input(str).c_str(), date_error_char(*p).c_str());
             } else {
-                xsink->raiseException("INVALID-DATE", "cannot parse date/time string '%s'; encountered end of data when parsing the UTC offset", str);
+                xsink->raiseException("INVALID-DATE", "cannot parse date/time string %s; encountered end of data "
+                    "when parsing the UTC offset", date_error_input(str).c_str());
             }
         }
         return -1;
@@ -155,9 +277,12 @@ static int read_utc_offset(const char* str, const char*& p, bool allow_seconds, 
                 const char* what = i ? "seconds" : "minutes";
                 if (xsink) {
                     if (*q) {
-                        xsink->raiseException("INVALID-DATE", "cannot parse date/time string '%s'; encountered unknown char '%c' when parsing the UTC offset %s", str, *q, what);
+                        xsink->raiseException("INVALID-DATE", "cannot parse date/time string %s; encountered "
+                            "unknown char %s when parsing the UTC offset %s",
+                            date_error_input(str).c_str(), date_error_char(*q).c_str(), what);
                     } else {
-                        xsink->raiseException("INVALID-DATE", "cannot parse date/time string '%s'; encountered end of data when parsing the UTC offset %s", str, what);
+                        xsink->raiseException("INVALID-DATE", "cannot parse date/time string %s; encountered end of "
+                            "data when parsing the UTC offset %s", date_error_input(str).c_str(), what);
                     }
                 }
                 return -1;
@@ -166,9 +291,9 @@ static int read_utc_offset(const char* str, const char*& p, bool allow_seconds, 
         }
         if (i && !allow_seconds) {
             if (xsink) {
-                xsink->raiseException("INVALID-DATE", "cannot parse date/time string '%s'; a UTC offset after a date "
+                xsink->raiseException("INVALID-DATE", "cannot parse date/time string %s; a UTC offset after a date "
                     "without a time has only hours and minutes, as in ISO 8601 and RFC 3339; a seconds part there can "
-                    "only be a time without its separator", str);
+                    "only be a time without its separator", date_error_input(str).c_str());
             }
             return -1;
         }
@@ -263,7 +388,8 @@ static int read_date_suffix(const char* str, const char* p, bool after_time, con
     }
     if (*p) {
         if (xsink) {
-            xsink->raiseException("INVALID-DATE", "cannot parse date/time string '%s'; encountered unknown char '%c'", str, *p);
+            xsink->raiseException("INVALID-DATE", "cannot parse date/time string %s; encountered unknown char %s",
+                date_error_input(str).c_str(), date_error_char(*p).c_str());
         }
         return -1;
     }
@@ -421,11 +547,11 @@ static int add_duration_value(int& field, int64 val) {
 static int duration_error(ExceptionSink* xsink, const char* str, const char* p, const char* what) {
     if (xsink) {
         if (*p) {
-            xsink->raiseException("INVALID-DATE", "cannot parse ISO 8601 duration string '%s' at offset %d (char "
-                "'%c'): %s", str, static_cast<int>(p - str), *p, what);
+            xsink->raiseException("INVALID-DATE", "cannot parse ISO 8601 duration string %s at offset %d (char "
+                "%s): %s", date_error_input(str).c_str(), static_cast<int>(p - str), date_error_char(*p).c_str(), what);
         } else {
-            xsink->raiseException("INVALID-DATE", "cannot parse ISO 8601 duration string '%s' at the end of the "
-                "string: %s", str, what);
+            xsink->raiseException("INVALID-DATE", "cannot parse ISO 8601 duration string %s at the end of the "
+                "string: %s", date_error_input(str).c_str(), what);
         }
     }
     return -1;
@@ -690,15 +816,16 @@ static bool try_parse_rfc7231(const char* str, qore_absolute_time& target, Excep
     int month = month_ix + 1;  // month_ix is 0-based
     if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) {
         if (xsink) {
-            xsink->raiseException("INVALID-DATE", "RFC 7231 date '%s' has invalid field values", str);
+            xsink->raiseException("INVALID-DATE", "RFC 7231 date %s has invalid field values",
+                date_error_input(str).c_str());
         }
         target.set((const AbstractQoreZoneInfo*)nullptr, 0, 0);
         return true;
     }
     if (day > qore_date_info::getLastDayOfMonth(month, year)) {
         if (xsink) {
-            xsink->raiseException("INVALID-DATE", "RFC 7231 date '%s': day %d exceeds days in month %d/%d",
-                str, day, month, year);
+            xsink->raiseException("INVALID-DATE", "RFC 7231 date %s: day %d exceeds days in month %d/%d",
+                date_error_input(str).c_str(), day, month, year);
         }
         target.set((const AbstractQoreZoneInfo*)nullptr, 0, 0);
         return true;
@@ -761,8 +888,10 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
 
     // we need at least YYYYMMDD
     if (len < 8) {
-        if (xsink)
-            xsink->raiseException("INVALID-DATE", "date '%s' is too short; need at least 8 digits for a date/time value (ex: YYYYMMDD)", str);
+        if (xsink) {
+            xsink->raiseException("INVALID-DATE", "date %s is too short; need at least 8 digits for a date/time "
+                "value (ex: YYYYMMDD)", date_error_input(str).c_str());
+        }
         set(n_zone, 0, 0);
         return;
     }
@@ -802,8 +931,8 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
     int year;
     if (count < 4 || (signed_year && !needs_sep) || (needs_sep && overflow)) {
         if (xsink) {
-            xsink->raiseException("INVALID-DATE", "date '%s': invalid calendar year; expected at least four "
-                "digits within %d to %d, with separators for signed or extended years", str,
+            xsink->raiseException("INVALID-DATE", "date %s: invalid calendar year; expected at least four "
+                "digits within %d to %d, with separators for signed or extended years", date_error_input(str).c_str(),
                 std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
         }
         set(n_zone, 0, 0);
@@ -820,27 +949,33 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
 
     int month = get_uint(p, 2);
     if (month < 0) {
-        if (xsink)
-            xsink->raiseException("INVALID-DATE", "date '%s': cannot parse month value; expecting 1 - 12 inclusive", str);
+        if (xsink) {
+            xsink->raiseException("INVALID-DATE", "date %s: cannot parse month value; expecting 1 - 12 inclusive",
+                date_error_input(str).c_str());
+        }
         set(n_zone, year, 1, 1, 0, 0, 0, 0);
         return;
     }
 
     if (xsink && (month < 1 || month > 12)) {
-        xsink->raiseException("INVALID-DATE", "date '%s' provides an invalid month value: %d; expecting 1 - 12 inclusive", str, month);
+        xsink->raiseException("INVALID-DATE", "date %s provides an invalid month value: %d; expecting 1 - 12 inclusive",
+            date_error_input(str).c_str(), month);
         set(n_zone, year, month, 1, 0, 0, 0, 0);
         return;
     }
 
     if (needs_sep) {
-        if (*p == '-')
+        if (*p == '-') {
             ++p;
-        else {
+        } else {
             if (xsink) {
-                if (*p)
-                    xsink->raiseException("INVALID-DATE", "cannot parse date string '%s'; encountered unknown char '%c'", str, *p);
-                else
-                    xsink->raiseException("INVALID-DATE", "cannot parse date string '%s'; encountered end of data after month", str);
+                if (*p) {
+                    xsink->raiseException("INVALID-DATE", "cannot parse date string %s; encountered unknown char %s",
+                        date_error_input(str).c_str(), date_error_char(*p).c_str());
+                } else {
+                    xsink->raiseException("INVALID-DATE", "cannot parse date string %s; encountered end of data "
+                        "after month", date_error_input(str).c_str());
+                }
             }
 
             set(n_zone, year, month, 1, 0, 0, 0, 0);
@@ -850,8 +985,9 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
 
     int day = get_uint(p, 2);
     if (day < 0) {
-        if (xsink)
-            xsink->raiseException("INVALID-DATE", "date '%s': cannot parse day value", str);
+        if (xsink) {
+            xsink->raiseException("INVALID-DATE", "date %s: cannot parse day value", date_error_input(str).c_str());
+        }
         set(n_zone, year, month, 1, 0, 0, 0, 0);
         return;
     }
@@ -861,16 +997,16 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
         if (day < 1) {
             // check how many days in the given month
             int dom = qore_date_info::getLastDayOfMonth(month, year);
-            xsink->raiseException("INVALID-DATE", "date '%s' provides an invalid day of the month: %d; " \
-                "%04d-%02d has %d days", str, day, year, month, dom);
+            xsink->raiseException("INVALID-DATE", "date %s provides an invalid day of the month: %d; " \
+                "%04d-%02d has %d days", date_error_input(str).c_str(), day, year, month, dom);
             set(n_zone, year, month, day, 0, 0, 0, 0);
             return;
         } else if (day > 28) {
             // check how many days in the given month
             int dom = qore_date_info::getLastDayOfMonth(month, year);
             if (day > dom) {
-                xsink->raiseException("INVALID-DATE", "date '%s' provides an invalid day of the month: %d; " \
-                    "%04d-%02d has %d days", str, day, year, month, dom);
+                xsink->raiseException("INVALID-DATE", "date %s provides an invalid day of the month: %d; " \
+                    "%04d-%02d has %d days", date_error_input(str).c_str(), day, year, month, dom);
                 set(n_zone, year, month, day, 0, 0, 0, 0);
                 return;
             }
@@ -901,7 +1037,8 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
     int hour = get_uint(p, 2);
     assert(hour >= 0);
     if (xsink && hour > 23) {
-        xsink->raiseException("INVALID-DATE", "date '%s' provides an invalid hour value: %d; expecting 0 - 23 inclusive", str, hour);
+        xsink->raiseException("INVALID-DATE", "date %s provides an invalid hour value: %d; expecting 0 - 23 inclusive",
+            date_error_input(str).c_str(), hour);
         set(n_zone, year, month, day, hour, 0, 0, 0);
         return;
     }
@@ -922,14 +1059,16 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
         minute = get_uint(p, 2);
         if (minute < 0) {
             if (xsink) {
-                xsink->raiseException("INVALID-DATE", "date '%s': cannot parse minute value; expecting 0 - 59 inclusive", str);
+                xsink->raiseException("INVALID-DATE", "date %s: cannot parse minute value; expecting 0 - 59 inclusive",
+                    date_error_input(str).c_str());
             }
             set(n_zone, year, month, day, hour, 0, 0, 0);
             return;
         }
 
         if (xsink && minute > 59) {
-            xsink->raiseException("INVALID-DATE", "date '%s' provides an invalid minute value: %d; expecting 0 - 59 inclusive", str, minute);
+            xsink->raiseException("INVALID-DATE", "date %s provides an invalid minute value: %d; expecting 0 - 59 "
+                "inclusive", date_error_input(str).c_str(), minute);
             set(n_zone, year, month, day, hour, minute, 0, 0);
             return;
         }
@@ -943,13 +1082,15 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
             second = get_uint(p, 2);
             if (second < 0) {
                 if (xsink) {
-                    xsink->raiseException("INVALID-DATE", "date '%s': cannot parse second value; expecting 0 - 59 inclusive", str);
+                    xsink->raiseException("INVALID-DATE", "date %s: cannot parse second value; expecting 0 - 59 "
+                        "inclusive", date_error_input(str).c_str());
                 }
                 set(n_zone, year, month, day, hour, minute, 0, 0);
                 return;
             }
             if (xsink && second > 59) {
-                xsink->raiseException("INVALID-DATE", "date '%s' provides an invalid second value: %d; expecting 0 - 59 inclusive", str, second);
+                xsink->raiseException("INVALID-DATE", "date %s provides an invalid second value: %d; expecting 0 - "
+                    "59 inclusive", date_error_input(str).c_str(), second);
                 set(n_zone, year, month, day, hour, minute, second, 0);
                 return;
             }
@@ -964,9 +1105,12 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
         if (!isdigit(*p)) {
             if (xsink) {
                 if (*p) {
-                    xsink->raiseException("INVALID-DATE", "cannot parse date/time string '%s'; encountered unknown char '%c' when parsing microseconds", str, *p);
+                    xsink->raiseException("INVALID-DATE", "cannot parse date/time string %s; encountered unknown "
+                        "char %s when parsing microseconds",
+                        date_error_input(str).c_str(), date_error_char(*p).c_str());
                 } else {
-                    xsink->raiseException("INVALID-DATE", "cannot parse date/time string '%s'; encountered end of data after decimal point", str);
+                    xsink->raiseException("INVALID-DATE", "cannot parse date/time string %s; encountered end of "
+                        "data after decimal point", date_error_input(str).c_str());
                 }
             }
             set(n_zone, year, month, day, hour, minute, second, 0);
@@ -2369,8 +2513,7 @@ void qore_date_private::format(QoreString &str, const char *fmt) const {
                                 // trim trailing zeros
                                 str.trim_trailing("0");
                                 str.concat('S');
-                            }
-                            else if (i.second) {
+                            } else if (i.second) {
                                 str.sprintf("%dS", i.second);
                             }
                         }
@@ -2385,8 +2528,7 @@ void qore_date_private::format(QoreString &str, const char *fmt) const {
                 int wk, wd;
                 if (!relative) {
                     d.abs.getISOWeek(yr, wk, wd);
-                }
-                else {
+                } else {
                     yr = 0;
                     wk = 0;
                     wd = 0;
@@ -2430,8 +2572,7 @@ void qore_date_private::format(QoreString &str, const char *fmt) const {
                 if (s[1] == 'm') {
                     str.sprintf("%02d", i.minute);
                     s++;
-                }
-                else if (s[1] == 's') {
+                } else if (s[1] == 's') {
                     str.sprintf("%03d", i.us / 1000);
                     s++;
                 }
@@ -2450,8 +2591,7 @@ void qore_date_private::format(QoreString &str, const char *fmt) const {
                 if (s[1] == 'u') {
                     str.sprintf("%03d", i.us / 1000);
                     s++;
-                }
-                else if (s[1] == 's') {
+                } else if (s[1] == 's') {
                     str.sprintf("%06d", i.us);
                     s++;
                 }
@@ -2621,12 +2761,17 @@ int qore_relative_time::setIso8601Impl(const char* str, ExceptionSink* xsink) {
 
         if (comp >= QDC_HOUR && !time) {
             // the string with the time designator where it is missing, as a hint
+            // (quoted as the string itself: a bounded prefix, qore#8401); only the bytes that the quote can include
+            // are copied
+            size_t num_len = strlen(num);
+            size_t hint_len = (num - str) + 1 + num_len;
+            std::string hint(str, std::min(static_cast<size_t>(num - str), QORE_DATE_ERROR_INPUT_READ));
+            if (hint.size() < QORE_DATE_ERROR_INPUT_READ) {
+                hint += 'T';
+                hint.append(num, std::min(num_len, QORE_DATE_ERROR_INPUT_READ - hint.size()));
+            }
             QoreStringMaker what("the time component '%c' must follow the time designator 'T', as in ISO 8601 "
-                "(ex: '", c);
-            what.concat(str, num - str);
-            what.concat('T');
-            what.concat(num);
-            what.concat("')");
+                "(ex: %s)", c, date_error_input(hint.data(), hint_len).c_str());
             return duration_error(xsink, str, p, what.c_str());
         }
         if (comp < QDC_HOUR && time) {

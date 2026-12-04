@@ -3418,9 +3418,27 @@ static QORE_INTERN_NOINLINE void qore_ir_checked_drain_innermost_temp_scope(IRVa
 }
 #endif
 
-static void cleanupValues(IRValueSlots& values, IRCleanupSlots& cleanup,
+static QORE_INTERN_NOINLINE void cleanupValuesIntern(IRValueSlots& values, IRCleanupSlots& cleanup,
+        ExceptionSink* xsink, bool no_throw, std::vector<std::string>* cleanup_log,
+        const std::vector<uint32_t>* release_groups);
+
+//! Releases the temporaries of a frame (cleanupValuesIntern()); a frame with none, as at the end of most calls, returns
+//! before the frame of the release, whose stack protector and optional sink cost every call (qore#8295)
+/** With no entry and no slot-owned entry, the release changes nothing: the exception order and the clear of an empty
+    cleanup vector are no-ops
+*/
+static QORE_INTERN_NOINLINE void cleanupValues(IRValueSlots& values, IRCleanupSlots& cleanup,
         ExceptionSink* xsink, bool no_throw, std::vector<std::string>* cleanup_log,
         const std::vector<uint32_t>* release_groups = nullptr) {
+    if (cleanup.empty() && cleanup.slotOwnedEntries().empty()) {
+        return;
+    }
+    cleanupValuesIntern(values, cleanup, xsink, no_throw, cleanup_log, release_groups);
+}
+
+static QORE_INTERN_NOINLINE void cleanupValuesIntern(IRValueSlots& values, IRCleanupSlots& cleanup,
+        ExceptionSink* xsink, bool no_throw, std::vector<std::string>* cleanup_log,
+        const std::vector<uint32_t>* release_groups) {
     // an exception leaving the function releases each statement's temporaries as the AST interpreter unwinds them
     if (no_throw && release_groups) {
         cleanup.orderForException(0, *release_groups);
@@ -3753,8 +3771,21 @@ static void qore_ir_release_unwound_scope_locals(const IRScopeEntry& scope, Exce
         scope.pre_instantiated, xsink);
 }
 
-static void cleanupInstantiatedLocals(const std::vector<const LocalVar*>& locals_ordered, ExceptionSink* xsink,
-        const IRPreInstantiated* pre_instantiated = nullptr) {
+static QORE_INTERN_NOINLINE void cleanupInstantiatedLocalsIntern(const std::vector<const LocalVar*>& locals_ordered,
+        ExceptionSink* xsink, const IRPreInstantiated* pre_instantiated);
+
+//! Uninstantiates the locals that a frame instantiated (cleanupInstantiatedLocalsIntern()); a frame with none returns
+//! before the frame of the loop (qore#8295)
+static QORE_INTERN_NOINLINE void cleanupInstantiatedLocals(const std::vector<const LocalVar*>& locals_ordered,
+        ExceptionSink* xsink, const IRPreInstantiated* pre_instantiated = nullptr) {
+    if (locals_ordered.empty()) {
+        return;
+    }
+    cleanupInstantiatedLocalsIntern(locals_ordered, xsink, pre_instantiated);
+}
+
+static QORE_INTERN_NOINLINE void cleanupInstantiatedLocalsIntern(const std::vector<const LocalVar*>& locals_ordered,
+        ExceptionSink* xsink, const IRPreInstantiated* pre_instantiated) {
     // Iterate in REVERSE instantiation order so that closures that capture
     // other closures release their references before the captured CVVs are deref'd.
     // This matches AST mode's reverse-declaration-order finalization and prevents
@@ -11193,15 +11224,27 @@ static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink
     return flow;
 }
 
+static QORE_INTERN_NOINLINE int executeOnBlockExitHandlersIntern(std::vector<IROnBlockExitHandler>& handlers,
+        ExceptionSink* xsink, IRCallFrame* parent_slot_cache, const StatementBlock* dbg_statements,
+        QoreProgram* dbg_pgm);
+
 // Execute on_block_exit handlers in reverse order (LIFO), matching the AST's
 // StatementBlock::execIntern() semantics.  Returns the request of the handlers (a normal end keeps a return and
-// replaces a break or a continue), if any.
-static int executeOnBlockExitHandlers(std::vector<IROnBlockExitHandler>& handlers, ExceptionSink* xsink,
-        IRCallFrame* parent_slot_cache = nullptr, const StatementBlock* dbg_statements = nullptr,
+// replaces a break or a continue), if any.  A block with no handler, as at the end of most calls, returns before the
+// frame of executeOnBlockExitHandlersIntern(), whose stack protector and sink cost every call (qore#8295)
+static QORE_INTERN_NOINLINE int executeOnBlockExitHandlers(std::vector<IROnBlockExitHandler>& handlers,
+        ExceptionSink* xsink, IRCallFrame* parent_slot_cache = nullptr, const StatementBlock* dbg_statements = nullptr,
         QoreProgram* dbg_pgm = nullptr) {
     if (handlers.empty()) {
         return 0;
     }
+    return executeOnBlockExitHandlersIntern(handlers, xsink, parent_slot_cache, dbg_statements, dbg_pgm);
+}
+
+static QORE_INTERN_NOINLINE int executeOnBlockExitHandlersIntern(std::vector<IROnBlockExitHandler>& handlers,
+        ExceptionSink* xsink, IRCallFrame* parent_slot_cache, const StatementBlock* dbg_statements,
+        QoreProgram* dbg_pgm) {
+    assert(!handlers.empty());
     ExceptionSink obe_xsink;
     int nrc = 0;
     bool error = xsink && xsink->isException();

@@ -3492,6 +3492,11 @@
     - \c qdbg-remote ends a wait for an answer of its debug server at once when the connection ends, and
       <tt>-w -1</tt> waits for answers without a time limit (see @ref debugging_remote)
 
+    - the \c INVALID-DATE message of a string that @ref Qore::date(string) "date(string)" or
+      @ref Qore::TimeZone::date(string) "TimeZone::date(string)" cannot read quotes an escaped prefix of at most 64
+      bytes and the length of the string, instead of the whole string unescaped
+      (<a href="https://github.com/qoretechnologies/qore/issues/8401">issue 8401</a>)
+
     - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
       its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
       raises the error of a copy whose connections cannot be opened without attaching the copy
@@ -4276,6 +4281,9 @@
       (see @ref http1_7, @ref swagger_2_6 and @ref restschemavalidator_2_5; issue #6603)
     - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" preserves the user name and optional
       password when formatting a bind address (issue #7595)
+    - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" no longer encloses a hostname of hex digits
+      only (such as a container ID) in brackets, encloses an IPv6 address with an IPv4 part or a zone ID, and encodes
+      every reserved character in the path of a UNIX domain socket, so that the URL gives the path back (issue #8429)
     - @ref httpserverutilintro "HttpServerUtil" and @ref httpserverintro "HttpServer" modules: a stream handler that
       wants an HTTP/1.x request body with a \c Content-Length as a stream gets it in bounded binary parts, each byte
       once, instead of the whole body twice, held in memory (see @ref http1_7 and @ref httputil1_6; issue #7308)

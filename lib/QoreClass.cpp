@@ -9579,9 +9579,15 @@ int qore_class_private::addMemberApi(const char* mem, ExceptionSink* xsink, cons
 
 int QoreClass::addMember(const char* mname, ClassAccess access, const QoreTypeInfo* n_typeInfo,
         QoreValue initial_value, ExceptionSink* xsink) {
-    return priv->addMemberApi(mname, xsink, [&] () {
+    int rc = priv->addMemberApi(mname, xsink, [&] () {
         priv->addMember(mname, access, n_typeInfo, initial_value);
     });
+    // the class takes the reference of the initial value in every case: the value is released if the member is not
+    // added (qore#8390)
+    if (rc) {
+        initial_value.discard(xsink);
+    }
+    return rc;
 }
 
 void QoreClass::addMember(const char* mname, ClassAccess access, const QoreTypeInfo* n_typeInfo,

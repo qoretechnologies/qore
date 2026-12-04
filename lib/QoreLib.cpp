@@ -5649,6 +5649,8 @@ QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset) {
 }
 
 QoreString& q_concat_float_printf(QoreString& str, const char* fmt, double f) {
+    // the NaN below is written in lowercase: only a lowercase floating-point conversion is allowed
+    assert(*fmt && strchr("fgea", fmt[strlen(fmt) - 1]));
     size_t offset = str.size();
     str.sprintf(fmt, f);
     if (std::isnan(f)) [[unlikely]] {

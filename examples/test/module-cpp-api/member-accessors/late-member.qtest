@@ -61,6 +61,11 @@ class LateMemberTest inherits QUnit::Test {
         # the class is reachable by code in other threads now: a member can no longer be added
         assertThrows("CLASS-MEMBER-ADD-ERROR", \CppApiTest::MemberAccessorProbe::addLateMember(), "late9");
         assertThrows("CLASS-MEMBER-ADD-ERROR", \CppApiTest::MemberAccessorProbe::addLateMemberTo(), (probe, "late9"));
+        # a refused member without accessors: its initial value is released (qore#8390)
+        hash<auto> refused = CppApiTest::MemberAccessorProbe::addRefusedPlainMember("late10");
+        assertEq(-1, refused.rc);
+        assertEq("CLASS-MEMBER-ADD-ERROR", refused.err);
+        assertEq(1, refused.refs);
     }
 
     #! a member cannot be added to a class while threads read its members and create its objects (#6422)
