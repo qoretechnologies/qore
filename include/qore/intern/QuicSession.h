@@ -2978,8 +2978,12 @@ public:
     parked in the pass before, no connection processed or sent a packet and no operation completed; the clock is
     advanced while they are parked, so that no step of an operation (for a wake, an event or a timer) sends a packet
     between the check and the advance that its peer processes on the new clock, where an acknowledgement in it would
-    give an RTT sample as large as the advance (qore#8472).  Then the operations are woken again, so that they handle
-    the timers that are due on the new clock at once (see AsyncIoControllerPriv::dbgWakeAllSockets()).
+    give an RTT sample as large as the advance (qore#8472).  The worker threads are waited for before the threads are
+    parked and only checked while they are (a worker can wait for the I/O threads): a pass with a busy worker is not
+    quiet.  The sends counted include those to peers outside the process, so a connection that retransmits on its
+    real-time loss detection timers can keep passes from being quiet (up to the limit of 100 passes).  Then the
+    operations are woken again, so that they handle the timers that are due on the new clock at once (see
+    AsyncIoControllerPriv::dbgWakeAllSockets()).  Advances are serialized: one caller at a time parks the threads.
     A test must make sure that no peer still sends packets that it does not want processed after the advance (a killed
     peer has exited, for example).  A DBG-QUIC-CLOCK-ERROR exception is raised, and the clock is not advanced, if the
     worker threads are not idle within 30 seconds, if the I/O threads do not park within 30 seconds (a step that a

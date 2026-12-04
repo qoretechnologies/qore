@@ -803,7 +803,7 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         response sends again; that send must not be taken as backpressure on a connection that can never drain it
     */
     testH3ConnectionClosed() {
-        runH3WaitingResponse(sub (DelegatingPollOperation dop, Queue done) {
+        runH3WaitingResponse(sub (DelegatingPollOperation dop, Queue done, Socket udp) {
             # past the idle timeout of the connection on both sides: the connection closes
             call_function("dbg_quic_advance_clock", 3600 * 1000);
         });
@@ -813,15 +813,22 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
     /** A step that ran between the clock's check that no packet is in flight and its advance could send a packet that
         its peer processes on the new clock, where an acknowledgement in it gives an RTT sample as large as the
         advance; the connection is then not closed by its idle timer, and the response of testH3ConnectionClosed()
-        ended with its operation's timeout.  The step of the response for the wake of the clock's first pass is held
-        here (the "continue-poll" debug hold, armed for the response's operation): the advance must wait for it.
+        ended with its operation's timeout.  The advance is held once it has waited for the worker and I/O threads,
+        before it parks the I/O threads (the "quic-clock-before-park" debug hold); a step of the response is then held
+        on its I/O thread (the "continue-poll" debug hold, armed for the response's operation, reached with a wake of
+        its socket), and the advance is let go: it must wait for the step.  The step is held only once the advance has
+        waited for the workers, as a worker can wait for the I/O thread that runs it.
     */
     testH3ClockWaitsForStep() {
-        runH3WaitingResponse(sub (DelegatingPollOperation dop, Queue done) {
+        runH3WaitingResponse(sub (DelegatingPollOperation dop, Queue done, Socket udp) {
             int before = call_function("dbg_quic_clock_advance_ms");
-            Counter reached(1);
-            Counter release(1);
-            call_function("dbg_http_hold_at", "continue-poll", reached, release, dop);
+            Counter before_park_reached(1);
+            Counter before_park_release(1);
+            call_function("dbg_http_hold_at", "quic-clock-before-park", before_park_reached, before_park_release);
+            # the releases are given whatever happens, so that the advance and the step go on
+            on_exit if (before_park_release.getCount()) {
+                before_park_release.dec();
+            }
             Queue advanced();
             background sub () {
                 try {
@@ -830,16 +837,36 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
                     advanced.push(ex);
                 }
             }();
-            # the release is given whatever happens, so that the step goes on
-            on_exit if (release.getCount()) {
-                release.dec();
+            if (before_park_reached.waitForZero(60s)) {
+                throw "TEST-ERROR", sprintf("the advance did not reach the park: %y", advanced.size()
+                    ? advanced.get() : "still running");
             }
-            assertEq(0, reached.waitForZero(60s), "a step of the response is held");
+
+            # a step of the response is held on its I/O thread
+            Counter step_reached(1);
+            Counter step_release(1);
+            call_function("dbg_http_hold_at", "continue-poll", step_reached, step_release, dop);
+            on_exit if (step_release.getCount()) {
+                step_release.dec();
+            }
+            AsyncIoController::wakeSocket(udp);
+            assertEq(0, step_reached.waitForZero(60s), "a step of the response is held");
+
+            # the advance parks the I/O threads, and waits for the held step
+            before_park_release.dec();
+            bool parking = call_function("dbg_quic_wait_clock_parking", 30s);
+            assertTrue(parking, "the advance waits for the I/O threads while the step runs");
+            if (!parking) {
+                # the advance did not wait for the step: it ends without it
+                advanced.get(60s);
+            }
             assertEq(before, call_function("dbg_quic_clock_advance_ms"),
                 "the clock is not advanced while the step runs");
-            release.dec();
+            step_release.dec();
             auto rv = advanced.get(60s);
-            assertEq(before + 3600 * 1000, rv, "the clock is advanced once the step has run");
+            if (parking) {
+                assertEq(before + 3600 * 1000, rv, "the clock is advanced once the step has run");
+            }
         });
     }
 
@@ -897,7 +924,7 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
             "to": 120s,
         });
         assertEq(0, full.waitForZero(60s), "the response waits for the client with its send buffer full");
-        check(dop, done);
+        check(dop, done, udp);
         hash<SocketPollResultInfo> r = done.get(130s);
         assertNothing(r.ex, sprintf("the response ended without an error: %y", r.ex));
         assertNothing(op.getError(), "the operation has no error");
