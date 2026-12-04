@@ -105,19 +105,21 @@ DLLLOCAL bool yaml_check_absolute_date(size_t len, const char* val, bool quoted 
 //! Check if a plain scalar has only the text of an ISO 8601 duration: a "P" followed by digits, signs, decimal signs,
 //! the separators of the alternative format and the upper-case designators (and the Qore designator "u")
 /** @param val the value string
+    @param len the length of the value in bytes
     @param xsink exception sink for cancellation
     @return true if the value can be a duration; yaml_resolve_duration() reads it
 */
-DLLLOCAL bool yaml_check_duration(const char* val, ExceptionSink* xsink);
+DLLLOCAL bool yaml_check_duration(const char* val, size_t len, ExceptionSink* xsink);
 
 //! Returns the duration of a plain scalar if it is an ISO 8601 duration as Qore's date() reads one, otherwise nullptr
 /** The rule is date()'s: the format with designators (PnYnMnWnDTnHnMnS, in order, with a fraction only on the last
     component) and the alternative format (PYYYY-MM-DDThh:mm:ss, PYYYYMMDDThhmmss)
 
     @param val the value string
+    @param len the length of the value in bytes
     @param xsink exception sink for cancellation
 */
-DLLLOCAL DateTimeNode* yaml_resolve_duration(const char* val, ExceptionSink* xsink);
+DLLLOCAL DateTimeNode* yaml_resolve_duration(const char* val, size_t len, ExceptionSink* xsink);
 
 //! Parse an ISO 8601 absolute date/time value
 /** @param val the date/time string
@@ -127,12 +129,13 @@ DLLLOCAL DateTimeNode* yaml_resolve_duration(const char* val, ExceptionSink* xsi
 */
 DLLLOCAL DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSink* xsink);
 
-//! Parse an ISO 8601 duration value
-/** @param val the duration string
-    @return the parsed DateTimeNode (relative)
-*/
 //! Parses an ISO 8601 duration; raises an exception and returns nullptr if Qore cannot read it
-DLLLOCAL DateTimeNode* yaml_parse_duration(const char* val, ExceptionSink* xsink);
+/** @param val the duration string
+    @param len the length of the duration string in bytes
+    @param xsink exception sink for error reporting
+    @return the parsed DateTimeNode (relative), or nullptr on error
+*/
+DLLLOCAL DateTimeNode* yaml_parse_duration(const char* val, size_t len, ExceptionSink* xsink);
 
 //! Try to parse a value as a number (int, float, or arbitrary precision)
 /** Uses locale-independent parsing.
