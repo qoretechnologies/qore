@@ -1903,22 +1903,52 @@ DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xs
     then be a standard stream of the process for every Program and for the programs that the process starts.  The
     descriptors are checked in ascending order, so that the open of the null device takes the number of the descriptor
     checked, also when several are closed; a reopened descriptor is not close-on-exec, as a standard descriptor is
-    not.  A descriptor that another thread creates meanwhile can take the number instead, which leaves it open as well.
-    Does nothing on Windows.
+    not.  Other threads can change the descriptor table meanwhile: a descriptor that another thread creates can take
+    the number instead (it is left as it is: a descriptor that may be another thread's is never replaced), and the
+    descriptors are checked again from the first one if the open took another standard descriptor.
 
-    @param failed_fd set to the standard descriptor that could not be checked or reopened if -1 is returned
+    POSIX only: does nothing on Windows.  The startup of the process reopens missing standard descriptors with
+    qore_ensure_standard_fds() (include/qore/intern/qore_stdio.h), which replaces a descriptor with dup2() as no other
+    thread runs then; this function runs while other threads may create descriptors, so it never uses dup2() on a
+    standard descriptor number.
 
-    @return 0 if the standard descriptors are open, -1 if one could not be checked or reopened (errno is set); the
-    descriptors reopened before the failure stay open on the null device
+    @param xsink a failure is raised here as \c SANDBOX-STANDARD-DESCRIPTOR-ERROR
+
+    @return 0 if the standard descriptors are open, -1 if one could not be checked, reopened, or made inheritable
+    (with the exception raised); the descriptors reopened before the failure stay open on the null device
 */
-DLLLOCAL int qore_refill_standard_descriptors(int& failed_fd);
+DLLLOCAL int qore_refill_standard_descriptors(ExceptionSink* xsink);
 
 #ifdef DEBUG
-//! Makes the open of the null device in qore_refill_standard_descriptors() fail with ENFILE in this thread (debug
-//! builds, tests; qore#8347)
-/** @return the previous setting
+//! The faults and the concurrent changes of the descriptor table that qore_refill_standard_descriptors() meets in
+//! the thread that sets them (debug builds, tests; qore#8347)
+struct QoreDbgStandardRefillPlan {
+    //! the open of the null device fails with ENFILE
+    bool open_fails = false;
+    //! clearing close-on-exec on a reopened descriptor fails with EBADF
+    bool setfd_fails = false;
+    //! the number of checks of a descriptor (fcntl(F_GETFD)) that are interrupted (EINTR) before one is made
+    int getfd_eintr = 0;
+    //! the number of opens of the null device that are interrupted (EINTR) before one is made
+    int open_eintr = 0;
+    //! when this standard descriptor is found closed (once), another thread is simulated before the open: \c race_path
+    //! is opened, which takes the lowest free descriptor, then the standard descriptors in \c race_close_mask (bit n:
+    //! descriptor n) are closed
+    int race_fd = -1;
+    //! the file that the simulated thread opens (its descriptor is left open: it is the other thread's)
+    const char* race_path = nullptr;
+    //! the standard descriptors that the simulated thread closes after its open
+    int race_close_mask = 0;
+    //! set to the descriptor that the simulated thread opened, or -1
+    int race_opened_fd = -1;
+};
+
+//! Sets the plan of qore_refill_standard_descriptors() in this thread (debug builds, tests; qore#8347)
+/** @param plan the plan (borrowed, changed as it is used), or nullptr for none
+
+    @return the previous plan
 */
-DLLLOCAL bool qore_dbg_set_standard_refill_fails(bool fail);
+DLLLOCAL QoreDbgStandardRefillPlan* qore_dbg_set_standard_refill_plan(QoreDbgStandardRefillPlan* plan);
 #endif
 
 //! The most bytes read or written with one read(2) or write(2) call of a File, a file stream, or the standard streams

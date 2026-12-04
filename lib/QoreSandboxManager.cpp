@@ -3111,6 +3111,12 @@ void qore_program_private::addCreatorSandbox(QoreSandboxManager* sm, QoreSandbox
     bump();
 }
 
+void qore_program_private::addDenyAllSandbox() {
+    QoreSandboxManager* deny_all = qore_deny_all_sandbox_manager.load(std::memory_order_acquire);
+    assert(deny_all);
+    addCreatorSandbox(deny_all, deny_all);
+}
+
 QoreParseCreatorSandbox::~QoreParseCreatorSandbox() {
     if (sm) {
         sm->deref(nullptr);

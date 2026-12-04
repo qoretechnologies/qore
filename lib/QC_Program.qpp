@@ -3882,14 +3882,9 @@ nothing Program::setSandboxManager(SandboxManager[QoreSandboxManager] sandbox_ma
    // own calls into it (see qore_program_private::own_manager_additive)
    // a standard descriptor that the process has closed is reopened on the null device before the Program's code can
    // be sandboxed, so that no descriptor that sandboxed code creates takes its number; if it cannot be, the Program
-   // gets no manager (qore#8347)
-   {
-       int fd = -1;
-       if (qore_refill_standard_descriptors(fd)) {
-           xsink->raiseErrnoException("SANDBOX-STANDARD-DESCRIPTOR-ERROR", errno, "cannot set the sandbox manager of "
-               "the Program: standard descriptor %d is closed and cannot be reopened on the null device", fd);
-           return QoreValue();
-       }
+   // gets no manager (qore#8347); see also QoreProgram::setSandboxManager() for the C++ API
+   if (qore_refill_standard_descriptors(xsink)) {
+       return QoreValue();
    }
    // the Program takes its own strong reference; ReferenceHolder from QPP macro handles the arg ref
    int rc;

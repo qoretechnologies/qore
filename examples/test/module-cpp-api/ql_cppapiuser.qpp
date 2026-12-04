@@ -1618,6 +1618,24 @@ int cpp_api_socket_descriptor(object sock) [dom=NETWORK] {
     return s->getPollableDescriptor();
 }
 
+//! returns the descriptor flags of a descriptor (fcntl(F_GETFD)), or -1 if it is not open
+/** Lets tests check whether a descriptor is close-on-exec (\c FD_CLOEXEC, which is 1)
+
+    @param fd the descriptor
+
+    @return the descriptor flags, or -1 if \a fd is not an open descriptor
+*/
+int cpp_api_fd_flags(int fd) [dom=FILESYSTEM] {
+    if (fd < 0 || fd > INT_MAX) {
+        return -1;
+    }
+    int flags;
+    do {
+        flags = ::fcntl(static_cast<int>(fd), F_GETFD);
+    } while (flags < 0 && errno == EINTR);
+    return flags;
+}
+
 //! returns whether the dynamic linker finds a symbol in the objects loaded into the process
 /** Binary modules are loaded with their symbols available to the whole process, so this tells whether a module
     exports a symbol: one declared \c DLLEXPORT must be found, one declared \c DLLLOCAL must not.

@@ -50,9 +50,18 @@ measures cover that case:
   `QoreProgram::setSandboxManager()` in the C++ API), `qore_refill_standard_descriptors()` (`lib/QoreFile.cpp`)
   reopens each closed standard descriptor on the null device before the manager is set.  The descriptors are checked
   in ascending order, so each open takes the number checked, also when several are closed; the reopened descriptors
-  are not close-on-exec, as at startup.  If one cannot be checked or reopened, the manager is not set:
-  `SANDBOX-STANDARD-DESCRIPTOR-ERROR` for Qore code, `std::system_error` from the C++ API (failing closed: the code
-  is never sandboxed with a hole in the descriptor table).  This is the measure that covers every way of creating a
+  are not close-on-exec, as at startup.  Other threads may change the descriptor table meanwhile, so a standard
+  descriptor number is never given to `dup2()` (unlike `qore_ensure_standard_fds()` at single-threaded startup): a
+  descriptor that another thread created on the number between the check and the open is kept and the extra one is
+  closed, and if the open takes another standard number the descriptors are checked again.  POSIX only.  If one
+  cannot be checked, reopened or made inheritable (`SANDBOX-STANDARD-DESCRIPTOR-ERROR`), the activation fails closed
+  without a C++ exception: `Program::setSandboxManager()` and `QoreProgram::setSandboxManager(sm, xsink)` raise the
+  error and set no manager; `QoreProgram::setSandboxManager(sm)`, which reports no errors and which callers use to
+  give a Program a sandbox that is already active (binary modules such as the Python module), sets the manager
+  together with the manager that denies every policy access (`qore_program_private::addDenyAllSandbox()`; refusing
+  the manager there would leave the code unsandboxed), so that the code cannot create the descriptors that a policy
+  governs.  The faults and concurrent changes are tested deterministically with a debug plan
+  (`QoreDbgStandardRefillPlan`, `dbg_standard_refill_run()`).  This is the measure that covers every way of creating a
   descriptor (sockets, `accept()`, pipes, files, the descriptors of binary modules), which the measures below cannot:
   they act only where the guard sees the descriptor.  It is made at activation rather than where a closed descriptor
   is detected because detection needs a hook in every descriptor-creating path, and the first descriptor created
@@ -110,4 +119,6 @@ and can be disabled.
 - Descriptors that other classes create (sockets, the pipes of process modules) are not moved from standard numbers;
   they are covered only by the reopening at activation, so a standard descriptor that native code closes after the
   activation can be given to one of them.
+- A descriptor that the host itself put on a closed standard number before the activation is open, so the reopening
+  leaves it; it is the host's (a File that holds it is refused to restricted code as described above).
 - `check_terminal_io()` stays keyed on the object.

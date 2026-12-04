@@ -1364,7 +1364,9 @@ authenticate();
     reopened on the null device first, and no descriptor that sandboxed code creates afterwards (a socket, a pipe, a
     file, or a descriptor of a module) takes the number of a standard stream; the reopened descriptors are inherited by
     the programs that the process starts, as standard descriptors are.  If one cannot be reopened, the %Program gets no
-    manager (\c SANDBOX-STANDARD-DESCRIPTOR-ERROR).  The host keeps its descriptor table this way while sandboxed code
+    manager (\c SANDBOX-STANDARD-DESCRIPTOR-ERROR; the C++ API variant without an \c ExceptionSink sets the manager
+    together with one that denies every policy access instead).  This applies on POSIX systems only; on Windows the
+    standard descriptors are reserved only at startup.  The host keeps its descriptor table this way while sandboxed code
     runs: native code of the host (an embedding application or a binary module) that no longer needs a standard
     descriptor makes it refer to the null device (for example with \c dup2()) instead of closing it.  Should it close
     one all the same, a file or a pipe that restricted code opens still never takes the number (see

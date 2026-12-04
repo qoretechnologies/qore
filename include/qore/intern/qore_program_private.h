@@ -3346,6 +3346,15 @@ public:
     */
     DLLLOCAL void addCreatorSandbox(QoreSandboxManager* sm, QoreSandboxManager* policy_sm);
 
+    //! Adds the manager that denies every policy access to the sandbox of the Program's code (see
+    //! addCreatorSandbox()); for QoreProgram::setSandboxManager() when a standard descriptor cannot be reopened
+    //! (qore#8347)
+    /** The manager must exist (qore_sandbox_prepare_deny_all())
+
+        @throw std::bad_alloc the composition of the managers could not be allocated
+    */
+    DLLLOCAL void addDenyAllSandbox();
+
     //! Resolves the sandbox of the calling code for a parse in the Program and marks the Program sandboxed
     /** Called by every parse entry point that adds code before it switches to the Program: if the calling code is
         sandboxed (qore_caller_is_sandboxed()), the Program is marked sandboxed (see markSandboxedParse()) and the
