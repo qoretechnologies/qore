@@ -51,14 +51,14 @@ public class CloseUpdateOpportunityRequestDataType inherits HashDataType {
             },
             "value_period": {
                 "type": StringOrNothingType,
-                "display_name": "Value Period",
+                "display_name": "Value period",
                 "short_desc": "The value period",
                 "desc": "The new billing period for the opportunity value: `one_time`, `monthly`, "
                     "or `annual`",
                 "example_value": "one_time",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "One Time",
+                        "display_name": "One time",
                         "short_desc": "One-time payment",
                         "desc": "One-time billing period",
                         "value": "one_time",

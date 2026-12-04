@@ -607,14 +607,14 @@ public class GoogleDriveRestConnection inherits GoogleRestConnection {
                 "api_profile": connection_option_override(GoogleRestConnection::ConnectionScheme.options.api_profile, {
                     "allowed_values": (
                         <AllowedValueInfo>{
-                            "display_name": "Full Drive Access",
+                            "display_name": "Full Drive access",
                             "short_desc": "Access to all of the user's Drive content",
                             "desc": "Set client options for the Google Drive API with access to all of the "
                                 "user's Drive content; required to reach files the application did not create",
                             "value": "drive",
                         },
                         <AllowedValueInfo>{
-                            "display_name": "Application Files Only",
+                            "display_name": "Application files only",
                             "short_desc": "Access only to files this application created or the user opened with it",
                             "desc": "Set client options for the Google Drive API with access only to files this "
                                 "application created, or that the user explicitly opened with it; **prefer this "

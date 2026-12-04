@@ -39,14 +39,14 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
         #! Base constructor options for Square data providers
         const BaseConstructorOptions = {
             "squarerestclient": <DataProviderOptionInfo>{
-                "display_name": "Square REST Client",
+                "display_name": "Square REST client",
                 "short_desc": "The SquareRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("SquareRestClient::SquareRestClientIo")),
                 "desc": "The `SquareRestClientIo` object to use for API calls",
             },
             "squarerestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Square REST Client Options",
+                "display_name": "Square REST client options",
                 "short_desc": "Options for creating a SquareRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `SquareRestClientIo` object if one is not provided "

@@ -28,7 +28,7 @@
           "message": "Lire les données d'un fichier CSV à partir d'un emplacement de fichier spécifique"
         },
         "app.Q3N2.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "CSV Input Location",
+          "source": "CSV input location",
           "message": "Emplacement d'entrée CSV"
         },
         "app.Q3N2.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "L'emplacement des données CSV ; est en conflit avec `stream` et `data` ; résolu par un appel à [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX25hbWVz.display_name": {
-          "source": "Automatically Detect Headers",
+          "source": "Automatically detect headers",
           "message": "Détecter automatiquement les en-têtes"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX25hbWVz.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Le format de date par défaut pour l'analyse des champs `date` ; consultez [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask) pour plus d'informations sur cette option (ex. : `DD/MM/YYYY HH:mm:SS`)"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Input Character Encoding",
+          "source": "Input character encoding",
           "message": "Encodage de caractères d'entrée"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Unicode UTF-16 avec indicateur d'ordre des octets, tel qu'écrit par les exports *Texte Unicode*"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkxF.display_name": {
-          "source": "UTF-16 Little Endian",
+          "source": "UTF-16 little endian",
           "message": "UTF-16 petit-boutiste"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkxF.desc": {
@@ -100,7 +100,7 @@
           "message": "Unicode UTF-16, petit-boutiste, sans indicateur d'ordre des octets"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkJF.display_name": {
-          "source": "UTF-16 Big Endian",
+          "source": "UTF-16 big endian",
           "message": "UTF-16 gros-boutiste"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkJF.desc": {
@@ -164,7 +164,7 @@
           "message": "ASCII 7 bits"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Erreurs d'encodage"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -176,7 +176,7 @@
           "message": "Ce que donne un texte d'entrée qui n'est pas valide dans son encodage de caractères : `raise` (la valeur par défaut) lève une erreur `INVALID-ENCODING`, `latin1` lit le texte non valide (une ligne entière, pour les données lues par ligne) en `ISO-8859-1`, et `keep` le conserve dans l'encodage d'entrée sans vérification"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Lever une erreur"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -192,7 +192,7 @@
           "message": "Lire le texte non valide (une ligne entière, pour les données lues par ligne) en `ISO-8859-1`, avec ses octets"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Conserver sans vérification"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -200,7 +200,7 @@
           "message": "Conserver le texte dans l'encodage d'entrée tel qu'il a été lu, sans vérification"
         },
         "app.Q3N2.action.cmVhZA.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "Caractères de fin de ligne"
         },
         "app.Q3N2.action.cmVhZA.option.ZW9s.short_desc": {
@@ -236,7 +236,7 @@
           "message": "Retour chariot, comme sous l'ancien Mac OS"
         },
         "app.Q3N2.action.cmVhZA.option.ZmllbGRz.display_name": {
-          "source": "Field Descriptions",
+          "source": "Field descriptions",
           "message": "Descriptions des champs"
         },
         "app.Q3N2.action.cmVhZA.option.ZmllbGRz.short_desc": {
@@ -248,7 +248,7 @@
           "message": "Un hash décrivant les champs CSV en entrée. Les clés sont les noms de champs donnés par les options `header_names` ou `headers` (si aucune n'est utilisée, les noms de champs sont des nombres commençant par `0`). Les valeurs sont des [types de champs](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) ou un hash contenant les clés suivantes :\n- `type` : une [chaîne de type de champ](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types)\n- `format` : pour les types `date`, un [format de date](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) ; pour les types `int`, `float` ou `number`, une chaîne de format de nombre : *<séparateur_milliers>*[*<séparateur_décimal>*[*<décimales>*]] (par ex. `\".,3\"` = milliers `.`, décimale `,`, 3 décimales)\n- `mask` : pour les types `date`, `int`, `float` ou `number`, un masque avec lequel la valeur est lue, par exemple `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` ou `€#,##0.00`, afin qu'un fichier écrit avec un masque soit lu avec le même masque comme les mêmes valeurs ; une valeur qui ne correspond pas au masque est une erreur ; ne peut pas être indiqué avec `format` ; voir [ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/index.html) pour les masques\n- `timezone` : pour les types `date` uniquement ; transmis à [TimeZone::constructor()](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/class_qore_1_1_time_zone.html#ab77972801cee2c9d116a9631dfd631d9) pour analyser les dates (remplace tout fuseau horaire par défaut ; à utiliser lorsque différentes colonnes ont des fuseaux horaires différents)\n\n**Remarque** : définir cette valeur définit également `headers` si elle n'est pas définie automatiquement avec `header_names`. Si aucun type de champ n'est spécifié, la valeur par défaut est `*string`. Les noms de champs non valides dans cette option sont ignorés."
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX2xpbmVz.display_name": {
-          "source": "Number of Header Lines",
+          "source": "Number of header lines",
           "message": "Nombre de lignes d'en-tête"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX2xpbmVz.short_desc": {
@@ -260,7 +260,7 @@
           "message": "Le nombre de lignes d'en-tête ignorées au début de l'entrée ; si `header_names` vaut `true` et que cette option n'est pas définie, une ligne d'en-tête est supposée"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX3Jlb3JkZXI.display_name": {
-          "source": "Enforce Header Order",
+          "source": "Enforce header order",
           "message": "Appliquer l'ordre des en-têtes"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX3Jlb3JkZXI.short_desc": {
@@ -272,7 +272,7 @@
           "message": "Si `true` (valeur par défaut) et si `headers` sont fournis, les champs de données sont réorganisés pour suivre les en-têtes"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVycw.display_name": {
-          "source": "Header Names",
+          "source": "Header names",
           "message": "Noms d'en-tête"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVycw.short_desc": {
@@ -284,7 +284,7 @@
           "message": "Liste des noms d'en-tête / de colonne pour les données itérées ; si cette option est présente, `header_names` doit être `false`"
         },
         "app.Q3N2.action.cmVhZA.option.aWdub3JlX2VtcHR5.display_name": {
-          "source": "Ignore Empty Lines",
+          "source": "Ignore empty lines",
           "message": "Ignorer les lignes vides"
         },
         "app.Q3N2.action.cmVhZA.option.aWdub3JlX2VtcHR5.short_desc": {
@@ -296,7 +296,7 @@
           "message": "Si `true` (par défaut), les lignes vides sont ignorées ; si `false`, une ligne vide est renvoyée comme un enregistrement sans valeurs"
         },
         "app.Q3N2.action.cmVhZA.option.aWdub3JlX3doaXRlc3BhY2U.display_name": {
-          "source": "Ignore Leading and Trailing Whitespace",
+          "source": "Ignore leading and trailing whitespace",
           "message": "Ignorer les espaces de début et de fin"
         },
         "app.Q3N2.action.cmVhZA.option.aWdub3JlX3doaXRlc3BhY2U.short_desc": {
@@ -320,7 +320,7 @@
           "message": "Le format par défaut pour les champs `int`, `float` et `number` sous forme d'une chaîne indiquant le caractère séparateur des milliers suivi du caractère séparateur décimal (ex. : `.,` pour les nombres au format européen continental)"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.display_name": {
-          "source": "Quote Char(s)",
+          "source": "Quote char(s)",
           "message": "Caractères de citation"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.short_desc": {
@@ -332,7 +332,7 @@
           "message": "Le caractère de guillemet des champs (par défaut : `\"`) ; un guillemet dans un champ entre guillemets est échappé en le doublant"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.allowed-value.c3RyaW5nOiI.display_name": {
-          "source": "Double Quote",
+          "source": "Double quote",
           "message": "Guillemet double"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.allowed-value.c3RyaW5nOiI.desc": {
@@ -340,7 +340,7 @@
           "message": "Guillemet double (`\"`) ; la valeur par défaut"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.allowed-value.c3RyaW5nOic.display_name": {
-          "source": "Single Quote",
+          "source": "Single quote",
           "message": "Guillemet simple"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.allowed-value.c3RyaW5nOic.desc": {
@@ -348,7 +348,7 @@
           "message": "Guillemet simple / apostrophe (`'`)"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGVfZXNjYXBl.display_name": {
-          "source": "Quote Escape Char(s)",
+          "source": "Quote escape char(s)",
           "message": "Caractères d'échappement de citation"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGVfZXNjYXBl.short_desc": {
@@ -360,7 +360,7 @@
           "message": "Le ou les caractères d'échappement placés devant un caractère `quote` dans un champ entre guillemets qui en font une partie du texte du champ, en plus du doublement.\n\nPar défaut, un guillemet dans un champ entre guillemets n'est échappé qu'en le doublant, comme dans les fichiers CSV RFC 4180 qu'écrivent les tableurs et la plupart des applications, et une barre oblique inverse est un caractère ordinaire, de sorte que `\"C:\\data\\\"` est lu comme `C:\\data\\`.\n\nDéfinissez sur `\\` pour lire les fichiers qui échappent les guillemets par une barre oblique inverse (`\\\"`), comme les fichiers écrits par le rédacteur CSV de Qore avant CsvUtil 1.12 avec sa valeur par défaut de `quote_escape`."
         },
         "app.Q3N2.action.cmVhZA.option.c2VwYXJhdG9y.display_name": {
-          "source": "Field Separator",
+          "source": "Field separator",
           "message": "Séparateur de champs"
         },
         "app.Q3N2.action.cmVhZA.option.c2VwYXJhdG9y.short_desc": {
@@ -404,7 +404,7 @@
           "message": "Barre verticale (`|`)"
         },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.display_name": {
-          "source": "Timezone Region",
+          "source": "Timezone region",
           "message": "Région du fuseau horaire"
         },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.short_desc": {
@@ -416,7 +416,7 @@
           "message": "La région de fuseau horaire à utiliser lors de l'analyse des dates (ex. : `Europe/Prague`) ; consultez [TZ identifier](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) pour connaître les valeurs valides"
         },
         "app.Q3N2.action.cmVhZA.option.dG9sd3I.display_name": {
-          "source": "Convert Headers to Lower Case",
+          "source": "Convert headers to lower case",
           "message": "Convertir les en-têtes en minuscules"
         },
         "app.Q3N2.action.cmVhZA.option.dG9sd3I.short_desc": {
@@ -428,7 +428,7 @@
           "message": "Si `true` (par défaut `false`), tous les noms d'en-tête seront convertis en lettres minuscules"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.display_name": {
-          "source": "Verify Columns",
+          "source": "Verify columns",
           "message": "Vérifier les colonnes"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.short_desc": {
@@ -452,7 +452,7 @@
           "message": "Lire les données en ligne CSV"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "Input Data",
+          "source": "Input data",
           "message": "Données d'entrée"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
@@ -464,7 +464,7 @@
           "message": "Données CSV à traiter, sous forme de texte ou d'octets ; les octets sont décodés avec l'option `encoding` ; en conflit avec `stream` et `path`"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX25hbWVz.display_name": {
-          "source": "Automatically Detect Headers",
+          "source": "Automatically detect headers",
           "message": "Détecter automatiquement les en-têtes"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX25hbWVz.short_desc": {
@@ -488,7 +488,7 @@
           "message": "Le format de date par défaut pour l'analyse des champs `date` ; consultez [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask) pour plus d'informations sur cette option (ex. : `DD/MM/YYYY HH:mm:SS`)"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Input Character Encoding",
+          "source": "Input character encoding",
           "message": "Encodage de caractères d'entrée"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.short_desc": {
@@ -516,7 +516,7 @@
           "message": "Unicode UTF-16 avec indicateur d'ordre des octets, tel qu'écrit par les exports *Texte Unicode*"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkxF.display_name": {
-          "source": "UTF-16 Little Endian",
+          "source": "UTF-16 little endian",
           "message": "UTF-16 petit-boutiste"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkxF.desc": {
@@ -524,7 +524,7 @@
           "message": "Unicode UTF-16, petit-boutiste, sans indicateur d'ordre des octets"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkJF.display_name": {
-          "source": "UTF-16 Big Endian",
+          "source": "UTF-16 big endian",
           "message": "UTF-16 gros-boutiste"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkJF.desc": {
@@ -588,7 +588,7 @@
           "message": "ASCII 7 bits"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Erreurs d'encodage"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -600,7 +600,7 @@
           "message": "Ce que donne un texte d'entrée qui n'est pas valide dans son encodage de caractères : `raise` (la valeur par défaut) lève une erreur `INVALID-ENCODING`, `latin1` lit le texte non valide (une ligne entière, pour les données lues par ligne) en `ISO-8859-1`, et `keep` le conserve dans l'encodage d'entrée sans vérification"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Lever une erreur"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -616,7 +616,7 @@
           "message": "Lire le texte non valide (une ligne entière, pour les données lues par ligne) en `ISO-8859-1`, avec ses octets"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Conserver sans vérification"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -624,7 +624,7 @@
           "message": "Conserver le texte dans l'encodage d'entrée tel qu'il a été lu, sans vérification"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "Caractères de fin de ligne"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW9s.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Retour chariot, comme sous l'ancien Mac OS"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZmllbGRz.display_name": {
-          "source": "Field Descriptions",
+          "source": "Field descriptions",
           "message": "Descriptions des champs"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZmllbGRz.short_desc": {
@@ -672,7 +672,7 @@
           "message": "Un hash décrivant les champs CSV en entrée. Les clés sont les noms de champs donnés par les options `header_names` ou `headers` (si aucune n'est utilisée, les noms de champs sont des nombres commençant par `0`). Les valeurs sont des [types de champs](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) ou un hash contenant les clés suivantes :\n- `type` : une [chaîne de type de champ](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types)\n- `format` : pour les types `date`, un [format de date](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) ; pour les types `int`, `float` ou `number`, une chaîne de format de nombre : *<séparateur_milliers>*[*<séparateur_décimal>*[*<décimales>*]] (par ex. `\".,3\"` = milliers `.`, décimale `,`, 3 décimales)\n- `mask` : pour les types `date`, `int`, `float` ou `number`, un masque avec lequel la valeur est lue, par exemple `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` ou `€#,##0.00`, afin qu'un fichier écrit avec un masque soit lu avec le même masque comme les mêmes valeurs ; une valeur qui ne correspond pas au masque est une erreur ; ne peut pas être indiqué avec `format` ; voir [ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/index.html) pour les masques\n- `timezone` : pour les types `date` uniquement ; transmis à [TimeZone::constructor()](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/class_qore_1_1_time_zone.html#ab77972801cee2c9d116a9631dfd631d9) pour analyser les dates (remplace tout fuseau horaire par défaut ; à utiliser lorsque différentes colonnes ont des fuseaux horaires différents)\n\n**Remarque** : définir cette valeur définit également `headers` si elle n'est pas définie automatiquement avec `header_names`. Si aucun type de champ n'est spécifié, la valeur par défaut est `*string`. Les noms de champs non valides dans cette option sont ignorés."
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX2xpbmVz.display_name": {
-          "source": "Number of Header Lines",
+          "source": "Number of header lines",
           "message": "Nombre de lignes d'en-tête"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX2xpbmVz.short_desc": {
@@ -684,7 +684,7 @@
           "message": "Le nombre de lignes d'en-tête ignorées au début de l'entrée ; si `header_names` vaut `true` et que cette option n'est pas définie, une ligne d'en-tête est supposée"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX3Jlb3JkZXI.display_name": {
-          "source": "Enforce Header Order",
+          "source": "Enforce header order",
           "message": "Appliquer l'ordre des en-têtes"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX3Jlb3JkZXI.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Si `true` (valeur par défaut) et si `headers` sont fournis, les champs de données sont réorganisés pour suivre les en-têtes"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVycw.display_name": {
-          "source": "Header Names",
+          "source": "Header names",
           "message": "Noms d'en-tête"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVycw.short_desc": {
@@ -708,7 +708,7 @@
           "message": "Liste des noms d'en-tête / de colonne pour les données itérées ; si cette option est présente, `header_names` doit être `false`"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aWdub3JlX2VtcHR5.display_name": {
-          "source": "Ignore Empty Lines",
+          "source": "Ignore empty lines",
           "message": "Ignorer les lignes vides"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aWdub3JlX2VtcHR5.short_desc": {
@@ -720,7 +720,7 @@
           "message": "Si `true` (par défaut), les lignes vides sont ignorées ; si `false`, une ligne vide est renvoyée comme un enregistrement sans valeurs"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aWdub3JlX3doaXRlc3BhY2U.display_name": {
-          "source": "Ignore Leading and Trailing Whitespace",
+          "source": "Ignore leading and trailing whitespace",
           "message": "Ignorer les espaces de début et de fin"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aWdub3JlX3doaXRlc3BhY2U.short_desc": {
@@ -744,7 +744,7 @@
           "message": "Le format par défaut pour les champs `int`, `float` et `number` sous forme d'une chaîne indiquant le caractère séparateur des milliers suivi du caractère séparateur décimal (ex. : `.,` pour les nombres au format européen continental)"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.display_name": {
-          "source": "Quote Char(s)",
+          "source": "Quote char(s)",
           "message": "Caractères de citation"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.short_desc": {
@@ -756,7 +756,7 @@
           "message": "Le caractère de guillemet des champs (par défaut : `\"`) ; un guillemet dans un champ entre guillemets est échappé en le doublant"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.allowed-value.c3RyaW5nOiI.display_name": {
-          "source": "Double Quote",
+          "source": "Double quote",
           "message": "Guillemet double"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.allowed-value.c3RyaW5nOiI.desc": {
@@ -764,7 +764,7 @@
           "message": "Guillemet double (`\"`) ; la valeur par défaut"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.allowed-value.c3RyaW5nOic.display_name": {
-          "source": "Single Quote",
+          "source": "Single quote",
           "message": "Guillemet simple"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.allowed-value.c3RyaW5nOic.desc": {
@@ -772,7 +772,7 @@
           "message": "Guillemet simple / apostrophe (`'`)"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGVfZXNjYXBl.display_name": {
-          "source": "Quote Escape Char(s)",
+          "source": "Quote escape char(s)",
           "message": "Caractères d'échappement de citation"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGVfZXNjYXBl.short_desc": {
@@ -784,7 +784,7 @@
           "message": "Le ou les caractères d'échappement placés devant un caractère `quote` dans un champ entre guillemets qui en font une partie du texte du champ, en plus du doublement.\n\nPar défaut, un guillemet dans un champ entre guillemets n'est échappé qu'en le doublant, comme dans les fichiers CSV RFC 4180 qu'écrivent les tableurs et la plupart des applications, et une barre oblique inverse est un caractère ordinaire, de sorte que `\"C:\\data\\\"` est lu comme `C:\\data\\`.\n\nDéfinissez sur `\\` pour lire les fichiers qui échappent les guillemets par une barre oblique inverse (`\\\"`), comme les fichiers écrits par le rédacteur CSV de Qore avant CsvUtil 1.12 avec sa valeur par défaut de `quote_escape`."
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.display_name": {
-          "source": "Field Separator",
+          "source": "Field separator",
           "message": "Séparateur de champs"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.short_desc": {
@@ -828,7 +828,7 @@
           "message": "Barre verticale (`|`)"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.display_name": {
-          "source": "Timezone Region",
+          "source": "Timezone region",
           "message": "Région du fuseau horaire"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.short_desc": {
@@ -840,7 +840,7 @@
           "message": "La région de fuseau horaire à utiliser lors de l'analyse des dates (ex. : `Europe/Prague`) ; consultez [TZ identifier](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) pour connaître les valeurs valides"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dG9sd3I.display_name": {
-          "source": "Convert Headers to Lower Case",
+          "source": "Convert headers to lower case",
           "message": "Convertir les en-têtes en minuscules"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dG9sd3I.short_desc": {
@@ -852,7 +852,7 @@
           "message": "Si `true` (par défaut `false`), tous les noms d'en-tête seront convertis en lettres minuscules"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.display_name": {
-          "source": "Verify Columns",
+          "source": "Verify columns",
           "message": "Vérifier les colonnes"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.short_desc": {
@@ -876,7 +876,7 @@
           "message": "Détecte le format de données CSV et décrit leur structure, afin qu'elles puissent être lues correctement avant de construire une intégration autour d'elles.\n\n**Détecte :**\n- le séparateur, l'encodage des caractères, l'indicateur d'ordre des octets (BOM) et la fin de ligne\n- la ligne d'en-tête, les lignes de titre au-dessus et la zone de données\n- les lignes de totaux et de sous-totaux et les intervalles de lignes vides\n- le type de chaque colonne avec un indice de confiance et des contre-exemples\n- les dates et nombres stockés sous forme de texte dans un format local, et les identifiants avec des zéros en tête\n\nLes valeurs d'exemple sont masquées selon leur forme par défaut (`redact`), afin qu'un profil puisse être partagé sans les données elles-mêmes."
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.ZGF0YQ.display_name": {
-          "source": "CSV Data",
+          "source": "CSV data",
           "message": "Données CSV"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.ZGF0YQ.short_desc": {
@@ -888,7 +888,7 @@
           "message": "Le contenu CSV à profiler, sous forme de texte ou d'octets ; incompatible avec `path`"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cGF0aA.display_name": {
-          "source": "CSV Input Location",
+          "source": "CSV input location",
           "message": "Emplacement de l'entrée CSV"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cGF0aA.short_desc": {
@@ -924,7 +924,7 @@
           "message": "L'encodage des caractères ; s'il n'est pas indiqué, un indicateur d'ordre des octets ou un UTF-8 valide est détecté, et les autres données sont lues en `ISO-8859-1`"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cXVvdGU.display_name": {
-          "source": "Quote Character",
+          "source": "Quote character",
           "message": "Caractère de guillemet"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cXVvdGU.short_desc": {
@@ -936,7 +936,7 @@
           "message": "Le caractère de guillemet des champs (par défaut : `\"`) ; les champs sont lus avec lui, et les séparateurs dans les champs entre guillemets ne sont pas comptés lors de la détection du séparateur"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.aGVhZGVyX3Jvdw.display_name": {
-          "source": "Header Row",
+          "source": "Header row",
           "message": "Ligne d'en-tête"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.aGVhZGVyX3Jvdw.short_desc": {
@@ -948,7 +948,7 @@
           "message": "La ligne (numérotée à partir de 1) contenant les noms des colonnes, ou `0` si les données n'en ont pas ; si elle n'est pas indiquée, la ligne d'en-tête est déterminée à partir des données. Utilisez-la lorsque la personne qui connaît le fichier indique où se trouvent les noms des colonnes"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.bWF4X3Jvd3M.display_name": {
-          "source": "Maximum Rows",
+          "source": "Maximum rows",
           "message": "Nombre maximal de lignes"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.bWF4X3Jvd3M.short_desc": {
@@ -960,7 +960,7 @@
           "message": "Le nombre maximal de lignes lues et profilées ; le nombre total de lignes est tout de même indiqué, et un constat `partial_profile` signale que le fichier contient davantage de lignes"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.c2FtcGxlX3Jvd3M.display_name": {
-          "source": "Sample Rows",
+          "source": "Sample rows",
           "message": "Lignes d'exemple"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.c2FtcGxlX3Jvd3M.short_desc": {
@@ -972,7 +972,7 @@
           "message": "Le nombre de lignes de données d'exemple renvoyées"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cmVkYWN0.display_name": {
-          "source": "Redact Samples",
+          "source": "Redact samples",
           "message": "Masquer les exemples"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cmVkYWN0.short_desc": {
@@ -996,7 +996,7 @@
           "message": "Écrire les données d'un fichier CSV dans un emplacement de fichier spécifique"
         },
         "app.Q3N2.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "CSV Output Path",
+          "source": "CSV output path",
           "message": "Chemin de sortie CSV"
         },
         "app.Q3N2.action.d3JpdGU.option.cGF0aA.short_desc": {
@@ -1008,7 +1008,7 @@
           "message": "L'emplacement du fichier de données CSV de sortie ; mutuellement exclusif avec « stream » ; l'emplacement de sortie est géré par un appel à [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9)"
         },
         "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output Stream",
+          "source": "Output stream",
           "message": "Flux de sortie"
         },
         "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "Un flux de sortie pour les données CSV ; mutuellement exclusif avec « path »"
         },
         "app.Q3N2.action.d3JpdGU.option.YmxvY2s.display_name": {
-          "source": "Block Size",
+          "source": "Block size",
           "message": "Taille du bloc"
         },
         "app.Q3N2.action.d3JpdGU.option.YmxvY2s.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "La taille du bloc lors de la génération de sorties en masse"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0YW1hcA.display_name": {
-          "source": "Output Field Name Map",
+          "source": "Output field name map",
           "message": "Mappage des noms de champs de sortie"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0YW1hcA.short_desc": {
@@ -1056,7 +1056,7 @@
           "message": "Le masque par défaut pour le formatage de sortie des valeurs de date ; consultez [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) pour plus d'informations"
         },
         "app.Q3N2.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Encodage de caractères"
         },
         "app.Q3N2.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "L'encodage des caractères en sortie pour les données"
         },
         "app.Q3N2.action.d3JpdGU.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "Caractères de fin de ligne"
         },
         "app.Q3N2.action.d3JpdGU.option.ZW9s.short_desc": {
@@ -1080,7 +1080,7 @@
           "message": "Caractères de fin de ligne ou d'enregistrement ; par défaut selon la plateforme"
         },
         "app.Q3N2.action.d3JpdGU.option.ZmllbGRz.display_name": {
-          "source": "Field Descriptions",
+          "source": "Field descriptions",
           "message": "Descriptions des champs"
         },
         "app.Q3N2.action.d3JpdGU.option.ZmllbGRz.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "Un hash décrivant les champs CSV à générer en sortie"
         },
         "app.Q3N2.action.d3JpdGU.option.aGVhZGVycw.display_name": {
-          "source": "Header Names",
+          "source": "Header names",
           "message": "Noms d'en-tête"
         },
         "app.Q3N2.action.d3JpdGU.option.aGVhZGVycw.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "Liste des noms de champs / d'en-têtes pour la sortie des données"
         },
         "app.Q3N2.action.d3JpdGU.option.aGVhZGVyX3Jlb3JkZXI.display_name": {
-          "source": "Enforce Header Order",
+          "source": "Enforce header order",
           "message": "Appliquer l'ordre des en-têtes"
         },
         "app.Q3N2.action.d3JpdGU.option.aGVhZGVyX3Jlb3JkZXI.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "Si `true` (valeur par défaut) et si `headers` sont fournis, les champs de données sont réorganisés pour suivre les en-têtes"
         },
         "app.Q3N2.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Output Number Format",
+          "source": "Output number format",
           "message": "Format numérique de sortie"
         },
         "app.Q3N2.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "Le format de sortie par défaut pour les champs `int`, `float` et `number` ; il s'agit d'une chaîne de format numérique comportant 1 à 3 champs comme suit : *<séparateur_milliers>*[*<séparateur_décimal>*[*<décimales>*]] ; ex. : `\".,3\"` (= `.` pour le séparateur de milliers, `,` pour le séparateur décimal, et 3 chiffres après la virgule)"
         },
         "app.Q3N2.action.d3JpdGU.option.b3B0aW1hbF9xdW90ZXM.display_name": {
-          "source": "Optimal Quotes",
+          "source": "Optimal quotes",
           "message": "Guillemets optimaux"
         },
         "app.Q3N2.action.d3JpdGU.option.b3B0aW1hbF9xdW90ZXM.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "Définissez sur `false` pour désactiver les guillemets optimaux ; lorsque les guillemets optimaux sont désactivés, tous les champs sont entourés de guillemets, indépendamment de leur type ou contenu ; lorsqu'ils sont activés, les champs sont entourés de guillemets uniquement si nécessaire : s'ils contiennent le caractère guillemet, le séparateur, la fin de ligne, un retour chariot ou un saut de ligne, ou s'ils commencent ou se terminent par une espace ; la valeur par défaut est `true`"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGU.display_name": {
-          "source": "Quote Char(s)",
+          "source": "Quote char(s)",
           "message": "Caractères de citation"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGU.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Le caractère de guillemet pour délimiter les champs (par défaut : `\"`)"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfZXNjYXBl.display_name": {
-          "source": "Quote Escape Char(s)",
+          "source": "Quote escape char(s)",
           "message": "Caractères d'échappement de citation"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfZXNjYXBl.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "Le ou les caractères d'échappement écrits devant un caractère `quote` dans un champ entre guillemets.\n\nPar défaut (une valeur vide), un guillemet est échappé en le doublant, comme dans les fichiers CSV RFC 4180, que les tableurs et le lecteur CSV lisent par défaut.  Définissez sur `\\` uniquement pour un destinataire qui attend des guillemets échappés par une barre oblique inverse (`\\\"`) ; le lecteur CSV lit ces fichiers avec son option `quote_escape` définie sur `\\`."
         },
         "app.Q3N2.action.d3JpdGU.option.c2VwYXJhdG9y.display_name": {
-          "source": "Field Separator",
+          "source": "Field separator",
           "message": "Séparateur de champs"
         },
         "app.Q3N2.action.d3JpdGU.option.c2VwYXJhdG9y.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "La région de fuseau horaire (par exemple `Europe/Prague` ou `America/New_York`) dans l'heure locale de laquelle les dates sont écrites, afin qu'un lecteur qui lit le fichier dans ce fuseau horaire lise les mêmes instants ; l'attribut `timezone` d'un champ est prioritaire.  S'il n'est pas indiqué, les dates sont écrites dans leur propre fuseau horaire, et les dates écrites avec un masque (`mask`) dans le fuseau horaire actuel"
         },
         "app.Q3N2.action.d3JpdGU.option.dmVyaWZ5X2NvbHVtbnM.display_name": {
-          "source": "Verify Columns",
+          "source": "Verify columns",
           "message": "Vérifier les colonnes"
         },
         "app.Q3N2.action.d3JpdGU.option.dmVyaWZ5X2NvbHVtbnM.short_desc": {
@@ -1196,7 +1196,7 @@
           "message": "Si `true` (la valeur par défaut est `false`), alors si une ligne est analysée avec un nombre de colonnes différent des autres lignes, une exception `CSVFILEWRITER-DATA-ERROR` est levée.\n\nNotez que l'activation de cette option aura un impact sur les performances"
         },
         "app.Q3N2.action.d3JpdGU.option.d3JpdGVfaGVhZGVycw.display_name": {
-          "source": "Output Headers",
+          "source": "Output headers",
           "message": "En-têtes de sortie"
         },
         "app.Q3N2.action.d3JpdGU.option.d3JpdGVfaGVhZGVycw.short_desc": {
@@ -1220,7 +1220,7 @@
           "message": "Crée des données CSV à partir des enregistrements fournis à l'action et les renvoie sous forme d'octets avec le nombre d'enregistrements, par exemple pour joindre les données à un e-mail, les téléverser avec une autre action ou les stocker ; aucun fichier n'est écrit.\n\nLes données sont écrites par défaut comme des données CSV RFC 4180, dans l'encodage de l'option `encoding` (UTF-8 par défaut), avec une ligne d'en-tête issue de `headers`, sauf si `write_headers` vaut `false`."
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.aGVhZGVycw.display_name": {
-          "source": "Header Names",
+          "source": "Header names",
           "message": "Noms d'en-tête"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.aGVhZGVycw.short_desc": {
@@ -1232,7 +1232,7 @@
           "message": "Liste des noms de champs / d'en-têtes pour la sortie des données"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.YmxvY2s.display_name": {
-          "source": "Block Size",
+          "source": "Block size",
           "message": "Taille du bloc"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.YmxvY2s.short_desc": {
@@ -1244,7 +1244,7 @@
           "message": "La taille du bloc lors de la génération de sorties en masse"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0YW1hcA.display_name": {
-          "source": "Output Field Name Map",
+          "source": "Output field name map",
           "message": "Mappage des noms de champs de sortie"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0YW1hcA.short_desc": {
@@ -1268,7 +1268,7 @@
           "message": "Le masque par défaut pour le formatage de sortie des valeurs de date ; consultez [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) pour plus d'informations"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Encodage de caractères"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "L'encodage des caractères en sortie pour les données"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "Caractères de fin de ligne"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZW9s.short_desc": {
@@ -1292,7 +1292,7 @@
           "message": "Caractères de fin de ligne ou d'enregistrement ; par défaut selon la plateforme"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZmllbGRz.display_name": {
-          "source": "Field Descriptions",
+          "source": "Field descriptions",
           "message": "Descriptions des champs"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZmllbGRz.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Un hash décrivant les champs CSV à générer en sortie"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.aGVhZGVyX3Jlb3JkZXI.display_name": {
-          "source": "Enforce Header Order",
+          "source": "Enforce header order",
           "message": "Appliquer l'ordre des en-têtes"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.aGVhZGVyX3Jlb3JkZXI.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Si `true` (valeur par défaut) et si `headers` sont fournis, les champs de données sont réorganisés pour suivre les en-têtes"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Output Number Format",
+          "source": "Output number format",
           "message": "Format numérique de sortie"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Le format de sortie par défaut pour les champs `int`, `float` et `number` ; il s'agit d'une chaîne de format numérique comportant 1 à 3 champs comme suit : *<séparateur_milliers>*[*<séparateur_décimal>*[*<décimales>*]] ; ex. : `\".,3\"` (= `.` pour le séparateur de milliers, `,` pour le séparateur décimal, et 3 chiffres après la virgule)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.b3B0aW1hbF9xdW90ZXM.display_name": {
-          "source": "Optimal Quotes",
+          "source": "Optimal quotes",
           "message": "Guillemets optimaux"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.b3B0aW1hbF9xdW90ZXM.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "Définissez sur `false` pour désactiver les guillemets optimaux ; lorsque les guillemets optimaux sont désactivés, tous les champs sont entourés de guillemets, indépendamment de leur type ou contenu ; lorsqu'ils sont activés, les champs sont entourés de guillemets uniquement si nécessaire : s'ils contiennent le caractère guillemet, le séparateur, la fin de ligne, un retour chariot ou un saut de ligne, ou s'ils commencent ou se terminent par une espace ; la valeur par défaut est `true`"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGU.display_name": {
-          "source": "Quote Char(s)",
+          "source": "Quote char(s)",
           "message": "Caractères de citation"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGU.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Le caractère de guillemet pour délimiter les champs (par défaut : `\"`)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfZXNjYXBl.display_name": {
-          "source": "Quote Escape Char(s)",
+          "source": "Quote escape char(s)",
           "message": "Caractères d'échappement de citation"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfZXNjYXBl.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Le ou les caractères d'échappement écrits devant un caractère `quote` dans un champ entre guillemets.\n\nPar défaut (une valeur vide), un guillemet est échappé en le doublant, comme dans les fichiers CSV RFC 4180, que les tableurs et le lecteur CSV lisent par défaut.  Définissez sur `\\` uniquement pour un destinataire qui attend des guillemets échappés par une barre oblique inverse (`\\\"`) ; le lecteur CSV lit ces fichiers avec son option `quote_escape` définie sur `\\`."
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.c2VwYXJhdG9y.display_name": {
-          "source": "Field Separator",
+          "source": "Field separator",
           "message": "Séparateur de champs"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.c2VwYXJhdG9y.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "La région de fuseau horaire (par exemple `Europe/Prague` ou `America/New_York`) dans l'heure locale de laquelle les dates sont écrites, afin qu'un lecteur qui lit le fichier dans ce fuseau horaire lise les mêmes instants ; l'attribut `timezone` d'un champ est prioritaire.  S'il n'est pas indiqué, les dates sont écrites dans leur propre fuseau horaire, et les dates écrites avec un masque (`mask`) dans le fuseau horaire actuel"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dmVyaWZ5X2NvbHVtbnM.display_name": {
-          "source": "Verify Columns",
+          "source": "Verify columns",
           "message": "Vérifier les colonnes"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dmVyaWZ5X2NvbHVtbnM.short_desc": {
@@ -1396,7 +1396,7 @@
           "message": "Si `true` (la valeur par défaut est `false`), alors si une ligne est analysée avec un nombre de colonnes différent des autres lignes, une exception `CSVFILEWRITER-DATA-ERROR` est levée.\n\nNotez que l'activation de cette option aura un impact sur les performances"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.d3JpdGVfaGVhZGVycw.display_name": {
-          "source": "Output Headers",
+          "source": "Output headers",
           "message": "En-têtes de sortie"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.d3JpdGVfaGVhZGVycw.short_desc": {
@@ -1412,7 +1412,7 @@
           "message": "Un hash décrivant les champs CSV à générer en sortie. Les clés sont les noms de champ, les valeurs sont des [types de champ](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) ou un hash contenant les clés suivantes :\n- `type` : une [chaîne de type de champ](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types)\n- `format` : pour les types `date`, un [format de date](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) ; pour les types `int`, `float` ou `number`, une chaîne de format numérique : *<séparateur_milliers>*[*<séparateur_décimal>*[*<décimales>*]] (par ex. `\".,3\"` = séparateur de milliers `.`, séparateur décimal `,`, 3 décimales)\n- `mask` : pour les types `date`, `int`, `float` ou `number`, un masque avec lequel la valeur est écrite, par exemple `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` ou `€#,##0.00`, afin que le fichier soit écrit exactement comme le décrit le masque et relu avec le même masque comme les mêmes valeurs ; ne peut pas être indiqué avec `format` ; voir [ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/index.html) pour les masques\n- `timezone` : pour les types `date` uniquement, la région de fuseau horaire dans l'heure locale de laquelle les dates du champ sont écrites ; prioritaire sur l'option `timezone`\n- `header` : le texte d'en-tête du champ, s'il ne s'agit pas du nom du champ\n- `quote` : `true` pour toujours entourer le champ de guillemets, `false` pour ne l'en entourer que si nécessaire ; prioritaire sur `quote_types` pour le champ"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfbnVsbA.display_name": {
-          "source": "Quote Empty Values",
+          "source": "Quote empty values",
           "message": "Guillemets pour les valeurs vides"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfbnVsbA.short_desc": {
@@ -1424,7 +1424,7 @@
           "message": "Définit comment un champ sans valeur (aucune valeur ou `NULL`) est écrit : `true` l'écrit comme un champ vide entre guillemets (`\"\"`) et `false` comme un champ vide sans guillemets, afin de pouvoir le distinguer d'une chaîne vide écrite entre guillemets (voir `quote_types`).\n\nSi l'option n'est pas définie, un champ sans valeur est écrit sans guillemets, sauf si `optimal_quotes` vaut `false`."
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfdHlwZXM.display_name": {
-          "source": "Quoted Field Types",
+          "source": "Quoted field types",
           "message": "Types de champs entre guillemets"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfdHlwZXM.short_desc": {
@@ -1440,7 +1440,7 @@
           "message": "Un hash décrivant les champs CSV à générer en sortie. Les clés sont les noms de champ, les valeurs sont des [types de champ](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) ou un hash contenant les clés suivantes :\n- `type` : une [chaîne de type de champ](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types)\n- `format` : pour les types `date`, un [format de date](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) ; pour les types `int`, `float` ou `number`, une chaîne de format numérique : *<séparateur_milliers>*[*<séparateur_décimal>*[*<décimales>*]] (par ex. `\".,3\"` = séparateur de milliers `.`, séparateur décimal `,`, 3 décimales)\n- `mask` : pour les types `date`, `int`, `float` ou `number`, un masque avec lequel la valeur est écrite, par exemple `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` ou `€#,##0.00`, afin que le fichier soit écrit exactement comme le décrit le masque et relu avec le même masque comme les mêmes valeurs ; ne peut pas être indiqué avec `format` ; voir [ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/index.html) pour les masques\n- `timezone` : pour les types `date` uniquement, la région de fuseau horaire dans l'heure locale de laquelle les dates du champ sont écrites ; prioritaire sur l'option `timezone`\n- `header` : le texte d'en-tête du champ, s'il ne s'agit pas du nom du champ\n- `quote` : `true` pour toujours entourer le champ de guillemets, `false` pour ne l'en entourer que si nécessaire ; prioritaire sur `quote_types` pour le champ"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfbnVsbA.display_name": {
-          "source": "Quote Empty Values",
+          "source": "Quote empty values",
           "message": "Guillemets pour les valeurs vides"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfbnVsbA.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "Définit comment un champ sans valeur (aucune valeur ou `NULL`) est écrit : `true` l'écrit comme un champ vide entre guillemets (`\"\"`) et `false` comme un champ vide sans guillemets, afin de pouvoir le distinguer d'une chaîne vide écrite entre guillemets (voir `quote_types`).\n\nSi l'option n'est pas définie, un champ sans valeur est écrit sans guillemets, sauf si `optimal_quotes` vaut `false`."
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfdHlwZXM.display_name": {
-          "source": "Quoted Field Types",
+          "source": "Quoted field types",
           "message": "Types de champs entre guillemets"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfdHlwZXM.short_desc": {

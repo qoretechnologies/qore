@@ -424,7 +424,7 @@
           "message": "검색할 FHIR 리소스 유형"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cGFyYW1z.short_desc": {
@@ -436,7 +436,7 @@
           "message": "해시 형태의 FHIR 검색 매개변수입니다. 키는 `family`, `_include` 또는 `_revinclude`와(과) 같은 FHIR 매개변수 이름이며, 목록 값은 반복되는 쿼리 매개변수로 전송됩니다.\n\n**예시**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "ID 검색"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.aWQ.short_desc": {
@@ -592,7 +592,7 @@
           "message": "검색할 FHIR 리소스 유형"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cGFyYW1z.short_desc": {
@@ -604,7 +604,7 @@
           "message": "해시 형태의 FHIR 검색 매개변수입니다. 키는 `family`, `_include` 또는 `_revinclude`와(과) 같은 FHIR 매개변수 이름이며, 목록 값은 반복되는 쿼리 매개변수로 전송됩니다.\n\n**예시**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "ID 검색"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.aWQ.short_desc": {
@@ -736,7 +736,7 @@
           "message": "FHIR `_revinclude` 검색 매개변수에 매핑된 편의 필드입니다. 반복되는 역포함(reverse include) 값에는 목록을 사용하세요."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bWF4X3BhZ2Vz.display_name": {
-          "source": "Maximum Pages",
+          "source": "Maximum pages",
           "message": "최대 페이지 수"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bWF4X3BhZ2Vz.short_desc": {
@@ -904,7 +904,7 @@
           "message": "조건부로 업데이트할 FHIR 리소스 유형"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.c2VhcmNoX3BhcmFtcw.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.c2VhcmNoX3BhcmFtcw.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "FHIR `Bundle` 리소스를 검색합니다. 서버에서 지원하는 FHIR 검색 매개변수에는 `params`을(를) 사용하세요."
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.cGFyYW1z.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "해시 형태의 FHIR 검색 매개변수입니다. 키는 `family`, `_include` 또는 `_revinclude`와(과) 같은 FHIR 매개변수 이름이며, 목록 값은 반복되는 쿼리 매개변수로 전송됩니다.\n\n**예시**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "ID 검색"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.aWQ.short_desc": {
@@ -1432,7 +1432,7 @@
           "message": "FHIR `Bundle` 리소스를 검색하고 Bundle `next` 페이지 네비게이션 링크를 따라갑니다."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.cGFyYW1z.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "해시 형태의 FHIR 검색 매개변수입니다. 키는 `family`, `_include` 또는 `_revinclude`와(과) 같은 FHIR 매개변수 이름이며, 목록 값은 반복되는 쿼리 매개변수로 전송됩니다.\n\n**예시**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "ID 검색"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.aWQ.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "FHIR `_revinclude` 검색 매개변수에 매핑된 편의 필드입니다. 반복되는 역포함(reverse include) 값에는 목록을 사용하세요."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bWF4X3BhZ2Vz.display_name": {
-          "source": "Maximum Pages",
+          "source": "Maximum pages",
           "message": "최대 페이지 수"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bWF4X3BhZ2Vz.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "번들 리소스의 항목 - 리소스 또는 리소스 정보(거래 및 이력 전용)를 포함할 수 있음."
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "ID"
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "서버 간 복사 시에도 변경되지 않는 이 번들에 대한 지속 가능한 식별자입니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "암시적 규칙"
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "자원에 대한 메타데이터. 이는 인프라스트럭처에서 유지 관리하는 콘텐츠입니다. 콘텐츠 변경이 자원의 버전 변경과 항상 연결되지는 않을 수 있습니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -1820,7 +1820,7 @@
           "message": "번들 리소스의 항목 - 리소스 또는 리소스 정보(거래 및 이력 전용)를 포함할 수 있음."
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "ID"
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "서버 간 복사 시에도 변경되지 않는 이 번들에 대한 지속 가능한 식별자입니다."
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "암시적 규칙"
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -1892,7 +1892,7 @@
           "message": "자원에 대한 메타데이터. 이는 인프라스트럭처에서 유지 관리하는 콘텐츠입니다. 콘텐츠 변경이 자원의 버전 변경과 항상 연결되지는 않을 수 있습니다."
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -1980,7 +1980,7 @@
           "message": "검색 기준에 따라 FHIR `Bundle` 리소스를 조건부로 업데이트합니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.c2VhcmNoX3BhcmFtcw.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.c2VhcmNoX3BhcmFtcw.short_desc": {
@@ -2016,7 +2016,7 @@
           "message": "번들 리소스의 항목 - 리소스 또는 리소스 정보(거래 및 이력 전용)를 포함할 수 있음."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "ID"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -2040,7 +2040,7 @@
           "message": "서버 간 복사 시에도 변경되지 않는 이 번들에 대한 지속 가능한 식별자입니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "암시적 규칙"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "자원에 대한 메타데이터. 이는 인프라스트럭처에서 유지 관리하는 콘텐츠입니다. 콘텐츠 변경이 자원의 버전 변경과 항상 연결되지는 않을 수 있습니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "번들 리소스의 항목 - 리소스 또는 리소스 정보(거래 및 이력 전용)를 포함할 수 있음."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "ID"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -2308,7 +2308,7 @@
           "message": "서버 간 복사 시에도 변경되지 않는 이 번들에 대한 지속 가능한 식별자입니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "암시적 규칙"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "자원에 대한 메타데이터. 이는 인프라스트럭처에서 유지 관리하는 콘텐츠입니다. 콘텐츠 변경이 자원의 버전 변경과 항상 연결되지는 않을 수 있습니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -2468,7 +2468,7 @@
           "message": "FHIR `Observation` 리소스를 검색합니다. 서버에서 지원하는 FHIR 검색 매개변수에는 `params`을(를) 사용하세요."
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.cGFyYW1z.short_desc": {
@@ -2480,7 +2480,7 @@
           "message": "해시 형태의 FHIR 검색 매개변수입니다. 키는 `family`, `_include` 또는 `_revinclude`와(과) 같은 FHIR 매개변수 이름이며, 목록 값은 반복되는 쿼리 매개변수로 전송됩니다.\n\n**예시**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "ID 검색"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.aWQ.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "FHIR `Observation` 리소스를 검색하고 Bundle `next` 페이지 네비게이션 링크를 따라갑니다."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.cGFyYW1z.short_desc": {
@@ -2636,7 +2636,7 @@
           "message": "해시 형태의 FHIR 검색 매개변수입니다. 키는 `family`, `_include` 또는 `_revinclude`와(과) 같은 FHIR 매개변수 이름이며, 목록 값은 반복되는 쿼리 매개변수로 전송됩니다.\n\n**예시**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "ID 검색"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.aWQ.short_desc": {
@@ -2768,7 +2768,7 @@
           "message": "FHIR `_revinclude` 검색 매개변수에 매핑된 편의 필드입니다. 반복되는 역포함(reverse include) 값에는 목록을 사용하세요."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bWF4X3BhZ2Vz.display_name": {
-          "source": "Maximum Pages",
+          "source": "Maximum pages",
           "message": "최대 페이지 수"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bWF4X3BhZ2Vz.short_desc": {
@@ -2804,7 +2804,7 @@
           "message": "생성할 FHIR `Observation` 리소스 본문입니다. 해시에는 고정값 `Observation`이(가) 포함된 `resourceType`이(가) 포함되어야 합니다.\n\n**예시**: `null`"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.display_name": {
-          "source": "Based On",
+          "source": "Based on",
           "message": "기반"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.short_desc": {
@@ -2816,7 +2816,7 @@
           "message": "이 이벤트가 전체 또는 일부로 이행되는 계획, 제안 또는 주문입니다. 예: 약물 요청은 약물이 발행되기 전에 환자에게 검사가 수행되어야 할 수 있습니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.display_name": {
-          "source": "Body Site",
+          "source": "Body site",
           "message": "신체 부위"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.short_desc": {
@@ -2876,7 +2876,7 @@
           "message": "이 리소스들은 포함하는 리소스 외에는 독립적인 존재를 가지지 않습니다. 독립적으로 식별될 수 없으며, 독립적인 트랜잭션 범위도 가질 수 없습니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.display_name": {
-          "source": "Data Absent Reason",
+          "source": "Data absent reason",
           "message": "데이터 누락 사유"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.short_desc": {
@@ -2888,7 +2888,7 @@
           "message": "요소 Observation.value[x]의 예상 값이 누락된 이유를 제공합니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.display_name": {
-          "source": "Derived From",
+          "source": "Derived from",
           "message": "유래 원본"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.short_desc": {
@@ -2912,7 +2912,7 @@
           "message": "관측 데이터를 생성한 장치."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.display_name": {
-          "source": "Effective Date Time",
+          "source": "Effective date time",
           "message": "적용 일시"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.short_desc": {
@@ -2924,7 +2924,7 @@
           "message": "관측 값이 참으로 주장되는 시간 또는 시간 간격. 생물학적 대상(예: 인간 환자)의 경우 일반적으로 \"생리학적으로 관련 있는 시간\"이라고 합니다. 이는 보통 절차 시간 또는 샘플 채취 시간이지만, 종종 날짜/시간의 출처는 알려져 있지 않고, 오직 날짜/시간 자체만 알려져 있습니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.display_name": {
-          "source": "Effective Instant",
+          "source": "Effective instant",
           "message": "적용 순간"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.short_desc": {
@@ -2936,7 +2936,7 @@
           "message": "관측 값이 참으로 주장되는 시간 또는 시간 간격. 생물학적 대상(예: 인간 환자)의 경우 일반적으로 \"생리학적으로 관련 있는 시간\"이라고 합니다. 이는 보통 절차 시간 또는 샘플 채취 시간이지만, 종종 날짜/시간의 출처는 알려져 있지 않고, 오직 날짜/시간 자체만 알려져 있습니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.display_name": {
-          "source": "Effective Period",
+          "source": "Effective period",
           "message": "적용 기간"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.short_desc": {
@@ -2948,7 +2948,7 @@
           "message": "관측 값이 참으로 주장되는 시간 또는 시간 간격. 생물학적 대상(예: 인간 환자)의 경우 일반적으로 \"생리학적으로 관련 있는 시간\"이라고 합니다. 이는 보통 절차 시간 또는 샘플 채취 시간이지만, 종종 날짜/시간의 출처는 알려져 있지 않고, 오직 날짜/시간 자체만 알려져 있습니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.display_name": {
-          "source": "Effective Timing",
+          "source": "Effective timing",
           "message": "적용 시점"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.short_desc": {
@@ -2996,7 +2996,7 @@
           "message": "관찰의 실제 초점으로, 기록된 환자 외의 대상(예: 배우자, 부모, 태아, 기증자 등) 또는 환자와 관련된 사항(예: 상태, 개입, 식단, 다른 관찰, 신체 구조 등)을 의미합니다. 예를 들어, 어머니의 기록에서 태아의 관찰을 기록할 때, 어머니는 기록된 환자이고 태아는 초점입니다. 관찰의 초점은 기존 질환, 개입, 환자의 식단, 환자의 다른 관찰, 종양 또는 임플란트 장치와 같은 신체 구조일 수도 있습니다. 예시로, 어머니가 자녀의 기관지관 튜브 교체를 훈련받았는지 여부를 기록하는 경우, 자녀는 기록된 환자이고 어머니는 초점입니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.display_name": {
-          "source": "Has Member",
+          "source": "Has member",
           "message": "멤버 보유 여부"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.short_desc": {
@@ -3008,7 +3008,7 @@
           "message": "이 관찰은 목표가 그룹의 구성원인 그룹 관찰(예: 배터리, 검사 패널, 생체 신호 측정 세트)입니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "ID"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -3032,7 +3032,7 @@
           "message": "이 관찰에 할당된 고유 식별자입니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "암시적 규칙"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -3104,7 +3104,7 @@
           "message": "관찰을 수행하는 데 사용된 메커니즘을 나타냅니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "수정자 확장"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -3128,7 +3128,7 @@
           "message": "관측 또는 결과에 대한 설명."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.display_name": {
-          "source": "Part Of",
+          "source": "Part of",
           "message": "부분"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.short_desc": {
@@ -3152,7 +3152,7 @@
           "message": "관측된 값을 \"true\"로 주장한 책임 있는 사람"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.display_name": {
-          "source": "Reference Range",
+          "source": "Reference range",
           "message": "참고 범위"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.short_desc": {
@@ -3164,7 +3164,7 @@
           "message": "값을 정상 또는 권장 범위와 비교하여 해석하는 방법에 대한 안내. 여러 참조 범위는 \"또는\"로 해석됩니다. 즉, 두 가지 다른 대상 인구를 표현하려면 두 개의 `referenceRange` 요소를 사용해야 합니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -3228,7 +3228,7 @@
           "message": "자원의 내용을 인간이 이해할 수 있도록 요약한 인간용 읽기 가능한 서술입니다. 구조화된 데이터를 모두 인코딩할 필요는 없지만, 인간이 서술만 읽어도 임상적으로 안전하게 사용할 수 있도록 충분한 세부 정보를 포함해야 합니다. 자원 정의는 임상적 안전성을 보장하기 위해 서술에 포함되어야 하는 내용을 정의할 수 있습니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.display_name": {
-          "source": "Value Boolean",
+          "source": "Value boolean",
           "message": "값 불리언"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.short_desc": {
@@ -3240,7 +3240,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.display_name": {
-          "source": "Value Codeable Concept",
+          "source": "Value codeable concept",
           "message": "값 코드화된 개념"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.short_desc": {
@@ -3252,7 +3252,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.display_name": {
-          "source": "Value Date Time",
+          "source": "Value date time",
           "message": "값 날짜 및 시간"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.short_desc": {
@@ -3264,7 +3264,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.display_name": {
-          "source": "Value Integer",
+          "source": "Value integer",
           "message": "값 정수"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.short_desc": {
@@ -3276,7 +3276,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "가치 주기"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.short_desc": {
@@ -3288,7 +3288,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.display_name": {
-          "source": "Value Quantity",
+          "source": "Value quantity",
           "message": "값 양"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.short_desc": {
@@ -3300,7 +3300,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.display_name": {
-          "source": "Value Range",
+          "source": "Value range",
           "message": "값 범위"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.short_desc": {
@@ -3312,7 +3312,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.display_name": {
-          "source": "Value Ratio",
+          "source": "Value ratio",
           "message": "값 비율"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.short_desc": {
@@ -3324,7 +3324,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.display_name": {
-          "source": "Value Sampled Data",
+          "source": "Value sampled data",
           "message": "값 샘플링 데이터"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.short_desc": {
@@ -3336,7 +3336,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.display_name": {
-          "source": "Value String",
+          "source": "Value string",
           "message": "값 문자열"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.short_desc": {
@@ -3348,7 +3348,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.display_name": {
-          "source": "Value Time",
+          "source": "Value time",
           "message": "값 시간"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.short_desc": {
@@ -3408,7 +3408,7 @@
           "message": "업데이트할 FHIR `Observation` 리소스 본문입니다. 해시에는 고정값 `Observation`이(가) 설정된 `resourceType`이(가) 포함되어야 합니다.\n\n**예시**: `null`"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.display_name": {
-          "source": "Based On",
+          "source": "Based on",
           "message": "기반"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.short_desc": {
@@ -3420,7 +3420,7 @@
           "message": "이 이벤트가 전체 또는 일부로 이행되는 계획, 제안 또는 주문입니다. 예: 약물 요청은 약물이 발행되기 전에 환자에게 검사가 수행되어야 할 수 있습니다."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.display_name": {
-          "source": "Body Site",
+          "source": "Body site",
           "message": "신체 부위"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.short_desc": {
@@ -3480,7 +3480,7 @@
           "message": "이 리소스들은 포함하는 리소스 외에는 독립적인 존재를 가지지 않습니다. 독립적으로 식별될 수 없으며, 독립적인 트랜잭션 범위도 가질 수 없습니다."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.display_name": {
-          "source": "Data Absent Reason",
+          "source": "Data absent reason",
           "message": "데이터 누락 사유"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.short_desc": {
@@ -3492,7 +3492,7 @@
           "message": "요소 Observation.value[x]의 예상 값이 누락된 이유를 제공합니다."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.display_name": {
-          "source": "Derived From",
+          "source": "Derived from",
           "message": "유래 원본"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.short_desc": {
@@ -3516,7 +3516,7 @@
           "message": "관측 데이터를 생성한 장치."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.display_name": {
-          "source": "Effective Date Time",
+          "source": "Effective date time",
           "message": "적용 일시"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.short_desc": {
@@ -3528,7 +3528,7 @@
           "message": "관측 값이 참으로 주장되는 시간 또는 시간 간격. 생물학적 대상(예: 인간 환자)의 경우 일반적으로 \"생리학적으로 관련 있는 시간\"이라고 합니다. 이는 보통 절차 시간 또는 샘플 채취 시간이지만, 종종 날짜/시간의 출처는 알려져 있지 않고, 오직 날짜/시간 자체만 알려져 있습니다."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.display_name": {
-          "source": "Effective Instant",
+          "source": "Effective instant",
           "message": "적용 순간"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.short_desc": {
@@ -3540,7 +3540,7 @@
           "message": "관측 값이 참으로 주장되는 시간 또는 시간 간격. 생물학적 대상(예: 인간 환자)의 경우 일반적으로 \"생리학적으로 관련 있는 시간\"이라고 합니다. 이는 보통 절차 시간 또는 샘플 채취 시간이지만, 종종 날짜/시간의 출처는 알려져 있지 않고, 오직 날짜/시간 자체만 알려져 있습니다."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.display_name": {
-          "source": "Effective Period",
+          "source": "Effective period",
           "message": "적용 기간"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.short_desc": {
@@ -3552,7 +3552,7 @@
           "message": "관측 값이 참으로 주장되는 시간 또는 시간 간격. 생물학적 대상(예: 인간 환자)의 경우 일반적으로 \"생리학적으로 관련 있는 시간\"이라고 합니다. 이는 보통 절차 시간 또는 샘플 채취 시간이지만, 종종 날짜/시간의 출처는 알려져 있지 않고, 오직 날짜/시간 자체만 알려져 있습니다."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.display_name": {
-          "source": "Effective Timing",
+          "source": "Effective timing",
           "message": "적용 시점"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.short_desc": {
@@ -3600,7 +3600,7 @@
           "message": "관찰의 실제 초점으로, 기록된 환자 외의 대상(예: 배우자, 부모, 태아, 기증자 등) 또는 환자와 관련된 사항(예: 상태, 개입, 식단, 다른 관찰, 신체 구조 등)을 의미합니다. 예를 들어, 어머니의 기록에서 태아의 관찰을 기록할 때, 어머니는 기록된 환자이고 태아는 초점입니다. 관찰의 초점은 기존 질환, 개입, 환자의 식단, 환자의 다른 관찰, 종양 또는 임플란트 장치와 같은 신체 구조일 수도 있습니다. 예시로, 어머니가 자녀의 기관지관 튜브 교체를 훈련받았는지 여부를 기록하는 경우, 자녀는 기록된 환자이고 어머니는 초점입니다."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.display_name": {
-          "source": "Has Member",
+          "source": "Has member",
           "message": "멤버 보유 여부"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "이 관찰은 목표가 그룹의 구성원인 그룹 관찰(예: 배터리, 검사 패널, 생체 신호 측정 세트)입니다."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "ID"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "이 관찰에 할당된 고유 식별자입니다."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "암시적 규칙"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -3708,7 +3708,7 @@
           "message": "관찰을 수행하는 데 사용된 메커니즘을 나타냅니다."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "수정자 확장"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -3732,7 +3732,7 @@
           "message": "관측 또는 결과에 대한 설명."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.display_name": {
-          "source": "Part Of",
+          "source": "Part of",
           "message": "부분"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.short_desc": {
@@ -3756,7 +3756,7 @@
           "message": "관측된 값을 \"true\"로 주장한 책임 있는 사람"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.display_name": {
-          "source": "Reference Range",
+          "source": "Reference range",
           "message": "참고 범위"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.short_desc": {
@@ -3768,7 +3768,7 @@
           "message": "값을 정상 또는 권장 범위와 비교하여 해석하는 방법에 대한 안내. 여러 참조 범위는 \"또는\"로 해석됩니다. 즉, 두 가지 다른 대상 인구를 표현하려면 두 개의 `referenceRange` 요소를 사용해야 합니다."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -3832,7 +3832,7 @@
           "message": "자원의 내용을 인간이 이해할 수 있도록 요약한 인간용 읽기 가능한 서술입니다. 구조화된 데이터를 모두 인코딩할 필요는 없지만, 인간이 서술만 읽어도 임상적으로 안전하게 사용할 수 있도록 충분한 세부 정보를 포함해야 합니다. 자원 정의는 임상적 안전성을 보장하기 위해 서술에 포함되어야 하는 내용을 정의할 수 있습니다."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.display_name": {
-          "source": "Value Boolean",
+          "source": "Value boolean",
           "message": "값 불리언"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.short_desc": {
@@ -3844,7 +3844,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.display_name": {
-          "source": "Value Codeable Concept",
+          "source": "Value codeable concept",
           "message": "값 코드화된 개념"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.short_desc": {
@@ -3856,7 +3856,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.display_name": {
-          "source": "Value Date Time",
+          "source": "Value date time",
           "message": "값 날짜 및 시간"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.display_name": {
-          "source": "Value Integer",
+          "source": "Value integer",
           "message": "값 정수"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.short_desc": {
@@ -3880,7 +3880,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "가치 주기"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.display_name": {
-          "source": "Value Quantity",
+          "source": "Value quantity",
           "message": "값 양"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.short_desc": {
@@ -3904,7 +3904,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.display_name": {
-          "source": "Value Range",
+          "source": "Value range",
           "message": "값 범위"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.short_desc": {
@@ -3916,7 +3916,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.display_name": {
-          "source": "Value Ratio",
+          "source": "Value ratio",
           "message": "값 비율"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.short_desc": {
@@ -3928,7 +3928,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.display_name": {
-          "source": "Value Sampled Data",
+          "source": "Value sampled data",
           "message": "값 샘플링 데이터"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.short_desc": {
@@ -3940,7 +3940,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.display_name": {
-          "source": "Value String",
+          "source": "Value string",
           "message": "값 문자열"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.short_desc": {
@@ -3952,7 +3952,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.display_name": {
-          "source": "Value Time",
+          "source": "Value time",
           "message": "값 시간"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.short_desc": {
@@ -3988,7 +3988,7 @@
           "message": "검색 기준에 따라 FHIR `Observation` 리소스를 조건부로 업데이트합니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.c2VhcmNoX3BhcmFtcw.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.c2VhcmNoX3BhcmFtcw.short_desc": {
@@ -4012,7 +4012,7 @@
           "message": "조건부로 업데이트할 FHIR `Observation` 리소스 본문입니다. 해시에는 고정값 `Observation`을(를) 갖는 `resourceType`이(가) 포함되어야 합니다.\n\n**예시**: `null`"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.display_name": {
-          "source": "Based On",
+          "source": "Based on",
           "message": "기반"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.short_desc": {
@@ -4024,7 +4024,7 @@
           "message": "이 이벤트가 전체 또는 일부로 이행되는 계획, 제안 또는 주문입니다. 예: 약물 요청은 약물이 발행되기 전에 환자에게 검사가 수행되어야 할 수 있습니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.display_name": {
-          "source": "Body Site",
+          "source": "Body site",
           "message": "신체 부위"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.short_desc": {
@@ -4084,7 +4084,7 @@
           "message": "이 리소스들은 포함하는 리소스 외에는 독립적인 존재를 가지지 않습니다. 독립적으로 식별될 수 없으며, 독립적인 트랜잭션 범위도 가질 수 없습니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.display_name": {
-          "source": "Data Absent Reason",
+          "source": "Data absent reason",
           "message": "데이터 누락 사유"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.short_desc": {
@@ -4096,7 +4096,7 @@
           "message": "요소 Observation.value[x]의 예상 값이 누락된 이유를 제공합니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.display_name": {
-          "source": "Derived From",
+          "source": "Derived from",
           "message": "유래 원본"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.short_desc": {
@@ -4120,7 +4120,7 @@
           "message": "관측 데이터를 생성한 장치."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.display_name": {
-          "source": "Effective Date Time",
+          "source": "Effective date time",
           "message": "적용 일시"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.short_desc": {
@@ -4132,7 +4132,7 @@
           "message": "관측 값이 참으로 주장되는 시간 또는 시간 간격. 생물학적 대상(예: 인간 환자)의 경우 일반적으로 \"생리학적으로 관련 있는 시간\"이라고 합니다. 이는 보통 절차 시간 또는 샘플 채취 시간이지만, 종종 날짜/시간의 출처는 알려져 있지 않고, 오직 날짜/시간 자체만 알려져 있습니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.display_name": {
-          "source": "Effective Instant",
+          "source": "Effective instant",
           "message": "적용 순간"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.short_desc": {
@@ -4144,7 +4144,7 @@
           "message": "관측 값이 참으로 주장되는 시간 또는 시간 간격. 생물학적 대상(예: 인간 환자)의 경우 일반적으로 \"생리학적으로 관련 있는 시간\"이라고 합니다. 이는 보통 절차 시간 또는 샘플 채취 시간이지만, 종종 날짜/시간의 출처는 알려져 있지 않고, 오직 날짜/시간 자체만 알려져 있습니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.display_name": {
-          "source": "Effective Period",
+          "source": "Effective period",
           "message": "적용 기간"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.short_desc": {
@@ -4156,7 +4156,7 @@
           "message": "관측 값이 참으로 주장되는 시간 또는 시간 간격. 생물학적 대상(예: 인간 환자)의 경우 일반적으로 \"생리학적으로 관련 있는 시간\"이라고 합니다. 이는 보통 절차 시간 또는 샘플 채취 시간이지만, 종종 날짜/시간의 출처는 알려져 있지 않고, 오직 날짜/시간 자체만 알려져 있습니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.display_name": {
-          "source": "Effective Timing",
+          "source": "Effective timing",
           "message": "적용 시점"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.short_desc": {
@@ -4204,7 +4204,7 @@
           "message": "관찰의 실제 초점으로, 기록된 환자 외의 대상(예: 배우자, 부모, 태아, 기증자 등) 또는 환자와 관련된 사항(예: 상태, 개입, 식단, 다른 관찰, 신체 구조 등)을 의미합니다. 예를 들어, 어머니의 기록에서 태아의 관찰을 기록할 때, 어머니는 기록된 환자이고 태아는 초점입니다. 관찰의 초점은 기존 질환, 개입, 환자의 식단, 환자의 다른 관찰, 종양 또는 임플란트 장치와 같은 신체 구조일 수도 있습니다. 예시로, 어머니가 자녀의 기관지관 튜브 교체를 훈련받았는지 여부를 기록하는 경우, 자녀는 기록된 환자이고 어머니는 초점입니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.display_name": {
-          "source": "Has Member",
+          "source": "Has member",
           "message": "멤버 보유 여부"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.short_desc": {
@@ -4216,7 +4216,7 @@
           "message": "이 관찰은 목표가 그룹의 구성원인 그룹 관찰(예: 배터리, 검사 패널, 생체 신호 측정 세트)입니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "ID"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "이 관찰에 할당된 고유 식별자입니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "암시적 규칙"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -4312,7 +4312,7 @@
           "message": "관찰을 수행하는 데 사용된 메커니즘을 나타냅니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "수정자 확장"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -4336,7 +4336,7 @@
           "message": "관측 또는 결과에 대한 설명."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.display_name": {
-          "source": "Part Of",
+          "source": "Part of",
           "message": "부분"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.short_desc": {
@@ -4360,7 +4360,7 @@
           "message": "관측된 값을 \"true\"로 주장한 책임 있는 사람"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.display_name": {
-          "source": "Reference Range",
+          "source": "Reference range",
           "message": "참고 범위"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.short_desc": {
@@ -4372,7 +4372,7 @@
           "message": "값을 정상 또는 권장 범위와 비교하여 해석하는 방법에 대한 안내. 여러 참조 범위는 \"또는\"로 해석됩니다. 즉, 두 가지 다른 대상 인구를 표현하려면 두 개의 `referenceRange` 요소를 사용해야 합니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -4436,7 +4436,7 @@
           "message": "자원의 내용을 인간이 이해할 수 있도록 요약한 인간용 읽기 가능한 서술입니다. 구조화된 데이터를 모두 인코딩할 필요는 없지만, 인간이 서술만 읽어도 임상적으로 안전하게 사용할 수 있도록 충분한 세부 정보를 포함해야 합니다. 자원 정의는 임상적 안전성을 보장하기 위해 서술에 포함되어야 하는 내용을 정의할 수 있습니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.display_name": {
-          "source": "Value Boolean",
+          "source": "Value boolean",
           "message": "값 불리언"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.short_desc": {
@@ -4448,7 +4448,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.display_name": {
-          "source": "Value Codeable Concept",
+          "source": "Value codeable concept",
           "message": "값 코드화된 개념"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.short_desc": {
@@ -4460,7 +4460,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.display_name": {
-          "source": "Value Date Time",
+          "source": "Value date time",
           "message": "값 날짜 및 시간"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.display_name": {
-          "source": "Value Integer",
+          "source": "Value integer",
           "message": "값 정수"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.short_desc": {
@@ -4484,7 +4484,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "가치 주기"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.short_desc": {
@@ -4496,7 +4496,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.display_name": {
-          "source": "Value Quantity",
+          "source": "Value quantity",
           "message": "값 양"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.short_desc": {
@@ -4508,7 +4508,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.display_name": {
-          "source": "Value Range",
+          "source": "Value range",
           "message": "값 범위"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.short_desc": {
@@ -4520,7 +4520,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.display_name": {
-          "source": "Value Ratio",
+          "source": "Value ratio",
           "message": "값 비율"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.short_desc": {
@@ -4532,7 +4532,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.display_name": {
-          "source": "Value Sampled Data",
+          "source": "Value sampled data",
           "message": "값 샘플링 데이터"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.short_desc": {
@@ -4544,7 +4544,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.display_name": {
-          "source": "Value String",
+          "source": "Value string",
           "message": "값 문자열"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.short_desc": {
@@ -4556,7 +4556,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.display_name": {
-          "source": "Value Time",
+          "source": "Value time",
           "message": "값 시간"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.short_desc": {
@@ -4688,7 +4688,7 @@
           "message": "검증할 FHIR `Observation` 리소스 본문입니다. 해시에는 고정된 값 `Observation`을 가진 `resourceType`가 포함되어야 합니다.\n\n**예시**: `null`"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.YmFzZWRPbg.display_name": {
-          "source": "Based On",
+          "source": "Based on",
           "message": "기반"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.YmFzZWRPbg.short_desc": {
@@ -4700,7 +4700,7 @@
           "message": "이 이벤트가 전체 또는 일부로 이행되는 계획, 제안 또는 주문입니다. 예: 약물 요청은 약물이 발행되기 전에 환자에게 검사가 수행되어야 할 수 있습니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.Ym9keVNpdGU.display_name": {
-          "source": "Body Site",
+          "source": "Body site",
           "message": "신체 부위"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.Ym9keVNpdGU.short_desc": {
@@ -4760,7 +4760,7 @@
           "message": "이 리소스들은 포함하는 리소스 외에는 독립적인 존재를 가지지 않습니다. 독립적으로 식별될 수 없으며, 독립적인 트랜잭션 범위도 가질 수 없습니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.display_name": {
-          "source": "Data Absent Reason",
+          "source": "Data absent reason",
           "message": "데이터 누락 사유"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.short_desc": {
@@ -4772,7 +4772,7 @@
           "message": "요소 Observation.value[x]의 예상 값이 누락된 이유를 제공합니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.display_name": {
-          "source": "Derived From",
+          "source": "Derived from",
           "message": "유래 원본"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.short_desc": {
@@ -4796,7 +4796,7 @@
           "message": "관측 데이터를 생성한 장치."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.display_name": {
-          "source": "Effective Date Time",
+          "source": "Effective date time",
           "message": "적용 일시"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.short_desc": {
@@ -4808,7 +4808,7 @@
           "message": "관측 값이 참으로 주장되는 시간 또는 시간 간격. 생물학적 대상(예: 인간 환자)의 경우 일반적으로 \"생리학적으로 관련 있는 시간\"이라고 합니다. 이는 보통 절차 시간 또는 샘플 채취 시간이지만, 종종 날짜/시간의 출처는 알려져 있지 않고, 오직 날짜/시간 자체만 알려져 있습니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.display_name": {
-          "source": "Effective Instant",
+          "source": "Effective instant",
           "message": "적용 순간"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.short_desc": {
@@ -4820,7 +4820,7 @@
           "message": "관측 값이 참으로 주장되는 시간 또는 시간 간격. 생물학적 대상(예: 인간 환자)의 경우 일반적으로 \"생리학적으로 관련 있는 시간\"이라고 합니다. 이는 보통 절차 시간 또는 샘플 채취 시간이지만, 종종 날짜/시간의 출처는 알려져 있지 않고, 오직 날짜/시간 자체만 알려져 있습니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.display_name": {
-          "source": "Effective Period",
+          "source": "Effective period",
           "message": "적용 기간"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.short_desc": {
@@ -4832,7 +4832,7 @@
           "message": "관측 값이 참으로 주장되는 시간 또는 시간 간격. 생물학적 대상(예: 인간 환자)의 경우 일반적으로 \"생리학적으로 관련 있는 시간\"이라고 합니다. 이는 보통 절차 시간 또는 샘플 채취 시간이지만, 종종 날짜/시간의 출처는 알려져 있지 않고, 오직 날짜/시간 자체만 알려져 있습니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.display_name": {
-          "source": "Effective Timing",
+          "source": "Effective timing",
           "message": "적용 시점"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.short_desc": {
@@ -4880,7 +4880,7 @@
           "message": "관찰의 실제 초점으로, 기록된 환자 외의 대상(예: 배우자, 부모, 태아, 기증자 등) 또는 환자와 관련된 사항(예: 상태, 개입, 식단, 다른 관찰, 신체 구조 등)을 의미합니다. 예를 들어, 어머니의 기록에서 태아의 관찰을 기록할 때, 어머니는 기록된 환자이고 태아는 초점입니다. 관찰의 초점은 기존 질환, 개입, 환자의 식단, 환자의 다른 관찰, 종양 또는 임플란트 장치와 같은 신체 구조일 수도 있습니다. 예시로, 어머니가 자녀의 기관지관 튜브 교체를 훈련받았는지 여부를 기록하는 경우, 자녀는 기록된 환자이고 어머니는 초점입니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.display_name": {
-          "source": "Has Member",
+          "source": "Has member",
           "message": "멤버 보유 여부"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.short_desc": {
@@ -4892,7 +4892,7 @@
           "message": "이 관찰은 목표가 그룹의 구성원인 그룹 관찰(예: 배터리, 검사 패널, 생체 신호 측정 세트)입니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "ID"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -4916,7 +4916,7 @@
           "message": "이 관찰에 할당된 고유 식별자입니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "암시적 규칙"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -4988,7 +4988,7 @@
           "message": "관찰을 수행하는 데 사용된 메커니즘을 나타냅니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "수정자 확장"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -5012,7 +5012,7 @@
           "message": "관측 또는 결과에 대한 설명."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cGFydE9m.display_name": {
-          "source": "Part Of",
+          "source": "Part of",
           "message": "부분"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cGFydE9m.short_desc": {
@@ -5036,7 +5036,7 @@
           "message": "관측된 값을 \"true\"로 주장한 책임 있는 사람"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.display_name": {
-          "source": "Reference Range",
+          "source": "Reference range",
           "message": "참고 범위"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.short_desc": {
@@ -5048,7 +5048,7 @@
           "message": "값을 정상 또는 권장 범위와 비교하여 해석하는 방법에 대한 안내. 여러 참조 범위는 \"또는\"로 해석됩니다. 즉, 두 가지 다른 대상 인구를 표현하려면 두 개의 `referenceRange` 요소를 사용해야 합니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -5112,7 +5112,7 @@
           "message": "자원의 내용을 인간이 이해할 수 있도록 요약한 인간용 읽기 가능한 서술입니다. 구조화된 데이터를 모두 인코딩할 필요는 없지만, 인간이 서술만 읽어도 임상적으로 안전하게 사용할 수 있도록 충분한 세부 정보를 포함해야 합니다. 자원 정의는 임상적 안전성을 보장하기 위해 서술에 포함되어야 하는 내용을 정의할 수 있습니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.display_name": {
-          "source": "Value Boolean",
+          "source": "Value boolean",
           "message": "값 불리언"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.short_desc": {
@@ -5124,7 +5124,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.display_name": {
-          "source": "Value Codeable Concept",
+          "source": "Value codeable concept",
           "message": "값 코드화된 개념"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.short_desc": {
@@ -5136,7 +5136,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.display_name": {
-          "source": "Value Date Time",
+          "source": "Value date time",
           "message": "값 날짜 및 시간"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.short_desc": {
@@ -5148,7 +5148,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.display_name": {
-          "source": "Value Integer",
+          "source": "Value integer",
           "message": "값 정수"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.short_desc": {
@@ -5160,7 +5160,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "가치 주기"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.short_desc": {
@@ -5172,7 +5172,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.display_name": {
-          "source": "Value Quantity",
+          "source": "Value quantity",
           "message": "값 양"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.short_desc": {
@@ -5184,7 +5184,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.display_name": {
-          "source": "Value Range",
+          "source": "Value range",
           "message": "값 범위"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.short_desc": {
@@ -5196,7 +5196,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.display_name": {
-          "source": "Value Ratio",
+          "source": "Value ratio",
           "message": "값 비율"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.short_desc": {
@@ -5208,7 +5208,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.display_name": {
-          "source": "Value Sampled Data",
+          "source": "Value sampled data",
           "message": "값 샘플링 데이터"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.short_desc": {
@@ -5220,7 +5220,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.display_name": {
-          "source": "Value String",
+          "source": "Value string",
           "message": "값 문자열"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.short_desc": {
@@ -5232,7 +5232,7 @@
           "message": "관찰 결과로 결정된 정보이며, 정보가 간단한 값일 경우"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.display_name": {
-          "source": "Value Time",
+          "source": "Value time",
           "message": "값 시간"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.short_desc": {
@@ -5292,7 +5292,7 @@
           "message": "FHIR `Patient` 리소스를 검색합니다. 서버에서 지원하는 FHIR 검색 매개변수에는 `params`을(를) 사용하세요."
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.cGFyYW1z.short_desc": {
@@ -5304,7 +5304,7 @@
           "message": "해시 형태의 FHIR 검색 매개변수입니다. 키는 `family`, `_include` 또는 `_revinclude`와(과) 같은 FHIR 매개변수 이름이며, 목록 값은 반복되는 쿼리 매개변수로 전송됩니다.\n\n**예시**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "ID 검색"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.aWQ.short_desc": {
@@ -5448,7 +5448,7 @@
           "message": "FHIR `Patient` 리소스를 검색하고 Bundle `next` 페이지 네비게이션 링크를 따라갑니다."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.cGFyYW1z.short_desc": {
@@ -5460,7 +5460,7 @@
           "message": "해시 형태의 FHIR 검색 매개변수입니다. 키는 `family`, `_include` 또는 `_revinclude`와(과) 같은 FHIR 매개변수 이름이며, 목록 값은 반복되는 쿼리 매개변수로 전송됩니다.\n\n**예시**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "ID 검색"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.aWQ.short_desc": {
@@ -5592,7 +5592,7 @@
           "message": "FHIR `_revinclude` 검색 매개변수에 매핑된 편의 필드입니다. 반복되는 역포함(reverse include) 값에는 목록을 사용하세요."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bWF4X3BhZ2Vz.display_name": {
-          "source": "Maximum Pages",
+          "source": "Maximum pages",
           "message": "최대 페이지 수"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bWF4X3BhZ2Vz.short_desc": {
@@ -5652,7 +5652,7 @@
           "message": "개인용 주소."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.display_name": {
-          "source": "Birth Date",
+          "source": "Birth date",
           "message": "생년월일"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.short_desc": {
@@ -5700,7 +5700,7 @@
           "message": "이 리소스들은 포함하는 리소스 외에는 독립적인 존재를 가지지 않습니다. 독립적으로 식별될 수 없으며, 독립적인 트랜잭션 범위도 가질 수 없습니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.display_name": {
-          "source": "Deceased Boolean",
+          "source": "Deceased boolean",
           "message": "사망 여부 부울"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.short_desc": {
@@ -5712,7 +5712,7 @@
           "message": "개인이 사망했는지 여부를 나타냅니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.display_name": {
-          "source": "Deceased Date Time",
+          "source": "Deceased date time",
           "message": "사망 일시"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.short_desc": {
@@ -5748,7 +5748,7 @@
           "message": "행정 성별 - 환자에 대한 행정 및 기록 목적의 성별."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.display_name": {
-          "source": "General Practitioner",
+          "source": "General practitioner",
           "message": "일반의"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.short_desc": {
@@ -5760,7 +5760,7 @@
           "message": "환자가 지정한 치료 제공자"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "ID"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -5784,7 +5784,7 @@
           "message": "이 환자의 식별자."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "암시적 규칙"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -5820,7 +5820,7 @@
           "message": "동일한 실제 환자와 관련된 다른 환자 리소스로 연결"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.display_name": {
-          "source": "Managing Organization",
+          "source": "Managing organization",
           "message": "관리 조직"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.short_desc": {
@@ -5832,7 +5832,7 @@
           "message": "환자 기록의 관리 기관."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.display_name": {
-          "source": "Marital Status",
+          "source": "Marital status",
           "message": "결혼 상태"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.short_desc": {
@@ -5856,7 +5856,7 @@
           "message": "자원에 대한 메타데이터. 이는 인프라스트럭처에서 유지 관리하는 콘텐츠입니다. 콘텐츠 변경이 자원의 버전 변경과 항상 연결되지는 않을 수 있습니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "수정자 확장"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -5868,7 +5868,7 @@
           "message": "리소스의 기본 정의에 포함되지 않지만, 해당 요소의 이해를 수정하거나, 해당 요소의 자식 요소들의 이해를 수정할 수 있는 추가 정보를 나타내는 데 사용될 수 있습니다. 일반적으로 수정자 요소는 부정 또는 자격을 제공합니다. 확장의 안전하고 관리 가능한 사용을 위해, 확장의 정의와 사용에 엄격한 거버넌스가 적용됩니다. 모든 구현자가 확장을 정의할 수 있지만, 확장 정의 시 반드시 충족해야 하는 요구사항이 있습니다. 리소스를 처리하는 애플리케이션은 수정자 확장을 확인해야 합니다.\n\n수정자 확장은 Resource 또는 DomainResource의 어떤 요소의 의미를 변경해서는 안 됩니다(수정자Extension 자체의 의미도 변경해서는 안 됩니다)."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.display_name": {
-          "source": "Multiple Birth Boolean",
+          "source": "Multiple birth boolean",
           "message": "다중 출생 불리언"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.short_desc": {
@@ -5880,7 +5880,7 @@
           "message": "환자가 다중 출생의 일부인지 여부(불리언) 또는 실제 출생 순서(정수)를 나타냅니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.display_name": {
-          "source": "Multiple Birth Integer",
+          "source": "Multiple birth integer",
           "message": "다중 출생 정수"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.short_desc": {
@@ -5916,7 +5916,7 @@
           "message": "환자의 이미지."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -6028,7 +6028,7 @@
           "message": "개인용 주소."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.display_name": {
-          "source": "Birth Date",
+          "source": "Birth date",
           "message": "생년월일"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.short_desc": {
@@ -6076,7 +6076,7 @@
           "message": "이 리소스들은 포함하는 리소스 외에는 독립적인 존재를 가지지 않습니다. 독립적으로 식별될 수 없으며, 독립적인 트랜잭션 범위도 가질 수 없습니다."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.display_name": {
-          "source": "Deceased Boolean",
+          "source": "Deceased boolean",
           "message": "사망 여부 부울"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.short_desc": {
@@ -6088,7 +6088,7 @@
           "message": "개인이 사망했는지 여부를 나타냅니다."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.display_name": {
-          "source": "Deceased Date Time",
+          "source": "Deceased date time",
           "message": "사망 일시"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.short_desc": {
@@ -6124,7 +6124,7 @@
           "message": "행정 성별 - 환자에 대한 행정 및 기록 목적의 성별."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.display_name": {
-          "source": "General Practitioner",
+          "source": "General practitioner",
           "message": "일반의"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.short_desc": {
@@ -6136,7 +6136,7 @@
           "message": "환자가 지정한 치료 제공자"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "ID"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -6160,7 +6160,7 @@
           "message": "이 환자의 식별자."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "암시적 규칙"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -6196,7 +6196,7 @@
           "message": "동일한 실제 환자와 관련된 다른 환자 리소스로 연결"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.display_name": {
-          "source": "Managing Organization",
+          "source": "Managing organization",
           "message": "관리 조직"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.short_desc": {
@@ -6208,7 +6208,7 @@
           "message": "환자 기록의 관리 기관."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.display_name": {
-          "source": "Marital Status",
+          "source": "Marital status",
           "message": "결혼 상태"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.short_desc": {
@@ -6232,7 +6232,7 @@
           "message": "자원에 대한 메타데이터. 이는 인프라스트럭처에서 유지 관리하는 콘텐츠입니다. 콘텐츠 변경이 자원의 버전 변경과 항상 연결되지는 않을 수 있습니다."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "수정자 확장"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -6244,7 +6244,7 @@
           "message": "리소스의 기본 정의에 포함되지 않지만, 해당 요소의 이해를 수정하거나, 해당 요소의 자식 요소들의 이해를 수정할 수 있는 추가 정보를 나타내는 데 사용될 수 있습니다. 일반적으로 수정자 요소는 부정 또는 자격을 제공합니다. 확장의 안전하고 관리 가능한 사용을 위해, 확장의 정의와 사용에 엄격한 거버넌스가 적용됩니다. 모든 구현자가 확장을 정의할 수 있지만, 확장 정의 시 반드시 충족해야 하는 요구사항이 있습니다. 리소스를 처리하는 애플리케이션은 수정자 확장을 확인해야 합니다.\n\n수정자 확장은 Resource 또는 DomainResource의 어떤 요소의 의미를 변경해서는 안 됩니다(수정자Extension 자체의 의미도 변경해서는 안 됩니다)."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.display_name": {
-          "source": "Multiple Birth Boolean",
+          "source": "Multiple birth boolean",
           "message": "다중 출생 불리언"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.short_desc": {
@@ -6256,7 +6256,7 @@
           "message": "환자가 다중 출생의 일부인지 여부(불리언) 또는 실제 출생 순서(정수)를 나타냅니다."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.display_name": {
-          "source": "Multiple Birth Integer",
+          "source": "Multiple birth integer",
           "message": "다중 출생 정수"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.short_desc": {
@@ -6292,7 +6292,7 @@
           "message": "환자의 이미지."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -6356,7 +6356,7 @@
           "message": "검색 기준에 따라 FHIR `Patient` 리소스를 조건부로 업데이트합니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.c2VhcmNoX3BhcmFtcw.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.c2VhcmNoX3BhcmFtcw.short_desc": {
@@ -6404,7 +6404,7 @@
           "message": "개인용 주소."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.display_name": {
-          "source": "Birth Date",
+          "source": "Birth date",
           "message": "생년월일"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.short_desc": {
@@ -6452,7 +6452,7 @@
           "message": "이 리소스들은 포함하는 리소스 외에는 독립적인 존재를 가지지 않습니다. 독립적으로 식별될 수 없으며, 독립적인 트랜잭션 범위도 가질 수 없습니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.display_name": {
-          "source": "Deceased Boolean",
+          "source": "Deceased boolean",
           "message": "사망 여부 부울"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.short_desc": {
@@ -6464,7 +6464,7 @@
           "message": "개인이 사망했는지 여부를 나타냅니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.display_name": {
-          "source": "Deceased Date Time",
+          "source": "Deceased date time",
           "message": "사망 일시"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.short_desc": {
@@ -6500,7 +6500,7 @@
           "message": "행정 성별 - 환자에 대한 행정 및 기록 목적의 성별."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.display_name": {
-          "source": "General Practitioner",
+          "source": "General practitioner",
           "message": "일반의"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.short_desc": {
@@ -6512,7 +6512,7 @@
           "message": "환자가 지정한 치료 제공자"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "ID"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -6536,7 +6536,7 @@
           "message": "이 환자의 식별자."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "암시적 규칙"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -6572,7 +6572,7 @@
           "message": "동일한 실제 환자와 관련된 다른 환자 리소스로 연결"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.display_name": {
-          "source": "Managing Organization",
+          "source": "Managing organization",
           "message": "관리 조직"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.short_desc": {
@@ -6584,7 +6584,7 @@
           "message": "환자 기록의 관리 기관."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.display_name": {
-          "source": "Marital Status",
+          "source": "Marital status",
           "message": "결혼 상태"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.short_desc": {
@@ -6608,7 +6608,7 @@
           "message": "자원에 대한 메타데이터. 이는 인프라스트럭처에서 유지 관리하는 콘텐츠입니다. 콘텐츠 변경이 자원의 버전 변경과 항상 연결되지는 않을 수 있습니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "수정자 확장"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -6620,7 +6620,7 @@
           "message": "리소스의 기본 정의에 포함되지 않지만, 해당 요소의 이해를 수정하거나, 해당 요소의 자식 요소들의 이해를 수정할 수 있는 추가 정보를 나타내는 데 사용될 수 있습니다. 일반적으로 수정자 요소는 부정 또는 자격을 제공합니다. 확장의 안전하고 관리 가능한 사용을 위해, 확장의 정의와 사용에 엄격한 거버넌스가 적용됩니다. 모든 구현자가 확장을 정의할 수 있지만, 확장 정의 시 반드시 충족해야 하는 요구사항이 있습니다. 리소스를 처리하는 애플리케이션은 수정자 확장을 확인해야 합니다.\n\n수정자 확장은 Resource 또는 DomainResource의 어떤 요소의 의미를 변경해서는 안 됩니다(수정자Extension 자체의 의미도 변경해서는 안 됩니다)."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.display_name": {
-          "source": "Multiple Birth Boolean",
+          "source": "Multiple birth boolean",
           "message": "다중 출생 불리언"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.short_desc": {
@@ -6632,7 +6632,7 @@
           "message": "환자가 다중 출생의 일부인지 여부(불리언) 또는 실제 출생 순서(정수)를 나타냅니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.display_name": {
-          "source": "Multiple Birth Integer",
+          "source": "Multiple birth integer",
           "message": "다중 출생 정수"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.short_desc": {
@@ -6668,7 +6668,7 @@
           "message": "환자의 이미지."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -6852,7 +6852,7 @@
           "message": "개인용 주소."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.YmlydGhEYXRl.display_name": {
-          "source": "Birth Date",
+          "source": "Birth date",
           "message": "생년월일"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.YmlydGhEYXRl.short_desc": {
@@ -6900,7 +6900,7 @@
           "message": "이 리소스들은 포함하는 리소스 외에는 독립적인 존재를 가지지 않습니다. 독립적으로 식별될 수 없으며, 독립적인 트랜잭션 범위도 가질 수 없습니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.display_name": {
-          "source": "Deceased Boolean",
+          "source": "Deceased boolean",
           "message": "사망 여부 부울"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.short_desc": {
@@ -6912,7 +6912,7 @@
           "message": "개인이 사망했는지 여부를 나타냅니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.display_name": {
-          "source": "Deceased Date Time",
+          "source": "Deceased date time",
           "message": "사망 일시"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.short_desc": {
@@ -6948,7 +6948,7 @@
           "message": "행정 성별 - 환자에 대한 행정 및 기록 목적의 성별."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.display_name": {
-          "source": "General Practitioner",
+          "source": "General practitioner",
           "message": "일반의"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.short_desc": {
@@ -6960,7 +6960,7 @@
           "message": "환자가 지정한 치료 제공자"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "ID"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -6984,7 +6984,7 @@
           "message": "이 환자의 식별자."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "암시적 규칙"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -7020,7 +7020,7 @@
           "message": "동일한 실제 환자와 관련된 다른 환자 리소스로 연결"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.display_name": {
-          "source": "Managing Organization",
+          "source": "Managing organization",
           "message": "관리 조직"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.short_desc": {
@@ -7032,7 +7032,7 @@
           "message": "환자 기록의 관리 기관."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.display_name": {
-          "source": "Marital Status",
+          "source": "Marital status",
           "message": "결혼 상태"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.short_desc": {
@@ -7056,7 +7056,7 @@
           "message": "자원에 대한 메타데이터. 이는 인프라스트럭처에서 유지 관리하는 콘텐츠입니다. 콘텐츠 변경이 자원의 버전 변경과 항상 연결되지는 않을 수 있습니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "수정자 확장"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -7068,7 +7068,7 @@
           "message": "리소스의 기본 정의에 포함되지 않지만, 해당 요소의 이해를 수정하거나, 해당 요소의 자식 요소들의 이해를 수정할 수 있는 추가 정보를 나타내는 데 사용될 수 있습니다. 일반적으로 수정자 요소는 부정 또는 자격을 제공합니다. 확장의 안전하고 관리 가능한 사용을 위해, 확장의 정의와 사용에 엄격한 거버넌스가 적용됩니다. 모든 구현자가 확장을 정의할 수 있지만, 확장 정의 시 반드시 충족해야 하는 요구사항이 있습니다. 리소스를 처리하는 애플리케이션은 수정자 확장을 확인해야 합니다.\n\n수정자 확장은 Resource 또는 DomainResource의 어떤 요소의 의미를 변경해서는 안 됩니다(수정자Extension 자체의 의미도 변경해서는 안 됩니다)."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.display_name": {
-          "source": "Multiple Birth Boolean",
+          "source": "Multiple birth boolean",
           "message": "다중 출생 불리언"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.short_desc": {
@@ -7080,7 +7080,7 @@
           "message": "환자가 다중 출생의 일부인지 여부(불리언) 또는 실제 출생 순서(정수)를 나타냅니다."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.display_name": {
-          "source": "Multiple Birth Integer",
+          "source": "Multiple birth integer",
           "message": "다중 출생 정수"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.short_desc": {
@@ -7116,7 +7116,7 @@
           "message": "환자의 이미지."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {

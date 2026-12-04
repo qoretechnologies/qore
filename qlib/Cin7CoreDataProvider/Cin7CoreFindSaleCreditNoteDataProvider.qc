@@ -53,7 +53,7 @@ public class Cin7CoreFindSaleCreditNoteDataProvider inherits Cin7CoreDataProvide
                 "preselected": True,
             },
             "CreditNoteNumber": <DataProviderOptionInfo>{
-                "display_name": "Credit Note Number",
+                "display_name": "Credit note number",
                 "short_desc": "Filter by credit note number",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Return a specific credit note by number",
@@ -71,7 +71,7 @@ public class Cin7CoreFindSaleCreditNoteDataProvider inherits Cin7CoreDataProvide
                 ),
             },
             "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return credit notes modified after this date/time",
@@ -186,13 +186,13 @@ public class Cin7CoreCreditNoteDataType inherits HashDataType {
             },
             "CreditNoteNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Credit Note Number",
+                "display_name": "Credit note number",
                 "short_desc": "Credit note number",
                 "desc": "The credit note document number",
             },
             "CreditNoteDate": {
                 "type": DateOrNothingType,
-                "display_name": "Credit Note Date",
+                "display_name": "Credit note date",
                 "short_desc": "Credit note date",
                 "desc": "The date of the credit note",
             },

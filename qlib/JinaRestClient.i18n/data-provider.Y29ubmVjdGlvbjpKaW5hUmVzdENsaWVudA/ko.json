@@ -8,7 +8,7 @@
           "message": "[Jina AI](https://jina.ai) REST API에 대한 연결: 임베딩 및 재정렬, 분류, 콘텐츠 추출 및 배치 처리.\n\nBearer 인증을 위한 API 키가 필요합니다. [Jina AI 대시보드](https://jina.ai/?sui=apikey)에서 API 키를 가져오세요.\n\n이 연결을 사용하여 임베딩과 재정렬에 사용되는 모델은 `embedding-model` 및 `rerank-model` 옵션으로 별도로 설정됩니다. 연결 펑은 임베딩을 생성하지 않는 작은 계정 배치 목록을 사용하여 인증을 확인합니다."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Jina AI REST Connection",
+          "source": "Jina AI REST connection",
           "message": "Jina AI REST 연결"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {

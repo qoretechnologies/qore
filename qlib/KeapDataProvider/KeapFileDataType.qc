@@ -57,13 +57,13 @@ public class KeapFileDataType inherits HashDataType {
             },
             "is_public": {
                 "type": BoolOrNothingType,
-                "display_name": "Is Public",
+                "display_name": "Is public",
                 "short_desc": "Whether the file is public",
                 "desc": "Indicates whether the file is publicly accessible (`True` or `False`)",
             },
             "file_box_type": {
                 "type": StringOrNothingType,
-                "display_name": "File Box Type",
+                "display_name": "File box type",
                 "short_desc": "The file box type",
                 "desc": "The type of file box the file belongs to",
                 "allowed_values": (

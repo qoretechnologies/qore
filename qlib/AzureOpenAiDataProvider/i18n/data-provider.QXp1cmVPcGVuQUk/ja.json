@@ -352,7 +352,7 @@
           "message": "入力テキストからテキスト読み上げ音声を生成します。この操作はAzure v1プレビューAPIを使用し、生成用の有効なデプロイメントが必要です。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "モデルデプロイメント"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.bW9kZWw.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "このメッセージが応答しているツール呼び出し。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.ZGVwbG95bWVudA.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "モデルデプロイメント"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.ZGVwbG95bWVudA.short_desc": {
@@ -2148,7 +2148,7 @@
           "message": "補完を作成。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "モデルデプロイメント"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.bW9kZWw.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "作成するコンテナの名前。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ファイルID"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.ZmlsZV9pZHM.short_desc": {
@@ -2944,7 +2944,7 @@
           "message": "アップロードするファイルオブジェクト（ファイル名ではない）"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.ZmlsZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.ZmlsZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -5592,7 +5592,7 @@
           "message": "コードインタープリターコンテナ。コンテナIDまたはアップロードされたファイルIDを指定し、コードで利用可能にするオブジェクトと、オプションの`memory_limit`設定を含むことができます。"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ファイルID"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.short_desc": {
@@ -5960,7 +5960,7 @@
           "message": "ファイル検索"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "ベクトルストアID一覧"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -6628,7 +6628,7 @@
           "message": "コンテナ参照"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ファイルID"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.short_desc": {
@@ -11172,7 +11172,7 @@
           "message": "コードインタープリターコンテナ。コンテナIDまたはアップロードされたファイルIDを指定し、コードで利用可能にするオブジェクトと、オプションの`memory_limit`設定を含むことができます。"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ファイルID"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.short_desc": {
@@ -11540,7 +11540,7 @@
           "message": "ファイル検索"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "ベクトルストアID一覧"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -12208,7 +12208,7 @@
           "message": "コンテナ参照"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ファイルID"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.short_desc": {
@@ -14368,7 +14368,7 @@
           "message": "埋め込み対象の入力テキスト。文字列またはトークン配列としてエンコードされます。複数の入力を1つのリクエストで埋め込むには、文字列の配列またはトークン配列の配列を渡します。入力はモデルの最大入力トークン数（すべての埋め込みモデルで8192トークン）を超えてはならず、空文字列であってはならず、配列は2048次元以下でなければなりません。[トークン数のカウント例（Pythonコード）](https://cookbook.openai.com/examples/how_to_count_tokens_with_tiktoken)も参照してください。入力ごとのトークン制限に加え、すべての埋め込みモデルは単一リクエスト内のすべての入力の合計トークン数が最大300,000トークンまでに制限されています。"
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.ZGVwbG95bWVudA.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "モデルデプロイメント"
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.ZGVwbG95bWVudA.short_desc": {
@@ -16760,7 +16760,7 @@
           "message": "コードインタープリターコンテナ。コンテナIDまたはアップロードされたファイルIDを指定し、コードで利用可能にするオブジェクトと、オプションの`memory_limit`設定を含むことができます。"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ファイルID"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.short_desc": {
@@ -17128,7 +17128,7 @@
           "message": "ファイル検索"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "ベクトルストアID一覧"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -17796,7 +17796,7 @@
           "message": "コンテナ参照"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ファイルID"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.short_desc": {
@@ -18652,7 +18652,7 @@
           "message": "アップロードするファイルオブジェクト（ファイル名ではない）"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -21148,7 +21148,7 @@
           "message": "権限を作成するファインチューニング済みモデルチェックポイントのID。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.cHJvamVjdF9pZHM.display_name": {
-          "source": "Project ids",
+          "source": "Project IDs",
           "message": "プロジェクトID"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.cHJvamVjdF9pZHM.short_desc": {
@@ -22544,7 +22544,7 @@
           "message": "プレビュー"
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.display_name": {
-          "source": "Checkpoint Copy API",
+          "source": "Checkpoint copy API",
           "message": "チェックポイントコピーAPI"
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.short_desc": {
@@ -22600,7 +22600,7 @@
           "message": "プレビュー"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.display_name": {
-          "source": "Checkpoint Copy API",
+          "source": "Checkpoint copy API",
           "message": "チェックポイントコピーAPI"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.short_desc": {
@@ -22784,7 +22784,7 @@
           "message": "画像編集を作成。この操作はAzure v1プレビューAPIを使用し、生成のために有効なデプロイメントが必要です。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.display_name": {
-          "source": "Images to Edit",
+          "source": "Images to edit",
           "message": "編集する画像"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.short_desc": {
@@ -22796,7 +22796,7 @@
           "message": "名前付き画像ファイルまたは名前付き画像ファイルのリスト。展開環境でサポートされているPNG、JPEG、またはWebP画像を使用してください。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -22916,7 +22916,7 @@
           "message": "ファイル名"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnNvZnRiaW5hcnl8bGlzdDxhdXRvPiNmMGE0MjM4ZTlmOWI0ZTQyYTk5NGU4OWZkNDhkZTExNzI0N2U4YzRkNGFlYWQ5ZjZmN2NjZDU3YTI1OWI1Nzdh.union.TGlzdERhdGFUeXBlOmxpc3Q8YXV0bz4jMGZiZTU2YTAzMzdhM2Y4MDY2ODViM2I5ZGJlMmI4NWE0YmZlZGI3MDdiYWM3NWM1ZjYwNjU3ZGE5YjI2MzNhNA.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnNvZnRiaW5hcnl8bGlzdDxhdXRvPiNmMGE0MjM4ZTlmOWI0ZTQyYTk5NGU4OWZkNDhkZTExNzI0N2U4YzRkNGFlYWQ5ZjZmN2NjZDU3YTI1OWI1Nzdh.union.TGlzdERhdGFUeXBlOmxpc3Q8YXV0bz4jMGZiZTU2YTAzMzdhM2Y4MDY2ODViM2I5ZGJlMmI4NWE0YmZlZGI3MDdiYWM3NWM1ZjYwNjU3ZGE5YjI2MzNhNA.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -23060,7 +23060,7 @@
           "message": "完全に透明な領域（例：アルファがゼロの部分）が`image`の編集箇所を示す追加画像です。複数の画像が提供された場合、マスクは最初の画像に適用されます。有効なPNGファイルで、4MB未満、かつ`image`と同じ寸法である必要があります。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -23204,7 +23204,7 @@
           "message": "auto"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "モデルデプロイメント"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bW9kZWw.short_desc": {
@@ -23228,7 +23228,7 @@
           "message": "生成する画像の数。1から10の間でなければなりません。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.c2l6ZQ.display_name": {
-          "source": "Image Size",
+          "source": "Image size",
           "message": "画像サイズ"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.c2l6ZQ.short_desc": {
@@ -23412,7 +23412,7 @@
           "message": "生成したい画像のテキスト説明。GPT画像モデルでは最大32000文字、`dall-e-2`では1000文字、`dall-e-3`では4000文字が最大です。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "モデルデプロイメント"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.bW9kZWw.short_desc": {
@@ -23484,7 +23484,7 @@
           "message": "生成される画像の圧縮レベル（0-100%）。このパラメータは`webp`または`jpeg`出力形式のGPT画像モデルでのみサポートされ、デフォルトは100です。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.display_name": {
-          "source": "Image Size",
+          "source": "Image size",
           "message": "画像サイズ"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.short_desc": {
@@ -23632,7 +23632,7 @@
           "message": "カタログIDでモデル情報を取得します。これはデプロイメント構成を取得しません。"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.bW9kZWw.display_name": {
-          "source": "Catalog Model",
+          "source": "Catalog model",
           "message": "カタログモデル"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.bW9kZWw.short_desc": {
@@ -23676,7 +23676,7 @@
           "message": "モデルインスタンスを削除します。"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.bW9kZWw.display_name": {
-          "source": "Catalog Model",
+          "source": "Catalog model",
           "message": "カタログモデル"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.bW9kZWw.short_desc": {
@@ -24608,7 +24608,7 @@
           "message": "モデルが応答可能なモダリティのセット。デフォルトは`[\"audio\"]`で、モデルは音声と文字起こしで応答します。`[\"text\"]`を使うとテキストのみで応答します。`text`と`audio`の両方を同時に要求することはできません。"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "モデルデプロイメント"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.bW9kZWw.short_desc": {
@@ -25920,7 +25920,7 @@
           "message": "バージョン"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "モデルデプロイメント"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.bW9kZWw.short_desc": {
@@ -26248,7 +26248,7 @@
           "message": "前回のレスポンスID"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "モデルデプロイメント"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.bW9kZWw.short_desc": {
@@ -26448,7 +26448,7 @@
           "message": "コードインタープリターコンテナ。コンテナIDまたはアップロードされたファイルIDを指定し、コードで利用可能にするオブジェクトと、オプションの`memory_limit`設定を含むことができます。"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ファイルID"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.short_desc": {
@@ -26816,7 +26816,7 @@
           "message": "ファイル検索"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.union.T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "ベクトルストアID一覧"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.union.T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -27484,7 +27484,7 @@
           "message": "コンテナ参照"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ファイルID"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.short_desc": {
@@ -30736,7 +30736,7 @@
           "message": "ファイル検索"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "ベクトルストアID一覧"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -33428,7 +33428,7 @@
           "message": "アップロードされたファイルの検索可能なコレクションを作成します。未使用のデータが保存される期間を制限する有効期限ポリシーを設定できます。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ファイルID"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.ZmlsZV9pZHM.short_desc": {
@@ -33768,7 +33768,7 @@
           "message": "ファイルバッチを作成する対象のベクターストアのID。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ファイルID"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.ZmlsZV9pZHM.short_desc": {
@@ -35012,7 +35012,7 @@
           "message": "動画を作成。この操作はAzure v1プレビューAPIを使用し、生成のために有効なデプロイメントが必要です。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "モデルデプロイメント"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.bW9kZWw.short_desc": {
@@ -35072,7 +35072,7 @@
           "message": "生成をガイドする任意の画像参照。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.aW5wdXRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.aW5wdXRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -35448,7 +35448,7 @@
           "message": "録音を元の言語の検索可能なテキストに変換します。字幕や単語・セグメントのタイムスタンプには Whisper デプロイメントを使用してください。GPT 文字起こしデプロイメントは `json` 出力をサポートします。タイムスタンプを要求する場合は `verbose_json` を選択してください。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "モデルデプロイメント"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.bW9kZWw.short_desc": {
@@ -35460,7 +35460,7 @@
           "message": "この Azure リソース内のモデルデプロイメント名。Azure Foundry ポータルの「Models and endpoints」でデプロイメント名をコピーしてください。モデルIDとは異なる場合があります。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.display_name": {
-          "source": "Audio File",
+          "source": "Audio file",
           "message": "音声ファイル"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.short_desc": {
@@ -35472,7 +35472,7 @@
           "message": "文字起こしまたは翻訳する音声。拡張子（例：`.wav`や`.mp3`）を保持した名前付きファイルを指定してください。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -35660,7 +35660,7 @@
           "message": "入力音声の言語。ISO-639-1 形式で入力言語を指定すると精度とレイテンシが向上します。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "タイムスタンプの粒度"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
@@ -35696,7 +35696,7 @@
           "message": "話された録音を英語のテキストまたは字幕に翻訳します。Whisper デプロイメントを選択し、音声アップロード時にファイル名の拡張子を保持してください。テキストはオブジェクト内の `json`、プレーンテキストは `text`、字幕は `srt` または `vtt` を使用します。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "モデルデプロイメント"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.bW9kZWw.short_desc": {
@@ -35708,7 +35708,7 @@
           "message": "この Azure リソース内のモデルデプロイメント名。Azure Foundry ポータルの「Models and endpoints」でデプロイメント名をコピーしてください。モデルIDとは異なる場合があります。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.display_name": {
-          "source": "Audio File",
+          "source": "Audio file",
           "message": "音声ファイル"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.short_desc": {
@@ -35720,7 +35720,7 @@
           "message": "文字起こしまたは翻訳する音声。拡張子（例：`.wav`や`.mp3`）を保持した名前付きファイルを指定してください。"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {

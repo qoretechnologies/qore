@@ -52,7 +52,7 @@
           "message": "Zeichenkodierung zum Lesen der YAML-Daten. Standard: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Zeichencodierung"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Maximale Anzahl der aus dem Stream zu lesenden Dokumente. Verwenden Sie `0` (Standard) für unbegrenzt. Nützlich für Stichproben oder zur Begrenzung der Speichernutzung."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.bWF4X2RvY3VtZW50cw.display_name": {
-          "source": "Max Documents",
+          "source": "Max documents",
           "message": "Maximale Dokumentanzahl"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.bWF4X2RvY3VtZW50cw.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Wenn `True` (Standard), werden Dokumente, die zu `NOTHING` geparst werden, übersprungen. Auf `False` setzen, um leere Dokumente in die Iteration einzubeziehen."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.display_name": {
-          "source": "Skip Empty Documents",
+          "source": "Skip empty documents",
           "message": "Leere Dokumente überspringen"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Direkt als Zeichenkette bereitgestellte YAML-Daten, nützlich für eingebettete Daten oder Testszenarien."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "YAML Data",
+          "source": "YAML data",
           "message": "YAML-Daten"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Zeichenkodierung zum Lesen der YAML-Daten. Standard: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Zeichencodierung"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Maximale Anzahl der aus dem Stream zu lesenden Dokumente. Verwenden Sie `0` (Standard) für unbegrenzt. Nützlich für Stichproben oder zur Begrenzung der Speichernutzung."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.bWF4X2RvY3VtZW50cw.display_name": {
-          "source": "Max Documents",
+          "source": "Max documents",
           "message": "Maximale Dokumentanzahl"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.bWF4X2RvY3VtZW50cw.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Wenn `True` (Standard), werden Dokumente, die zu `NOTHING` geparst werden, übersprungen. Auf `False` setzen, um leere Dokumente in die Iteration einzubeziehen."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.display_name": {
-          "source": "Skip Empty Documents",
+          "source": "Skip empty documents",
           "message": "Leere Dokumente überspringen"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Zeichenkodierung zum Schreiben der YAML-Daten. Standard: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Zeichencodierung"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -256,7 +256,7 @@
           "message": "Flow-Stil: kompaktes Inline-Format (z. B. {key: value})"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Flow-Stil"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Block-Stil: eingerücktes Format (Standard)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Block Style",
+          "source": "Block style",
           "message": "Block-Stil"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Wenn `True`, wird YAML im Flow-Stil (kompakt inline) ausgegeben. Wenn `False` (Standard), erfolgt die Ausgabe im Block-Stil (eingerückt)."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Flow-Stil"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.short_desc": {
@@ -352,7 +352,7 @@
           "message": "Zeichenkodierung zum Schreiben der YAML-Daten. Standard: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Zeichencodierung"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Flow-Stil: kompaktes Inline-Format (z. B. {key: value})"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Flow-Stil"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Block-Stil: eingerücktes Format (Standard)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Block Style",
+          "source": "Block style",
           "message": "Block-Stil"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Wenn `True`, wird YAML im Flow-Stil (kompakt inline) ausgegeben. Wenn `False` (Standard), erfolgt die Ausgabe im Block-Stil (eingerückt)."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Flow-Stil"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.short_desc": {

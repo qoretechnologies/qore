@@ -53,7 +53,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
         #! Constructor options
         const hash<string, hash<DataProviderOptionInfo>> ConstructorOptions = {
             "path": <DataProviderOptionInfo>{
-                "display_name": "CSV Output Path",
+                "display_name": "CSV output path",
                 "short_desc": "Where to write the CSV output file",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output "
@@ -62,19 +62,19 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                     "class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9)",
             },
             "stream": <DataProviderOptionInfo>{
-                "display_name": "Output Stream",
+                "display_name": "Output stream",
                 "short_desc": "An output stream object for the CSV data",
                 "type": AbstractDataProviderType::get(new Type("OutputStream")),
                 "desc": "An output stream for CSV data; mutually exclusive with \"path\"",
             },
             "block": <DataProviderOptionInfo>{
-                "display_name": "Block Size",
+                "display_name": "Block size",
                 "short_desc": "The block size when generating bulk output",
                 "type": AbstractDataProviderType::get(SoftIntType),
                 "desc": "The block size when generating bulk output",
             },
             "datamap": <DataProviderOptionInfo>{
-                "display_name": "Output Field Name Map",
+                "display_name": "Output field name map",
                 "short_desc": "Maps data key names to output field names",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Sets a hash mapping actual data key names to the output field names, for use in case the "
@@ -90,21 +90,21 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                     "group__date__and__time__functions.html#date_formatting) for more information",
             },
             "encoding": <DataProviderOptionInfo>{
-                "display_name": "Character Encoding",
+                "display_name": "Character encoding",
                 "short_desc": "The output character encoding",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The output character encoding for the data",
                 "default_value": "UTF-8",
             },
             "eol": <DataProviderOptionInfo>{
-                "display_name": "End Of Line Chars",
+                "display_name": "End of line chars",
                 "short_desc": "The end of line / record character(s)",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The end of line / record character(s); if not present, the current platform standard will be "
                     "used",
             },
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Field Descriptions",
+                "display_name": "Field descriptions",
                 "short_desc": "A hash describing the CSV fields to output",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "A hash describing the CSV fields to output. Keys are field names, values are "
@@ -133,13 +133,13 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                         "overrides `quote_types` for the field"
             },
             "headers": <DataProviderOptionInfo>{
-                "display_name": "Header Names",
+                "display_name": "Header names",
                 "short_desc": "List of field / header names for the data output",
                 "type": AbstractDataProviderType::get(new Type("softlist<string>")),
                 "desc": "List of field / header names for the data output",
             },
             "header_reorder": <DataProviderOptionInfo>{
-                "display_name": "Enforce Header Order",
+                "display_name": "Enforce header order",
                 "short_desc": "If true, then the output data will be reordered in the order of headers",
                 "type": AbstractDataProviderType::get(SoftBoolType),
                 "desc": "If `true` (the default) then if `headers` are provided, then data fields are reordered to "
@@ -147,7 +147,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "default_value": True,
             },
             "number_format": <DataProviderOptionInfo>{
-                "display_name": "Output Number Format",
+                "display_name": "Output number format",
                 "short_desc": "The default output format for 'int', 'float', and 'number' fields",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The default output format for `int`, `float`, and `number` fields; it is a number format "
@@ -157,7 +157,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "example_value": ".,3",
             },
             "optimal_quotes": <DataProviderOptionInfo>{
-                "display_name": "Optimal Quotes",
+                "display_name": "Optimal quotes",
                 "short_desc": "Quote output fields only when necessary",
                 "type": AbstractDataProviderType::get(SoftBoolType),
                 "desc": "Set to `false` to disable optimal quoting; when optimal quoting is disabled, all fields are "
@@ -167,14 +167,14 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "default_value": True,
             },
             "quote": <DataProviderOptionInfo>{
-                "display_name": "Quote Char(s)",
+                "display_name": "Quote char(s)",
                 "short_desc": "The quote character(s)",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The quote character to quote fields (default: `\"`)",
                 "default_value": "\"",
             },
             "quote_null": <DataProviderOptionInfo>{
-                "display_name": "Quote Empty Values",
+                "display_name": "Quote empty values",
                 "short_desc": "Whether a field without a value is written with quotes",
                 "type": AbstractDataProviderType::get(SoftBoolType),
                 "desc": "Sets how a field without a value (no value or `NULL`) is written: `true` writes it as an "
@@ -184,7 +184,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                     "`false`.",
             },
             "quote_types": <DataProviderOptionInfo>{
-                "display_name": "Quoted Field Types",
+                "display_name": "Quoted field types",
                 "short_desc": "The types of the fields that are always quoted",
                 "type": AbstractDataProviderType::get(new Type("softlist<string>")),
                 "desc": "The types of the fields that are always quoted, for example `string` to quote strings but "
@@ -198,7 +198,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "example_value": ("string",),
             },
             "quote_escape": <DataProviderOptionInfo>{
-                "display_name": "Quote Escape Char(s)",
+                "display_name": "Quote escape char(s)",
                 "short_desc": "The escape character(s) written before a quote in a field",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The escape character(s) written before a `quote` character in a quoted field.\n\n"
@@ -210,7 +210,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "example_value": "\\",
             },
             "separator": <DataProviderOptionInfo>{
-                "display_name": "Field Separator",
+                "display_name": "Field separator",
                 "short_desc": "The field separator character(s)",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The string separating fields in the output data (default: `,`)",
@@ -227,7 +227,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "example_value": "Europe/Prague",
             },
             "verify_columns": <DataProviderOptionInfo>{
-                "display_name": "Verify Columns",
+                "display_name": "Verify columns",
                 "short_desc": "Verifies input data to ensure it has the expected structure",
                 "type": AbstractDataProviderType::get(SoftBoolType),
                 "desc": "If `true` (the default is `false`) then if a line is parsed with a different column count "
@@ -236,7 +236,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "default_value": False,
             },
             "write_headers": <DataProviderOptionInfo>{
-                "display_name": "Output Headers",
+                "display_name": "Output headers",
                 "short_desc": "Include headers as the first output record",
                 "type": AbstractDataProviderType::get(SoftBoolType),
                 "desc": "Set to `false` to suppress the output of headers; the default is `true`, meaning to output "

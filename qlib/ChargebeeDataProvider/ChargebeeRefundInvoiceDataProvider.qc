@@ -38,7 +38,7 @@ public class ChargebeeRefundInvoiceRequestDataType inherits HashDataType {
             },
             "refund_amount": {
                 "type": IntOrNothingType,
-                "display_name": "Refund Amount",
+                "display_name": "Refund amount",
                 "short_desc": "Amount to refund in cents",
                 "desc": "The amount to refund in the smallest currency unit (e.g., cents). "
                     "If not specified, the full amount is refunded",

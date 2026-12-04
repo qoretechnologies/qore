@@ -169,7 +169,7 @@ public class OpenSearchDocumentReadRequestDataType inherits DataProvider::HashDa
             },
             "stored_fields": {
                 "type": SoftBoolStringType,
-                "display_name": "Stored Fields?",
+                "display_name": "Stored fields?",
                 "short_desc": "Retrieve stored fields",
                 "desc": "If `true` (default `false`), retrieves the document fields stored in the index rather than "
                     "the document `_source`",
@@ -184,7 +184,7 @@ public class OpenSearchDocumentReadRequestDataType inherits DataProvider::HashDa
             },
             "_source_excludes": {
                 "type": StringOrNothingType,
-                "display_name": "Source Excludes",
+                "display_name": "Source excludes",
                 "short_desc": "Fields to exclude",
                 "desc": "A comma-separated list of source fields to exclude from the response.\n\n"
                     "You can also use this parameter to exclude fields from the subset specified in the "
@@ -194,7 +194,7 @@ public class OpenSearchDocumentReadRequestDataType inherits DataProvider::HashDa
             },
             "_source_includes": {
                 "type": StringOrNothingType,
-                "display_name": "Source Includes",
+                "display_name": "Source includes",
                 "short_desc": "Fields to include",
                 "desc": "A comma-separated list of source fields to include in the response.\n\n"
                     "If this parameter is specified, only these source fields are returned. You can exclude fields "
@@ -290,7 +290,7 @@ public class OpenSearchDocumentReadResponseDataType inherits DataProvider::HashD
             },
             "_primary_term": {
                 "type": IntType,
-                "display_name": "Primary Term",
+                "display_name": "Primary term",
                 "short_desc": "Primary term",
                 "desc": "The primary term assigned to the document for the indexing operation",
                 "example_value": 1,

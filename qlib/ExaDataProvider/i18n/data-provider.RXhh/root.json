@@ -364,8 +364,8 @@
           "message": "The query string for the search."
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.display_name": {
-          "source": "Search Depth",
-          "message": "Search Depth"
+          "source": "Search depth",
+          "message": "Search depth"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.short_desc": {
           "source": "How hard Exa works on the query",
@@ -388,16 +388,16 @@
           "message": "Automatic"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.allowed-value.c3RyaW5nOmRlZXAtbGl0ZQ.display_name": {
-          "source": "Deep (Lite)",
-          "message": "Deep (Lite)"
+          "source": "Deep (lite)",
+          "message": "Deep (lite)"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.allowed-value.c3RyaW5nOmRlZXA.display_name": {
           "source": "Deep",
           "message": "Deep"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.allowed-value.c3RyaW5nOmRlZXAtcmVhc29uaW5n.display_name": {
-          "source": "Deep with Reasoning",
-          "message": "Deep with Reasoning"
+          "source": "Deep with reasoning",
+          "message": "Deep with reasoning"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.display_name": {
           "source": "Category",
@@ -424,20 +424,20 @@
           "message": "News"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlcnNvbmFsIHNpdGU.display_name": {
-          "source": "Personal Sites",
-          "message": "Personal Sites"
+          "source": "Personal sites",
+          "message": "Personal sites"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOmZpbmFuY2lhbCByZXBvcnQ.display_name": {
-          "source": "Financial Reports",
-          "message": "Financial Reports"
+          "source": "Financial reports",
+          "message": "Financial reports"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlb3BsZQ.display_name": {
           "source": "People",
           "message": "People"
         },
         "app.RXhh.action.c2VhcmNo.option.bnVtUmVzdWx0cw.display_name": {
-          "source": "Result Count",
-          "message": "Result Count"
+          "source": "Result count",
+          "message": "Result count"
         },
         "app.RXhh.action.c2VhcmNo.option.bnVtUmVzdWx0cw.short_desc": {
           "source": "How many results to return",
@@ -848,8 +848,8 @@
           "message": "full"
         },
         "app.RXhh.action.c2VhcmNo.option.aW5jbHVkZURvbWFpbnM.display_name": {
-          "source": "Only These Domains",
-          "message": "Only These Domains"
+          "source": "Only these domains",
+          "message": "Only these domains"
         },
         "app.RXhh.action.c2VhcmNo.option.aW5jbHVkZURvbWFpbnM.short_desc": {
           "source": "Return results only from these domains",
@@ -860,8 +860,8 @@
           "message": "List of domains or domain paths to include in the search. Each entry can be a hostname (for example, `example.com`), a hostname with a path prefix (for example, `example.com/docs`), or a wildcard subdomain (for example, `*.example.com`). If specified, results will only come from the matching domains or paths. Use this parameter for domain or path filtering instead of adding a `site:` operator to the query."
         },
         "app.RXhh.action.c2VhcmNo.option.ZXhjbHVkZURvbWFpbnM.display_name": {
-          "source": "Exclude Domains",
-          "message": "Exclude Domains"
+          "source": "Exclude domains",
+          "message": "Exclude domains"
         },
         "app.RXhh.action.c2VhcmNo.option.ZXhjbHVkZURvbWFpbnM.short_desc": {
           "source": "Never return results from these domains",
@@ -872,8 +872,8 @@
           "message": "List of domains or domain paths to exclude from search results. Each entry can be a hostname (for example, `example.com`), a hostname with a path prefix (for example, `example.com/docs`), or a wildcard subdomain (for example, `*.example.com`). If specified, no results will be returned from the matching domains or paths. Use this parameter for domain or path filtering instead of adding a `site:` operator to the query."
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRDcmF3bERhdGU.display_name": {
-          "source": "Crawled Since",
-          "message": "Crawled Since"
+          "source": "Crawled since",
+          "message": "Crawled since"
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRDcmF3bERhdGU.short_desc": {
           "source": "Return only pages Exa crawled on or after this date",
@@ -884,8 +884,8 @@
           "message": "Deprecated and has no effect; ignored by the API. Must be specified in ISO 8601 format."
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kQ3Jhd2xEYXRl.display_name": {
-          "source": "Crawled Before",
-          "message": "Crawled Before"
+          "source": "Crawled before",
+          "message": "Crawled before"
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kQ3Jhd2xEYXRl.short_desc": {
           "source": "Return only pages Exa crawled on or before this date",
@@ -896,8 +896,8 @@
           "message": "Deprecated and has no effect; ignored by the API. Must be specified in ISO 8601 format."
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRQdWJsaXNoZWREYXRl.display_name": {
-          "source": "Published Since",
-          "message": "Published Since"
+          "source": "Published since",
+          "message": "Published since"
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRQdWJsaXNoZWREYXRl.short_desc": {
           "source": "Return only pages published on or after this date",
@@ -908,8 +908,8 @@
           "message": "Only links with a published date after this will be returned. Must be specified in ISO 8601 format."
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kUHVibGlzaGVkRGF0ZQ.display_name": {
-          "source": "Published Before",
-          "message": "Published Before"
+          "source": "Published before",
+          "message": "Published before"
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kUHVibGlzaGVkRGF0ZQ.short_desc": {
           "source": "Return only pages published on or before this date",
@@ -956,8 +956,8 @@
           "message": "Enable content moderation to filter unsafe content from search results."
         },
         "app.RXhh.action.c2VhcmNo.option.YWRkaXRpb25hbFF1ZXJpZXM.display_name": {
-          "source": "Additional Queries",
-          "message": "Additional Queries"
+          "source": "Additional queries",
+          "message": "Additional queries"
         },
         "app.RXhh.action.c2VhcmNo.option.YWRkaXRpb25hbFF1ZXJpZXM.short_desc": {
           "source": "Further queries run alongside the main one",
@@ -980,8 +980,8 @@
           "message": "The two-letter ISO country code of the user, e.g. US."
         },
         "app.RXhh.action.c2VhcmNo.option.Y29tcGxpYW5jZQ.display_name": {
-          "source": "Compliance Mode",
-          "message": "Compliance Mode"
+          "source": "Compliance mode",
+          "message": "Compliance mode"
         },
         "app.RXhh.action.c2VhcmNo.option.Y29tcGxpYW5jZQ.short_desc": {
           "source": "Run the search under an enterprise compliance mode",
@@ -1044,8 +1044,8 @@
           "message": "object"
         },
         "app.RXhh.action.c2VhcmNo.option.c3lzdGVtUHJvbXB0.display_name": {
-          "source": "System Prompt",
-          "message": "System Prompt"
+          "source": "System prompt",
+          "message": "System prompt"
         },
         "app.RXhh.action.c2VhcmNo.option.c3lzdGVtUHJvbXB0.short_desc": {
           "source": "Extra instructions that guide the search",
@@ -1120,8 +1120,8 @@
           "message": "Research"
         },
         "app.RXhh.action.YW5zd2Vy.option.dGV4dA.display_name": {
-          "source": "Include Page Text",
-          "message": "Include Page Text"
+          "source": "Include page text",
+          "message": "Include page text"
         },
         "app.RXhh.action.YW5zd2Vy.option.dGV4dA.short_desc": {
           "source": "Return the full text of each cited page",
@@ -1216,8 +1216,8 @@
           "message": "Return the response as a server-sent event stream.  Leave this off unless the caller consumes SSE: an action returns the whole response."
         },
         "app.RXhh.action.YW5zd2Vy.option.c3lzdGVtUHJvbXB0.display_name": {
-          "source": "System Prompt",
-          "message": "System Prompt"
+          "source": "System prompt",
+          "message": "System prompt"
         },
         "app.RXhh.action.YW5zd2Vy.option.c3lzdGVtUHJvbXB0.short_desc": {
           "source": "Extra instructions that guide the answer",
@@ -1492,8 +1492,8 @@
           "message": "JSON schema for structured output from summary. See https://json-schema.org/overview/what-is-jsonschema for JSON Schema documentation."
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXds.display_name": {
-          "source": "Live Crawl",
-          "message": "Live Crawl"
+          "source": "Live crawl",
+          "message": "Live crawl"
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXds.short_desc": {
           "source": "Whether to fetch the page now or serve it from cache",
@@ -1520,8 +1520,8 @@
           "message": "Always crawl"
         },
         "app.RXhh.action.Y29udGVudHM.option.Y29tcGxpYW5jZQ.display_name": {
-          "source": "Compliance Mode",
-          "message": "Compliance Mode"
+          "source": "Compliance mode",
+          "message": "Compliance mode"
         },
         "app.RXhh.action.Y29udGVudHM.option.Y29tcGxpYW5jZQ.short_desc": {
           "source": "Fetch under an enterprise compliance mode",
@@ -1632,8 +1632,8 @@
           "message": "Deprecated. Maximum character limit for the context string. Maximum supported value is 10000."
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXdsVGltZW91dA.display_name": {
-          "source": "Live Crawl Timeout",
-          "message": "Live Crawl Timeout"
+          "source": "Live crawl timeout",
+          "message": "Live crawl timeout"
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXdsVGltZW91dA.short_desc": {
           "source": "How long to wait for a live crawl, in milliseconds",
@@ -1644,8 +1644,8 @@
           "message": "The timeout for livecrawling in milliseconds."
         },
         "app.RXhh.action.Y29udGVudHM.option.bWF4QWdlSG91cnM.display_name": {
-          "source": "Maximum Age",
-          "message": "Maximum Age"
+          "source": "Maximum age",
+          "message": "Maximum age"
         },
         "app.RXhh.action.Y29udGVudHM.option.bWF4QWdlSG91cnM.short_desc": {
           "source": "Re-crawl a cached page older than this many hours",
@@ -1668,8 +1668,8 @@
           "message": "The number of subpages to crawl. The actual number crawled may be limited by system constraints."
         },
         "app.RXhh.action.Y29udGVudHM.option.c3VicGFnZVRhcmdldA.display_name": {
-          "source": "Subpage Target",
-          "message": "Subpage Target"
+          "source": "Subpage target",
+          "message": "Subpage target"
         },
         "app.RXhh.action.Y29udGVudHM.option.c3VicGFnZVRhcmdldA.short_desc": {
           "source": "Which subpages to fetch, by keyword",
@@ -1728,20 +1728,20 @@
           "message": "News"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlcnNvbmFsIHNpdGU.display_name": {
-          "source": "Personal Sites",
-          "message": "Personal Sites"
+          "source": "Personal sites",
+          "message": "Personal sites"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOmZpbmFuY2lhbCByZXBvcnQ.display_name": {
-          "source": "Financial Reports",
-          "message": "Financial Reports"
+          "source": "Financial reports",
+          "message": "Financial reports"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlb3BsZQ.display_name": {
           "source": "People",
           "message": "People"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.bnVtUmVzdWx0cw.display_name": {
-          "source": "Result Count",
-          "message": "Result Count"
+          "source": "Result count",
+          "message": "Result count"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.bnVtUmVzdWx0cw.short_desc": {
           "source": "How many results to return",
@@ -1752,8 +1752,8 @@
           "message": "Number of results to return. Limits vary by search type. The maximum public limit is 100 results. Contact sales (hello@exa.ai) to discuss higher limits."
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZVNvdXJjZURvbWFpbg.display_name": {
-          "source": "Exclude the Source Domain",
-          "message": "Exclude the Source Domain"
+          "source": "Exclude the source domain",
+          "message": "Exclude the source domain"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZVNvdXJjZURvbWFpbg.short_desc": {
           "source": "Leave out other pages from the same site",
@@ -2164,8 +2164,8 @@
           "message": "full"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.aW5jbHVkZURvbWFpbnM.display_name": {
-          "source": "Only These Domains",
-          "message": "Only These Domains"
+          "source": "Only these domains",
+          "message": "Only these domains"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.aW5jbHVkZURvbWFpbnM.short_desc": {
           "source": "Return results only from these domains",
@@ -2176,8 +2176,8 @@
           "message": "List of domains or domain paths to include in the search. Each entry can be a hostname (for example, `example.com`), a hostname with a path prefix (for example, `example.com/docs`), or a wildcard subdomain (for example, `*.example.com`). If specified, results will only come from the matching domains or paths. Use this parameter for domain or path filtering instead of adding a `site:` operator to the query."
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZURvbWFpbnM.display_name": {
-          "source": "Exclude Domains",
-          "message": "Exclude Domains"
+          "source": "Exclude domains",
+          "message": "Exclude domains"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZURvbWFpbnM.short_desc": {
           "source": "Never return results from these domains",
@@ -2188,8 +2188,8 @@
           "message": "List of domains or domain paths to exclude from search results. Each entry can be a hostname (for example, `example.com`), a hostname with a path prefix (for example, `example.com/docs`), or a wildcard subdomain (for example, `*.example.com`). If specified, no results will be returned from the matching domains or paths. Use this parameter for domain or path filtering instead of adding a `site:` operator to the query."
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRDcmF3bERhdGU.display_name": {
-          "source": "Crawled Since",
-          "message": "Crawled Since"
+          "source": "Crawled since",
+          "message": "Crawled since"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRDcmF3bERhdGU.short_desc": {
           "source": "Return only pages Exa crawled on or after this date",
@@ -2200,8 +2200,8 @@
           "message": "Deprecated and has no effect; ignored by the API. Must be specified in ISO 8601 format."
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kQ3Jhd2xEYXRl.display_name": {
-          "source": "Crawled Before",
-          "message": "Crawled Before"
+          "source": "Crawled before",
+          "message": "Crawled before"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kQ3Jhd2xEYXRl.short_desc": {
           "source": "Return only pages Exa crawled on or before this date",
@@ -2212,8 +2212,8 @@
           "message": "Deprecated and has no effect; ignored by the API. Must be specified in ISO 8601 format."
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRQdWJsaXNoZWREYXRl.display_name": {
-          "source": "Published Since",
-          "message": "Published Since"
+          "source": "Published since",
+          "message": "Published since"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRQdWJsaXNoZWREYXRl.short_desc": {
           "source": "Return only pages published on or after this date",
@@ -2224,8 +2224,8 @@
           "message": "Only links with a published date after this will be returned. Must be specified in ISO 8601 format."
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kUHVibGlzaGVkRGF0ZQ.display_name": {
-          "source": "Published Before",
-          "message": "Published Before"
+          "source": "Published before",
+          "message": "Published before"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kUHVibGlzaGVkRGF0ZQ.short_desc": {
           "source": "Return only pages published on or before this date",
@@ -2288,8 +2288,8 @@
           "message": "High"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZWZmb3J0.allowed-value.c3RyaW5nOnhoaWdo.display_name": {
-          "source": "Very High",
-          "message": "Very High"
+          "source": "Very high",
+          "message": "Very high"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZWZmb3J0.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Automatic",
@@ -2312,8 +2312,8 @@
           "message": "JSON Schema for validated structured output in `output.structured`. Fields unsupported by evidence may be returned as `null`. Supports draft-07, 2019-09, and 2020-12 via `$schema`."
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.c3lzdGVtUHJvbXB0.display_name": {
-          "source": "System Prompt",
-          "message": "System Prompt"
+          "source": "System prompt",
+          "message": "System prompt"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.c3lzdGVtUHJvbXB0.short_desc": {
           "source": "Extra instructions that guide the agent",
@@ -2360,8 +2360,8 @@
           "message": "Records or entities the agent should avoid returning."
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.cHJldmlvdXNSdW5JZA.display_name": {
-          "source": "Continue From",
-          "message": "Continue From"
+          "source": "Continue from",
+          "message": "Continue from"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.cHJldmlvdXNSdW5JZA.short_desc": {
           "source": "A completed run to carry on from",
@@ -2384,8 +2384,8 @@
           "message": "Caller-provided metadata stored with the run."
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZGF0YVNvdXJjZXM.display_name": {
-          "source": "Data Sources",
-          "message": "Data Sources"
+          "source": "Data sources",
+          "message": "Data sources"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZGF0YVNvdXJjZXM.short_desc": {
           "source": "Exa Connect providers the run may use",
@@ -4512,8 +4512,8 @@
           "message": "disabled"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.ZHJ5X3J1bg.display_name": {
-          "source": "Dry Run",
-          "message": "Dry Run"
+          "source": "Dry run",
+          "message": "Dry run"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.ZHJ5X3J1bg.short_desc": {
           "source": "Report what would be affected without doing it",
@@ -4524,8 +4524,8 @@
           "message": "When `true`, returns the monitors that would be affected without performing the action. Defaults to `true`."
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.bGltaXQ.display_name": {
-          "source": "Maximum Monitors",
-          "message": "Maximum Monitors"
+          "source": "Maximum monitors",
+          "message": "Maximum monitors"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.bGltaXQ.short_desc": {
           "source": "How many monitors this request may act on",

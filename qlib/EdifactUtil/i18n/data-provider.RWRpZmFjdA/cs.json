@@ -28,7 +28,7 @@
           "message": "Číst data zprávy EDIFACT z konkrétního umístění souboru"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Location",
+          "source": "File location",
           "message": "Umístění souboru"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Absolutní nebo relativní cesta k souboru EDIFACT. Podporuje standardní syntaxi umístění souboru včetně file://, sftp:// atd."
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódování znaků"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -76,7 +76,7 @@
           "message": "ISO 8859-9 (turecké)"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Chyby kódování"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Co dává vstupní text, který není platný ve svém kódování znaků: `raise` (výchozí) vyvolá chybu `INVALID-ENCODING`, `latin1` přečte neplatný text (u dat čtených po řádcích celý řádek) jako `ISO-8859-1` a `keep` jej ponechá ve vstupním kódování bez kontroly"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Vyvolat chybu"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -104,7 +104,7 @@
           "message": "Číst neplatný text (u dat čtených po řádcích celý řádek) jako `ISO-8859-1` s jeho bajty"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Ponechat bez kontroly"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -112,7 +112,7 @@
           "message": "Ponechat text ve vstupním kódování tak, jak byl přečten, bez kontroly"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.c2tpcF9zZXJ2aWNlX3NlZ21lbnRz.display_name": {
-          "source": "Skip Service Segments",
+          "source": "Skip service segments",
           "message": "Přeskočit servisní segmenty"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.c2tpcF9zZXJ2aWNlX3NlZ21lbnRz.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Absolutní nebo relativní cesta pro zápis souboru EDIFACT. Podporuje standardní syntaxi umístění souboru včetně file://, sftp:// atd."
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódování znaků"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -184,7 +184,7 @@
           "message": "ISO 8859-9 (turecké)"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.d3JpdGVfdW5h.display_name": {
-          "source": "Write UNA Segment",
+          "source": "Write UNA segment",
           "message": "Zapsat segment UNA"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.d3JpdGVfdW5h.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Pokud je `True`, zapsat segment UNA na začátek výměny pro explicitní definici oddělovacích znaků. Doporučeno pro interoperabilitu."
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.bGluZV9icmVhaw.display_name": {
-          "source": "Add Line Breaks",
+          "source": "Add line breaks",
           "message": "Přidat konce řádků"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.bGluZV9icmVhaw.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Pokud je `True`, přidat znak nového řádku za každý oddělovač segmentu. Tím se zlepší čitelnost výstupu, ale mírně se zvýší velikost souboru."
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X2lkZW50aWZpZXI.display_name": {
-          "source": "Syntax Identifier",
+          "source": "Syntax identifier",
           "message": "Identifikátor syntaxe"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X2lkZW50aWZpZXI.short_desc": {
@@ -272,7 +272,7 @@
           "message": "Úroveň Y – UTF-8 (doporučeno pro Unicode)"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X3ZlcnNpb24.display_name": {
-          "source": "Syntax Version",
+          "source": "Syntax version",
           "message": "Verze syntaxe"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X3ZlcnNpb24.short_desc": {
@@ -336,7 +336,7 @@
           "message": "Adresář obsahující ploché soubory EDMD/EDSD/EDCD/EDED/UNCL pro dané vydání."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZGly.display_name": {
-          "source": "Cache Directory",
+          "source": "Cache directory",
           "message": "Adresář mezipaměti"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZGly.short_desc": {
@@ -348,7 +348,7 @@
           "message": "Přepíše QORE_EDIFACT_DIRCACHE pro tento proces."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c2tpcF9jYWNoZV9yZWFk.display_name": {
-          "source": "Skip Cache Read",
+          "source": "Skip cache read",
           "message": "Přeskočit čtení mezipaměti"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c2tpcF9jYWNoZV9yZWFk.short_desc": {
@@ -360,7 +360,7 @@
           "message": "Pokud je `True`, přeskočit čtení mezipaměti na disku."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfb25seQ.display_name": {
-          "source": "Cache Only",
+          "source": "Cache only",
           "message": "Pouze mezipaměť"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfb25seQ.short_desc": {
@@ -372,7 +372,7 @@
           "message": "Pokud je `True`, načítat pouze z mezipaměti a při její absenci vyvolat chybu."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZXJyb3I.display_name": {
-          "source": "Cache Error Handling",
+          "source": "Cache error handling",
           "message": "Zpracování chyb mezipaměti"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZXJyb3I.short_desc": {
@@ -384,7 +384,7 @@
           "message": "Jak zpracovávat chyby parsování/typů v mezipaměti: ignore, warn nebo error."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
+          "source": "Summary only",
           "message": "Pouze souhrn"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.short_desc": {
@@ -408,7 +408,7 @@
           "message": "Pokud je `True`, ignorovat registr v paměti a znovu načíst."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3RyaWN0.display_name": {
-          "source": "Strict EDMD Validation",
+          "source": "Strict EDMD validation",
           "message": "Striktní validace EDMD"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3RyaWN0.short_desc": {
@@ -456,7 +456,7 @@
           "message": "Adresář obsahující ploché soubory EDMD/EDSD/EDCD/EDED/UNCL pro dané vydání."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZGly.display_name": {
-          "source": "Cache Directory",
+          "source": "Cache directory",
           "message": "Adresář mezipaměti"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZGly.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Přepíše QORE_EDIFACT_DIRCACHE pro tento proces."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c2tpcF9jYWNoZV9yZWFk.display_name": {
-          "source": "Skip Cache Read",
+          "source": "Skip cache read",
           "message": "Přeskočit čtení mezipaměti"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c2tpcF9jYWNoZV9yZWFk.short_desc": {
@@ -480,7 +480,7 @@
           "message": "Pokud je `True`, přeskočit čtení mezipaměti na disku."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfb25seQ.display_name": {
-          "source": "Cache Only",
+          "source": "Cache only",
           "message": "Pouze mezipaměť"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfb25seQ.short_desc": {
@@ -492,7 +492,7 @@
           "message": "Pokud je `True`, načítat pouze z mezipaměti a při její absenci vyvolat chybu."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZXJyb3I.display_name": {
-          "source": "Cache Error Handling",
+          "source": "Cache error handling",
           "message": "Zpracování chyb mezipaměti"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZXJyb3I.short_desc": {
@@ -504,7 +504,7 @@
           "message": "Jak zpracovávat chyby parsování/typů v mezipaměti: ignore, warn nebo error."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
+          "source": "Summary only",
           "message": "Pouze souhrn"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3VtbWFyeV9vbmx5.short_desc": {
@@ -528,7 +528,7 @@
           "message": "Pokud je `True`, ignorovat registr v paměti a znovu načíst."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3RyaWN0.display_name": {
-          "source": "Strict EDMD Validation",
+          "source": "Strict EDMD validation",
           "message": "Striktní validace EDMD"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3RyaWN0.short_desc": {

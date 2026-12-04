@@ -46,7 +46,7 @@ public class ChargebeePromotionalCreditsDataProvider inherits ChargebeeDataProvi
         #! Search options
         const SearchOptions = {
             "id": <DataProviderOptionInfo>{
-                "display_name": "Promotional Credit ID",
+                "display_name": "Promotional credit ID",
                 "short_desc": "Get a specific promotional credit by ID",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by promotional credit ID for single record lookup",

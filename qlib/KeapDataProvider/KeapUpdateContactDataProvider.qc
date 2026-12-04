@@ -95,7 +95,7 @@ public class KeapUpdateContactRequestDataType inherits HashDataType {
             },
             "preferred_name": {
                 "type": StringOrNothingType,
-                "display_name": "Preferred Name",
+                "display_name": "Preferred name",
                 "short_desc": "The contact's preferred name",
                 "desc": "The new preferred display name of the contact",
             },
@@ -119,7 +119,7 @@ public class KeapUpdateContactRequestDataType inherits HashDataType {
             },
             "spouse_name": {
                 "type": StringOrNothingType,
-                "display_name": "Spouse Name",
+                "display_name": "Spouse name",
                 "short_desc": "The contact's spouse name",
                 "desc": "The new name of the contact's spouse",
             },

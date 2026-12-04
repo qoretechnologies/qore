@@ -73,7 +73,7 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
                 "example_value": "/tmp/data.json",
             },
             "stream": <DataProviderOptionInfo>{
-                "display_name": "Input Stream",
+                "display_name": "Input stream",
                 "short_desc": "The input stream to read from",
                 "type": AbstractDataProviderType::get(new Type("InputStream")),
                 "desc": "An input stream to read JSON data from; mutually exclusive with `path` and `data`",

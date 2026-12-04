@@ -61,9 +61,9 @@ public class InstantlyAccountsDataProvider inherits InstantlyDataProviderBase {
                     <AllowedValueInfo>{"value": 1, "display_name": "Active"},
                     <AllowedValueInfo>{"value": 2, "display_name": "Paused"},
                     <AllowedValueInfo>{"value": 3, "display_name": "Maintenance"},
-                    <AllowedValueInfo>{"value": -1, "display_name": "Connection Error"},
-                    <AllowedValueInfo>{"value": -2, "display_name": "Soft Bounce"},
-                    <AllowedValueInfo>{"value": -3, "display_name": "Sending Error"},
+                    <AllowedValueInfo>{"value": -1, "display_name": "Connection error"},
+                    <AllowedValueInfo>{"value": -2, "display_name": "Soft bounce"},
+                    <AllowedValueInfo>{"value": -3, "display_name": "Sending error"},
                 ),
             },
         };

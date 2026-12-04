@@ -29,14 +29,14 @@ public class AssemblyAiTranscribeRequestDataType inherits HashDataType {
         #! Local controls never sent to AssemblyAI
         const PollingFields = {
             "poll_interval": {
-                "display_name": "Polling Interval",
+                "display_name": "Polling interval",
                 "short_desc": "Time between transcript status checks",
                 "desc": "Positive interval between status checks. Defaults to three seconds.",
                 "type": AbstractDataProviderTypeMap."date",
                 "default_value": AssemblyAiRestClientBase::DefaultPollInterval,
             },
             "transcription_timeout": {
-                "display_name": "Overall Transcription Timeout",
+                "display_name": "Overall transcription timeout",
                 "short_desc": "Maximum time to wait for the transcript",
                 "desc": "Positive polling time budget. Defaults to 30 minutes. A timeout leaves the server job running; use its ID to retrieve or delete it.",
                 "type": AbstractDataProviderTypeMap."date",

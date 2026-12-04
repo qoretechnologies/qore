@@ -364,7 +364,7 @@
           "message": "Sendungsverfolgungsnummer des Versanddienstleisters (4–100 Zeichen)"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2x1Zw.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "Kuriercode"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2x1Zw.short_desc": {
@@ -472,7 +472,7 @@
           "message": "ISO-Alpha-3-Herkunftslandcode"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX3N0YXRl.display_name": {
-          "source": "Origin State",
+          "source": "Origin state",
           "message": "Bundesland/Region des Herkunftsorts"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX3N0YXRl.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Bundesland oder Region des Herkunftsorts"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX2NpdHk.display_name": {
-          "source": "Origin City",
+          "source": "Origin city",
           "message": "Herkunftsort"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX2NpdHk.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Herkunftsort"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX3Bvc3RhbF9jb2Rl.display_name": {
-          "source": "Origin Postal Code",
+          "source": "Origin postal code",
           "message": "Postleitzahl des Herkunftsorts"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX3Bvc3RhbF9jb2Rl.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Postleitzahl des Herkunftsorts"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.display_name": {
-          "source": "Destination Country",
+          "source": "Destination country",
           "message": "Bestimmungsland"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Bundesland oder Region des Bestimmungsorts"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY2l0eQ.display_name": {
-          "source": "Destination City",
+          "source": "Destination city",
           "message": "Bestimmungsort"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY2l0eQ.short_desc": {
@@ -568,15 +568,15 @@
           "message": "Liefermethode"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOnBpY2t1cF9hdF9zdG9yZQ.display_name": {
-          "source": "Pickup at Store",
+          "source": "Pickup at store",
           "message": "Abholung im Geschäft"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOmRvb3JfdG9fZG9vcg.display_name": {
-          "source": "Door to Door",
+          "source": "Door to door",
           "message": "Tür zu Tür"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOnBpY2t1cF9hdF9jb3VyaWVy.display_name": {
-          "source": "Pickup at Courier",
+          "source": "Pickup at courier",
           "message": "Abholung beim Kurier"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcG1lbnRfdHlwZQ.display_name": {
@@ -640,7 +640,7 @@
           "message": "Datum, an dem die Bestellung aufgegeben wurde"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfcHJvbWlzZWRfZGVsaXZlcnlfZGF0ZQ.display_name": {
-          "source": "Promised Delivery Date",
+          "source": "Promised delivery date",
           "message": "Zugesagtes Lieferdatum"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfcHJvbWlzZWRfZGVsaXZlcnlfZGF0ZQ.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Dem Kunden zugesagtes voraussichtliches Lieferdatum"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2x1Z19ncm91cA.display_name": {
-          "source": "Courier Group",
+          "source": "Courier group",
           "message": "Kuriergruppe"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2x1Z19ncm91cA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Kuriergruppencode für Multi-Slug-Erkennung (z. B. `fedex-group`)"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "Versandmethode"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Benutzerdefinierte Schlüssel-Wert-Zeichenfolgenpaare für zusätzliche Tracking-Daten"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.cGlja3VwX2xvY2F0aW9u.display_name": {
-          "source": "Pickup Location",
+          "source": "Pickup location",
           "message": "Abholort"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.cGlja3VwX2xvY2F0aW9u.short_desc": {
@@ -712,7 +712,7 @@
           "message": "Standortdetails für die Abholung durch den Empfänger"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.cGlja3VwX25vdGU.display_name": {
-          "source": "Pickup Note",
+          "source": "Pickup note",
           "message": "Abholnotiz"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.cGlja3VwX25vdGU.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Liste von Tags, die der Sendung zur Kategorisierung zugewiesen werden sollen"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y291cmllcl9jb25uZWN0aW9uX2lk.display_name": {
-          "source": "Courier Connection ID",
+          "source": "Courier connection ID",
           "message": "Kurierverbindungs-ID"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y291cmllcl9jb25uZWN0aW9uX2lk.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Suchbegriff zum Filtern von Sendungsverfolgungen nach Sendungsnummer, Titel, Bestell-ID usw."
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.c2x1Zw.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "Kuriercode"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.c2x1Zw.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Sendungsverfolgungen nach Kurier-Code filtern (z. B. `fedex`, `ups`)"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.display_name": {
-          "source": "Status Tag",
+          "source": "Status tag",
           "message": "Status-Tag"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.short_desc": {
@@ -824,19 +824,19 @@
           "message": "Ausstehend"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkluZm9SZWNlaXZlZA.display_name": {
-          "source": "Info Received",
+          "source": "Info received",
           "message": "Informationen erhalten"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkluVHJhbnNpdA.display_name": {
-          "source": "In Transit",
+          "source": "In transit",
           "message": "Unterwegs"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOk91dEZvckRlbGl2ZXJ5.display_name": {
-          "source": "Out for Delivery",
+          "source": "Out for delivery",
           "message": "In Zustellung"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkF0dGVtcHRGYWls.display_name": {
-          "source": "Attempt Failed",
+          "source": "Attempt failed",
           "message": "Zustellversuch fehlgeschlagen"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkRlbGl2ZXJlZA.display_name": {
@@ -844,7 +844,7 @@
           "message": "Zugestellt"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkF2YWlsYWJsZUZvclBpY2t1cA.display_name": {
-          "source": "Available for Pickup",
+          "source": "Available for pickup",
           "message": "Bereit zur Abholung"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkV4Y2VwdGlvbg.display_name": {
@@ -856,7 +856,7 @@
           "message": "Abgelaufen"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dHJhY2tpbmdfbnVtYmVycw.display_name": {
-          "source": "Tracking Numbers",
+          "source": "Tracking numbers",
           "message": "Sendungsnummern"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dHJhY2tpbmdfbnVtYmVycw.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Sendungsverfolgungen nach der Bestell-ID filtern"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.c2hpcG1lbnRfdGFncw.display_name": {
-          "source": "Shipment Tags",
+          "source": "Shipment tags",
           "message": "Sendungs-Tags"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.c2hpcG1lbnRfdGFncw.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Kommagetrennte Sendungs-Tags, nach denen gefiltert werden soll"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.cmV0dXJuX3RvX3NlbmRlcg.display_name": {
-          "source": "Return to Sender",
+          "source": "Return to sender",
           "message": "Rücksendung an Absender"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.cmV0dXJuX3RvX3NlbmRlcg.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Sendungsverfolgungen nach Rücksendung-an-Absender-Status filtern. Auf `True` setzen, um nur Rücksendungen an den Absender anzuzeigen, auf `False`, um diese auszuschließen"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "Erstellt nach"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Sendungsverfolgungen filtern, die nach diesem Datum erstellt wurden"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Erstellt vor"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Sendungsverfolgungen filtern, die vor diesem Datum erstellt wurden"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "Aktualisiert nach"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Sendungsverfolgungen filtern, die nach diesem Datum aktualisiert wurden"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "Aktualisiert vor"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Kommagetrennte ISO-Alpha-3-Codes der Herkunftsländer"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.ZGVzdGluYXRpb24.display_name": {
-          "source": "Destination Country",
+          "source": "Destination country",
           "message": "Bestimmungsland"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.ZGVzdGluYXRpb24.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "Benutzerdefinierte Schlüssel-Wert-Zeichenfolgenpaare für zusätzliche Tracking-Daten"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfcHJvbWlzZWRfZGVsaXZlcnlfZGF0ZQ.display_name": {
-          "source": "Promised Delivery Date",
+          "source": "Promised delivery date",
           "message": "Zugesagtes Lieferdatum"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfcHJvbWlzZWRfZGVsaXZlcnlfZGF0ZQ.short_desc": {
@@ -1132,19 +1132,19 @@
           "message": "Liefermethode"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOnBpY2t1cF9hdF9zdG9yZQ.display_name": {
-          "source": "Pickup at Store",
+          "source": "Pickup at store",
           "message": "Abholung im Geschäft"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOmRvb3JfdG9fZG9vcg.display_name": {
-          "source": "Door to Door",
+          "source": "Door to door",
           "message": "Tür zu Tür"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOnBpY2t1cF9hdF9jb3VyaWVy.display_name": {
-          "source": "Pickup at Courier",
+          "source": "Pickup at courier",
           "message": "Abholung beim Kurier"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2x1Zw.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "Kuriercode"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2x1Zw.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Sendungsverfolgungs-Zugangsdaten für bestimmte Versanddienstleister"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.cGlja3VwX2xvY2F0aW9u.display_name": {
-          "source": "Pickup Location",
+          "source": "Pickup location",
           "message": "Abholort"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.cGlja3VwX2xvY2F0aW9u.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Standortdetails für die Abholung durch den Empfänger"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.cGlja3VwX25vdGU.display_name": {
-          "source": "Pickup Note",
+          "source": "Pickup note",
           "message": "Abholnotiz"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.cGlja3VwX25vdGU.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "ISO-Alpha-3-Herkunftslandcode"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX3N0YXRl.display_name": {
-          "source": "Origin State",
+          "source": "Origin state",
           "message": "Bundesland/Region des Herkunftsorts"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX3N0YXRl.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Bundesland oder Region des Herkunftsorts"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX2NpdHk.display_name": {
-          "source": "Origin City",
+          "source": "Origin city",
           "message": "Herkunftsort"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX2NpdHk.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Herkunftsort"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX3Bvc3RhbF9jb2Rl.display_name": {
-          "source": "Origin Postal Code",
+          "source": "Origin postal code",
           "message": "Postleitzahl des Herkunftsorts"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX3Bvc3RhbF9jb2Rl.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Postleitzahl des Herkunftsorts"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.display_name": {
-          "source": "Destination Country",
+          "source": "Destination country",
           "message": "Bestimmungsland"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Bundesland oder Region des Bestimmungsorts"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY2l0eQ.display_name": {
-          "source": "Destination City",
+          "source": "Destination city",
           "message": "Bestimmungsort"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY2l0eQ.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Filialstandort-ID; füllt Herkunftsadressfelder automatisch aus"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "Versandmethode"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
@@ -1452,11 +1452,11 @@
           "message": "Verloren"
         },
         "app.QWZ0ZXJzaGlw.action.bWFyay1hcy1jb21wbGV0ZWQ.option.cmVhc29u.allowed-value.c3RyaW5nOlJFVFVSTkVEX1RPX1NFTkRFUg.display_name": {
-          "source": "Returned to Sender",
+          "source": "Returned to sender",
           "message": "An Absender zurückgesendet"
         },
         "app.QWZ0ZXJzaGlw.action.bWFyay1hcy1jb21wbGV0ZWQ.option.ZXZlbnRfZGF0ZXRpbWU.display_name": {
-          "source": "Event Date/Time",
+          "source": "Event date/time",
           "message": "Ereignisdatum/-uhrzeit"
         },
         "app.QWZ0ZXJzaGlw.action.bWFyay1hcy1jb21wbGV0ZWQ.option.ZXZlbnRfZGF0ZXRpbWU.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "ISO-Alpha-3-Herkunftslandcode zur Verbesserung der Erkennungsgenauigkeit"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.display_name": {
-          "source": "Destination Country",
+          "source": "Destination country",
           "message": "Bestimmungsland"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "ISO-Alpha-3-Bestimmungslandcode zur Verbesserung der Erkennungsgenauigkeit"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.c2x1Zw.display_name": {
-          "source": "Courier Slugs",
+          "source": "Courier slugs",
           "message": "Kurier-Slugs"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.c2x1Zw.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Bundesland oder Provinz des Bestimmungsorts zur Verbesserung der Erkennungsgenauigkeit"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.c2x1Z19ncm91cA.display_name": {
-          "source": "Courier Group",
+          "source": "Courier group",
           "message": "Kuriergruppe"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.c2x1Z19ncm91cA.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "Retouren suchen und auflisten mit optionalen Filtern für Status, E-Mail, Ergebnis und Datumsbereich"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.YXBwcm92YWxfc3RhdHVz.display_name": {
-          "source": "Approval Status",
+          "source": "Approval status",
           "message": "Genehmigungsstatus"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.YXBwcm92YWxfc3RhdHVz.short_desc": {
@@ -1716,11 +1716,11 @@
           "message": "Upsell"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.b3V0Y29tZQ.allowed-value.c3RyaW5nOnN0b3JlX2NyZWRpdA.display_name": {
-          "source": "Store Credit",
+          "source": "Store credit",
           "message": "Shop-Guthaben"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.display_name": {
-          "source": "Return Method",
+          "source": "Return method",
           "message": "Retourenmethode"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.short_desc": {
@@ -1736,35 +1736,35 @@
           "message": "Happy Returns"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOnJldGFpbF9yZXdvcmtz.display_name": {
-          "source": "Retail Reworks",
+          "source": "Retail reworks",
           "message": "Retail Reworks"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOnJldGFpbGVyX2xhYmVs.display_name": {
-          "source": "Retailer Label",
+          "source": "Retailer label",
           "message": "Händleretikett"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmNhcnJpZXJfcGlja3Vw.display_name": {
-          "source": "Carrier Pickup",
+          "source": "Carrier pickup",
           "message": "Abholung durch Versanddienstleister"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmN1c3RvbWVyX2NvdXJpZXI.display_name": {
-          "source": "Customer Courier",
+          "source": "Customer courier",
           "message": "Kunden-Kurier"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmluX3N0b3Jl.display_name": {
-          "source": "In Store",
+          "source": "In store",
           "message": "Im Geschäft"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmdyZWVuX3JldHVybg.display_name": {
-          "source": "Green Return",
+          "source": "Green return",
           "message": "Green Return"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmNhcnJpZXJfZHJvcG9mZg.display_name": {
-          "source": "Carrier Dropoff",
+          "source": "Carrier dropoff",
           "message": "Abgabe beim Versanddienstleister"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.b3JkZXJfbmFtZQ.display_name": {
-          "source": "Order Name",
+          "source": "Order name",
           "message": "Bestellbezeichnung"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.b3JkZXJfbmFtZQ.short_desc": {
@@ -1776,7 +1776,7 @@
           "message": "Nach Bestellbezeichnung filtern (z. B. `#1001`)"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "Erstellt nach"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -1788,7 +1788,7 @@
           "message": "Retouren filtern, die nach diesem Datum erstellt wurden"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Erstellt vor"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -1848,7 +1848,7 @@
           "message": "Bestell-ID von der E-Commerce-Plattform (verwendet als `order.external_id` in der API-Anfrage)"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.display_name": {
-          "source": "Return Items",
+          "source": "Return items",
           "message": "Rücksendeartikel"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.short_desc": {
@@ -1872,7 +1872,7 @@
           "message": "ID des Artikels auf der E-Commerce-Plattform"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.aW50ZW5kZWRfcmV0dXJuX3F1YW50aXR5.display_name": {
-          "source": "Return Quantity",
+          "source": "Return quantity",
           "message": "Rückgabemenge"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.aW50ZW5kZWRfcmV0dXJuX3F1YW50aXR5.short_desc": {
@@ -1884,7 +1884,7 @@
           "message": "Anzahl der zurückzugebenden Elemente (muss >= `1` sein)"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVmdW5kX2Rlc3RpbmF0aW9u.display_name": {
-          "source": "Refund Destination",
+          "source": "Refund destination",
           "message": "Rückerstattungsziel"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVmdW5kX2Rlc3RpbmF0aW9u.short_desc": {
@@ -1896,11 +1896,11 @@
           "message": "Wohin die Rückerstattung gesendet werden soll"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVmdW5kX2Rlc3RpbmF0aW9u.allowed-value.c3RyaW5nOm9yaWdpbmFsX3BheW1lbnQ.display_name": {
-          "source": "Original Payment",
+          "source": "Original payment",
           "message": "Ursprüngliche Zahlung"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVmdW5kX2Rlc3RpbmF0aW9u.allowed-value.c3RyaW5nOnN0b3JlX2NyZWRpdA.display_name": {
-          "source": "Store Credit",
+          "source": "Store credit",
           "message": "Shop-Guthaben"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVzb2x1dGlvbg.display_name": {
@@ -1920,7 +1920,7 @@
           "message": "Rückerstattung"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX21ldGhvZA.display_name": {
-          "source": "Return Method",
+          "source": "Return method",
           "message": "Retourenmethode"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX21ldGhvZA.short_desc": {
@@ -1932,7 +1932,7 @@
           "message": "Versandmethode für die Rücksendung"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.display_name": {
-          "source": "Return Method Type",
+          "source": "Return method type",
           "message": "Rückgabemethode-Typ"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.short_desc": {
@@ -1944,11 +1944,11 @@
           "message": "Rückgabe des Versandmethodentyps"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOnJldGFpbGVyX2xhYmVs.display_name": {
-          "source": "Retailer Label",
+          "source": "Retailer label",
           "message": "Händleretikett"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmN1c3RvbWVyX2NvdXJpZXI.display_name": {
-          "source": "Customer Courier",
+          "source": "Customer courier",
           "message": "Kunden-Kurier"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmhhcHB5X3JldHVybnM.display_name": {
@@ -1956,27 +1956,27 @@
           "message": "Happy Returns"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmluX3N0b3Jl.display_name": {
-          "source": "In Store",
+          "source": "In store",
           "message": "Im Geschäft"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmdyZWVuX3JldHVybg.display_name": {
-          "source": "Green Return",
+          "source": "Green return",
           "message": "Green Return"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOnJldGFpbF9yZXdvcmtz.display_name": {
-          "source": "Retail Reworks",
+          "source": "Retail reworks",
           "message": "Retail Reworks"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmNhcnJpZXJfcGlja3Vw.display_name": {
-          "source": "Carrier Pickup",
+          "source": "Carrier pickup",
           "message": "Abholung durch Versanddienstleister"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmNhcnJpZXJfZHJvcG9mZg.display_name": {
-          "source": "Carrier Dropoff",
+          "source": "Carrier dropoff",
           "message": "Abgabe beim Versanddienstleister"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3JlYXNvbg.display_name": {
-          "source": "Return Reason",
+          "source": "Return reason",
           "message": "Rückgabegrund"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3JlYXNvbg.short_desc": {
@@ -1988,7 +1988,7 @@
           "message": "Grund für die Rücksendung des Artikels"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3JlYXNvbl9jb21tZW50.display_name": {
-          "source": "Return Reason Comment",
+          "source": "Return reason comment",
           "message": "Rückgabegrund-Bemerkung"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3JlYXNvbl9jb21tZW50.short_desc": {
@@ -2000,7 +2000,7 @@
           "message": "Zusätzliche Kundenkommentare zum Rückgabegrund"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3N1YnJlYXNvbg.display_name": {
-          "source": "Return Sub-Reason",
+          "source": "Return sub-reason",
           "message": "Untergrund für Rückgabe"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3N1YnJlYXNvbg.short_desc": {
@@ -2156,7 +2156,7 @@
           "message": "Sendungsverfolgungsnummer für die Retourensendung"
         },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.Y291cmllcl9jb2Rl.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "Kuriercode"
         },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.Y291cmllcl9jb2Rl.short_desc": {

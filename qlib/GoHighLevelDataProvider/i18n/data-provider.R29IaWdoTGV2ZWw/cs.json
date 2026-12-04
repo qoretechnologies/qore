@@ -364,7 +364,7 @@
           "message": "Filtrovat výsledky podle konkrétního ID kontaktu"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLWNvbnRhY3Rz.option.cXVlcnk.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Vyhledávací dotaz"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLWNvbnRhY3Rz.option.cXVlcnk.short_desc": {
@@ -444,7 +444,7 @@
           "message": "Příjmení kontaktu"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.bmFtZQ.display_name": {
-          "source": "Full Name",
+          "source": "Full name",
           "message": "Celé jméno"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.bmFtZQ.short_desc": {
@@ -600,7 +600,7 @@
           "message": "Zdroj kontaktu (např. `website`, `referral`)"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Přiřazeno uživateli"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.YXNzaWduZWRUbw.short_desc": {
@@ -612,7 +612,7 @@
           "message": "ID uživatele, kterému má být kontakt přiřazen"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.ZG5k.display_name": {
-          "source": "Do Not Disturb",
+          "source": "Do not disturb",
           "message": "Nerušit"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.ZG5k.short_desc": {
@@ -648,7 +648,7 @@
           "message": "Hodnota vlastního pole (může být řetězec, číslo nebo jiný typ podle definice pole)"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tRmllbGRz.field.aWQ.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "ID vlastního pole"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tRmllbGRz.field.aWQ.short_desc": {
@@ -704,7 +704,7 @@
           "message": "Příjmení kontaktu"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.bmFtZQ.display_name": {
-          "source": "Full Name",
+          "source": "Full name",
           "message": "Celé jméno"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.bmFtZQ.short_desc": {
@@ -860,7 +860,7 @@
           "message": "Zdroj kontaktu"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Přiřazeno uživateli"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.YXNzaWduZWRUbw.short_desc": {
@@ -872,7 +872,7 @@
           "message": "ID uživatele, kterému má být kontakt přiřazen"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.ZG5k.display_name": {
-          "source": "Do Not Disturb",
+          "source": "Do not disturb",
           "message": "Nerušit"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.ZG5k.short_desc": {
@@ -908,7 +908,7 @@
           "message": "Hodnota vlastního pole (může být řetězec, číslo nebo jiný typ podle definice pole)"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tRmllbGRz.field.aWQ.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "ID vlastního pole"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tRmllbGRz.field.aWQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Kontakt"
         },
         "app.R29IaWdoTGV2ZWw.action.YWRkLW5vdGU.option.Ym9keQ.display_name": {
-          "source": "Note Body",
+          "source": "Note body",
           "message": "Text poznámky"
         },
         "app.R29IaWdoTGV2ZWw.action.YWRkLW5vdGU.option.Ym9keQ.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Filtrovat výsledky podle konkrétního ID příležitosti"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLW9wcG9ydHVuaXRpZXM.option.cQ.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Vyhledávací dotaz"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLW9wcG9ydHVuaXRpZXM.option.cQ.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "Filtrovat podle ID pipeline"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLW9wcG9ydHVuaXRpZXM.option.cGlwZWxpbmVfc3RhZ2VfaWQ.display_name": {
-          "source": "Pipeline Stage ID",
+          "source": "Pipeline stage ID",
           "message": "ID fáze pipeline"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLW9wcG9ydHVuaXRpZXM.option.cGlwZWxpbmVfc3RhZ2VfaWQ.short_desc": {
@@ -1152,7 +1152,7 @@
           "message": "Vše"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLW9wcG9ydHVuaXRpZXM.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Přiřazeno uživateli"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLW9wcG9ydHVuaXRpZXM.option.YXNzaWduZWRfdG8.short_desc": {
@@ -1272,7 +1272,7 @@
           "message": "ID kontaktu pro tuto příležitost"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.cGlwZWxpbmVTdGFnZUlk.display_name": {
-          "source": "Pipeline Stage ID",
+          "source": "Pipeline stage ID",
           "message": "ID fáze pipeline"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.cGlwZWxpbmVTdGFnZUlk.short_desc": {
@@ -1284,7 +1284,7 @@
           "message": "ID fáze pipeline"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.bW9uZXRhcnlWYWx1ZQ.display_name": {
-          "source": "Monetary Value",
+          "source": "Monetary value",
           "message": "Finanční hodnota"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.bW9uZXRhcnlWYWx1ZQ.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "Peněžní hodnota příležitosti"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Přiřazeno uživateli"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.YXNzaWduZWRUbw.short_desc": {
@@ -1368,7 +1368,7 @@
           "message": "Opuštěno"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.cGlwZWxpbmVTdGFnZUlk.display_name": {
-          "source": "Pipeline Stage ID",
+          "source": "Pipeline stage ID",
           "message": "ID fáze pipeline"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.cGlwZWxpbmVTdGFnZUlk.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "ID fáze pipeline"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.bW9uZXRhcnlWYWx1ZQ.display_name": {
-          "source": "Monetary Value",
+          "source": "Monetary value",
           "message": "Finanční hodnota"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.bW9uZXRhcnlWYWx1ZQ.short_desc": {
@@ -1392,7 +1392,7 @@
           "message": "Peněžní hodnota příležitosti"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Přiřazeno uživateli"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.YXNzaWduZWRUbw.short_desc": {
@@ -1568,7 +1568,7 @@
           "message": "Termín splnění úkolu (formát ISO 8601)"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Přiřazeno uživateli"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRUbw.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "Termín splnění úkolu (formát ISO 8601)"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Přiřazeno uživateli"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRUbw.short_desc": {

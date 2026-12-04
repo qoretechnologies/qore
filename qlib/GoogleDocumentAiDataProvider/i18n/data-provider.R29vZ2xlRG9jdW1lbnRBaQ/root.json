@@ -460,8 +460,8 @@
           "message": "Read a processor type and its supported capabilities.\n\nGets a processor type detail."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXByb2Nlc3Nvci10eXBl.option.cHJvY2Vzc29yX3R5cGU.display_name": {
-          "source": "Processor Type",
-          "message": "Processor Type"
+          "source": "Processor type",
+          "message": "Processor type"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXByb2Nlc3Nvci10eXBl.option.cHJvY2Vzc29yX3R5cGU.short_desc": {
           "source": "Resource identifier for 'processorTypesId'",
@@ -568,8 +568,8 @@
           "message": "The default processor version."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Y3JlYXRlLXByb2Nlc3Nvcg.option.ZGlzcGxheU5hbWU.display_name": {
-          "source": "Display Name",
-          "message": "Display Name"
+          "source": "Display name",
+          "message": "Display name"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Y3JlYXRlLXByb2Nlc3Nvcg.option.ZGlzcGxheU5hbWU.short_desc": {
           "source": "The display name of the processor",
@@ -592,8 +592,8 @@
           "message": "The [KMS key](https://cloud.google.com/security-key-management) used for encryption and decryption in CMEK scenarios."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Y3JlYXRlLXByb2Nlc3Nvcg.option.dHlwZQ.display_name": {
-          "source": "Processor Type",
-          "message": "Processor Type"
+          "source": "Processor type",
+          "message": "Processor type"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Y3JlYXRlLXByb2Nlc3Nvcg.option.dHlwZQ.short_desc": {
           "source": "The processor type, such as: 'OCR_PROCESSOR', 'INVOICE_PROCESSOR'",
@@ -700,8 +700,8 @@
           "message": "Identifier or full resource name for the selected processor id."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.c2V0LWRlZmF1bHQtdmVyc2lvbg.option.ZGVmYXVsdFByb2Nlc3NvclZlcnNpb24.display_name": {
-          "source": "Default Processor Version",
-          "message": "Default Processor Version"
+          "source": "Default processor version",
+          "message": "Default processor version"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.c2V0LWRlZmF1bHQtdmVyc2lvbg.option.ZGVmYXVsdFByb2Nlc3NvclZlcnNpb24.short_desc": {
           "source": "The resource name of child ProcessorVersion to use as default",
@@ -1384,8 +1384,8 @@
           "message": "Specifies how the entity's value is obtained."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
-          "message": "Method Unspecified"
+          "source": "Method unspecified",
+          "message": "Method unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified method. It defaults to `EXTRACT`.",
@@ -1408,8 +1408,8 @@
           "message": "The entity's value is derived through inference and is not necessarily an exact text extraction from the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
-          "message": "Relaxed Extract"
+          "source": "Relaxed extract",
+          "message": "Relaxed extract"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
           "source": "Attempts to extract the position and value as-is from the document text. If the value cannot be grounded in the text, it falls back to derivation through inference, for both position and value. Note: The inference fallback is currently only supported for boolean entities.",
@@ -1440,40 +1440,40 @@
           "message": "Occurrence type limits the number of instances an entity type appears in the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
-          "message": "Occurrence Type Unspecified"
+          "source": "Occurrence type unspecified",
+          "message": "Occurrence type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified occurrence type.",
           "message": "Unspecified occurrence type."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
-          "message": "Optional Once"
+          "source": "Optional once",
+          "message": "Optional once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
           "source": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times.",
           "message": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
-          "message": "Optional Multiple"
+          "source": "Optional multiple",
+          "message": "Optional multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
           "source": "The entity type will appear zero or multiple times.",
           "message": "The entity type will appear zero or multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
-          "message": "Required Once"
+          "source": "Required once",
+          "message": "Required once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
           "source": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times.",
           "message": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
-          "message": "Required Multiple"
+          "source": "Required multiple",
+          "message": "Required multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
           "source": "The entity type will appear once or more times.",
@@ -1576,8 +1576,8 @@
           "message": "Identifier or full resource name for the selected processor id."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.c3RhcnQtdmVyc2lvbi1iYXRjaC1wcm9jZXNzaW5n.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
-          "message": "Processor Version ID"
+          "source": "Processor version ID",
+          "message": "Processor version ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.c3RhcnQtdmVyc2lvbi1iYXRjaC1wcm9jZXNzaW5n.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
           "source": "Resource identifier for 'processorVersionsId'",
@@ -2236,8 +2236,8 @@
           "message": "Specifies how the entity's value is obtained."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
-          "message": "Method Unspecified"
+          "source": "Method unspecified",
+          "message": "Method unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified method. It defaults to `EXTRACT`.",
@@ -2260,8 +2260,8 @@
           "message": "The entity's value is derived through inference and is not necessarily an exact text extraction from the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
-          "message": "Relaxed Extract"
+          "source": "Relaxed extract",
+          "message": "Relaxed extract"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
           "source": "Attempts to extract the position and value as-is from the document text. If the value cannot be grounded in the text, it falls back to derivation through inference, for both position and value. Note: The inference fallback is currently only supported for boolean entities.",
@@ -2292,40 +2292,40 @@
           "message": "Occurrence type limits the number of instances an entity type appears in the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
-          "message": "Occurrence Type Unspecified"
+          "source": "Occurrence type unspecified",
+          "message": "Occurrence type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified occurrence type.",
           "message": "Unspecified occurrence type."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
-          "message": "Optional Once"
+          "source": "Optional once",
+          "message": "Optional once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
           "source": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times.",
           "message": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
-          "message": "Optional Multiple"
+          "source": "Optional multiple",
+          "message": "Optional multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
           "source": "The entity type will appear zero or multiple times.",
           "message": "The entity type will appear zero or multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
-          "message": "Required Once"
+          "source": "Required once",
+          "message": "Required once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
           "source": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times.",
           "message": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
-          "message": "Required Multiple"
+          "source": "Required multiple",
+          "message": "Required multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
           "source": "The entity type will appear once or more times.",
@@ -2476,8 +2476,8 @@
           "message": "Identifier or full resource name for the selected processor id."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
-          "message": "Processor Version ID"
+          "source": "Processor version ID",
+          "message": "Processor version ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
           "source": "Resource identifier for 'processorVersionsId'",
@@ -2512,8 +2512,8 @@
           "message": "Identifier or full resource name for the selected processor id."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVsZXRlLXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
-          "message": "Processor Version ID"
+          "source": "Processor version ID",
+          "message": "Processor version ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVsZXRlLXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
           "source": "Resource identifier for 'processorVersionsId'",
@@ -2584,16 +2584,16 @@
           "message": "Training method to use for CDE training."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dHJhaW4tcHJvY2Vzc29yLXZlcnNpb24.option.Y3VzdG9tRG9jdW1lbnRFeHRyYWN0aW9uT3B0aW9ucw.field.dHJhaW5pbmdNZXRob2Q.allowed-value.c3RyaW5nOlRSQUlOSU5HX01FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Training Method Unspecified",
-          "message": "Training Method Unspecified"
+          "source": "Training method unspecified",
+          "message": "Training method unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dHJhaW4tcHJvY2Vzc29yLXZlcnNpb24.option.Y3VzdG9tRG9jdW1lbnRFeHRyYWN0aW9uT3B0aW9ucw.field.dHJhaW5pbmdNZXRob2Q.allowed-value.c3RyaW5nOk1PREVMX0JBU0VE.display_name": {
-          "source": "Model Based",
-          "message": "Model Based"
+          "source": "Model based",
+          "message": "Model based"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dHJhaW4tcHJvY2Vzc29yLXZlcnNpb24.option.Y3VzdG9tRG9jdW1lbnRFeHRyYWN0aW9uT3B0aW9ucw.field.dHJhaW5pbmdNZXRob2Q.allowed-value.c3RyaW5nOlRFTVBMQVRFX0JBU0VE.display_name": {
-          "source": "Template Based",
-          "message": "Template Based"
+          "source": "Template based",
+          "message": "Template based"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dHJhaW4tcHJvY2Vzc29yLXZlcnNpb24.option.ZG9jdW1lbnRTY2hlbWE.display_name": {
           "source": "Document schema",
@@ -2752,8 +2752,8 @@
           "message": "Specifies how the entity's value is obtained."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
-          "message": "Method Unspecified"
+          "source": "Method unspecified",
+          "message": "Method unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified method. It defaults to `EXTRACT`.",
@@ -2776,8 +2776,8 @@
           "message": "The entity's value is derived through inference and is not necessarily an exact text extraction from the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
-          "message": "Relaxed Extract"
+          "source": "Relaxed extract",
+          "message": "Relaxed extract"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
           "source": "Attempts to extract the position and value as-is from the document text. If the value cannot be grounded in the text, it falls back to derivation through inference, for both position and value. Note: The inference fallback is currently only supported for boolean entities.",
@@ -2808,40 +2808,40 @@
           "message": "Occurrence type limits the number of instances an entity type appears in the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
-          "message": "Occurrence Type Unspecified"
+          "source": "Occurrence type unspecified",
+          "message": "Occurrence type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified occurrence type.",
           "message": "Unspecified occurrence type."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
-          "message": "Optional Once"
+          "source": "Optional once",
+          "message": "Optional once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
           "source": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times.",
           "message": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
-          "message": "Optional Multiple"
+          "source": "Optional multiple",
+          "message": "Optional multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
           "source": "The entity type will appear zero or multiple times.",
           "message": "The entity type will appear zero or multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
-          "message": "Required Once"
+          "source": "Required once",
+          "message": "Required once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
           "source": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times.",
           "message": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
-          "message": "Required Multiple"
+          "source": "Required multiple",
+          "message": "Required multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
           "source": "The entity type will appear once or more times.",
@@ -3136,8 +3136,8 @@
           "message": "Identifier or full resource name for the selected processor id."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVwbG95LXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
-          "message": "Processor Version ID"
+          "source": "Processor version ID",
+          "message": "Processor version ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVwbG95LXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
           "source": "Resource identifier for 'processorVersionsId'",
@@ -3172,8 +3172,8 @@
           "message": "Identifier or full resource name for the selected processor id."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dW5kZXBsb3ktcHJvY2Vzc29yLXZlcnNpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
-          "message": "Processor Version ID"
+          "source": "Processor version ID",
+          "message": "Processor version ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dW5kZXBsb3ktcHJvY2Vzc29yLXZlcnNpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
           "source": "Resource identifier for 'processorVersionsId'",
@@ -3208,8 +3208,8 @@
           "message": "Identifier or full resource name for the selected processor id."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZXZhbHVhdGUtcHJvY2Vzc29yLXZlcnNpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
-          "message": "Processor Version ID"
+          "source": "Processor version ID",
+          "message": "Processor version ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZXZhbHVhdGUtcHJvY2Vzc29yLXZlcnNpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
           "source": "Resource identifier for 'processorVersionsId'",
@@ -3328,8 +3328,8 @@
           "message": "Identifier or full resource name for the selected processor id."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.bGlzdC1ldmFsdWF0aW9ucw.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
-          "message": "Processor Version ID"
+          "source": "Processor version ID",
+          "message": "Processor version ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.bGlzdC1ldmFsdWF0aW9ucw.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
           "source": "Resource identifier for 'processorVersionsId'",
@@ -3388,8 +3388,8 @@
           "message": "Identifier or full resource name for the selected processor id."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LWV2YWx1YXRpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
-          "message": "Processor Version ID"
+          "source": "Processor version ID",
+          "message": "Processor version ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LWV2YWx1YXRpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
           "source": "Resource identifier for 'processorVersionsId'",
@@ -3796,8 +3796,8 @@
           "message": "Identifier or full resource name for the selected schema id."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.display_name": {
-          "source": "Schema Version ID",
-          "message": "Schema Version ID"
+          "source": "Schema version ID",
+          "message": "Schema version ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.short_desc": {
           "source": "Resource identifier for 'schemaVersionsId'",
@@ -4024,8 +4024,8 @@
           "message": "Specifies how the entity's value is obtained."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
-          "message": "Method Unspecified"
+          "source": "Method unspecified",
+          "message": "Method unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified method. It defaults to `EXTRACT`.",
@@ -4048,8 +4048,8 @@
           "message": "The entity's value is derived through inference and is not necessarily an exact text extraction from the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
-          "message": "Relaxed Extract"
+          "source": "Relaxed extract",
+          "message": "Relaxed extract"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
           "source": "Attempts to extract the position and value as-is from the document text. If the value cannot be grounded in the text, it falls back to derivation through inference, for both position and value. Note: The inference fallback is currently only supported for boolean entities.",
@@ -4080,40 +4080,40 @@
           "message": "Occurrence type limits the number of instances an entity type appears in the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
-          "message": "Occurrence Type Unspecified"
+          "source": "Occurrence type unspecified",
+          "message": "Occurrence type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified occurrence type.",
           "message": "Unspecified occurrence type."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
-          "message": "Optional Once"
+          "source": "Optional once",
+          "message": "Optional once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
           "source": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times.",
           "message": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
-          "message": "Optional Multiple"
+          "source": "Optional multiple",
+          "message": "Optional multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
           "source": "The entity type will appear zero or multiple times.",
           "message": "The entity type will appear zero or multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
-          "message": "Required Once"
+          "source": "Required once",
+          "message": "Required once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
           "source": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times.",
           "message": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
-          "message": "Required Multiple"
+          "source": "Required multiple",
+          "message": "Required multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
           "source": "The entity type will appear once or more times.",
@@ -4216,8 +4216,8 @@
           "message": "Identifier or full resource name for the selected schema id."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dXBkYXRlLXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.display_name": {
-          "source": "Schema Version ID",
-          "message": "Schema Version ID"
+          "source": "Schema version ID",
+          "message": "Schema version ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dXBkYXRlLXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.short_desc": {
           "source": "Resource identifier for 'schemaVersionsId'",
@@ -4408,8 +4408,8 @@
           "message": "Specifies how the entity's value is obtained."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
-          "message": "Method Unspecified"
+          "source": "Method unspecified",
+          "message": "Method unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified method. It defaults to `EXTRACT`.",
@@ -4432,8 +4432,8 @@
           "message": "The entity's value is derived through inference and is not necessarily an exact text extraction from the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
-          "message": "Relaxed Extract"
+          "source": "Relaxed extract",
+          "message": "Relaxed extract"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
           "source": "Attempts to extract the position and value as-is from the document text. If the value cannot be grounded in the text, it falls back to derivation through inference, for both position and value. Note: The inference fallback is currently only supported for boolean entities.",
@@ -4464,40 +4464,40 @@
           "message": "Occurrence type limits the number of instances an entity type appears in the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
-          "message": "Occurrence Type Unspecified"
+          "source": "Occurrence type unspecified",
+          "message": "Occurrence type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified occurrence type.",
           "message": "Unspecified occurrence type."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
-          "message": "Optional Once"
+          "source": "Optional once",
+          "message": "Optional once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
           "source": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times.",
           "message": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
-          "message": "Optional Multiple"
+          "source": "Optional multiple",
+          "message": "Optional multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
           "source": "The entity type will appear zero or multiple times.",
           "message": "The entity type will appear zero or multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
-          "message": "Required Once"
+          "source": "Required once",
+          "message": "Required once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
           "source": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times.",
           "message": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
-          "message": "Required Multiple"
+          "source": "Required multiple",
+          "message": "Required multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
           "source": "The entity type will appear once or more times.",
@@ -4612,8 +4612,8 @@
           "message": "Identifier or full resource name for the selected schema id."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVsZXRlLXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.display_name": {
-          "source": "Schema Version ID",
-          "message": "Schema Version ID"
+          "source": "Schema version ID",
+          "message": "Schema version ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVsZXRlLXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.short_desc": {
           "source": "Resource identifier for 'schemaVersionsId'",
@@ -4972,8 +4972,8 @@
           "message": "Specifies how the entity's value is obtained."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
-          "message": "Method Unspecified"
+          "source": "Method unspecified",
+          "message": "Method unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified method. It defaults to `EXTRACT`.",
@@ -4996,8 +4996,8 @@
           "message": "The entity's value is derived through inference and is not necessarily an exact text extraction from the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
-          "message": "Relaxed Extract"
+          "source": "Relaxed extract",
+          "message": "Relaxed extract"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
           "source": "Attempts to extract the position and value as-is from the document text. If the value cannot be grounded in the text, it falls back to derivation through inference, for both position and value. Note: The inference fallback is currently only supported for boolean entities.",
@@ -5028,40 +5028,40 @@
           "message": "Occurrence type limits the number of instances an entity type appears in the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
-          "message": "Occurrence Type Unspecified"
+          "source": "Occurrence type unspecified",
+          "message": "Occurrence type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified occurrence type.",
           "message": "Unspecified occurrence type."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
-          "message": "Optional Once"
+          "source": "Optional once",
+          "message": "Optional once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
           "source": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times.",
           "message": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
-          "message": "Optional Multiple"
+          "source": "Optional multiple",
+          "message": "Optional multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
           "source": "The entity type will appear zero or multiple times.",
           "message": "The entity type will appear zero or multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
-          "message": "Required Once"
+          "source": "Required once",
+          "message": "Required once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
           "source": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times.",
           "message": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
-          "message": "Required Multiple"
+          "source": "Required multiple",
+          "message": "Required multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
           "source": "The entity type will appear once or more times.",
@@ -5560,8 +5560,8 @@
           "message": "Page span of the chunk."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudENodW5rZWREb2N1bWVudENodW5rIzM4NmYwZmMzYzRkM2U3MmU5YTFlOTIwY2MzYzIzNTRkZTJlZGYzNTExMDk3YzQxY2YwZDJkNTM4MjcxYmU3NjU.field.c291cmNlQmxvY2tJZHM.display_name": {
-          "source": "Source block ids",
-          "message": "Source block ids"
+          "source": "Source block IDs",
+          "message": "Source block IDs"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudENodW5rZWREb2N1bWVudENodW5rIzM4NmYwZmMzYzRkM2U3MmU5YTFlOTIwY2MzYzIzNTRkZTJlZGYzNTExMDk3YzQxY2YwZDJkNTM4MjcxYmU3NjU.field.c291cmNlQmxvY2tJZHM.short_desc": {
           "source": "Unused",
@@ -6124,8 +6124,8 @@
           "message": "Specifies how the entity's value is obtained."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eSM2YmVhNjdlYmU5Y2M2NWY4MDRhMmI5ZTc1MTZlYjYwMjQ5MjM5NjcwNjEwM2Q1YjllMTA5YjY4MmFhNDFmNjQ1.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
-          "message": "Method Unspecified"
+          "source": "Method unspecified",
+          "message": "Method unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eSM2YmVhNjdlYmU5Y2M2NWY4MDRhMmI5ZTc1MTZlYjYwMjQ5MjM5NjcwNjEwM2Q1YjllMTA5YjY4MmFhNDFmNjQ1.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
           "source": "When the method is not specified, it should be treated as `EXTRACT`.",
@@ -6676,8 +6676,8 @@
           "message": "The type of the layout element that is being referenced if any."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkxBWU9VVF9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Layout Type Unspecified",
-          "message": "Layout Type Unspecified"
+          "source": "Layout type unspecified",
+          "message": "Layout type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkxBWU9VVF9UWVBFX1VOU1BFQ0lGSUVE.desc": {
           "source": "Layout Unspecified.",
@@ -6716,8 +6716,8 @@
           "message": "References a Page.tokens element."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOlZJU1VBTF9FTEVNRU5U.display_name": {
-          "source": "Visual Element",
-          "message": "Visual Element"
+          "source": "Visual element",
+          "message": "Visual element"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOlZJU1VBTF9FTEVNRU5U.desc": {
           "source": "References a Page.visual_elements element.",
@@ -6732,8 +6732,8 @@
           "message": "Refrrences a Page.tables element."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkZPUk1fRklFTEQ.display_name": {
-          "source": "Form Field",
-          "message": "Form Field"
+          "source": "Form field",
+          "message": "Form field"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkZPUk1fRklFTEQ.desc": {
           "source": "References a Page.form_fields element.",
@@ -6860,8 +6860,8 @@
           "message": "The type of provenance operation."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Operation Type Unspecified",
-          "message": "Operation Type Unspecified"
+          "source": "Operation type unspecified",
+          "message": "Operation type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.desc": {
           "source": "Operation type unspecified. If no operation is specified a provenance entry is simply used to match against a `parent`.",
@@ -6900,24 +6900,24 @@
           "message": "Currently unused. Replace an element identified by `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.display_name": {
-          "source": "Eval Requested",
-          "message": "Eval Requested"
+          "source": "Eval requested",
+          "message": "Eval requested"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.desc": {
           "source": "Deprecated. Request human review for the element identified by `parent`.",
           "message": "Deprecated. Request human review for the element identified by `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.display_name": {
-          "source": "Eval Approved",
-          "message": "Eval Approved"
+          "source": "Eval approved",
+          "message": "Eval approved"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.desc": {
           "source": "Deprecated. Element is reviewed and approved at human review, confidence will be set to 1.0.",
           "message": "Deprecated. Element is reviewed and approved at human review, confidence will be set to 1.0."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.display_name": {
-          "source": "Eval Skipped",
-          "message": "Eval Skipped"
+          "source": "Eval skipped",
+          "message": "Eval skipped"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.desc": {
           "source": "Deprecated. Element is skipped in the validation process.",
@@ -7140,40 +7140,40 @@
           "message": "The result of the validation rule."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Validation Result Type Unspecified",
-          "message": "Validation Result Type Unspecified"
+          "source": "Validation result type unspecified",
+          "message": "Validation result type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVU5TUEVDSUZJRUQ.desc": {
           "source": "The validation result type is unspecified.",
           "message": "The validation result type is unspecified."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVkFMSUQ.display_name": {
-          "source": "Validation Result Type Valid",
-          "message": "Validation Result Type Valid"
+          "source": "Validation result type valid",
+          "message": "Validation result type valid"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVkFMSUQ.desc": {
           "source": "The validation is valid.",
           "message": "The validation is valid."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfSU5WQUxJRA.display_name": {
-          "source": "Validation Result Type Invalid",
-          "message": "Validation Result Type Invalid"
+          "source": "Validation result type invalid",
+          "message": "Validation result type invalid"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfSU5WQUxJRA.desc": {
           "source": "The validation is invalid.",
           "message": "The validation is invalid."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfU0tJUFBFRA.display_name": {
-          "source": "Validation Result Type Skipped",
-          "message": "Validation Result Type Skipped"
+          "source": "Validation result type skipped",
+          "message": "Validation result type skipped"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfU0tJUFBFRA.desc": {
           "source": "The validation is skipped.",
           "message": "The validation is skipped."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfTk9UX0FQUExJQ0FCTEU.display_name": {
-          "source": "Validation Result Type Not Applicable",
-          "message": "Validation Result Type Not Applicable"
+          "source": "Validation result type not applicable",
+          "message": "Validation result type not applicable"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfTk9UX0FQUExJQ0FCTEU.desc": {
           "source": "The validation is not applicable.",
@@ -7432,40 +7432,40 @@
           "message": "Detected orientation for the Layout."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOk9SSUVOVEFUSU9OX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Orientation Unspecified",
-          "message": "Orientation Unspecified"
+          "source": "Orientation unspecified",
+          "message": "Orientation unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOk9SSUVOVEFUSU9OX1VOU1BFQ0lGSUVE.desc": {
           "source": "Unspecified orientation.",
           "message": "Unspecified orientation."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfVVA.display_name": {
-          "source": "Page Up",
-          "message": "Page Up"
+          "source": "Page up",
+          "message": "Page up"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfVVA.desc": {
           "source": "Orientation is aligned with page up.",
           "message": "Orientation is aligned with page up."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfUklHSFQ.display_name": {
-          "source": "Page Right",
-          "message": "Page Right"
+          "source": "Page right",
+          "message": "Page right"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfUklHSFQ.desc": {
           "source": "Orientation is aligned with page right. Turn the head 90 degrees clockwise from upright to read.",
           "message": "Orientation is aligned with page right. Turn the head 90 degrees clockwise from upright to read."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfRE9XTg.display_name": {
-          "source": "Page Down",
-          "message": "Page Down"
+          "source": "Page down",
+          "message": "Page down"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfRE9XTg.desc": {
           "source": "Orientation is aligned with page down. Turn the head 180 degrees from upright to read.",
           "message": "Orientation is aligned with page down. Turn the head 180 degrees from upright to read."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfTEVGVA.display_name": {
-          "source": "Page Left",
-          "message": "Page Left"
+          "source": "Page left",
+          "message": "Page left"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfTEVGVA.desc": {
           "source": "Orientation is aligned with page left. Turn the head 90 degrees counterclockwise from upright to read.",
@@ -8192,8 +8192,8 @@
           "message": "Detected break type."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Type Unspecified",
-          "message": "Type Unspecified"
+          "source": "Type unspecified",
+          "message": "Type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.desc": {
           "source": "Unspecified break type.",
@@ -8208,8 +8208,8 @@
           "message": "A single whitespace."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOldJREVfU1BBQ0U.display_name": {
-          "source": "Wide Space",
-          "message": "Wide Space"
+          "source": "Wide space",
+          "message": "Wide space"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOldJREVfU1BBQ0U.desc": {
           "source": "A wider whitespace.",
@@ -8704,8 +8704,8 @@
           "message": "The revisions that this revision is based on. This can include one or more parent (when documents are merged.) This field represents the index into the `revisions` field."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFJldmlzaW9uI2NiODQxYWJhNzM0MmRhOTM5MjQzYzI2MTZmZDc2N2ZjNWM3MTJhZDZlMjhjNGZiYTkzMzFmOWJlODBiOGMwZmU.field.cGFyZW50SWRz.display_name": {
-          "source": "Parent ids",
-          "message": "Parent ids"
+          "source": "Parent IDs",
+          "message": "Parent IDs"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFJldmlzaW9uI2NiODQxYWJhNzM0MmRhOTM5MjQzYzI2MTZmZDc2N2ZjNWM3MTJhZDZlMjhjNGZiYTkzMzFmOWJlODBiOGMwZmU.field.cGFyZW50SWRz.short_desc": {
           "source": "The revisions that this revision is based on",
@@ -8884,8 +8884,8 @@
           "message": "The type of provenance operation."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Operation Type Unspecified",
-          "message": "Operation Type Unspecified"
+          "source": "Operation type unspecified",
+          "message": "Operation type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.desc": {
           "source": "Operation type unspecified. If no operation is specified a provenance entry is simply used to match against a `parent`.",
@@ -8924,24 +8924,24 @@
           "message": "Currently unused. Replace an element identified by `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.display_name": {
-          "source": "Eval Requested",
-          "message": "Eval Requested"
+          "source": "Eval requested",
+          "message": "Eval requested"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.desc": {
           "source": "Deprecated. Request human review for the element identified by `parent`.",
           "message": "Deprecated. Request human review for the element identified by `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.display_name": {
-          "source": "Eval Approved",
-          "message": "Eval Approved"
+          "source": "Eval approved",
+          "message": "Eval approved"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.desc": {
           "source": "Deprecated. Element is reviewed and approved at human review, confidence will be set to 1.0.",
           "message": "Deprecated. Element is reviewed and approved at human review, confidence will be set to 1.0."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.display_name": {
-          "source": "Eval Skipped",
-          "message": "Eval Skipped"
+          "source": "Eval skipped",
+          "message": "Eval skipped"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.desc": {
           "source": "Deprecated. Element is skipped in the validation process.",
@@ -9512,8 +9512,8 @@
           "message": "Specifies how the entity's value is obtained."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
-          "message": "Method Unspecified"
+          "source": "Method unspecified",
+          "message": "Method unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified method. It defaults to `EXTRACT`.",
@@ -9536,8 +9536,8 @@
           "message": "The entity's value is derived through inference and is not necessarily an exact text extraction from the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
-          "message": "Relaxed Extract"
+          "source": "Relaxed extract",
+          "message": "Relaxed extract"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
           "source": "Attempts to extract the position and value as-is from the document text. If the value cannot be grounded in the text, it falls back to derivation through inference, for both position and value. Note: The inference fallback is currently only supported for boolean entities.",
@@ -9568,40 +9568,40 @@
           "message": "Occurrence type limits the number of instances an entity type appears in the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
-          "message": "Occurrence Type Unspecified"
+          "source": "Occurrence type unspecified",
+          "message": "Occurrence type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified occurrence type.",
           "message": "Unspecified occurrence type."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
-          "message": "Optional Once"
+          "source": "Optional once",
+          "message": "Optional once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
           "source": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times.",
           "message": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
-          "message": "Optional Multiple"
+          "source": "Optional multiple",
+          "message": "Optional multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
           "source": "The entity type will appear zero or multiple times.",
           "message": "The entity type will appear zero or multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
-          "message": "Required Once"
+          "source": "Required once",
+          "message": "Required once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
           "source": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times.",
           "message": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
-          "message": "Required Multiple"
+          "source": "Required multiple",
+          "message": "Required multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
           "source": "The entity type will appear once or more times.",
@@ -9656,8 +9656,8 @@
           "message": "The format the summary should be in."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOipHb29nbGVDbG91ZERvY3VtZW50YWlWMWJldGEzU3VtbWFyeU9wdGlvbnMjODZhMGEwMDVhNTkxOTA3YWExNzEyY2I1MDE3ZTJjNDNkODM1ZDJkNGE0M2M2YTAzNjQ0OGM2N2IzZjg3Yzk2Ng.field.Zm9ybWF0.allowed-value.c3RyaW5nOkZPUk1BVF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Format Unspecified",
-          "message": "Format Unspecified"
+          "source": "Format unspecified",
+          "message": "Format unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOipHb29nbGVDbG91ZERvY3VtZW50YWlWMWJldGEzU3VtbWFyeU9wdGlvbnMjODZhMGEwMDVhNTkxOTA3YWExNzEyY2I1MDE3ZTJjNDNkODM1ZDJkNGE0M2M2YTAzNjQ0OGM2N2IzZjg3Yzk2Ng.field.Zm9ybWF0.allowed-value.c3RyaW5nOkZPUk1BVF9VTlNQRUNJRklFRA.desc": {
           "source": "Default.",
@@ -9692,8 +9692,8 @@
           "message": "How long the summary should be."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOipHb29nbGVDbG91ZERvY3VtZW50YWlWMWJldGEzU3VtbWFyeU9wdGlvbnMjODZhMGEwMDVhNTkxOTA3YWExNzEyY2I1MDE3ZTJjNDNkODM1ZDJkNGE0M2M2YTAzNjQ0OGM2N2IzZjg3Yzk2Ng.field.bGVuZ3Ro.allowed-value.c3RyaW5nOkxFTkdUSF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Length Unspecified",
-          "message": "Length Unspecified"
+          "source": "Length unspecified",
+          "message": "Length unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOipHb29nbGVDbG91ZERvY3VtZW50YWlWMWJldGEzU3VtbWFyeU9wdGlvbnMjODZhMGEwMDVhNTkxOTA3YWExNzEyY2I1MDE3ZTJjNDNkODM1ZDJkNGE0M2M2YTAzNjQ0OGM2N2IzZjg3Yzk2Ng.field.bGVuZ3Ro.allowed-value.c3RyaW5nOkxFTkdUSF9VTlNQRUNJRklFRA.desc": {
           "source": "Default.",
@@ -9892,32 +9892,32 @@
           "message": "Reads the revision by the predefined case."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOlJFVklTSU9OX0NBU0VfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Revision Case Unspecified",
-          "message": "Revision Case Unspecified"
+          "source": "Revision case unspecified",
+          "message": "Revision case unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOlJFVklTSU9OX0NBU0VfVU5TUEVDSUZJRUQ.desc": {
           "source": "Unspecified case, fall back to read the `LATEST_HUMAN_REVIEW`.",
           "message": "Unspecified case, fall back to read the `LATEST_HUMAN_REVIEW`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkxBVEVTVF9IVU1BTl9SRVZJRVc.display_name": {
-          "source": "Latest Human Review",
-          "message": "Latest Human Review"
+          "source": "Latest human review",
+          "message": "Latest human review"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkxBVEVTVF9IVU1BTl9SRVZJRVc.desc": {
           "source": "The latest revision made by a human.",
           "message": "The latest revision made by a human."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkxBVEVTVF9USU1FU1RBTVA.display_name": {
-          "source": "Latest Timestamp",
-          "message": "Latest Timestamp"
+          "source": "Latest timestamp",
+          "message": "Latest timestamp"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkxBVEVTVF9USU1FU1RBTVA.desc": {
           "source": "The latest revision based on timestamp.",
           "message": "The latest revision based on timestamp."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkJBU0VfT0NSX1JFVklTSU9O.display_name": {
-          "source": "Base OCR Revision",
-          "message": "Base OCR Revision"
+          "source": "Base OCR revision",
+          "message": "Base OCR revision"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkJBU0VfT0NSX1JFVklTSU9O.desc": {
           "source": "The first (OCR) revision.",
@@ -10224,32 +10224,32 @@
           "message": "Target dataset split where the documents must be stored."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Dataset Split Type Unspecified",
-          "message": "Dataset Split Type Unspecified"
+          "source": "Dataset split type unspecified",
+          "message": "Dataset split type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVFlQRV9VTlNQRUNJRklFRA.desc": {
           "source": "Default value if the enum is not set.",
           "message": "Default value if the enum is not set."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVFJBSU4.display_name": {
-          "source": "Dataset Split Train",
-          "message": "Dataset Split Train"
+          "source": "Dataset split train",
+          "message": "Dataset split train"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVFJBSU4.desc": {
           "source": "Identifies the train documents.",
           "message": "Identifies the train documents."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVEVTVA.display_name": {
-          "source": "Dataset Split Test",
-          "message": "Dataset Split Test"
+          "source": "Dataset split test",
+          "message": "Dataset split test"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVEVTVA.desc": {
           "source": "Identifies the test documents.",
           "message": "Identifies the test documents."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVU5BU1NJR05FRA.display_name": {
-          "source": "Dataset Split Unassigned",
-          "message": "Dataset Split Unassigned"
+          "source": "Dataset split unassigned",
+          "message": "Dataset split unassigned"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVU5BU1NJR05FRA.desc": {
           "source": "Identifies the unassigned documents.",
@@ -10316,8 +10316,8 @@
           "message": "A filter matching the documents. Follows the same format and restriction as [google.cloud.documentai.master.ListDocumentsRequest.filter]."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1kZWxldGUtZGF0YXNldC1kb2N1bWVudHM.option.ZGF0YXNldERvY3VtZW50cw.field.aW5kaXZpZHVhbERvY3VtZW50SWRz.display_name": {
-          "source": "Individual document ids",
-          "message": "Individual document ids"
+          "source": "Individual document IDs",
+          "message": "Individual document IDs"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1kZWxldGUtZGF0YXNldC1kb2N1bWVudHM.option.ZGF0YXNldERvY3VtZW50cw.field.aW5kaXZpZHVhbERvY3VtZW50SWRz.short_desc": {
           "source": "Document identifiers",
@@ -10328,8 +10328,8 @@
           "message": "Document identifiers."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM0JhdGNoRGF0YXNldERvY3VtZW50c0luZGl2aWR1YWxEb2N1bWVudElkcyNiMWY2ZWI0ZWVjN2YyZTQ3NDVkYmJhNmI4OTI4ZWQ4NjY5ODk5NTgwNmQ0YTVkMzlhM2Q1Y2IxYWM5YmQ0ZTJh.field.ZG9jdW1lbnRJZHM.display_name": {
-          "source": "Document ids",
-          "message": "Document ids"
+          "source": "Document IDs",
+          "message": "Document IDs"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM0JhdGNoRGF0YXNldERvY3VtZW50c0luZGl2aWR1YWxEb2N1bWVudElkcyNiMWY2ZWI0ZWVjN2YyZTQ3NDVkYmJhNmI4OTI4ZWQ4NjY5ODk5NTgwNmQ0YTVkMzlhM2Q1Y2IxYWM5YmQ0ZTJh.field.ZG9jdW1lbnRJZHM.short_desc": {
           "source": "List of Document IDs indicating where the actual documents are stored",
@@ -10412,32 +10412,32 @@
           "message": "Reads the revision by the predefined case."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOlJFVklTSU9OX0NBU0VfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Revision Case Unspecified",
-          "message": "Revision Case Unspecified"
+          "source": "Revision case unspecified",
+          "message": "Revision case unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOlJFVklTSU9OX0NBU0VfVU5TUEVDSUZJRUQ.desc": {
           "source": "Unspecified case, fall back to read the `LATEST_HUMAN_REVIEW`.",
           "message": "Unspecified case, fall back to read the `LATEST_HUMAN_REVIEW`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkxBVEVTVF9IVU1BTl9SRVZJRVc.display_name": {
-          "source": "Latest Human Review",
-          "message": "Latest Human Review"
+          "source": "Latest human review",
+          "message": "Latest human review"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkxBVEVTVF9IVU1BTl9SRVZJRVc.desc": {
           "source": "The latest revision made by a human.",
           "message": "The latest revision made by a human."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkxBVEVTVF9USU1FU1RBTVA.display_name": {
-          "source": "Latest Timestamp",
-          "message": "Latest Timestamp"
+          "source": "Latest timestamp",
+          "message": "Latest timestamp"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkxBVEVTVF9USU1FU1RBTVA.desc": {
           "source": "The latest revision based on timestamp.",
           "message": "The latest revision based on timestamp."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkJBU0VfT0NSX1JFVklTSU9O.display_name": {
-          "source": "Base OCR Revision",
-          "message": "Base OCR Revision"
+          "source": "Base OCR revision",
+          "message": "Base OCR revision"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkJBU0VfT0NSX1JFVklTSU9O.desc": {
           "source": "The first (OCR) revision.",
@@ -10576,8 +10576,8 @@
           "message": "Processor ID or full resource name in the connection's project and location."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
-          "message": "Document Bytes"
+          "source": "Document bytes",
+          "message": "Document bytes"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
           "source": "Raw document bytes (PDF / TIFF / image)",
@@ -10652,8 +10652,8 @@
           "message": "GCS URI for the document (e.g., `gs://my-bucket/docs/invoice.pdf`).  Mutually exclusive with `document_bytes` and `document_path`.  When set, `mime_type` should also be provided."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.cHJvY2Vzc19vcHRpb25z.display_name": {
-          "source": "Process Options",
-          "message": "Process Options"
+          "source": "Process options",
+          "message": "Process options"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.cHJvY2Vzc19vcHRpb25z.short_desc": {
           "source": "Inference-time options for the process API",
@@ -11120,8 +11120,8 @@
           "message": "Specifies how the entity's value is obtained."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
-          "message": "Method Unspecified"
+          "source": "Method unspecified",
+          "message": "Method unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified method. It defaults to `EXTRACT`.",
@@ -11144,8 +11144,8 @@
           "message": "The entity's value is derived through inference and is not necessarily an exact text extraction from the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
-          "message": "Relaxed Extract"
+          "source": "Relaxed extract",
+          "message": "Relaxed extract"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
           "source": "Attempts to extract the position and value as-is from the document text. If the value cannot be grounded in the text, it falls back to derivation through inference, for both position and value. Note: The inference fallback is currently only supported for boolean entities.",
@@ -11176,40 +11176,40 @@
           "message": "Occurrence type limits the number of instances an entity type appears in the document."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
-          "message": "Occurrence Type Unspecified"
+          "source": "Occurrence type unspecified",
+          "message": "Occurrence type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
           "source": "Unspecified occurrence type.",
           "message": "Unspecified occurrence type."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
-          "message": "Optional Once"
+          "source": "Optional once",
+          "message": "Optional once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
           "source": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times.",
           "message": "There will be zero or one instance of this entity type. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
-          "message": "Optional Multiple"
+          "source": "Optional multiple",
+          "message": "Optional multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
           "source": "The entity type will appear zero or multiple times.",
           "message": "The entity type will appear zero or multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
-          "message": "Required Once"
+          "source": "Required once",
+          "message": "Required once"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
           "source": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times.",
           "message": "The entity type will only appear exactly once. The same entity instance may be mentioned multiple times."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
-          "message": "Required Multiple"
+          "source": "Required multiple",
+          "message": "Required multiple"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
           "source": "The entity type will appear once or more times.",
@@ -11288,8 +11288,8 @@
           "message": "If set, this will skip the naming format validation in the schema. So the string values in `DocumentSchema.EntityType.name` and `DocumentSchema.EntityType.Property.name` will not be checked."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.aW5saW5lX2RvY3VtZW50.display_name": {
-          "source": "Inline Document",
-          "message": "Inline Document"
+          "source": "Inline document",
+          "message": "Inline document"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.aW5saW5lX2RvY3VtZW50.short_desc": {
           "source": "An inline document proto",
@@ -11612,8 +11612,8 @@
           "message": "Page span of the chunk."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudENodW5rZWREb2N1bWVudENodW5rIzM4NmYwZmMzYzRkM2U3MmU5YTFlOTIwY2MzYzIzNTRkZTJlZGYzNTExMDk3YzQxY2YwZDJkNTM4MjcxYmU3NjU.field.c291cmNlQmxvY2tJZHM.display_name": {
-          "source": "Source block ids",
-          "message": "Source block ids"
+          "source": "Source block IDs",
+          "message": "Source block IDs"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudENodW5rZWREb2N1bWVudENodW5rIzM4NmYwZmMzYzRkM2U3MmU5YTFlOTIwY2MzYzIzNTRkZTJlZGYzNTExMDk3YzQxY2YwZDJkNTM4MjcxYmU3NjU.field.c291cmNlQmxvY2tJZHM.short_desc": {
           "source": "Unused",
@@ -12176,8 +12176,8 @@
           "message": "Specifies how the entity's value is obtained."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eSM2YmVhNjdlYmU5Y2M2NWY4MDRhMmI5ZTc1MTZlYjYwMjQ5MjM5NjcwNjEwM2Q1YjllMTA5YjY4MmFhNDFmNjQ1.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
-          "message": "Method Unspecified"
+          "source": "Method unspecified",
+          "message": "Method unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eSM2YmVhNjdlYmU5Y2M2NWY4MDRhMmI5ZTc1MTZlYjYwMjQ5MjM5NjcwNjEwM2Q1YjllMTA5YjY4MmFhNDFmNjQ1.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
           "source": "When the method is not specified, it should be treated as `EXTRACT`.",
@@ -12728,8 +12728,8 @@
           "message": "The type of the layout element that is being referenced if any."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkxBWU9VVF9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Layout Type Unspecified",
-          "message": "Layout Type Unspecified"
+          "source": "Layout type unspecified",
+          "message": "Layout type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkxBWU9VVF9UWVBFX1VOU1BFQ0lGSUVE.desc": {
           "source": "Layout Unspecified.",
@@ -12768,8 +12768,8 @@
           "message": "References a Page.tokens element."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOlZJU1VBTF9FTEVNRU5U.display_name": {
-          "source": "Visual Element",
-          "message": "Visual Element"
+          "source": "Visual element",
+          "message": "Visual element"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOlZJU1VBTF9FTEVNRU5U.desc": {
           "source": "References a Page.visual_elements element.",
@@ -12784,8 +12784,8 @@
           "message": "Refrrences a Page.tables element."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkZPUk1fRklFTEQ.display_name": {
-          "source": "Form Field",
-          "message": "Form Field"
+          "source": "Form field",
+          "message": "Form field"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkZPUk1fRklFTEQ.desc": {
           "source": "References a Page.form_fields element.",
@@ -12912,8 +12912,8 @@
           "message": "The type of provenance operation."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Operation Type Unspecified",
-          "message": "Operation Type Unspecified"
+          "source": "Operation type unspecified",
+          "message": "Operation type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.desc": {
           "source": "Operation type unspecified. If no operation is specified a provenance entry is simply used to match against a `parent`.",
@@ -12952,24 +12952,24 @@
           "message": "Currently unused. Replace an element identified by `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.display_name": {
-          "source": "Eval Requested",
-          "message": "Eval Requested"
+          "source": "Eval requested",
+          "message": "Eval requested"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.desc": {
           "source": "Deprecated. Request human review for the element identified by `parent`.",
           "message": "Deprecated. Request human review for the element identified by `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.display_name": {
-          "source": "Eval Approved",
-          "message": "Eval Approved"
+          "source": "Eval approved",
+          "message": "Eval approved"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.desc": {
           "source": "Deprecated. Element is reviewed and approved at human review, confidence will be set to 1.0.",
           "message": "Deprecated. Element is reviewed and approved at human review, confidence will be set to 1.0."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.display_name": {
-          "source": "Eval Skipped",
-          "message": "Eval Skipped"
+          "source": "Eval skipped",
+          "message": "Eval skipped"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.desc": {
           "source": "Deprecated. Element is skipped in the validation process.",
@@ -13192,40 +13192,40 @@
           "message": "The result of the validation rule."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Validation Result Type Unspecified",
-          "message": "Validation Result Type Unspecified"
+          "source": "Validation result type unspecified",
+          "message": "Validation result type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVU5TUEVDSUZJRUQ.desc": {
           "source": "The validation result type is unspecified.",
           "message": "The validation result type is unspecified."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVkFMSUQ.display_name": {
-          "source": "Validation Result Type Valid",
-          "message": "Validation Result Type Valid"
+          "source": "Validation result type valid",
+          "message": "Validation result type valid"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVkFMSUQ.desc": {
           "source": "The validation is valid.",
           "message": "The validation is valid."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfSU5WQUxJRA.display_name": {
-          "source": "Validation Result Type Invalid",
-          "message": "Validation Result Type Invalid"
+          "source": "Validation result type invalid",
+          "message": "Validation result type invalid"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfSU5WQUxJRA.desc": {
           "source": "The validation is invalid.",
           "message": "The validation is invalid."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfU0tJUFBFRA.display_name": {
-          "source": "Validation Result Type Skipped",
-          "message": "Validation Result Type Skipped"
+          "source": "Validation result type skipped",
+          "message": "Validation result type skipped"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfU0tJUFBFRA.desc": {
           "source": "The validation is skipped.",
           "message": "The validation is skipped."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfTk9UX0FQUExJQ0FCTEU.display_name": {
-          "source": "Validation Result Type Not Applicable",
-          "message": "Validation Result Type Not Applicable"
+          "source": "Validation result type not applicable",
+          "message": "Validation result type not applicable"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfTk9UX0FQUExJQ0FCTEU.desc": {
           "source": "The validation is not applicable.",
@@ -13484,40 +13484,40 @@
           "message": "Detected orientation for the Layout."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOk9SSUVOVEFUSU9OX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Orientation Unspecified",
-          "message": "Orientation Unspecified"
+          "source": "Orientation unspecified",
+          "message": "Orientation unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOk9SSUVOVEFUSU9OX1VOU1BFQ0lGSUVE.desc": {
           "source": "Unspecified orientation.",
           "message": "Unspecified orientation."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfVVA.display_name": {
-          "source": "Page Up",
-          "message": "Page Up"
+          "source": "Page up",
+          "message": "Page up"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfVVA.desc": {
           "source": "Orientation is aligned with page up.",
           "message": "Orientation is aligned with page up."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfUklHSFQ.display_name": {
-          "source": "Page Right",
-          "message": "Page Right"
+          "source": "Page right",
+          "message": "Page right"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfUklHSFQ.desc": {
           "source": "Orientation is aligned with page right. Turn the head 90 degrees clockwise from upright to read.",
           "message": "Orientation is aligned with page right. Turn the head 90 degrees clockwise from upright to read."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfRE9XTg.display_name": {
-          "source": "Page Down",
-          "message": "Page Down"
+          "source": "Page down",
+          "message": "Page down"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfRE9XTg.desc": {
           "source": "Orientation is aligned with page down. Turn the head 180 degrees from upright to read.",
           "message": "Orientation is aligned with page down. Turn the head 180 degrees from upright to read."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfTEVGVA.display_name": {
-          "source": "Page Left",
-          "message": "Page Left"
+          "source": "Page left",
+          "message": "Page left"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfTEVGVA.desc": {
           "source": "Orientation is aligned with page left. Turn the head 90 degrees counterclockwise from upright to read.",
@@ -14244,8 +14244,8 @@
           "message": "Detected break type."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Type Unspecified",
-          "message": "Type Unspecified"
+          "source": "Type unspecified",
+          "message": "Type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.desc": {
           "source": "Unspecified break type.",
@@ -14260,8 +14260,8 @@
           "message": "A single whitespace."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOldJREVfU1BBQ0U.display_name": {
-          "source": "Wide Space",
-          "message": "Wide Space"
+          "source": "Wide space",
+          "message": "Wide space"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOldJREVfU1BBQ0U.desc": {
           "source": "A wider whitespace.",
@@ -14756,8 +14756,8 @@
           "message": "The revisions that this revision is based on. This can include one or more parent (when documents are merged.) This field represents the index into the `revisions` field."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFJldmlzaW9uI2NiODQxYWJhNzM0MmRhOTM5MjQzYzI2MTZmZDc2N2ZjNWM3MTJhZDZlMjhjNGZiYTkzMzFmOWJlODBiOGMwZmU.field.cGFyZW50SWRz.display_name": {
-          "source": "Parent ids",
-          "message": "Parent ids"
+          "source": "Parent IDs",
+          "message": "Parent IDs"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFJldmlzaW9uI2NiODQxYWJhNzM0MmRhOTM5MjQzYzI2MTZmZDc2N2ZjNWM3MTJhZDZlMjhjNGZiYTkzMzFmOWJlODBiOGMwZmU.field.cGFyZW50SWRz.short_desc": {
           "source": "The revisions that this revision is based on",
@@ -14936,8 +14936,8 @@
           "message": "The type of provenance operation."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Operation Type Unspecified",
-          "message": "Operation Type Unspecified"
+          "source": "Operation type unspecified",
+          "message": "Operation type unspecified"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.desc": {
           "source": "Operation type unspecified. If no operation is specified a provenance entry is simply used to match against a `parent`.",
@@ -14976,24 +14976,24 @@
           "message": "Currently unused. Replace an element identified by `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.display_name": {
-          "source": "Eval Requested",
-          "message": "Eval Requested"
+          "source": "Eval requested",
+          "message": "Eval requested"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.desc": {
           "source": "Deprecated. Request human review for the element identified by `parent`.",
           "message": "Deprecated. Request human review for the element identified by `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.display_name": {
-          "source": "Eval Approved",
-          "message": "Eval Approved"
+          "source": "Eval approved",
+          "message": "Eval approved"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.desc": {
           "source": "Deprecated. Element is reviewed and approved at human review, confidence will be set to 1.0.",
           "message": "Deprecated. Element is reviewed and approved at human review, confidence will be set to 1.0."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.display_name": {
-          "source": "Eval Skipped",
-          "message": "Eval Skipped"
+          "source": "Eval skipped",
+          "message": "Eval skipped"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.desc": {
           "source": "Deprecated. Element is skipped in the validation process.",
@@ -15156,8 +15156,8 @@
           "message": "Currently supports Google Cloud Storage URI of the form `gs://bucket_name/object_name`. Object versioning is not supported. For more information, refer to [Google Cloud Storage Request URIs](https://cloud.google.com/storage/docs/reference-uris)."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZmllbGRfbWFzaw.display_name": {
-          "source": "Output Field Mask",
-          "message": "Output Field Mask"
+          "source": "Output field mask",
+          "message": "Output field mask"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZmllbGRfbWFzaw.short_desc": {
           "source": "Specifies which fields to include in the ProcessResponse.document output",
@@ -15168,8 +15168,8 @@
           "message": "Specifies which fields to include in the ProcessResponse.document output. Only supports top-level document and pages field, so it must be in the form of `{document_field_name}` or `pages.{page_field_name}`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.aW1hZ2VsZXNzX21vZGU.display_name": {
-          "source": "Omit Document Images",
-          "message": "Omit Document Images"
+          "source": "Omit document images",
+          "message": "Omit document images"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.aW1hZ2VsZXNzX21vZGU.short_desc": {
           "source": "Option to remove images from the document",
@@ -15192,8 +15192,8 @@
           "message": "The labels with user-defined metadata for the request. Label keys and values can be no longer than 63 characters (Unicode codepoints) and can only contain lowercase letters, numeric characters, underscores, and dashes. International characters are allowed. Label values are optional. Label keys must start with a letter."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
-          "message": "Processor Version ID"
+          "source": "Processor version ID",
+          "message": "Processor version ID"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
           "source": "Resource identifier for 'processorVersionsId'",
@@ -15248,8 +15248,8 @@
           "message": "Beta (v1beta3)"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.b3BlcmF0aW9uX3RpbWVvdXQ.display_name": {
-          "source": "Wait Timeout",
-          "message": "Wait Timeout"
+          "source": "Wait timeout",
+          "message": "Wait timeout"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.b3BlcmF0aW9uX3RpbWVvdXQ.short_desc": {
           "source": "Maximum time to wait",

@@ -86,7 +86,7 @@ module DeelDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new DeelContractDataType(); },
             "options": {
                 "type": <ActionOptionInfo>{
-                    "display_name": "Contract Type",
+                    "display_name": "Contract type",
                     "short_desc": "The type of contract",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -110,7 +110,7 @@ module DeelDataProvider {
                     "example_value": "Software Engineer - Backend",
                 },
                 "worker_email": <ActionOptionInfo>{
-                    "display_name": "Worker Email",
+                    "display_name": "Worker email",
                     "short_desc": "The worker's email address",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -140,7 +140,7 @@ module DeelDataProvider {
                     "example_value": 5000.00,
                 },
                 "payment_cycle": <ActionOptionInfo>{
-                    "display_name": "Payment Cycle",
+                    "display_name": "Payment cycle",
                     "short_desc": "How often payments are made",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The payment cycle for this contract",
@@ -153,7 +153,7 @@ module DeelDataProvider {
                     ),
                 },
                 "scope_of_work": <ActionOptionInfo>{
-                    "display_name": "Scope of Work",
+                    "display_name": "Scope of work",
                     "short_desc": "Description of the work",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "A description of the work to be performed under this contract",
@@ -202,7 +202,7 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the contract to terminate",
                 },
                 "termination_reason": <ActionOptionInfo>{
-                    "display_name": "Termination Reason",
+                    "display_name": "Termination reason",
                     "short_desc": "The reason for termination",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -210,7 +210,7 @@ module DeelDataProvider {
                     "example_value": "Project completed",
                 },
                 "last_day_of_work": <ActionOptionInfo>{
-                    "display_name": "Last Day of Work",
+                    "display_name": "Last day of work",
                     "short_desc": "The worker's last working day",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The last day the worker will be active (YYYY-MM-DD format)",
@@ -276,7 +276,7 @@ module DeelDataProvider {
                     ),
                 },
                 "contract_type": <ActionOptionInfo>{
-                    "display_name": "Contract Type",
+                    "display_name": "Contract type",
                     "short_desc": "Filter by contract type",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter contracts by type",
@@ -363,7 +363,7 @@ module DeelDataProvider {
                     "example_value": 6000.00,
                 },
                 "scope_of_work": <ActionOptionInfo>{
-                    "display_name": "Scope of Work",
+                    "display_name": "Scope of work",
                     "short_desc": "Updated scope of work",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Updated description of the work to be performed",
@@ -401,7 +401,7 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the contract this timesheet belongs to",
                 },
                 "date_submitted": <ActionOptionInfo>{
-                    "display_name": "Date Submitted",
+                    "display_name": "Date submitted",
                     "short_desc": "The timesheet date",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -409,7 +409,7 @@ module DeelDataProvider {
                     "example_value": "2026-02-24",
                 },
                 "quantity": <ActionOptionInfo>{
-                    "display_name": "Hours (Quantity)",
+                    "display_name": "Hours (quantity)",
                     "short_desc": "The number of hours worked",
                     "type": AbstractDataProviderTypeMap."number",
                     "required": True,
@@ -447,7 +447,7 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the timesheet entry to update",
                 },
                 "quantity": <ActionOptionInfo>{
-                    "display_name": "Hours (Quantity)",
+                    "display_name": "Hours (quantity)",
                     "short_desc": "The updated number of hours",
                     "type": AbstractDataProviderTypeMap."*number",
                     "desc": "The new number of hours worked",
@@ -506,7 +506,7 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the timesheet entry to reject",
                 },
                 "rejection_reason": <ActionOptionInfo>{
-                    "display_name": "Rejection Reason",
+                    "display_name": "Rejection reason",
                     "short_desc": "The reason for rejection",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "An explanation for why the timesheet entry was rejected",
@@ -556,13 +556,13 @@ module DeelDataProvider {
                     ),
                 },
                 "date_from": <ActionOptionInfo>{
-                    "display_name": "Date From",
+                    "display_name": "Date from",
                     "short_desc": "Start of date range",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter timesheets from this date (YYYY-MM-DD format)",
                 },
                 "date_to": <ActionOptionInfo>{
-                    "display_name": "Date To",
+                    "display_name": "Date to",
                     "short_desc": "End of date range",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter timesheets up to this date (YYYY-MM-DD format)",
@@ -667,7 +667,7 @@ module DeelDataProvider {
                     "example_value": "USD",
                 },
                 "date_submitted": <ActionOptionInfo>{
-                    "display_name": "Date Submitted",
+                    "display_name": "Date submitted",
                     "short_desc": "The adjustment date",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -756,7 +756,7 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the invoice adjustment to review",
                 },
                 "status": <ActionOptionInfo>{
-                    "display_name": "Review Status",
+                    "display_name": "Review status",
                     "short_desc": "The review decision",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1025,7 +1025,7 @@ module DeelDataProvider {
                     "desc": "Filter workers by country code (ISO 3166-1 alpha-2)",
                 },
                 "employment_status": <ActionOptionInfo>{
-                    "display_name": "Employment Status",
+                    "display_name": "Employment status",
                     "short_desc": "Filter by employment status",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter workers by employment status",
@@ -1097,7 +1097,7 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the contract for this time-off request",
                 },
                 "type_id": <ActionOptionInfo>{
-                    "display_name": "Time-Off Type ID",
+                    "display_name": "Time-off type ID",
                     "ref_data": "time_off_types",
                     "short_desc": "The time-off type",
                     "type": AbstractDataProviderTypeMap."string",
@@ -1231,13 +1231,13 @@ module DeelDataProvider {
                     ),
                 },
                 "date_from": <ActionOptionInfo>{
-                    "display_name": "Date From",
+                    "display_name": "Date from",
                     "short_desc": "Start of date range",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter invoices from this date (YYYY-MM-DD format)",
                 },
                 "date_to": <ActionOptionInfo>{
-                    "display_name": "Date To",
+                    "display_name": "Date to",
                     "short_desc": "End of date range",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter invoices up to this date (YYYY-MM-DD format)",
@@ -1324,7 +1324,7 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the time-off request to reject",
                 },
                 "rejection_reason": <ActionOptionInfo>{
-                    "display_name": "Rejection Reason",
+                    "display_name": "Rejection reason",
                     "short_desc": "The reason for rejection",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "An explanation for why the time-off request was rejected",

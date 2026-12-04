@@ -1574,6 +1574,7 @@ public class DataProviderTest inherits QUnit::Test {
         assertEq("Get user URL", AbstractDataField::getDisplayName("getUserURL"));
         assertEq("Get user URL", AbstractDataField::getDisplayName("GetUserURL"));
         assertEq("Client URLs", AbstractDataField::getDisplayName("clientURLs"));
+        assertEq("IDs", AbstractDataField::getDisplayName("ids"));
         assertEq("Client URLs", AbstractDataField::getDisplayName("ClientURLs"));
         assertEq("User ID", AbstractDataField::getDisplayName("userId"));
         assertEq("User ID", AbstractDataField::getDisplayName("UserId"));

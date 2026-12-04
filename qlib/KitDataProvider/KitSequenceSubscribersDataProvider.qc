@@ -53,7 +53,7 @@ public class KitSequenceSubscribersDataProvider inherits KitDataProviderBase {
                 "ref_data": "sequences",
             },
             "subscriber_state": <DataProviderOptionInfo>{
-                "display_name": "Subscriber State",
+                "display_name": "Subscriber state",
                 "short_desc": "Filter by subscriber state",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter subscribers by state",

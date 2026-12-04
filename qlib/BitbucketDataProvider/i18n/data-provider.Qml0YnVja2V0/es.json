@@ -424,7 +424,7 @@
           "message": "Qué página de resultados devolver, comenzando en 1. Bitbucket documenta esto para cada colección, pero no lo declara en casi ninguna de ellas."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -496,7 +496,7 @@
           "message": "El espacio de trabajo en el que trabajar, indicado como su slug o como su UUID entre llaves.\n\nTodo lo demás limitado al ámbito de un espacio de trabajo (repositorios, miembros) se enumera a partir de este espacio de trabajo, por lo que cambiarlo vuelve a leerlos."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cmVwb19zbHVn.display_name": {
-          "source": "Repository Slug",
+          "source": "Repository slug",
           "message": "Slug del repositorio"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cmVwb19zbHVn.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Qué página de resultados devolver, comenzando en 1. Bitbucket documenta esto para cada colección, pero no lo declara en casi ninguna de ellas."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -2012,7 +2012,7 @@
           "message": "Qué página de resultados devolver, comenzando en 1. Bitbucket documenta esto para cada colección, pero no lo declara en casi ninguna de ellas."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0c19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0c19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "Qué página de resultados devolver, comenzando en 1. Bitbucket documenta esto para cada colección, pero no lo declara en casi ninguna de ellas."
         },
         "app.Qml0YnVja2V0.action.Z2V0UmVwb3J0c0ZvckNvbW1pdA.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.Z2V0UmVwb3J0c0ZvckNvbW1pdA.option.cGFnZWxlbg.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "Qué página de resultados devolver, comenzando en 1. Bitbucket documenta esto para cada colección, pero no lo declara en casi ninguna de ellas."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -2564,7 +2564,7 @@
           "message": "Qué página de resultados devolver, comenzando en 1. Bitbucket documenta esto para cada colección, pero no lo declara en casi ninguna de ellas."
         },
         "app.Qml0YnVja2V0.action.Z2V0RGVwbG95bWVudHNGb3JSZXBvc2l0b3J5.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.Z2V0RGVwbG95bWVudHNGb3JSZXBvc2l0b3J5.option.cGFnZWxlbg.short_desc": {
@@ -2652,7 +2652,7 @@
           "message": "Qué página de resultados devolver, comenzando en 1. Bitbucket documenta esto para cada colección, pero no lo declara en casi ninguna de ellas."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX2dldA.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX2dldA.option.cGFnZWxlbg.short_desc": {
@@ -2712,7 +2712,7 @@
           "message": "Título de la pull request."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.c291cmNl.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "Rama de origen"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.c291cmNl.short_desc": {
@@ -2724,7 +2724,7 @@
           "message": "La rama que contiene los cambios a fusionar.\n\nBitbucket declara esto como un objeto anidado; aquí se presenta solo como el nombre de la rama y se envía con la estructura que espera la API.\n\nEste valor se envía como la referencia de rama anidada de Bitbucket, `{\"branch\": {\"name\": …}}`."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.ZGVzdGluYXRpb24.display_name": {
-          "source": "Destination Branch",
+          "source": "Destination branch",
           "message": "Rama de destino"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.ZGVzdGluYXRpb24.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "El repositorio sobre el que trabajar, indicado como su slug o como su UUID entre llaves.\n\nTodo lo demás limitado al ámbito de un repositorio (commits, ramas, pull requests) se enumera a partir de este repositorio, por lo que cambiarlo vuelve a leerlos."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -2868,7 +2868,7 @@
           "message": "El repositorio sobre el que trabajar, indicado como su slug o como su UUID entre llaves.\n\nTodo lo demás limitado al ámbito de un repositorio (commits, ramas, pull requests) se enumera a partir de este repositorio, por lo que cambiarlo vuelve a leerlos."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -2892,7 +2892,7 @@
           "message": "Título de la pull request."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.ZGVzdGluYXRpb24.display_name": {
-          "source": "Destination Branch",
+          "source": "Destination branch",
           "message": "Rama de destino"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.ZGVzdGluYXRpb24.short_desc": {
@@ -2940,7 +2940,7 @@
           "message": "pullrequest"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.c291cmNl.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "Rama de origen"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.c291cmNl.short_desc": {
@@ -3000,7 +3000,7 @@
           "message": "El repositorio sobre el que trabajar, indicado como su slug o como su UUID entre llaves.\n\nTodo lo demás limitado al ámbito de un repositorio (commits, ramas, pull requests) se enumera a partir de este repositorio, por lo que cambiarlo vuelve a leerlos."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3024,7 +3024,7 @@
           "message": "Qué página de resultados devolver, comenzando en 1. Bitbucket documenta esto para cada colección, pero no lo declara en casi ninguna de ellas."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -3072,7 +3072,7 @@
           "message": "El repositorio sobre el que trabajar, indicado como su slug o como su UUID entre llaves.\n\nTodo lo demás limitado al ámbito de un repositorio (commits, ramas, pull requests) se enumera a partir de este repositorio, por lo que cambiarlo vuelve a leerlos."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19wb3N0.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19wb3N0.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3512,7 +3512,7 @@
           "message": "El repositorio sobre el que trabajar, indicado como su slug o como su UUID entre llaves.\n\nTodo lo demás limitado al ámbito de un repositorio (commits, ramas, pull requests) se enumera a partir de este repositorio, por lo que cambiarlo vuelve a leerlos."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2dldA.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2dldA.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3572,7 +3572,7 @@
           "message": "El repositorio sobre el que trabajar, indicado como su slug o como su UUID entre llaves.\n\nTodo lo demás limitado al ámbito de un repositorio (commits, ramas, pull requests) se enumera a partir de este repositorio, por lo que cambiarlo vuelve a leerlos."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX3B1dA.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX3B1dA.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3764,7 +3764,7 @@
           "message": "El repositorio sobre el que trabajar, indicado como su slug o como su UUID entre llaves.\n\nTodo lo demás limitado al ámbito de un repositorio (commits, ramas, pull requests) se enumera a partir de este repositorio, por lo que cambiarlo vuelve a leerlos."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2RlbGV0ZQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2RlbGV0ZQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3836,7 +3836,7 @@
           "message": "Qué página de los resultados de búsqueda recuperar"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "Qué página de los resultados de búsqueda recuperar"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.short_desc": {
@@ -3908,7 +3908,7 @@
           "message": "Cuántos registros devolver en una solicitud, hasta el máximo de Bitbucket de `100`.\n\n`next` en la respuesta es la URL de la página siguiente; pagine según su presencia en lugar de `size`, que Bitbucket no informa para todas las colecciones."
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.display_name": {
-          "source": "Search code in a Team's repositories",
+          "source": "Search code in a team's repositories",
           "message": "Buscar código en los repositorios de un equipo"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.short_desc": {
@@ -3956,7 +3956,7 @@
           "message": "Qué página de los resultados de búsqueda recuperar"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "Enumera los espacios de trabajo a los que puede acceder el usuario autenticado.\n\n`administrator` restringe el listado a los que administra.\n\nEste es el **único** listado que Bitbucket aún ofrece en todos los espacios de trabajo, y es lo que llena el menú desplegable de espacios de trabajo por el que se delimita cualquier otro menú desplegable de Bitbucket. Un registro envuelve su espacio de trabajo: `{administrator, workspace: {slug, uuid, links}}`: y no incluye un nombre para mostrar, por lo que un espacio de trabajo se identifica por su slug."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.YWRtaW5pc3RyYXRvcg.display_name": {
-          "source": "Administrator Only",
+          "source": "Administrator only",
           "message": "Solo administrador"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.YWRtaW5pc3RyYXRvcg.short_desc": {
@@ -4088,7 +4088,7 @@
           "message": "Qué página de resultados devolver, comenzando en 1. Bitbucket documenta esto para cada colección, pero no lo declara en casi ninguna de ellas."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfbWVtYmVyc19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfbWVtYmVyc19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -4136,7 +4136,7 @@
           "message": "Qué página de resultados devolver, comenzando en 1. Bitbucket documenta esto para cada colección, pero no lo declara en casi ninguna de ellas."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfcHJvamVjdHNfZ2V0.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Longitud de página"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfcHJvamVjdHNfZ2V0.option.cGFnZWxlbg.short_desc": {

@@ -77,7 +77,7 @@ public class ZohoBooksItemDataType inherits HashDataType {
                 ),
             },
             "is_taxable": {
-                "display_name": "Is Taxable",
+                "display_name": "Is taxable",
                 "short_desc": "Taxable flag",
                 "desc": "Whether the item is taxable",
                 "type": SoftBoolOrNothingType,
@@ -95,7 +95,7 @@ public class ZohoBooksItemDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "tax_percentage": {
-                "display_name": "Tax Percentage",
+                "display_name": "Tax percentage",
                 "short_desc": "Tax percentage",
                 "desc": "The tax percentage applied to this item",
                 "type": SoftFloatOrNothingType,
@@ -107,7 +107,7 @@ public class ZohoBooksItemDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "purchase_account_id": {
-                "display_name": "Purchase Account ID",
+                "display_name": "Purchase account ID",
                 "short_desc": "Purchase account identifier",
                 "desc": "The ID of the purchase account",
                 "type": SoftStringOrNothingType,

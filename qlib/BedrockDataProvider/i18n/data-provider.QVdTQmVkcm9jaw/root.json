@@ -4764,8 +4764,8 @@
           "message": "The VPC configuration for the endpoint."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
-          "message": "Security group ids"
+          "source": "Security group IDs",
+          "message": "Security group IDs"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
           "source": "An array of IDs for each security group in the VPC to use",
@@ -4776,8 +4776,8 @@
           "message": "An array of IDs for each security group in the VPC to use."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
-          "message": "Subnet ids"
+          "source": "Subnet IDs",
+          "message": "Subnet IDs"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.short_desc": {
           "source": "An array of IDs for each subnet in the VPC to use",
@@ -5384,8 +5384,8 @@
           "message": "The configuration of the Virtual Private Cloud (VPC) that contains the resources that you're using for this job. For more information, see [Protect your model customization jobs using a VPC](https://docs.aws.amazon.com/bedrock/latest/userguide/vpc-model-customization.html)."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
-          "message": "Security group ids"
+          "source": "Security group IDs",
+          "message": "Security group IDs"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
           "source": "An array of IDs for each security group in the VPC to use",
@@ -5396,8 +5396,8 @@
           "message": "An array of IDs for each security group in the VPC to use."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
-          "message": "Subnet ids"
+          "source": "Subnet IDs",
+          "message": "Subnet IDs"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.short_desc": {
           "source": "An array of IDs for each subnet in the VPC to use",
@@ -5816,8 +5816,8 @@
           "message": "VPC configuration parameters for the private Virtual Private Cloud (VPC) that contains the resources you are using for the import job."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
-          "message": "Security group ids"
+          "source": "Security group IDs",
+          "message": "Security group IDs"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
           "source": "An array of IDs for each security group in the VPC to use",
@@ -5828,8 +5828,8 @@
           "message": "An array of IDs for each security group in the VPC to use."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
-          "message": "Subnet ids"
+          "source": "Subnet IDs",
+          "message": "Subnet IDs"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c3VibmV0SWRz.short_desc": {
           "source": "An array of IDs for each subnet in the VPC to use",
@@ -6048,8 +6048,8 @@
           "message": "The configuration of the Virtual Private Cloud (VPC) for the data in the batch inference job. For more information, see [Protect batch inference jobs using a VPC](https://docs.aws.amazon.com/bedrock/latest/userguide/batch-vpc)."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
-          "message": "Security group ids"
+          "source": "Security group IDs",
+          "message": "Security group IDs"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
           "source": "An array of IDs for each security group in the VPC to use",
@@ -6060,8 +6060,8 @@
           "message": "An array of IDs for each security group in the VPC to use."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
-          "message": "Subnet ids"
+          "source": "Subnet IDs",
+          "message": "Subnet IDs"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.short_desc": {
           "source": "An array of IDs for each subnet in the VPC to use",
@@ -10952,8 +10952,8 @@
           "message": "The feedback information about rule performance, including suggestions for improvements or corrections."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
-          "message": "Rule ids"
+          "source": "Rule IDs",
+          "message": "Rule IDs"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.short_desc": {
           "source": "The list of rule identifiers that the feedback applies to",
@@ -10988,8 +10988,8 @@
           "message": "The feedback information about scenario performance, including any issues or improvements identified."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
-          "message": "Rule ids"
+          "source": "Rule IDs",
+          "message": "Rule IDs"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.short_desc": {
           "source": "The list of rule identifiers that were involved in the scenario being evaluated",
@@ -11144,8 +11144,8 @@
           "message": "The build workflow identifier. The build workflow must show a `COMPLETED` status before running tests."
         },
         "app.QVdTQmVkcm9jaw.action.c3RhcnQtYXV0b21hdGVkLXJlYXNvbmluZy1wb2xpY3ktdGVzdC13b3JrZmxvdw.option.dGVzdENhc2VJZHM.display_name": {
-          "source": "Test case ids",
-          "message": "Test case ids"
+          "source": "Test case IDs",
+          "message": "Test case IDs"
         },
         "app.QVdTQmVkcm9jaw.action.c3RhcnQtYXV0b21hdGVkLXJlYXNvbmluZy1wb2xpY3ktdGVzdC13b3JrZmxvdw.option.dGVzdENhc2VJZHM.short_desc": {
           "source": "The list of test identifiers to run",
@@ -12164,8 +12164,8 @@
           "message": "The feedback information about rule performance, including suggestions for improvements or corrections."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
-          "message": "Rule ids"
+          "source": "Rule IDs",
+          "message": "Rule IDs"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.short_desc": {
           "source": "The list of rule identifiers that the feedback applies to",
@@ -12200,8 +12200,8 @@
           "message": "The feedback information about scenario performance, including any issues or improvements identified."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
-          "message": "Rule ids"
+          "source": "Rule IDs",
+          "message": "Rule IDs"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.short_desc": {
           "source": "The list of rule identifiers that were involved in the scenario being evaluated",
@@ -13772,8 +13772,8 @@
           "message": "The VPC configuration for the endpoint."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
-          "message": "Security group ids"
+          "source": "Security group IDs",
+          "message": "Security group IDs"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
           "source": "An array of IDs for each security group in the VPC to use",
@@ -13784,8 +13784,8 @@
           "message": "An array of IDs for each security group in the VPC to use."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
-          "message": "Subnet ids"
+          "source": "Subnet IDs",
+          "message": "Subnet IDs"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.short_desc": {
           "source": "An array of IDs for each subnet in the VPC to use",
@@ -18812,8 +18812,8 @@
           "message": "The Bedrock embedding model ID. Examples: `amazon.titan-embed-text-v2:0` (Titan), `cohere.embed-english-v3`, `cohere.embed-multilingual-v3`"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRUZXh0.display_name": {
-          "source": "Input Text",
-          "message": "Input Text"
+          "source": "Input text",
+          "message": "Input text"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRUZXh0.short_desc": {
           "source": "Text to embed (Titan; single-string)",
@@ -18836,8 +18836,8 @@
           "message": "Texts to embed when using a Cohere `embed-*` model (batch); the action automatically picks the right body shape per model family"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.display_name": {
-          "source": "Cohere Input Type",
-          "message": "Cohere Input Type"
+          "source": "Cohere input type",
+          "message": "Cohere input type"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.short_desc": {
           "source": "Cohere embedding input-type hint",
@@ -18848,12 +18848,12 @@
           "message": "Cohere embedding input-type hint"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9kb2N1bWVudA.display_name": {
-          "source": "Search Document",
-          "message": "Search Document"
+          "source": "Search document",
+          "message": "Search document"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9xdWVyeQ.display_name": {
-          "source": "Search Query",
-          "message": "Search Query"
+          "source": "Search query",
+          "message": "Search query"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {
           "source": "Classification",

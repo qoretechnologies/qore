@@ -129,7 +129,7 @@ public class JinaRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("jina");
-        assertEq("Jina AI REST Connection", info.display_name);
+        assertEq("Jina AI REST connection", info.display_name);
         assertTrue(info.schemes.jina);
         assertEq("apikey", info.required_options);
         assertEq("/v1/batches?limit=1", info.options.ping_path.default_value);

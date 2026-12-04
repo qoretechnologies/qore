@@ -97,7 +97,7 @@ public class GoogleDocumentAiWaitOperationDataProvider inherits GoogleDocumentAi
                 "desc": "Use the API version that started the operation.", "default_value": "v1", "allowed_values": (
                     <AllowedValueInfo>{"value": "v1", "display_name": "Stable (v1)"},
                     <AllowedValueInfo>{"value": "v1beta3", "display_name": "Beta (v1beta3)"})},
-            "operation_timeout": {"type": AbstractDataProviderTypeMap."*timeout", "display_name": "Wait Timeout",
+            "operation_timeout": {"type": AbstractDataProviderTypeMap."*timeout", "display_name": "Wait timeout",
                 "desc": "Maximum time to wait; timeout errors retain the operation name and last observed status.",
                 "default_value": 5m},
             "poll_interval": {"type": AbstractDataProviderTypeMap."*timeout", "display_name": "Poll interval",

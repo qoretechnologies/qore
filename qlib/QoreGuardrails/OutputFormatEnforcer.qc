@@ -86,7 +86,7 @@ public class OutputFormatEnforcer inherits AbstractGuardrailRule {
         return {
             "max_length": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(IntOrNothingType),),
-                "display_name": "Maximum Length (characters)",
+                "display_name": "Maximum length (characters)",
                 "short_desc": "Reject responses longer than this many characters",
                 "desc": "When set, the rule fails if the LLM response exceeds "
                     "this character count.  Use this to cap verbose responses "
@@ -98,7 +98,7 @@ public class OutputFormatEnforcer inherits AbstractGuardrailRule {
             },
             "min_length": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(IntOrNothingType),),
-                "display_name": "Minimum Length (characters)",
+                "display_name": "Minimum length (characters)",
                 "short_desc": "Reject responses shorter than this many characters",
                 "desc": "When set, the rule fails if the LLM response is shorter "
                     "than this character count.  Useful on endpoints where a "
@@ -109,7 +109,7 @@ public class OutputFormatEnforcer inherits AbstractGuardrailRule {
             },
             "forbidden_patterns": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(AutoListOrNothingType),),
-                "display_name": "Forbidden Patterns",
+                "display_name": "Forbidden patterns",
                 "short_desc": "List of regex patterns that must NOT appear in the response",
                 "desc": "List of regular-expression patterns that the response "
                     "is forbidden to contain.  Use this to block specific "
@@ -125,7 +125,7 @@ public class OutputFormatEnforcer inherits AbstractGuardrailRule {
             },
             "required_patterns": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(AutoListOrNothingType),),
-                "display_name": "Required Patterns",
+                "display_name": "Required patterns",
                 "short_desc": "List of regex patterns that must appear in the response",
                 "desc": "List of regular-expression patterns that the response "
                     "must contain to pass.  Useful when the endpoint is "

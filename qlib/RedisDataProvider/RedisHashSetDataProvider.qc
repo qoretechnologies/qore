@@ -149,7 +149,7 @@ public class RedisHashSetRequestDataType inherits DataProvider::HashDataType {
                 "type": SoftListOrNothingType,
             },
             "nx": {
-                "display_name": "Only If New?",
+                "display_name": "Only if new?",
                 "short_desc": "Set only if field doesn't exist",
                 "desc": "Set to `True` to only set if the field does not exist (`HSETNX`)",
                 "type": SoftBoolOrNothingType,
@@ -169,7 +169,7 @@ public class RedisHashSetResponseDataType inherits DataProvider::HashDataType {
         #! Field descriptions
         const Fields = {
             "fields_added": {
-                "display_name": "Fields Added",
+                "display_name": "Fields added",
                 "short_desc": "Number of new fields added",
                 "desc": "The number of new fields added (0 if field was updated, 1 if created)",
                 "type": IntOrNothingType,

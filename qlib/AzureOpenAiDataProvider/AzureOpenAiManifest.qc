@@ -45,7 +45,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Audio",),
                 "fields": {
                     "stream_format": <RestSchemaFieldOverlayInfo>{"ignore": True},
-                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-audio-deployment", "preselected": True, "validation_regex": "\\S"},
+                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-audio-deployment", "preselected": True, "validation_regex": "\\S"},
                     "input": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "instructions": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
@@ -165,7 +165,7 @@ public class AzureOpenAiManifest {
                 "fields": {
                     "stream": <RestSchemaFieldOverlayInfo>{"ignore": True},
                     "stream_options": <RestSchemaFieldOverlayInfo>{"ignore": True},
-                    "model": <RestSchemaFieldOverlayInfo>{"name": "deployment", "display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-chat-deployment", "preselected": True, "validation_regex": "\\S"},
+                    "model": <RestSchemaFieldOverlayInfo>{"name": "deployment", "display_name": "Model deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-chat-deployment", "preselected": True, "validation_regex": "\\S"},
                     "messages": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "max_completion_tokens": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "max_tokens": <RestSchemaFieldOverlayInfo>{"preselected": True},
@@ -190,7 +190,7 @@ public class AzureOpenAiManifest {
                 "fields": {
                     "stream": <RestSchemaFieldOverlayInfo>{"ignore": True},
                     "stream_options": <RestSchemaFieldOverlayInfo>{"ignore": True},
-                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-chat-deployment", "preselected": True, "validation_regex": "\\S"},
+                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-chat-deployment", "preselected": True, "validation_regex": "\\S"},
                     "max_tokens": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "temperature": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
@@ -483,7 +483,7 @@ public class AzureOpenAiManifest {
                 "desc": "Create vectors from text using an embedding deployment. A smaller `dimensions` value reduces storage and transfer size; it does not reduce input token charges.",
                 "groups": ("Embeddings",),
                 "fields": {
-                    "model": <RestSchemaFieldOverlayInfo>{"name": "deployment", "display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-embedding-deployment", "preselected": True, "validation_regex": "\\S"},
+                    "model": <RestSchemaFieldOverlayInfo>{"name": "deployment", "display_name": "Model deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-embedding-deployment", "preselected": True, "validation_regex": "\\S"},
                     "input": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "dimensions": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
@@ -971,7 +971,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Fine-Tuning",),
                 "fields": {
                     "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
-                    "aoai-copy-ft-checkpoints": <RestSchemaFieldOverlayInfo>{"name": "checkpoint_copy_version", "display_name": "Checkpoint Copy API", "desc": "The checkpoint-copy API currently requires `preview`.", "default_value": "preview"},
+                    "aoai-copy-ft-checkpoints": <RestSchemaFieldOverlayInfo>{"name": "checkpoint_copy_version", "display_name": "Checkpoint copy API", "desc": "The checkpoint-copy API currently requires `preview`.", "default_value": "preview"},
                     "accept": <RestSchemaFieldOverlayInfo>{"ignore": True, "connection_option": "accept"},
                     "fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "fine-tuning-jobs", "supports_custom_values": True},
                 },
@@ -988,7 +988,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Fine-Tuning",),
                 "fields": {
                     "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
-                    "aoai-copy-ft-checkpoints": <RestSchemaFieldOverlayInfo>{"name": "checkpoint_copy_version", "display_name": "Checkpoint Copy API", "desc": "The checkpoint-copy API currently requires `preview`.", "default_value": "preview"},
+                    "aoai-copy-ft-checkpoints": <RestSchemaFieldOverlayInfo>{"name": "checkpoint_copy_version", "display_name": "Checkpoint copy API", "desc": "The checkpoint-copy API currently requires `preview`.", "default_value": "preview"},
                     "accept": <RestSchemaFieldOverlayInfo>{"ignore": True, "connection_option": "accept"},
                     "fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "fine-tuning-jobs", "supports_custom_values": True},
                 },
@@ -1065,10 +1065,10 @@ public class AzureOpenAiManifest {
                 "fields": {
                     "stream": <RestSchemaFieldOverlayInfo>{"ignore": True},
                     "partial_images": <RestSchemaFieldOverlayInfo>{"ignore": True},
-                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-image-deployment", "preselected": True, "validation_regex": "\\S"},
+                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-image-deployment", "preselected": True, "validation_regex": "\\S"},
                     "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
-                    "size": <RestSchemaFieldOverlayInfo>{"display_name": "Image Size", "allowed_values": ({"value": "auto", "display_name": "auto"}, {"value": "1024x1024", "display_name": "1024x1024"}, {"value": "1536x1024", "display_name": "1536x1024"}, {"value": "1024x1536", "display_name": "1024x1536"},), "allowed_values_creatable": True},
-                    "image": <RestSchemaFieldOverlayInfo>{"display_name": "Images to Edit", "desc": "A named image file or a list of named image files. Use PNG, JPEG, or WebP images supported by your deployment.", "preselected": True},
+                    "size": <RestSchemaFieldOverlayInfo>{"display_name": "Image size", "allowed_values": ({"value": "auto", "display_name": "auto"}, {"value": "1024x1024", "display_name": "1024x1024"}, {"value": "1536x1024", "display_name": "1536x1024"}, {"value": "1024x1536", "display_name": "1024x1536"},), "allowed_values_creatable": True},
+                    "image": <RestSchemaFieldOverlayInfo>{"display_name": "Images to edit", "desc": "A named image file or a list of named image files. Use PNG, JPEG, or WebP images supported by your deployment.", "preselected": True},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1088,9 +1088,9 @@ public class AzureOpenAiManifest {
                 "fields": {
                     "stream": <RestSchemaFieldOverlayInfo>{"ignore": True},
                     "partial_images": <RestSchemaFieldOverlayInfo>{"ignore": True},
-                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-image-deployment", "preselected": True, "validation_regex": "\\S"},
+                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-image-deployment", "preselected": True, "validation_regex": "\\S"},
                     "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
-                    "size": <RestSchemaFieldOverlayInfo>{"display_name": "Image Size", "allowed_values": ({"value": "auto", "display_name": "auto"}, {"value": "1024x1024", "display_name": "1024x1024"}, {"value": "1536x1024", "display_name": "1536x1024"}, {"value": "1024x1536", "display_name": "1024x1536"},), "allowed_values_creatable": True},
+                    "size": <RestSchemaFieldOverlayInfo>{"display_name": "Image size", "allowed_values": ({"value": "auto", "display_name": "auto"}, {"value": "1024x1024", "display_name": "1024x1024"}, {"value": "1536x1024", "display_name": "1536x1024"}, {"value": "1024x1536", "display_name": "1024x1536"},), "allowed_values_creatable": True},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1125,7 +1125,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Models",),
                 "fields": {
                     "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
-                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Catalog Model", "desc": "Model ID from the resource catalog. This is not an Azure deployment name.", "ref_data": "models", "supports_custom_values": True},
+                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Catalog model", "desc": "Model ID from the resource catalog. This is not an Azure deployment name.", "ref_data": "models", "supports_custom_values": True},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1143,7 +1143,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Models",),
                 "fields": {
                     "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
-                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Catalog Model", "desc": "Model ID from the resource catalog. This is not an Azure deployment name.", "ref_data": "models", "supports_custom_values": True},
+                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Catalog model", "desc": "Model ID from the resource catalog. This is not an Azure deployment name.", "ref_data": "models", "supports_custom_values": True},
                 },
                 "flatten_body": True,
             },
@@ -1171,7 +1171,7 @@ public class AzureOpenAiManifest {
                 "desc": "Accept an incoming SIP call and configure the realtime session that will handle it. Realtime features require a compatible deployment. This action manages the session or call; audio is exchanged by the connected realtime client.",
                 "groups": ("Realtime",),
                 "fields": {
-                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-chat-deployment", "preselected": True, "validation_regex": "\\S"},
+                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-chat-deployment", "preselected": True, "validation_regex": "\\S"},
                     "instructions": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "max_output_tokens": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
@@ -1250,7 +1250,7 @@ public class AzureOpenAiManifest {
                     "instructions": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "temperature": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
-                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of an Azure realtime model deployment. The service generates the client secret returned by this action.", "preselected": True, "validation_regex": "\\S"},
+                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model deployment", "desc": "Name of an Azure realtime model deployment. The service generates the client secret returned by this action.", "preselected": True, "validation_regex": "\\S"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1286,7 +1286,7 @@ public class AzureOpenAiManifest {
                 "fields": {
                     "stream": <RestSchemaFieldOverlayInfo>{"ignore": True},
                     "stream_options": <RestSchemaFieldOverlayInfo>{"ignore": True},
-                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-chat-deployment", "preselected": True, "validation_regex": "\\S"},
+                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-chat-deployment", "preselected": True, "validation_regex": "\\S"},
                     "input": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "instructions": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "max_output_tokens": <RestSchemaFieldOverlayInfo>{"preselected": True},
@@ -1661,7 +1661,7 @@ public class AzureOpenAiManifest {
                 "desc": "Create Video. This operation uses the Azure v1 preview API and requires an enabled deployment for generation.",
                 "groups": ("Videos",),
                 "fields": {
-                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-video-deployment", "preselected": True, "validation_regex": "\\S"},
+                    "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-video-deployment", "preselected": True, "validation_regex": "\\S"},
                     "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
                 },
                 "flatten_body": True,

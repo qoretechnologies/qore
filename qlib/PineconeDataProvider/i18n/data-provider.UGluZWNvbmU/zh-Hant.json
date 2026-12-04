@@ -387,7 +387,7 @@
           "message": "建立索引，並定義其搜尋的欄位：稠密向量、稀疏向量與全文檢索欄位。\n\n至少需要一個 `dense_vector`、`sparse_vector`，或帶有 `full_text_search` 的 `string` 欄位；空的結構描述會被拒絕。  兩個保留名稱會建立 **傳統向量索引**，以向量動作（而非文件動作）讀寫：稠密使用 `_values`，稀疏使用 `_sparse_values`，且不得有其他欄位並存。\n\n若要讓 Pinecone 為您的文字產生嵌入向量，請改用 **建立具備整合式嵌入的索引**。\n\n建立為 **非同步** 作業：索引在可使用之前即會傳回，因此請輪詢 **取得索引詳細資料**，直到索引就緒。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.bmFtZQ.display_name": {
-          "source": "Index Name",
+          "source": "Index name",
           "message": "索引名稱"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.bmFtZQ.short_desc": {
@@ -399,7 +399,7 @@
           "message": "新索引的名稱，在專案中必須是唯一的。  可使用小寫字母、數字與連字號，最多 45 個字元。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.display_name": {
-          "source": "Field Schema",
+          "source": "Field schema",
           "message": "欄位結構描述"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.short_desc": {
@@ -591,7 +591,7 @@
           "message": "索引所託管的 BYOC 環境。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
+          "source": "Deletion protection",
           "message": "刪除保護"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
@@ -631,7 +631,7 @@
           "message": "儲存在索引上供您自行記錄用的任意鍵/值標籤。  Pinecone 不會解讀這些標籤。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.Y21la19pZA.display_name": {
-          "source": "Customer-Managed Key ID",
+          "source": "Customer-managed key ID",
           "message": "客戶自管金鑰 ID"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.Y21la19pZA.short_desc": {
@@ -643,7 +643,7 @@
           "message": "用來加密索引的客戶自管加密金鑰 ID，須已在 [Pinecone 主控台](https://app.pinecone.io/) 中為貴組織註冊。  需要組織已啟用 CMEK。\n\n加密索引不得包含 `full_text_search` 欄位。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
+          "source": "Read capacity",
           "message": "讀取容量"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
@@ -655,7 +655,7 @@
           "message": "讀取的提供方式。\n\n- `{\"mode\": \"OnDemand\"}` — 預設值；依實際讀取量計費。\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — 適用於可預期工作負載的專用讀取節點。\n\nBYOC 索引必須明確設定 `Dedicated`：它不支援隨選模式，若省略此值將採用預設的隨選模式而遭拒絕。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "讀取容量模式"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
@@ -755,7 +755,7 @@
           "message": "要用的縮放策略類型。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "讀取容量模式"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.short_desc": {
@@ -795,7 +795,7 @@
           "message": "建立與 Pinecone 託管嵌入模型之一綁定的索引，讓您以 **文字** 進行寫入與搜尋，並由 Pinecone 產生向量。\n\n這是 **寫入文字** 與 **以文字搜尋** 動作所需的索引類型；將文字送至其他索引會被拒絕。  BYOC 不支援此功能。\n\n建立為非同步作業——請輪詢 **取得索引詳細資料**，直到索引就緒。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bmFtZQ.display_name": {
-          "source": "Index Name",
+          "source": "Index name",
           "message": "索引名稱"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bmFtZQ.short_desc": {
@@ -931,7 +931,7 @@
           "message": "將您的文字轉換為向量的託管嵌入模型。  除非您另行指定，否則由模型決定向量維度與度量方式。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZmllbGRfbWFw.display_name": {
-          "source": "Field Map",
+          "source": "Field map",
           "message": "欄位對應"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZmllbGRfbWFw.short_desc": {
@@ -943,7 +943,7 @@
           "message": "您的記錄中哪個欄位包含要嵌入的文字，作為 `{\"text\": \"<your field name>\"}`。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.display_name": {
-          "source": "Distance Metric",
+          "source": "Distance metric",
           "message": "距離計量標準"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.short_desc": {
@@ -963,7 +963,7 @@
           "message": "餘弦相似度：向量之間的夾角，不考慮長度。  文字嵌入的常用選擇。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.allowed-value.c3RyaW5nOmRvdHByb2R1Y3Q.display_name": {
-          "source": "Dot Product",
+          "source": "Dot product",
           "message": "內積"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.allowed-value.c3RyaW5nOmRvdHByb2R1Y3Q.desc": {
@@ -979,7 +979,7 @@
           "message": "向量之間的直線距離；分數越小代表越相似。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
+          "source": "Deletion protection",
           "message": "刪除保護"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
@@ -1019,7 +1019,7 @@
           "message": "儲存在索引上供您自行記錄用的任意鍵/值標籤。  Pinecone 不會解讀這些標籤。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.c2NoZW1h.display_name": {
-          "source": "Metadata Schema",
+          "source": "Metadata schema",
           "message": "中繼資料結構描述"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.c2NoZW1h.short_desc": {
@@ -1043,7 +1043,7 @@
           "message": "元資料欄位名稱與其設定的對應關係。欄位名稱必須是有效的元資料欄位名稱。欄位名稱必須唯一。最多可宣告 50 個欄位。\n欄位名稱不得以 `$` 開頭，此開頭會引入篩選運算子。在索引建立時，以 `_` 開頭的名稱也會被拒絕（保留供內部使用）。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
+          "source": "Read capacity",
           "message": "讀取容量"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
@@ -1055,7 +1055,7 @@
           "message": "讀取的提供方式。\n\n- `{\"mode\": \"OnDemand\"}` — 預設值；依實際讀取量計費。\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — 適用於可預期工作負載的專用讀取節點。\n\nBYOC 索引必須明確設定 `Dedicated`：它不支援隨選模式，若省略此值將採用預設的隨選模式而遭拒絕。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "讀取容量模式"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
@@ -1155,7 +1155,7 @@
           "message": "要用的縮放策略類型。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "讀取容量模式"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.short_desc": {
@@ -1195,7 +1195,7 @@
           "message": "為此索引產生的嵌入向量維度。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9wYXJhbWV0ZXJz.display_name": {
-          "source": "Read Parameters",
+          "source": "Read parameters",
           "message": "讀取參數"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9wYXJhbWV0ZXJz.short_desc": {
@@ -1207,7 +1207,7 @@
           "message": "嵌入模型的讀取參數。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.d3JpdGVfcGFyYW1ldGVycw.display_name": {
-          "source": "Write Parameters",
+          "source": "Write parameters",
           "message": "寫入參數"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.d3JpdGVfcGFyYW1ldGVycw.short_desc": {
@@ -1243,7 +1243,7 @@
           "message": "套用的索引，以名稱指定。"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
+          "source": "Deletion protection",
           "message": "刪除保護"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
@@ -1319,7 +1319,7 @@
           "message": "複本數量。複本會複製您的索引，提供更高的可用性和吞吐量。您可以根據需求變更，隨時擴充或縮減複本數量。"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.c2NoZW1h.display_name": {
-          "source": "Schema Changes",
+          "source": "Schema changes",
           "message": "結構描述變更"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.c2NoZW1h.short_desc": {
@@ -1343,7 +1343,7 @@
           "message": "語意文字欄位名稱與其更新參數的對應關係。僅可指定 `semantic_text` 類型的欄位，且每筆請求僅能指定一個欄位。"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
+          "source": "Read capacity",
           "message": "讀取容量"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
@@ -1355,7 +1355,7 @@
           "message": "讀取的提供方式。\n\n- `{\"mode\": \"OnDemand\"}` — 預設值；依實際讀取量計費。\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — 適用於可預期工作負載的專用讀取節點。\n\nBYOC 索引必須明確設定 `Dedicated`：它不支援隨選模式，若省略此值將採用預設的隨選模式而遭拒絕。"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "讀取容量模式"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
@@ -1455,7 +1455,7 @@
           "message": "縮放策略。目前僅支援 `Manual`。當 `manual` 被設定時，此欄位為必填"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFBhdGNoU3BlYyNhMTQ0YzY2OGZlNTRhYjU3MGRmY2E3MzdiM2VhYjg1ZDgyYzYwYzExZDk1MTU5OWYzN2IyMDg4OWUzNTA5Nzg2.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "讀取容量模式"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFBhdGNoU3BlYyNhMTQ0YzY2OGZlNTRhYjU3MGRmY2E3MzdiM2VhYjg1ZDgyYzYwYzExZDk1MTU5OWYzN2IyMDg4OWUzNTA5Nzg2.field.bW9kZQ.short_desc": {
@@ -1531,7 +1531,7 @@
           "message": "每頁傳回的結果數量。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "分頁權杖"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -1591,7 +1591,7 @@
           "message": "每頁傳回的結果數量。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "分頁權杖"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -1627,7 +1627,7 @@
           "message": "套用的索引，以名稱指定。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cA.option.bmFtZQ.display_name": {
-          "source": "Backup Name",
+          "source": "Backup name",
           "message": "備份名稱"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cA.option.bmFtZQ.short_desc": {
@@ -1723,7 +1723,7 @@
           "message": "用來建立索引的備份 ID。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.bmFtZQ.display_name": {
-          "source": "New Index Name",
+          "source": "New index name",
           "message": "新索引名稱"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.bmFtZQ.short_desc": {
@@ -1735,7 +1735,7 @@
           "message": "索引的名稱。資源名稱長度必須為 1 至 45 個字元，開頭與結尾須為英數字元，且只能包含小寫英數字元或「-」。\n"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
+          "source": "Deletion protection",
           "message": "刪除保護"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
@@ -1775,7 +1775,7 @@
           "message": "儲存在索引上供您自行記錄用的任意鍵/值標籤。  Pinecone 不會解讀這些標籤。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
+          "source": "Read capacity",
           "message": "讀取容量"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
@@ -1787,7 +1787,7 @@
           "message": "讀取的提供方式。\n\n- `{\"mode\": \"OnDemand\"}` — 預設值；依實際讀取量計費。\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — 適用於可預期工作負載的專用讀取節點。\n\nBYOC 索引必須明確設定 `Dedicated`：它不支援隨選模式，若省略此值將採用預設的隨選模式而遭拒絕。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "讀取容量模式"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
@@ -1887,7 +1887,7 @@
           "message": "要用的縮放策略類型。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "讀取容量模式"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.short_desc": {
@@ -1951,7 +1951,7 @@
           "message": "每頁傳回的結果數量。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "分頁權杖"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -1987,7 +1987,7 @@
           "message": "套用的索引，以名稱指定。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.bmFtZQ.display_name": {
-          "source": "Schedule Name",
+          "source": "Schedule name",
           "message": "排程名稱"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.bmFtZQ.short_desc": {
@@ -2047,7 +2047,7 @@
           "message": "每月備份一次。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGU.field.dHlwZQ.display_name": {
-          "source": "Schedule Type",
+          "source": "Schedule type",
           "message": "排程類型"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGU.field.dHlwZQ.short_desc": {
@@ -2103,7 +2103,7 @@
           "message": "傳回單一備份排程：其頻率、保留期限、是否啟用，以及下次執行時間。"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtYmFja3VwLXNjaGVkdWxl.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
+          "source": "Backup schedule",
           "message": "備份排程"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtYmFja3VwLXNjaGVkdWxl.option.c2NoZWR1bGVfaWQ.short_desc": {
@@ -2127,7 +2127,7 @@
           "message": "變更備份排程的頻率、保留期限或是否啟用。\n\n重新啟用已停用的排程會 **立即將備份排入佇列**；若索引已有另一個啟用中的排程，則會以 **409** 拒絕。"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
+          "source": "Backup schedule",
           "message": "備份排程"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.short_desc": {
@@ -2223,7 +2223,7 @@
           "message": "永久移除備份排程。  已建立的備份會保留。"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
+          "source": "Backup schedule",
           "message": "備份排程"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.short_desc": {
@@ -2247,7 +2247,7 @@
           "message": "列出排程已建立的備份及各自的狀態——這是您得知自動備份持續失敗的方式。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
+          "source": "Backup schedule",
           "message": "備份排程"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.c2NoZWR1bGVfaWQ.short_desc": {
@@ -2271,7 +2271,7 @@
           "message": "每頁傳回的結果數量。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "分頁權杖"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -2307,7 +2307,7 @@
           "message": "每頁傳回的結果數量。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "分頁權杖"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -2331,7 +2331,7 @@
           "message": "傳回單一還原作業：其狀態、進度，以及正在還原至的索引。  這正是流程在 **從備份建立索引** 之後所輪詢的對象。"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtcmVzdG9yZS1qb2I.option.am9iX2lk.display_name": {
-          "source": "Restore Job",
+          "source": "Restore job",
           "message": "還原作業"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtcmVzdG9yZS1qb2I.option.am9iX2lk.short_desc": {
@@ -2367,7 +2367,7 @@
           "message": "從 pod 型索引建立集合——即其記錄的靜態快照。\n\n**集合屬於舊版功能**：僅適用於 pod 型索引，而此 API 版本無法建立 pod 型索引。  無伺服器索引請使用 **建立備份**。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.bmFtZQ.display_name": {
-          "source": "Collection Name",
+          "source": "Collection name",
           "message": "集合名稱"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.bmFtZQ.short_desc": {
@@ -2379,7 +2379,7 @@
           "message": "要建立的集合名稱。資源名稱長度必須為 1 至 45 個字元，開頭與結尾須為英數字元，且只能包含小寫英數字元或「-」。\n"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.c291cmNl.display_name": {
-          "source": "Source Index",
+          "source": "Source index",
           "message": "來源索引"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.c291cmNl.short_desc": {
@@ -2463,7 +2463,7 @@
           "message": "此要求讀取或寫入其資料的索引。\n\nPinecone 以 **各索引專屬的主機** 提供其資料，而該主機只有控制平面知道，因此此值不會隨要求送出：它決定要求的送往位置。  主機每個索引只查詢一次，之後重複使用。"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtaW5kZXgtc3RhdHM.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "中繼資料篩選條件"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtaW5kZXgtc3RhdHM.option.ZmlsdGVy.short_desc": {
@@ -2511,7 +2511,7 @@
           "message": "要操作的命名空間。  命名空間會分割索引，單一要求一次只會看到其中一個。\n\n留空即使用預設命名空間，Pinecone 也稱之為 `__default__`。"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dmVjdG9y.display_name": {
-          "source": "Query Vector",
+          "source": "Query vector",
           "message": "查詢向量"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dmVjdG9y.short_desc": {
@@ -2523,7 +2523,7 @@
           "message": "用來搜尋的稠密向量。  其維度數必須與索引相同。\n\n與 **以記錄 ID 查詢** 互斥。"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aWQ.display_name": {
-          "source": "Query by Record ID",
+          "source": "Query by record ID",
           "message": "以記錄 ID 查詢"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aWQ.short_desc": {
@@ -2535,7 +2535,7 @@
           "message": "使用索引中既有記錄的向量作為查詢——「更多類似這筆的內容」。\n\n與兩種向量形式皆互斥。"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dG9wSw.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "結果數量"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dG9wSw.short_desc": {
@@ -2547,7 +2547,7 @@
           "message": "要傳回的結果數量，介於 1 到 10000 之間。"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "中繼資料篩選條件"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.ZmlsdGVy.short_desc": {
@@ -2559,7 +2559,7 @@
           "message": "用來選擇適用哪些記錄的中繼資料篩選條件，以 Pinecone 自有的篩選語言撰寫——即欄位名稱對應條件的雜湊：\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\n運算子包括 `$eq`、`$ne`、`$gt`、`$gte`、`$lt`、`$lte`、`$in`、`$nin`、`$exists` 以及 `$and` / `$or`。  請參閱 [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)。"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "包含中繼資料"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -2571,7 +2571,7 @@
           "message": "指出回應中除了 ID 之外是否包含中繼資料。"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZVZhbHVlcw.display_name": {
-          "source": "Include Vector Values",
+          "source": "Include vector values",
           "message": "包含向量值"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZVZhbHVlcw.short_desc": {
@@ -2583,7 +2583,7 @@
           "message": "除了 ID 之外也傳回每筆結果的向量。  除非您需要向量，否則請保持關閉：在隨選索引上，向量會從物件儲存體讀取，速度較慢，結果數量多時尤其明顯。"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c3BhcnNlVmVjdG9y.display_name": {
-          "source": "Query Sparse Vector",
+          "source": "Query sparse vector",
           "message": "查詢稀疏向量"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c3BhcnNlVmVjdG9y.short_desc": {
@@ -2619,7 +2619,7 @@
           "message": "稀疏資料的對應值，長度必須與索引相同。"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c2NhbkZhY3Rvcg.display_name": {
-          "source": "Scan Factor",
+          "source": "Scan factor",
           "message": "掃描係數"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c2NhbkZhY3Rvcg.short_desc": {
@@ -2631,7 +2631,7 @@
           "message": "要掃描索引的比例，範圍為 0.5 至 4.0（預設值）。  僅在查詢延遲過高時才調降，並預期結果準確度略為下降。  僅限專用稠密索引。"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.bWF4Q2FuZGlkYXRlcw.display_name": {
-          "source": "Maximum Candidates",
+          "source": "Maximum candidates",
           "message": "候選數量上限"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.bWF4Q2FuZGlkYXRlcw.short_desc": {
@@ -2811,7 +2811,7 @@
           "message": "要更新的單一記錄。  與 **中繼資料篩選條件** 互斥。"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "中繼資料篩選條件"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZmlsdGVy.short_desc": {
@@ -2823,7 +2823,7 @@
           "message": "用來選擇適用哪些記錄的中繼資料篩選條件，以 Pinecone 自有的篩選語言撰寫——即欄位名稱對應條件的雜湊：\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\n運算子包括 `$eq`、`$ne`、`$gt`、`$gte`、`$lt`、`$lte`、`$in`、`$nin`、`$exists` 以及 `$and` / `$or`。  請參閱 [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)。"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.dmFsdWVz.display_name": {
-          "source": "Vector Values",
+          "source": "Vector values",
           "message": "向量值"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.dmFsdWVz.short_desc": {
@@ -2835,7 +2835,7 @@
           "message": "記錄的新稠密向量，將取代先前的向量。  僅在依 **記錄 ID** 更新時有效。"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c2V0TWV0YWRhdGE.display_name": {
-          "source": "Set Metadata",
+          "source": "Set metadata",
           "message": "設定中繼資料"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c2V0TWV0YWRhdGE.short_desc": {
@@ -2847,7 +2847,7 @@
           "message": "要設定的中繼資料欄位。  只會變更所指定的欄位，記錄上的其他內容維持原樣。  欄位名稱不得以 `$` 開頭。"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZHJ5UnVu.display_name": {
-          "source": "Dry Run",
+          "source": "Dry run",
           "message": "試跑"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZHJ5UnVu.short_desc": {
@@ -2859,7 +2859,7 @@
           "message": "統計篩選條件符合的數量，且不做任何變更。  在任何使用篩選條件的更新前值得執行。"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c3BhcnNlVmFsdWVz.display_name": {
-          "source": "Sparse Vector Values",
+          "source": "Sparse vector values",
           "message": "稀疏向量值"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c3BhcnNlVmFsdWVz.short_desc": {
@@ -2943,7 +2943,7 @@
           "message": "要刪除的記錄，每次呼叫最多 1000 筆。"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "中繼資料篩選條件"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZmlsdGVy.short_desc": {
@@ -2955,7 +2955,7 @@
           "message": "用來選擇適用哪些記錄的中繼資料篩選條件，以 Pinecone 自有的篩選語言撰寫——即欄位名稱對應條件的雜湊：\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\n運算子包括 `$eq`、`$ne`、`$gt`、`$gte`、`$lt`、`$lte`、`$in`、`$nin`、`$exists` 以及 `$and` / `$or`。  請參閱 [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)。"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZGVsZXRlQWxs.display_name": {
-          "source": "Delete Everything",
+          "source": "Delete everything",
           "message": "刪除全部"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZGVsZXRlQWxs.short_desc": {
@@ -3051,7 +3051,7 @@
           "message": "要操作的命名空間。  命名空間會分割索引，單一要求一次只會看到其中一個。\n\n留空即使用預設命名空間，Pinecone 也稱之為 `__default__`。"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "中繼資料篩選條件"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.ZmlsdGVy.short_desc": {
@@ -3075,7 +3075,7 @@
           "message": "每頁傳回的記錄數量上限。預設為 100。"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "分頁權杖"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -3123,7 +3123,7 @@
           "message": "要操作的命名空間。  命名空間會分割索引，單一要求一次只會看到其中一個。\n\n留空即使用預設命名空間，Pinecone 也稱之為 `__default__`。"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cHJlZml4.display_name": {
-          "source": "ID Prefix",
+          "source": "ID prefix",
           "message": "ID 前綴"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cHJlZml4.short_desc": {
@@ -3147,7 +3147,7 @@
           "message": "每頁傳回的 ID 數量上限。"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "分頁權杖"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -3183,7 +3183,7 @@
           "message": "此要求讀取或寫入其資料的索引。\n\nPinecone 以 **各索引專屬的主機** 提供其資料，而該主機只有控制平面知道，因此此值不會隨要求送出：它決定要求的送往位置。  主機每個索引只查詢一次，之後重複使用。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cHJlZml4.display_name": {
-          "source": "Name Prefix",
+          "source": "Name prefix",
           "message": "名稱前綴"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cHJlZml4.short_desc": {
@@ -3207,7 +3207,7 @@
           "message": "每頁傳回的命名空間數量上限。預設為 100。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "分頁權杖"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -3243,7 +3243,7 @@
           "message": "此要求讀取或寫入其資料的索引。\n\nPinecone 以 **各索引專屬的主機** 提供其資料，而該主機只有控制平面知道，因此此值不會隨要求送出：它決定要求的送往位置。  主機每個索引只查詢一次，之後重複使用。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.bmFtZQ.display_name": {
-          "source": "Namespace Name",
+          "source": "Namespace name",
           "message": "命名空間名稱"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.bmFtZQ.short_desc": {
@@ -3255,7 +3255,7 @@
           "message": "新命名空間的名稱：ASCII，1 到 512 個字元。  `__default__` 為保留名稱。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.c2NoZW1h.display_name": {
-          "source": "Metadata Schema",
+          "source": "Metadata schema",
           "message": "中繼資料結構描述"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.c2NoZW1h.short_desc": {
@@ -3447,7 +3447,7 @@
           "message": "要操作的命名空間。  對於未指定命名空間的要求所指向的命名空間，請使用 `__default__`。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aW5wdXRz.display_name": {
-          "source": "Query Text",
+          "source": "Query text",
           "message": "查詢文字"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aW5wdXRz.short_desc": {
@@ -3459,7 +3459,7 @@
           "message": "用來搜尋的文字，格式為 `{\"text\": \"...\"}`。  需要具備整合式嵌入的索引。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dG9wX2s.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "結果數量"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dG9wX2s.short_desc": {
@@ -3471,7 +3471,7 @@
           "message": "要傳回的結果數量，介於 1 到 10000 之間。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "中繼資料篩選條件"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmlsdGVy.short_desc": {
@@ -3483,7 +3483,7 @@
           "message": "用來選擇適用哪些記錄的中繼資料篩選條件，以 Pinecone 自有的篩選語言撰寫——即欄位名稱對應條件的雜湊：\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\n運算子包括 `$eq`、`$ne`、`$gt`、`$gte`、`$lt`、`$lte`、`$in`、`$nin`、`$exists` 以及 `$and` / `$or`。  請參閱 [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmllbGRz.display_name": {
-          "source": "Fields to Return",
+          "source": "Fields to return",
           "message": "要傳回的欄位"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmllbGRz.short_desc": {
@@ -3507,7 +3507,7 @@
           "message": "使用重新排序模型重新排列結果，格式為 `{\"model\": \"...\", \"rank_fields\": [\"...\"], \"top_n\": 10}`。\n\n以類型 `rerank` 執行 **列出模型** 可查看可用的模型。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.bW9kZWw.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "重排序模型"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.bW9kZWw.short_desc": {
@@ -3567,7 +3567,7 @@
           "message": "重新排序後要傳回的頂級結果數量。預設值為 top_k。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dmVjdG9y.display_name": {
-          "source": "Query Vector",
+          "source": "Query vector",
           "message": "查詢向量"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dmVjdG9y.short_desc": {
@@ -3615,7 +3615,7 @@
           "message": "請求中包含的向量資料。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aWQ.display_name": {
-          "source": "Query by Record ID",
+          "source": "Query by record ID",
           "message": "以記錄 ID 查詢"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aWQ.short_desc": {
@@ -3627,7 +3627,7 @@
           "message": "要作為查詢向量使用的向量唯一 ID。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.display_name": {
-          "source": "Required Terms",
+          "source": "Required terms",
           "message": "必要詞彙"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.short_desc": {
@@ -3639,7 +3639,7 @@
           "message": "依指定的策略，指出每筆搜尋命中結果的文字中必須包含哪些詞彙。比對會針對\n整合式索引 `field_map` 設定中所指定的文字欄位進行。\n\n詞彙在比對前會先正規化並斷詞為單一 token，且順序不影響結果。\n\n範例：\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` 會斷詞為\n  `[\"animal\", \"character\", \"donald\", \"duck\"]`，可比對到\n  `\"Donald F. Duck is a funny animal character\"`，但無法比對到 `\"A duck is a funny animal\"`。\n\n詞彙比對篩選僅支援設定為使用 [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) 模型、\n並具備 [integrated embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding) 的稀疏索引。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.field.c3RyYXRlZ3k.display_name": {
-          "source": "Match Strategy",
+          "source": "Match strategy",
           "message": "比對策略"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.field.c3RyYXRlZ3k.short_desc": {
@@ -3767,7 +3767,7 @@
           "message": "要操作的命名空間。  對於未指定命名空間的要求所指向的命名空間，請使用 `__default__`。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.display_name": {
-          "source": "Score By",
+          "source": "Score by",
           "message": "評分依據"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.short_desc": {
@@ -3851,7 +3851,7 @@
           "message": "稀疏資料的對應值，長度必須與索引相同。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.display_name": {
-          "source": "Scoring Method",
+          "source": "Scoring method",
           "message": "分數計算方式"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.short_desc": {
@@ -3863,7 +3863,7 @@
           "message": "評分方法類型。\n可能值：`dense_vector`、`sparse_vector`、`text` 或 `query_string`。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
-          "source": "Dense Vector",
+          "source": "Dense vector",
           "message": "密集向量"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.desc": {
@@ -3871,7 +3871,7 @@
           "message": "根據密集向量的相似度進行分數計算。需要`values`及一個欄位。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.display_name": {
-          "source": "Sparse Vector",
+          "source": "Sparse vector",
           "message": "稀疏向量"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.desc": {
@@ -3887,7 +3887,7 @@
           "message": "根據一個或多個欄位的BM25文字相似度進行分數計算。需要`query`。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.display_name": {
-          "source": "Query String",
+          "source": "Query string",
           "message": "查詢字串"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.desc": {
@@ -3907,7 +3907,7 @@
           "message": "用於 `dense_vector` 評分類型的密集向量值。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.dG9wX2s.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "結果數量"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.dG9wX2s.short_desc": {
@@ -3919,7 +3919,7 @@
           "message": "要傳回的排名最前文件數量。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "中繼資料篩選條件"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.ZmlsdGVy.short_desc": {
@@ -3931,7 +3931,7 @@
           "message": "用來選擇適用哪些記錄的中繼資料篩選條件，以 Pinecone 自有的篩選語言撰寫——即欄位名稱對應條件的雜湊：\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\n運算子包括 `$eq`、`$ne`、`$gt`、`$gte`、`$lt`、`$lte`、`$in`、`$nin`、`$exists` 以及 `$and` / `$or`。  請參閱 [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.aW5jbHVkZV9maWVsZHM.display_name": {
-          "source": "Fields to Return",
+          "source": "Fields to return",
           "message": "要傳回的欄位"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.aW5jbHVkZV9maWVsZHM.short_desc": {
@@ -3991,7 +3991,7 @@
           "message": "要讀取的文件，最多 1000 份。  與 **中繼資料篩選條件** 互斥。"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "中繼資料篩選條件"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.ZmlsdGVy.short_desc": {
@@ -4003,7 +4003,7 @@
           "message": "用來選擇適用哪些記錄的中繼資料篩選條件，以 Pinecone 自有的篩選語言撰寫——即欄位名稱對應條件的雜湊：\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\n運算子包括 `$eq`、`$ne`、`$gt`、`$gte`、`$lt`、`$lte`、`$in`、`$nin`、`$exists` 以及 `$and` / `$or`。  請參閱 [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)。"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.aW5jbHVkZV9maWVsZHM.display_name": {
-          "source": "Fields to Return",
+          "source": "Fields to return",
           "message": "要傳回的欄位"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.aW5jbHVkZV9maWVsZHM.short_desc": {
@@ -4027,7 +4027,7 @@
           "message": "每頁傳回的文件數量，範圍為 1 至 10000（預設為 100）。  適用於依篩選條件擷取；依 ID 擷取會忽略範圍內的值，但超出範圍的值在兩種情況下都會被拒絕。"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.cGFnaW5hdGlvbl90b2tlbg.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "分頁權杖"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.cGFnaW5hdGlvbl90b2tlbg.short_desc": {
@@ -4111,7 +4111,7 @@
           "message": "要從文件中刪除的欄位名稱清單。"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "中繼資料篩選條件"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZmlsdGVy.short_desc": {
@@ -4123,7 +4123,7 @@
           "message": "用來選擇適用哪些記錄的中繼資料篩選條件，以 Pinecone 自有的篩選語言撰寫——即欄位名稱對應條件的雜湊：\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\n運算子包括 `$eq`、`$ne`、`$gt`、`$gte`、`$lt`、`$lte`、`$in`、`$nin`、`$exists` 以及 `$and` / `$or`。  請參閱 [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)。"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.display_name": {
-          "source": "Set Fields",
+          "source": "Set fields",
           "message": "設定欄位"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.short_desc": {
@@ -4135,7 +4135,7 @@
           "message": "要在每份符合篩選條件的文件上設定的欄位及其設定值。  僅在搭配 **中繼資料篩選條件** 時有效。"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.cmVtb3ZlX2ZpZWxkcw.display_name": {
-          "source": "Remove Fields",
+          "source": "Remove fields",
           "message": "移除欄位"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.cmVtb3ZlX2ZpZWxkcw.short_desc": {
@@ -4195,7 +4195,7 @@
           "message": "要刪除的文件，每次呼叫最多 1000 份。"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "中繼資料篩選條件"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZmlsdGVy.short_desc": {
@@ -4207,7 +4207,7 @@
           "message": "刪除符合此中繼資料篩選條件的所有文件。  空的篩選條件會被拒絕，而非比對全部——若要如此請使用 **刪除全部**。  此處不接受文字比對運算子。"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZGVsZXRlX2FsbA.display_name": {
-          "source": "Delete Everything",
+          "source": "Delete everything",
           "message": "刪除全部"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZGVsZXRlX2FsbA.short_desc": {
@@ -4255,7 +4255,7 @@
           "message": "要操作的命名空間。  對於未指定命名空間的要求所指向的命名空間，請使用 `__default__`。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cHJlZml4.display_name": {
-          "source": "ID Prefix",
+          "source": "ID prefix",
           "message": "ID 前綴"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cHJlZml4.short_desc": {
@@ -4279,7 +4279,7 @@
           "message": "每頁傳回的文件數量上限。預設為 100。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cGFnaW5hdGlvbl90b2tlbg.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "分頁權杖"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cGFnaW5hdGlvbl90b2tlbg.short_desc": {
@@ -4327,7 +4327,7 @@
           "message": "每頁傳回的作業數量上限。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "分頁權杖"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -4375,7 +4375,7 @@
           "message": "要匯入來源的物件儲存體前綴，例如 `s3://my-bucket/my-prefix/`。"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.aW50ZWdyYXRpb25JZA.display_name": {
-          "source": "Storage Integration",
+          "source": "Storage integration",
           "message": "儲存體整合"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.aW50ZWdyYXRpb25JZA.short_desc": {
@@ -4387,7 +4387,7 @@
           "message": "存放讀取儲存貯體所需認證的儲存體整合 ID，於 [Pinecone 主控台](https://app.pinecone.io/) 中設定。  公開可讀的儲存貯體不需要此項。"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.display_name": {
-          "source": "On Error",
+          "source": "On error",
           "message": "發生錯誤時"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.short_desc": {
@@ -4399,7 +4399,7 @@
           "message": "記錄失敗時的處理方式，格式為 `{\"onError\": \"continue\"}`。  `continue` 會略過該筆並匯入其餘資料；`abort` 則停止整個匯入作業。"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.display_name": {
-          "source": "On Error",
+          "source": "On error",
           "message": "發生錯誤時"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.short_desc": {
@@ -4547,7 +4547,7 @@
           "message": "用於產生嵌入的輸入文字。"
         },
         "app.UGluZWNvbmU.action.ZW1iZWQ.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Model Parameters",
+          "source": "Model parameters",
           "message": "模型參數"
         },
         "app.UGluZWNvbmU.action.ZW1iZWQ.option.cGFyYW1ldGVycw.short_desc": {
@@ -4619,7 +4619,7 @@
           "message": "模型讀取的文件欄位。  大多數模型只接受一個。"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.dG9wX24.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "結果數量"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.dG9wX24.short_desc": {
@@ -4643,7 +4643,7 @@
           "message": "是否在回應中傳回文件。"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Model Parameters",
+          "source": "Model parameters",
           "message": "模型參數"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cGFyYW1ldGVycw.short_desc": {
@@ -4695,7 +4695,7 @@
           "message": "依與查詢的相關性重新排序搜尋結果的模型。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dmVjdG9yX3R5cGU.display_name": {
-          "source": "Vector Type",
+          "source": "Vector type",
           "message": "向量類型"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dmVjdG9yX3R5cGU.short_desc": {

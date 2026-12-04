@@ -148,7 +148,7 @@
           "message": "Cesta URI"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "Argumenty dotazu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -956,7 +956,7 @@
           "message": "URL tokenu pro toky OAuth2; pro přihlášení se ignoruje, pokud je nastavena možnost `token`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.display_name": {
-          "source": "OAuth2 token use Basic auth?",
+          "source": "OAuth2 token use basic auth?",
           "message": "Použít pro OAuth2 token základní ověření?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.short_desc": {
@@ -1056,7 +1056,7 @@
           "message": "Typ `token`, který se má použít pro hlavičku `Authorization`; ignorováno, pokud není nastavena žádná možnost `token`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.display_name": {
-          "source": "OpenApi 3 Schema",
+          "source": "OpenApi 3 schema",
           "message": "Schéma OpenAPI 3"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.short_desc": {

@@ -104,7 +104,7 @@ public class InsightlyContactDataType inherits HashDataType {
             },
             "DATE_OF_BIRTH": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Date of Birth",
+                "display_name": "Date of birth",
                 "short_desc": "Contact's date of birth",
                 "desc": "The date of birth of the contact",
             },
@@ -123,7 +123,7 @@ public class InsightlyContactDataType inherits HashDataType {
             },
             "VISIBLE_TEAM_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Visible Team ID",
+                "display_name": "Visible team ID",
                 "short_desc": "Team visibility identifier",
                 "desc": "The ID of the team that can see this contact when `VISIBLE_TO` is "
                     "`TEAM`",
@@ -145,7 +145,7 @@ public class InsightlyContactDataType inherits HashDataType {
             "CONTACTINFOS": {
                 "type": new ListDataType("InsightlyContactContactInfoList",
                     new InsightlyContactInfoDataType(), True),
-                "display_name": "Contact Infos",
+                "display_name": "Contact infos",
                 "short_desc": "Additional contact information",
                 "desc": "A list of additional contact information entries (phone, email, "
                     "website, social)",
@@ -179,7 +179,7 @@ public class InsightlyContactDataType inherits HashDataType {
             },
             "DATE_UPDATED_UTC": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Date Updated",
+                "display_name": "Date updated",
                 "short_desc": "Last update timestamp (UTC)",
                 "desc": "The UTC timestamp when the contact was last updated",
             },
@@ -261,7 +261,7 @@ public class InsightlyCreateContactRequestDataType inherits HashDataType {
             },
             "DATE_OF_BIRTH": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Date of Birth",
+                "display_name": "Date of birth",
                 "short_desc": "Contact's date of birth",
                 "desc": "The date of birth of the contact",
             },
@@ -289,7 +289,7 @@ public class InsightlyCreateContactRequestDataType inherits HashDataType {
             },
             "VISIBLE_TEAM_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Visible Team ID",
+                "display_name": "Visible team ID",
                 "short_desc": "Team visibility identifier",
                 "desc": "The ID of the team that can see this contact when `VISIBLE_TO` is "
                     "`TEAM`",
@@ -312,7 +312,7 @@ public class InsightlyCreateContactRequestDataType inherits HashDataType {
             "CONTACTINFOS": {
                 "type": new ListDataType("InsightlyContactInfoList",
                     new InsightlyContactInfoDataType(), True),
-                "display_name": "Contact Infos",
+                "display_name": "Contact infos",
                 "short_desc": "Additional contact information",
                 "desc": "A list of additional contact information entries",
             },

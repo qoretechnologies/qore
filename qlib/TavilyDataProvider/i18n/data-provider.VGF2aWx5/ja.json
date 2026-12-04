@@ -364,7 +364,7 @@
           "message": "何を検索するかを自然言語で指定します。Tavily は意味で検索するため、ここではキーワードの羅列よりも問いのほうが適しています。\n\n2 文字以上である必要があります。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.display_name": {
-          "source": "Search Depth",
+          "source": "Search depth",
           "message": "検索深度"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Tavily がクエリにどれだけ力を入れるかを指定し、応答時間とクレジットを網羅性と引き換えにします。`ultra-fast` と `fast` は 1 秒を大きく下回って応答します。`advanced` は各ページをより多く読んで並べ替えるもので、`chunks_per_source` が意味を持つ唯一の深さです。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.allowed-value.c3RyaW5nOnVsdHJhLWZhc3Q.display_name": {
-          "source": "Ultra Fast",
+          "source": "Ultra fast",
           "message": "超高速"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.allowed-value.c3RyaW5nOmZhc3Q.display_name": {
@@ -416,7 +416,7 @@
           "message": "金融"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "結果件数"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -448,7 +448,7 @@
           "message": "高度"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.display_name": {
-          "source": "Full Page Text",
+          "source": "Full page text",
           "message": "ページ全文"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.short_desc": {
@@ -464,11 +464,11 @@
           "message": "Markdown"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "プレーンテキスト"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
-          "source": "Chunks per Source",
+          "source": "Chunks per source",
           "message": "情報源あたりのチャンク数"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y2h1bmtzX3Blcl9zb3VyY2U.short_desc": {
@@ -492,23 +492,23 @@
           "message": "検索が現在からどこまで過去にさかのぼるか。固定の期間を指定する場合は代わりに `start_date` と `end_date` を使用してください。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Past Day",
+          "source": "Past day",
           "message": "過去 1 日"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Past Week",
+          "source": "Past week",
           "message": "過去 1 週間"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Past Month",
+          "source": "Past month",
           "message": "過去 1 か月"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Past Year",
+          "source": "Past year",
           "message": "過去 1 年"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Published Since",
+          "source": "Published since",
           "message": "公開日（以降）"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -520,7 +520,7 @@
           "message": "この日付以降に公開されたページのみを返します（`YYYY-MM-DD` 形式）。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZW5kX2RhdGU.display_name": {
-          "source": "Published Before",
+          "source": "Published before",
           "message": "公開日（以前）"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZW5kX2RhdGU.short_desc": {
@@ -532,7 +532,7 @@
           "message": "この日付以前に公開されたページのみを返します（`YYYY-MM-DD` 形式）。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5z.display_name": {
-          "source": "Include Domains",
+          "source": "Include domains",
           "message": "対象ドメイン"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5z.short_desc": {
@@ -544,7 +544,7 @@
           "message": "結果の取得元となりうるドメイン（最大 300 件）。これが検索を限定するのか、単にそれらのドメインを優先するのかは `include_domains_mode` が決めます。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "除外ドメイン"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -556,7 +556,7 @@
           "message": "結果を決して返さないドメイン（最大 150 件）。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.display_name": {
-          "source": "Domain Mode",
+          "source": "Domain mode",
           "message": "ドメインモード"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.short_desc": {
@@ -568,11 +568,11 @@
           "message": "`include_domains` を厳密な制限（`filter`）とするか、Tavily が関連度と併せて重み付けする優先指定（`boost`）とするか。少数のリストに厳密な制限をかけると何も返らないことがあり、ドメインを絞った検索が空になる原因は通常これです。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmZpbHRlcg.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "これらのドメインのみ"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmJvb3N0.display_name": {
-          "source": "Prefer These Domains",
+          "source": "Prefer these domains",
           "message": "これらのドメインを優先"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y291bnRyeQ.display_name": {
@@ -1264,7 +1264,7 @@
           "message": "この言語の結果を優先します。ISO 639-1 コード（`en`、`de`）または英語の言語名で指定します。順位を下げるのではなく他の言語を除外する場合は `filter_by_language` を設定してください。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X2xhbmd1YWdl.display_name": {
-          "source": "Only This Language",
+          "source": "Only this language",
           "message": "この言語のみ"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X2xhbmd1YWdl.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "`language` 以外の結果を、順位を下げるのではなく除外します。`language` が設定されていない場合は効果がありません。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhhY3RfbWF0Y2g.display_name": {
-          "source": "Exact Phrase",
+          "source": "Exact phrase",
           "message": "完全一致フレーズ"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhhY3RfbWF0Y2g.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "クエリ内の引用符で囲まれたフレーズが一字一句そのまま現れることを要求します。\n\n**クエリには引用符で囲まれたフレーズが含まれている必要があります**。例: `\"John Smith\" CEO`。含まれていない場合、Tavily はリクエストを拒否します。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.YXV0b19wYXJhbWV0ZXJz.display_name": {
-          "source": "Automatic Parameters",
+          "source": "Automatic parameters",
           "message": "自動パラメーター"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.YXV0b19wYXJhbWV0ZXJz.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "検索の深さやトピックなどのパラメーターを、クエリそのものから Tavily に推測させ、選ばれた内容をレスポンスの `auto_parameters` として報告させます。明示的に設定した値が引き続き優先されます。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2FmZV9zZWFyY2g.display_name": {
-          "source": "Safe Search",
+          "source": "Safe search",
           "message": "セーフサーチ"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2FmZV9zZWFyY2g.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "結果と併せて見つかった画像を `images` の一覧として返します。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9pbWFnZV9kZXNjcmlwdGlvbnM.display_name": {
-          "source": "Image Descriptions",
+          "source": "Image descriptions",
           "message": "画像の説明"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9pbWFnZV9kZXNjcmlwdGlvbnM.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "出典一覧を表示するために、各結果のファビコン URL を返します。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "クレジット消費"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "各ページのうちこのクエリに関連する部分だけを残し、ページ全体は残しません。長いページが、誰も求めていない部分でモデルのコンテキストウィンドウを埋めるのを防ぎます。"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.ZXh0cmFjdF9kZXB0aA.display_name": {
-          "source": "Extraction Depth",
+          "source": "Extraction depth",
           "message": "抽出の深さ"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.ZXh0cmFjdF9kZXB0aA.short_desc": {
@@ -1444,15 +1444,15 @@
           "message": "Markdown"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "プレーンテキスト"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.allowed-value.c3RyaW5nOmh0bWxfdGFncw.display_name": {
-          "source": "HTML Tags",
+          "source": "HTML tags",
           "message": "HTML タグ"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
-          "source": "Chunks per Source",
+          "source": "Chunks per source",
           "message": "情報源あたりのチャンク数"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Y2h1bmtzX3Blcl9zb3VyY2U.short_desc": {
@@ -1500,7 +1500,7 @@
           "message": "出典一覧を表示するために、各ページのファビコン URL を返します。"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "クレジット消費"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "どのページが必要かを自然言語で記述すると（「API リファレンスのページ」「価格に関するものすべて」など）、Tavily がどのリンクをたどるかを決めます。通常は以下のパスやドメインのパターンより狙いどおりに設定しやすく、それらと組み合わせることもできます。"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Depth",
+          "source": "Maximum depth",
           "message": "最大の深さ"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2RlcHRo.short_desc": {
@@ -1560,7 +1560,7 @@
           "message": "クロールが開始 URL から何リンク先まで進めるか（1〜5）。既定値は 1 で、開始 URL が直接リンクしているページだけを読み取ります。"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bGltaXQ.display_name": {
-          "source": "Page Limit",
+          "source": "Page limit",
           "message": "ページ数の上限"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bGltaXQ.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "合計で何ページ読み取るか。既定値は 50 です。これはクロールの費用の上限なので、深さや幅より先に設定してください。"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.YWxsb3dfZXh0ZXJuYWw.display_name": {
-          "source": "Follow External Links",
+          "source": "Follow external links",
           "message": "外部リンクをたどる"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.YWxsb3dfZXh0ZXJuYWw.short_desc": {
@@ -1584,7 +1584,7 @@
           "message": "クロールが開始サイトの外へ出るリンクをたどってよいか。既定値は `True` なので、1 つのサイトに留めたいクロールでは `False` に設定してください。"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2JyZWFkdGg.display_name": {
-          "source": "Maximum Breadth",
+          "source": "Maximum breadth",
           "message": "最大の幅"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2JyZWFkdGg.short_desc": {
@@ -1596,7 +1596,7 @@
           "message": "各ページから何本のリンクをたどるか（1〜500）。既定値は 20 です。"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X3BhdGhz.display_name": {
-          "source": "Only These Paths",
+          "source": "Only these paths",
           "message": "これらのパスのみ"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X3BhdGhz.short_desc": {
@@ -1608,7 +1608,7 @@
           "message": "ページを読み取る条件として URL のパスが一致しなければならない正規表現。例: `/docs/.*`。"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9wYXRocw.display_name": {
-          "source": "Exclude Paths",
+          "source": "Exclude paths",
           "message": "除外パス"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9wYXRocw.short_desc": {
@@ -1620,7 +1620,7 @@
           "message": "URL のパスによってページをクロールから除外する正規表現。"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X2RvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "これらのドメインのみ"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X2RvbWFpbnM.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "ページを読み取る条件としてドメインが一致しなければならない正規表現。例: `^docs\\.qore\\.org$`。"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "ドメインを除外"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "ドメインをクロールから除外する正規表現。"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXh0cmFjdF9kZXB0aA.display_name": {
-          "source": "Extraction Depth",
+          "source": "Extraction depth",
           "message": "抽出の深さ"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXh0cmFjdF9kZXB0aA.short_desc": {
@@ -1680,11 +1680,11 @@
           "message": "Markdown"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.Zm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "プレーンテキスト"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
-          "source": "Chunks per Page",
+          "source": "Chunks per page",
           "message": "ページあたりのチャンク数"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.Y2h1bmtzX3Blcl9zb3VyY2U.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "出典一覧を表示するために、各ページのファビコン URL を返します。"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "クレジット消費"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "どのページが必要かを自然言語で記述すると、Tavily がどのリンクをたどるかを決めます。"
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Depth",
+          "source": "Maximum depth",
           "message": "最大の深さ"
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2RlcHRo.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "マッピングが開始 URL から何リンク先まで進めるか（1〜5）。既定値は 1 です。"
         },
         "app.VGF2aWx5.action.bWFw.option.bGltaXQ.display_name": {
-          "source": "URL Limit",
+          "source": "URL limit",
           "message": "URL 数の上限"
         },
         "app.VGF2aWx5.action.bWFw.option.bGltaXQ.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "合計で何件の URL を返すか。既定値は 50 です。"
         },
         "app.VGF2aWx5.action.bWFw.option.YWxsb3dfZXh0ZXJuYWw.display_name": {
-          "source": "Follow External Links",
+          "source": "Follow external links",
           "message": "外部リンクをたどる"
         },
         "app.VGF2aWx5.action.bWFw.option.YWxsb3dfZXh0ZXJuYWw.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "マッピングが開始サイトの外へ出るリンクをたどってよいか。既定値は `True` なので、1 つのサイトに留めたいマッピングでは `False` に設定してください。"
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2JyZWFkdGg.display_name": {
-          "source": "Maximum Breadth",
+          "source": "Maximum breadth",
           "message": "最大の幅"
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2JyZWFkdGg.short_desc": {
@@ -1828,7 +1828,7 @@
           "message": "各ページから何本のリンクをたどるか（1〜500）。既定値は 20 です。"
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X3BhdGhz.display_name": {
-          "source": "Only These Paths",
+          "source": "Only these paths",
           "message": "これらのパスのみ"
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X3BhdGhz.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "URL を返す条件として URL のパスが一致しなければならない正規表現。"
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9wYXRocw.display_name": {
-          "source": "Exclude Paths",
+          "source": "Exclude paths",
           "message": "除外パス"
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9wYXRocw.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "パスによって URL を除外する正規表現。"
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X2RvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "これらのドメインのみ"
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X2RvbWFpbnM.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "URL を返す条件としてドメインが一致しなければならない正規表現。"
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "ドメインを除外"
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "マッピング全体にかけてよい時間（秒、10〜150）。既定値は 150 です。"
         },
         "app.VGF2aWx5.action.bWFw.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "クレジット消費"
         },
         "app.VGF2aWx5.action.bWFw.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Pro"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X2xlbmd0aA.display_name": {
-          "source": "Report Length",
+          "source": "Report length",
           "message": "レポートの長さ"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X2xlbmd0aA.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "必要な回答を記述した JSON スキーマ。これにより `content` は文章ではなく構造化データになります。人が読むレポートと、フローがそのまま扱える結果との違いです。"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.Y2l0YXRpb25fZm9ybWF0.display_name": {
-          "source": "Citation Format",
+          "source": "Citation format",
           "message": "引用形式"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.Y2l0YXRpb25fZm9ybWF0.short_desc": {
@@ -2012,7 +2012,7 @@
           "message": "シカゴ"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.aW5jbHVkZV9kb21haW5z.display_name": {
-          "source": "Preferred Domains",
+          "source": "Preferred domains",
           "message": "優先するドメイン"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.aW5jbHVkZV9kb21haW5z.short_desc": {
@@ -2024,7 +2024,7 @@
           "message": "エージェントが優先すべきドメイン。制限ではなく緩やかな優先指定で、最大 20 件です。"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Excluded Domains",
+          "source": "Excluded domains",
           "message": "除外するドメイン"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -2144,7 +2144,7 @@
           "message": "アカウントに対して行われたリクエストを新しい順に、呼び出したエンドポイント・費用・所要時間とともに一覧表示します。\n\n**クレジット消費を取得** で得たクレジットの合計が、ここで個々のリクエストに分解されます。`endpoints`、日付の範囲、あるいは `filter_by_api_key` で絞り込むと、このキー自身のリクエストだけを確認できます。"
         },
         "app.VGF2aWx5.action.bG9ncw.option.bGltaXQ.display_name": {
-          "source": "Entry Count",
+          "source": "Entry count",
           "message": "エントリ数"
         },
         "app.VGF2aWx5.action.bG9ncw.option.bGltaXQ.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "このプロジェクトのエントリのみを返します。\n\nTavily はプロジェクトを一覧するエンドポイントを公開していないため、ドロップダウンとしては提供できません。値は Tavily のダッシュボードから取得してください。"
         },
         "app.VGF2aWx5.action.bG9ncw.option.ZmlsdGVyX2J5X2FwaV9rZXk.display_name": {
-          "source": "This Key Only",
+          "source": "This key only",
           "message": "このキーのみ"
         },
         "app.VGF2aWx5.action.bG9ncw.option.ZmlsdGVyX2J5X2FwaV9rZXk.short_desc": {

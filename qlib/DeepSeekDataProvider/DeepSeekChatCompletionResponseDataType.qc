@@ -44,13 +44,13 @@ public class DeepSeekChatResponseMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "reasoning_content": {
-                "display_name": "Reasoning Content",
+                "display_name": "Reasoning content",
                 "desc": "Chain-of-thought reasoning emitted by DeepSeek reasoner models "
                     "(e.g. `deepseek-reasoner`).  Empty / not present for non-reasoner models.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "desc": "List of tool invocations emitted by the assistant, if any.",
                 "type": new ListDataType("DeepSeekChatToolCallList",
                     new DeepSeekChatToolCallDataType(), True),
@@ -89,13 +89,13 @@ public class DeepSeekChatChoiceDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "stop", "display_name": "Stop"},
                     <AllowedValueInfo>{"value": "length", "display_name": "Length"},
-                    <AllowedValueInfo>{"value": "content_filter", "display_name": "Content Filter"},
-                    <AllowedValueInfo>{"value": "tool_calls", "display_name": "Tool Calls"},
-                    <AllowedValueInfo>{"value": "insufficient_system_resource", "display_name": "Insufficient System Resource"},
+                    <AllowedValueInfo>{"value": "content_filter", "display_name": "Content filter"},
+                    <AllowedValueInfo>{"value": "tool_calls", "display_name": "Tool calls"},
+                    <AllowedValueInfo>{"value": "insufficient_system_resource", "display_name": "Insufficient system resource"},
                 ),
             },
             "logprobs": {
-                "display_name": "Log Probabilities",
+                "display_name": "Log probabilities",
                 "desc": "Per-token log-probability information (only returned when requested).",
                 "type": AbstractDataProviderTypeMap."*hash",
             },
@@ -115,12 +115,12 @@ public class DeepSeekUsageDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "prompt_tokens_details": {
-                "display_name": "Prompt Token Details",
+                "display_name": "Prompt token details",
                 "desc": "Prompt token breakdown including `cached_tokens`.",
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "completion_tokens_details": {
-                "display_name": "Completion Token Details",
+                "display_name": "Completion token details",
                 "desc": "Token breakdown including `reasoning_tokens`.",
                 "type": AbstractDataProviderTypeMap."*hash",
             },
@@ -140,13 +140,13 @@ public class DeepSeekUsageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "prompt_cache_hit_tokens": {
-                "display_name": "Prompt Cache Hit Tokens",
+                "display_name": "Prompt cache hit tokens",
                 "desc": "Number of prompt tokens served from DeepSeek's prompt cache (billed at "
                     "a discount).",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "prompt_cache_miss_tokens": {
-                "display_name": "Prompt Cache Miss Tokens",
+                "display_name": "Prompt cache miss tokens",
                 "desc": "Number of prompt tokens that missed the cache (billed at the full rate).",
                 "type": AbstractDataProviderTypeMap."*int",
             },
@@ -187,7 +187,7 @@ public class DeepSeekChatCompletionResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "system_fingerprint": {
-                "display_name": "System Fingerprint",
+                "display_name": "System fingerprint",
                 "desc": "An opaque identifier of the backend model+config combination that served "
                     "this request — useful when correlating outputs to a specific server version.",
                 "type": AbstractDataProviderTypeMap."*string",

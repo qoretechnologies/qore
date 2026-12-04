@@ -93,13 +93,13 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
                 "required": True,
             },
             "wsclient": <DataProviderOptionInfo>{
-                "display_name": "WebSocket Client",
+                "display_name": "WebSocket client",
                 "short_desc": "The DiscordWebSocketClient object",
                 "type": AbstractDataProviderType::get(new Type("DiscordWebSocketClient")),
                 "desc": "The DiscordWebSocketClient object",
             },
             "wsclient_options": <DataProviderOptionInfo>{
-                "display_name": "WebSocket Client Options",
+                "display_name": "WebSocket client options",
                 "short_desc": "Options to the DiscordWebSocketClient constructor",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the DiscordWebSocketClient constructor; only used if a DiscordWebSocketClient "

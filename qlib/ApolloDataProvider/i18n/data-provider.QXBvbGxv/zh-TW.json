@@ -388,7 +388,7 @@
           "message": "聯絡人的電子郵件地址"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.dGl0bGU.display_name": {
-          "source": "Job Title",
+          "source": "Job title",
           "message": "職稱"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.dGl0bGU.short_desc": {
@@ -396,7 +396,7 @@
           "message": "聯絡人職稱"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX25hbWU.display_name": {
-          "source": "Organization Name",
+          "source": "Organization name",
           "message": "組織名稱"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX25hbWU.short_desc": {
@@ -404,7 +404,7 @@
           "message": "公司名稱"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "電話號碼"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.short_desc": {
@@ -476,7 +476,7 @@
           "message": "聯絡人電子郵件地址"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.dGl0bGU.display_name": {
-          "source": "Job Title",
+          "source": "Job title",
           "message": "職稱"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.dGl0bGU.short_desc": {
@@ -484,7 +484,7 @@
           "message": "聯絡人職稱"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX25hbWU.display_name": {
-          "source": "Organization Name",
+          "source": "Organization name",
           "message": "組織名稱"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX25hbWU.short_desc": {
@@ -500,7 +500,7 @@
           "message": "負責人使用者 ID"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "電話號碼"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.short_desc": {
@@ -508,7 +508,7 @@
           "message": "聯絡人電話號碼"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.cHJlc2VudF9yYXdfYWRkcmVzcw.display_name": {
-          "source": "Present Address",
+          "source": "Present address",
           "message": "目前地址"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.cHJlc2VudF9yYXdfYWRkcmVzcw.short_desc": {
@@ -800,7 +800,7 @@
           "message": "交易金額"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWRlYWw.option.Y2xvc2VkX2RhdGU.display_name": {
-          "source": "Close Date",
+          "source": "Close date",
           "message": "關閉日期"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWRlYWw.option.Y2xvc2VkX2RhdGU.short_desc": {
@@ -884,7 +884,7 @@
           "message": "交易金額"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWRlYWw.option.Y2xvc2VkX2RhdGU.display_name": {
-          "source": "Close Date",
+          "source": "Close date",
           "message": "關閉日期"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWRlYWw.option.Y2xvc2VkX2RhdGU.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "人員姓氏"
         },
         "app.QXBvbGxv.action.ZW5yaWNoLXBlcnNvbg.option.b3JnYW5pemF0aW9uX25hbWU.display_name": {
-          "source": "Organization Name",
+          "source": "Organization name",
           "message": "組織名稱"
         },
         "app.QXBvbGxv.action.ZW5yaWNoLXBlcnNvbg.option.b3JnYW5pemF0aW9uX25hbWU.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "搜尋 Apollo 包含超過 2.1 億人員的全球資料庫"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.option.cGVyc29uX3RpdGxlcw.display_name": {
-          "source": "Job Titles",
+          "source": "Job titles",
           "message": "職稱"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.option.cGVyc29uX3RpdGxlcw.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "搜尋關鍵字"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.option.b3JnYW5pemF0aW9uX2RvbWFpbnM.display_name": {
-          "source": "Organization Domains",
+          "source": "Organization domains",
           "message": "組織網域"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.option.b3JnYW5pemF0aW9uX2RvbWFpbnM.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "按地點篩選"
         },
         "app.QXBvbGxv.action.c2VhcmNoLW9yZ2FuaXphdGlvbnM.option.b3JnYW5pemF0aW9uX251bV9lbXBsb3llZXNfcmFuZ2Vz.display_name": {
-          "source": "Employee Ranges",
+          "source": "Employee ranges",
           "message": "員工範圍"
         },
         "app.QXBvbGxv.action.c2VhcmNoLW9yZ2FuaXphdGlvbnM.option.b3JnYW5pemF0aW9uX251bV9lbXBsb3llZXNfcmFuZ2Vz.short_desc": {

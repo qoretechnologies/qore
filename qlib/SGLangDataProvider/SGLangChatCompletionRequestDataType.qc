@@ -30,7 +30,7 @@ public class SGLangChatToolCallDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "id": {
-                "display_name": "Tool Call ID",
+                "display_name": "Tool call ID",
                 "short_desc": "Unique identifier for the tool call",
                 "desc": "Unique identifier for this tool call.  The same `id` must be echoed back in "
                     "the corresponding `tool` role message that returns the tool's result.",
@@ -45,7 +45,7 @@ public class SGLangChatToolCallDataType inherits HashDataType {
                 "example_value": "function",
             },
             "function": {
-                "display_name": "Function Call",
+                "display_name": "Function call",
                 "short_desc": "Function name and JSON-encoded arguments",
                 "desc": "Hash with `name` (string) and `arguments` (JSON-encoded string) describing the "
                     "function the model wants to invoke.",
@@ -102,14 +102,14 @@ public class SGLangChatMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_call_id": {
-                "display_name": "Tool Call ID",
+                "display_name": "Tool call ID",
                 "short_desc": "ID of the tool call this message responds to",
                 "desc": "Required when `role` is `tool` — identifies which of the preceding assistant "
                     "message's `tool_calls` this message is returning the result for.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "short_desc": "Tool invocations emitted by the assistant",
                 "desc": "List of tool calls emitted by the assistant.  Present only on assistant "
                     "messages that chose to invoke a tool.",
@@ -229,21 +229,21 @@ public class SGLangChatCompletionRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "frequency_penalty": {
-                "display_name": "Frequency Penalty",
+                "display_name": "Frequency penalty",
                 "short_desc": "Penalize repeated tokens proportional to their frequency",
                 "desc": "Penalizes tokens based on how often they have already appeared in the output. "
                     "Range `-2.0` to `2.0`.  Positive values reduce verbatim repetition.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "presence_penalty": {
-                "display_name": "Presence Penalty",
+                "display_name": "Presence penalty",
                 "short_desc": "Penalize any token that has already appeared",
                 "desc": "Penalizes tokens that have already appeared in the output, regardless of "
                     "frequency.  Range `-2.0` to `2.0`.  Positive values encourage topic diversity.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "stop": {
-                "display_name": "Stop Sequences",
+                "display_name": "Stop sequences",
                 "short_desc": "String or list of strings; generation halts when emitted",
                 "desc": "One or more stop sequences.  Generation halts as soon as the model emits "
                     "any of them.  Can be a single string or a list of strings.\n\n"
@@ -276,7 +276,7 @@ public class SGLangChatCompletionRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "tool_choice": {
-                "display_name": "Tool Choice",
+                "display_name": "Tool choice",
                 "short_desc": "Whether and which tool the model must invoke",
                 "desc": "Controls tool invocation.\n\n"
                     "- `none` — never call a tool (text-only reply)\n"

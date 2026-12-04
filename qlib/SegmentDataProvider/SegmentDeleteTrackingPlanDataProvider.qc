@@ -31,7 +31,7 @@ public class SegmentDeleteTrackingPlanRequestDataType inherits HashDataType {
         const Fields = {
             "trackingPlanId": {
                 "type": StringType,
-                "display_name": "Tracking Plan ID",
+                "display_name": "Tracking plan ID",
                 "short_desc": "The tracking plan ID to delete",
                 "desc": "The unique Segment tracking plan ID to delete",
                 "required": True,

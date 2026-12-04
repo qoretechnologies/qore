@@ -40,7 +40,7 @@
           "message": "La cassetta postale in cui cercare; la cassetta postale viene selezionata prima dell'esecuzione della ricerca"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Criteri di ricerca"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Un set di caratteri facoltativo per i criteri di ricerca; necessario solo quando i criteri contengono testo non ASCII"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.display_name": {
-          "source": "Read Only?",
+          "source": "Read only?",
           "message": "Sola lettura?"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.short_desc": {
@@ -112,7 +112,7 @@
           "message": "L'UID del messaggio da recuperare, come restituito da una ricerca"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Contrassegnare come visto?"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.short_desc": {
@@ -160,7 +160,7 @@
           "message": "L'UID del messaggio contenente la parte"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.display_name": {
-          "source": "MIME Part",
+          "source": "MIME part",
           "message": "Parte MIME"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Il nome di riferimento; normalmente lasciato vuoto"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.display_name": {
-          "source": "Subscribed Only?",
+          "source": "Subscribed only?",
           "message": "Solo iscritte?"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Sposta o copia i messaggi in un'altra cassetta postale.\n\nLo spostamento della posta elaborata in una cassetta postale di archivio mantiene ridotte le dimensioni della cassetta postale di lavoro e rende evidente ciò che è già stato gestito. I server privi della funzionalità `MOVE` vengono gestiti con la sequenza equivalente di copia ed eliminazione"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.display_name": {
-          "source": "Source Mailbox",
+          "source": "Source mailbox",
           "message": "Cassetta postale di origine"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.short_desc": {
@@ -340,7 +340,7 @@
           "message": "Gli UID dei messaggi da spostare"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.display_name": {
-          "source": "Target Mailbox",
+          "source": "Target mailbox",
           "message": "Cassetta postale di destinazione"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.short_desc": {
@@ -352,7 +352,7 @@
           "message": "La cassetta postale in cui spostare i messaggi; deve già esistere"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.display_name": {
-          "source": "Copy Only?",
+          "source": "Copy only?",
           "message": "Solo copia?"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.short_desc": {
@@ -448,7 +448,7 @@
           "message": "La cassetta postale da monitorare per nuovi messaggi"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Criteri di ricerca"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Frequenza con cui verificare la presenza di nuovi messaggi, in secondi.\n\nSui server che supportano `IDLE`, questo limita solo il tempo di attesa della connessione prima di un nuovo controllo; la nuova posta viene comunque segnalata non appena il server la invia"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Contrassegnare come visto?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Imposta il flag `\\Seen` su ciascun messaggio segnalato.\n\nUtile con un criterio `UNSEEN` in modo che un messaggio non venga riconsiderato dopo essere stato gestito"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Eliminare i messaggi?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "La cassetta postale da monitorare per nuovi messaggi"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Criteri di ricerca"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Frequenza con cui verificare la presenza di nuovi messaggi, in secondi.\n\nSui server che supportano `IDLE`, questo limita solo il tempo di attesa della connessione prima di un nuovo controllo; la nuova posta viene comunque segnalata non appena il server la invia"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Contrassegnare come visto?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Imposta il flag `\\Seen` su ciascun messaggio segnalato.\n\nUtile con un criterio `UNSEEN` in modo che un messaggio non venga riconsiderato dopo essere stato gestito"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Eliminare i messaggi?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Contrassegna ciascun messaggio segnalato con `\\Deleted` ed eseguine l'epurazione una volta generato il relativo evento.\n\n**Questa operazione rimuove la posta dal server in modo permanente**; preferisci `mark_seen` o lo spostamento in un'altra cassetta postale, a meno che la cassetta postale non sia una coda destinata a essere svuotata.\n\nIl messaggio viene epurato non appena il relativo evento viene **generato**, il che non equivale al fatto che il consumer lo abbia **elaborato**. Se la generazione dell'evento genera un'eccezione, il messaggio rimane al suo posto per il passaggio successivo, ma un consumer che riceve l'evento e poi fallisce, va in timeout o viene riavviato durante l'elaborazione ha già perso l'unica copia. Per un carico di lavoro che non deve perdere il messaggio di origine, lascia questa opzione deselezionata e intervieni dal consumer una volta completata l'elaborazione: ogni evento include il proprio `uid`, e le azioni `set-flags` e `move-messages` lo accettano"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "Pattern file allegato"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Un pattern facoltativo per il nome del file (glob) per l'abbinamento degli allegati.\n\nSe non impostato, viene segnalato ogni allegato; se impostato, vengono segnalati solo gli allegati il cui nome corrisponde, consentendo di limitare una cassetta postale con contenuti misti ai soli file di interesse (es.: `*.csv`)"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Pattern Case?",
+          "source": "Ignore pattern case?",
           "message": "Ignorare maiuscole/minuscole nel pattern?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Trova la corrispondenza del pattern del nome file senza distinguere tra maiuscole e minuscole; ignorato quando `attachment_glob` non è impostato"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachment Data?",
+          "source": "Retrieve attachment data?",
           "message": "Recuperare i dati dell'allegato?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {

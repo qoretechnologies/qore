@@ -53,13 +53,13 @@ public class LinearCycleDataType inherits HashDataType {
             },
             "startsAt": {
                 "type": DateOrNothingType,
-                "display_name": "Starts At",
+                "display_name": "Starts at",
                 "short_desc": "When the cycle starts",
                 "desc": "The start date of the cycle",
             },
             "endsAt": {
                 "type": DateOrNothingType,
-                "display_name": "Ends At",
+                "display_name": "Ends at",
                 "short_desc": "When the cycle ends",
                 "desc": "The end date of the cycle",
             },
@@ -111,14 +111,14 @@ public class LinearCycleCreateDataType inherits HashDataType {
             },
             "startsAt": {
                 "type": StringOrNothingType,
-                "display_name": "Starts At",
+                "display_name": "Starts at",
                 "short_desc": "When the cycle starts",
                 "desc": "The start date of the cycle (ISO 8601 format)",
                 "example_value": "2025-01-15T00:00:00Z",
             },
             "endsAt": {
                 "type": StringOrNothingType,
-                "display_name": "Ends At",
+                "display_name": "Ends at",
                 "short_desc": "When the cycle ends",
                 "desc": "The end date of the cycle (ISO 8601 format)",
                 "example_value": "2025-01-29T00:00:00Z",

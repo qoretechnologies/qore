@@ -352,7 +352,7 @@
           "message": "Übermittelt ein Dokument an [Unstructured.io](https://unstructured.io) und gibt es als Liste typisierter Elemente zurück — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` und so weiter — jeweils mit eigenen Metadaten.\n\nDies ist die Aktion für **PDFs, Office-Dokumente, Bilder und E-Mails** sowie jedes andere von Unstructured unterstützte Format; für bereits als Text vorliegende Inhalte verwenden Sie `partition-text`.\n\n**Typische Anwendungen**:\n- Ein Dokumentarchiv in Datensätze überführen, die eine RAG-Pipeline indizieren kann, wobei `chunking_strategy` direkt abrufgerechte Chunks erzeugt\n- Tabellen mit `pdf_infer_table_structure` als HTML aus Berichten extrahieren\n- Scans und Fotografien mit den Strategien `ocr_only` oder `hi_res` lesen\n\nGeben Sie das Dokument entweder direkt als `file_data` oder über `file_path` an."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.short_desc": {
@@ -420,19 +420,19 @@
           "message": "Schnell"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmhpX3Jlcw.display_name": {
-          "source": "Hi-Res",
+          "source": "Hi-res",
           "message": "Hohe Auflösung"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9jcl9vbmx5.display_name": {
-          "source": "OCR Only",
+          "source": "OCR only",
           "message": "Nur OCR"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9kX29ubHk.display_name": {
-          "source": "Object Detection Only",
+          "source": "Object detection only",
           "message": "Nur Objekterkennung"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOnZsbQ.display_name": {
-          "source": "Vision Language Model",
+          "source": "Vision language model",
           "message": "Vision-Language-Modell"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
@@ -448,7 +448,7 @@
           "message": "MIME-Typ des Dokumentinhalts in der Form `type/subtype`.\n\nUnstructured entscheidet damit, wie die Eingabe geparst wird; die Angabe ist deshalb für jedes Textformat mit Struktur wichtig.  Als `text/plain` übermittelter Inhalt wird nicht auf Markup geparst: HTML wird als ein einzelnes Element mit dem rohen Markup zurückgegeben, und Markdown behält seine `#`- und `-`-Zeichen im Elementtext."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.display_name": {
-          "source": "Chunking Strategy",
+          "source": "Chunking strategy",
           "message": "Chunking-Strategie"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.short_desc": {
@@ -464,15 +464,15 @@
           "message": "Einfach"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3RpdGxl.display_name": {
-          "source": "By Title",
+          "source": "By title",
           "message": "Nach Titel"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3BhZ2U.display_name": {
-          "source": "By Page",
+          "source": "By page",
           "message": "Nach Seite"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3NpbWlsYXJpdHk.display_name": {
-          "source": "By Similarity",
+          "source": "By similarity",
           "message": "Nach Ähnlichkeit"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bGFuZ3VhZ2Vz.display_name": {
@@ -500,7 +500,7 @@
           "message": "Bei `True` enthält jedes Element sein Begrenzungsrechteck in `metadata.coordinates`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.display_name": {
-          "source": "Extract Image Block Types",
+          "source": "Extract image block types",
           "message": "Bildblocktypen extrahieren"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.short_desc": {
@@ -512,7 +512,7 @@
           "message": "Elementtypen, die als Bilder extrahiert und Base64-kodiert in `metadata.image_base64` zurückgegeben werden.\n\nDamit lassen sich Abbildungen und Tabellen erhalten, deren Bedeutung keine Textextraktion wiedergewinnen kann — Diagramme, Schaubilder, gescannte Tabellen — zusätzlich zum Text."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.display_name": {
-          "source": "Include Page Breaks",
+          "source": "Include page breaks",
           "message": "Seitenumbrüche einschließen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.short_desc": {
@@ -524,7 +524,7 @@
           "message": "Bei `True` wird an jeder Seitengrenze ein `PageBreak`-Element ausgegeben."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.display_name": {
-          "source": "Starting Page Number",
+          "source": "Starting page number",
           "message": "Erste Seitennummer"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Seitennummer, die der ersten Seite des übermittelten Dokuments zugewiesen wird.  Setzen Sie sie, wenn Sie einen Ausschnitt eines größeren Dokuments übermitteln, damit `metadata.page_number` korrekt bleibt."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dW5pcXVlX2VsZW1lbnRfaWRz.display_name": {
-          "source": "Unique Element IDs",
+          "source": "Unique element IDs",
           "message": "Eindeutige Element-IDs"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dW5pcXVlX2VsZW1lbnRfaWRz.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Bei `True` erhält jedes Element eine UUID.  Standardmäßig ist die ID ein Hash des Elementtexts, sodass identischer Text identische IDs ergibt."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.display_name": {
-          "source": "Infer PDF Table Structure",
+          "source": "Infer PDF table structure",
           "message": "PDF-Tabellenstruktur ableiten"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Bei `True` (Standard der API) enthalten `Table`-Elemente aus PDFs eine HTML-Darstellung der Tabelle in `metadata.text_as_html`.  Erfordert die Strategie `hi_res`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.display_name": {
-          "source": "Skip Table Inference For",
+          "source": "Skip table inference for",
           "message": "Tabellenableitung überspringen für"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.short_desc": {
@@ -572,7 +572,7 @@
           "message": "Dokumenttypen, für die die Tabellenextraktion übersprungen wird, zum Beispiel `pdf`, `jpg` oder `heic`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aGlfcmVzX21vZGVsX25hbWU.display_name": {
-          "source": "Hi-Res Model Name",
+          "source": "Hi-res model name",
           "message": "Name des Hi-Res-Modells"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aGlfcmVzX21vZGVsX25hbWU.short_desc": {
@@ -584,7 +584,7 @@
           "message": "Name des Layout-Inferenzmodells, das verwendet wird, wenn `strategy` gleich `hi_res` ist."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVsX3Byb3ZpZGVy.display_name": {
-          "source": "VLM Provider",
+          "source": "VLM provider",
           "message": "VLM-Anbieter"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVsX3Byb3ZpZGVy.short_desc": {
@@ -624,7 +624,7 @@
           "message": "Azure OpenAI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVs.display_name": {
-          "source": "VLM Model",
+          "source": "VLM model",
           "message": "VLM-Modell"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVs.short_desc": {
@@ -636,7 +636,7 @@
           "message": "Vision-Language-Modell, das verwendet wird, wenn `strategy` gleich `vlm` ist; es muss bei `vlm_model_provider` verfügbar sein."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.eG1sX2tlZXBfdGFncw.display_name": {
-          "source": "Keep XML Tags",
+          "source": "Keep XML tags",
           "message": "XML-Tags beibehalten"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.eG1sX2tlZXBfdGFncw.short_desc": {
@@ -648,7 +648,7 @@
           "message": "Bei `True` bleiben XML-Tags im extrahierten Text erhalten, statt entfernt zu werden."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.display_name": {
-          "source": "Include Slide Notes",
+          "source": "Include slide notes",
           "message": "Folienkommentare einschließen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Bei `True` (Standard der API) werden Referentennotizen in PPTX-Dokumenten zusammen mit den Folien partitioniert."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Text Encoding",
+          "source": "Text encoding",
           "message": "Textkodierung"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -672,7 +672,7 @@
           "message": "Zeichenkodierung, mit der der Dokumenttext dekodiert wird; Standard ist `utf-8`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bWF4X2NoYXJhY3RlcnM.display_name": {
-          "source": "Maximum Chunk Size",
+          "source": "Maximum chunk size",
           "message": "Maximale Chunk-Größe"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bWF4X2NoYXJhY3RlcnM.short_desc": {
@@ -684,7 +684,7 @@
           "message": "Harte Höchstzahl an Zeichen in einem Chunk; ein größeres Element wird aufgeteilt.  Gilt nur, wenn `chunking_strategy` gesetzt ist."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bmV3X2FmdGVyX25fY2hhcnM.display_name": {
-          "source": "Soft Chunk Size",
+          "source": "Soft chunk size",
           "message": "Weiche Chunk-Größe"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bmV3X2FmdGVyX25fY2hhcnM.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Weiches Maximum: Ein Chunk wird geschlossen, sobald er diese Länge erreicht, ohne das Element aufzuteilen, das die Grenze überschreitet.  Gilt nur, wenn `chunking_strategy` gesetzt ist."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.display_name": {
-          "source": "Combine Under N Characters",
+          "source": "Combine under N characters",
           "message": "Zusammenfassen unter N Zeichen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.short_desc": {
@@ -708,7 +708,7 @@
           "message": "Aufeinanderfolgende Chunks werden zusammengeführt, bis sie diese Länge erreichen, damit ein kurzer Abschnitt nicht zu einem eigenen Chunk wird.  Gilt nur, wenn `chunking_strategy` gesetzt ist."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "Chunk-Überlappung"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcA.short_desc": {
@@ -720,7 +720,7 @@
           "message": "Anzahl der Zeichen, die vom Ende eines Chunks übernommen und dem nächsten vorangestellt werden, damit an einer Chunk-Grenze kein Kontext verloren geht.  Standardmäßig gilt dies nur für Chunks, die durch Aufteilen eines übergroßen Elements entstehen; siehe `overlap_all`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcF9hbGw.display_name": {
-          "source": "Overlap All Chunks",
+          "source": "Overlap all chunks",
           "message": "Alle Chunks überlappen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcF9hbGw.short_desc": {
@@ -732,7 +732,7 @@
           "message": "Bei `True` wird `overlap` zwischen allen benachbarten Chunk-Paaren angewendet, nicht nur bei jenen, die durch Aufteilen eines übergroßen Elements entstehen."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bXVsdGlwYWdlX3NlY3Rpb25z.display_name": {
-          "source": "Multipage Sections",
+          "source": "Multipage sections",
           "message": "Seitenübergreifende Abschnitte"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bXVsdGlwYWdlX3NlY3Rpb25z.short_desc": {
@@ -744,7 +744,7 @@
           "message": "Bei `True` (Standard der API) darf sich ein Chunk über mehr als eine Seite erstrecken."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.display_name": {
-          "source": "Include Original Elements",
+          "source": "Include original elements",
           "message": "Ursprungselemente einschließen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.short_desc": {
@@ -756,7 +756,7 @@
           "message": "Bei `True` (Standard der API) führt jeder Chunk die Elemente, aus denen er zusammengesetzt wurde, in `metadata.orig_elements` mit."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.display_name": {
-          "source": "Similarity Threshold",
+          "source": "Similarity threshold",
           "message": "Ähnlichkeitsschwelle"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.short_desc": {
@@ -768,7 +768,7 @@
           "message": "Wert zwischen `0.0` und `1.0`, der die Mindestähnlichkeit angibt, die zwei Elemente aufweisen müssen, um im selben Chunk zu landen.  Gilt nur, wenn `chunking_strategy` gleich `by_similarity` ist."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF90YWJsZV9jaHVua2luZw.display_name": {
-          "source": "Skip Table Chunking",
+          "source": "Skip table chunking",
           "message": "Tabellen-Chunking überspringen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF90YWJsZV9jaHVua2luZw.short_desc": {
@@ -836,19 +836,19 @@
           "message": "Schnell"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmhpX3Jlcw.display_name": {
-          "source": "Hi-Res",
+          "source": "Hi-res",
           "message": "Hi-Res"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9jcl9vbmx5.display_name": {
-          "source": "OCR Only",
+          "source": "OCR only",
           "message": "Nur OCR"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9kX29ubHk.display_name": {
-          "source": "Object Detection Only",
+          "source": "Object detection only",
           "message": "Nur Objekterkennung"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOnZsbQ.display_name": {
-          "source": "Vision Language Model",
+          "source": "Vision language model",
           "message": "Vision-Language-Modell"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29udGVudF90eXBl.display_name": {
@@ -864,7 +864,7 @@
           "message": "MIME-Typ des Dokumentinhalts in der Form `type/subtype`.\n\nUnstructured entscheidet damit, wie die Eingabe geparst wird; die Angabe ist deshalb für jedes Textformat mit Struktur wichtig.  Als `text/plain` übermittelter Inhalt wird nicht auf Markup geparst: HTML wird als ein einzelnes Element mit dem rohen Markup zurückgegeben, und Markdown behält seine `#`- und `-`-Zeichen im Elementtext."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.display_name": {
-          "source": "Chunking Strategy",
+          "source": "Chunking strategy",
           "message": "Chunking-Strategie"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.short_desc": {
@@ -880,15 +880,15 @@
           "message": "Basic"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3RpdGxl.display_name": {
-          "source": "By Title",
+          "source": "By title",
           "message": "Nach Titel"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3BhZ2U.display_name": {
-          "source": "By Page",
+          "source": "By page",
           "message": "Nach Seite"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3NpbWlsYXJpdHk.display_name": {
-          "source": "By Similarity",
+          "source": "By similarity",
           "message": "Nach Ähnlichkeit"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bGFuZ3VhZ2Vz.display_name": {
@@ -916,7 +916,7 @@
           "message": "Bei `True` enthält jedes Element sein Begrenzungsrechteck in `metadata.coordinates`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.display_name": {
-          "source": "Extract Image Block Types",
+          "source": "Extract image block types",
           "message": "Bildblocktypen extrahieren"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Elementtypen, die als Bilder extrahiert und Base64-kodiert in `metadata.image_base64` zurückgegeben werden.\n\nDamit lassen sich Abbildungen und Tabellen erhalten, deren Bedeutung keine Textextraktion wiedergewinnen kann — Diagramme, Schaubilder, gescannte Tabellen — zusätzlich zum Text."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.display_name": {
-          "source": "Include Page Breaks",
+          "source": "Include page breaks",
           "message": "Seitenumbrüche einschließen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Bei `True` wird an jeder Seitengrenze ein `PageBreak`-Element ausgegeben."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.display_name": {
-          "source": "Starting Page Number",
+          "source": "Starting page number",
           "message": "Erste Seitennummer"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Seitennummer, die der ersten Seite des übermittelten Dokuments zugewiesen wird.  Setzen Sie sie, wenn Sie einen Ausschnitt eines größeren Dokuments übermitteln, damit `metadata.page_number` korrekt bleibt."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dW5pcXVlX2VsZW1lbnRfaWRz.display_name": {
-          "source": "Unique Element IDs",
+          "source": "Unique element IDs",
           "message": "Eindeutige Element-IDs"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dW5pcXVlX2VsZW1lbnRfaWRz.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Bei `True` erhält jedes Element eine UUID.  Standardmäßig ist die ID ein Hash des Elementtexts, sodass identischer Text identische IDs ergibt."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.display_name": {
-          "source": "Infer PDF Table Structure",
+          "source": "Infer PDF table structure",
           "message": "PDF-Tabellenstruktur ableiten"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.short_desc": {
@@ -976,7 +976,7 @@
           "message": "Bei `True` (Standard der API) enthalten `Table`-Elemente aus PDFs eine HTML-Darstellung der Tabelle in `metadata.text_as_html`.  Erfordert die Strategie `hi_res`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.display_name": {
-          "source": "Skip Table Inference For",
+          "source": "Skip table inference for",
           "message": "Tabellenableitung überspringen für"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.short_desc": {
@@ -988,7 +988,7 @@
           "message": "Dokumenttypen, für die die Tabellenextraktion übersprungen wird, zum Beispiel `pdf`, `jpg` oder `heic`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aGlfcmVzX21vZGVsX25hbWU.display_name": {
-          "source": "Hi-Res Model Name",
+          "source": "Hi-res model name",
           "message": "Name des Hi-Res-Modells"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aGlfcmVzX21vZGVsX25hbWU.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Name des Layout-Inferenzmodells, das verwendet wird, wenn `strategy` gleich `hi_res` ist."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVsX3Byb3ZpZGVy.display_name": {
-          "source": "VLM Provider",
+          "source": "VLM provider",
           "message": "VLM-Anbieter"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVsX3Byb3ZpZGVy.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Azure OpenAI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVs.display_name": {
-          "source": "VLM Model",
+          "source": "VLM model",
           "message": "VLM-Modell"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVs.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "Vision-Language-Modell, das verwendet wird, wenn `strategy` gleich `vlm` ist; es muss bei `vlm_model_provider` verfügbar sein."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.eG1sX2tlZXBfdGFncw.display_name": {
-          "source": "Keep XML Tags",
+          "source": "Keep XML tags",
           "message": "XML-Tags beibehalten"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.eG1sX2tlZXBfdGFncw.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "Bei `True` bleiben XML-Tags im extrahierten Text erhalten, statt entfernt zu werden."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.display_name": {
-          "source": "Include Slide Notes",
+          "source": "Include slide notes",
           "message": "Folienkommentare einschließen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "Bei `True` (Standard der API) werden Referentennotizen in PPTX-Dokumenten zusammen mit den Folien partitioniert."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Text Encoding",
+          "source": "Text encoding",
           "message": "Textkodierung"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZW5jb2Rpbmc.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "Zeichenkodierung, mit der der Dokumenttext dekodiert wird; Standard ist `utf-8`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bWF4X2NoYXJhY3RlcnM.display_name": {
-          "source": "Maximum Chunk Size",
+          "source": "Maximum chunk size",
           "message": "Maximale Chunk-Größe"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bWF4X2NoYXJhY3RlcnM.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "Harte Höchstzahl an Zeichen in einem Chunk; ein größeres Element wird aufgeteilt.  Gilt nur, wenn `chunking_strategy` gesetzt ist."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bmV3X2FmdGVyX25fY2hhcnM.display_name": {
-          "source": "Soft Chunk Size",
+          "source": "Soft chunk size",
           "message": "Weiche Chunk-Größe"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bmV3X2FmdGVyX25fY2hhcnM.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "Weiches Maximum: Ein Chunk wird geschlossen, sobald er diese Länge erreicht, ohne das Element aufzuteilen, das die Grenze überschreitet.  Gilt nur, wenn `chunking_strategy` gesetzt ist."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.display_name": {
-          "source": "Combine Under N Characters",
+          "source": "Combine under N characters",
           "message": "Zusammenfassen unter N Zeichen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "Aufeinanderfolgende Chunks werden zusammengeführt, bis sie diese Länge erreichen, damit ein kurzer Abschnitt nicht zu einem eigenen Chunk wird.  Gilt nur, wenn `chunking_strategy` gesetzt ist."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "Chunk-Überlappung"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcA.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "Anzahl der Zeichen, die vom Ende eines Chunks übernommen und dem nächsten vorangestellt werden, damit an einer Chunk-Grenze kein Kontext verloren geht.  Standardmäßig gilt dies nur für Chunks, die durch Aufteilen eines übergroßen Elements entstehen; siehe `overlap_all`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcF9hbGw.display_name": {
-          "source": "Overlap All Chunks",
+          "source": "Overlap all chunks",
           "message": "Alle Chunks überlappen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcF9hbGw.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Bei `True` wird `overlap` zwischen allen benachbarten Chunk-Paaren angewendet, nicht nur bei jenen, die durch Aufteilen eines übergroßen Elements entstehen."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bXVsdGlwYWdlX3NlY3Rpb25z.display_name": {
-          "source": "Multipage Sections",
+          "source": "Multipage sections",
           "message": "Seitenübergreifende Abschnitte"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bXVsdGlwYWdlX3NlY3Rpb25z.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "Bei `True` (Standard der API) darf sich ein Chunk über mehr als eine Seite erstrecken."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.display_name": {
-          "source": "Include Original Elements",
+          "source": "Include original elements",
           "message": "Ursprungselemente einschließen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "Bei `True` (Standard der API) führt jeder Chunk die Elemente, aus denen er zusammengesetzt wurde, in `metadata.orig_elements` mit."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.display_name": {
-          "source": "Similarity Threshold",
+          "source": "Similarity threshold",
           "message": "Ähnlichkeitsschwelle"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "Wert zwischen `0.0` und `1.0`, der die Mindestähnlichkeit angibt, die zwei Elemente aufweisen müssen, um im selben Chunk zu landen.  Gilt nur, wenn `chunking_strategy` gleich `by_similarity` ist."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.display_name": {
-          "source": "Skip Table Chunking",
+          "source": "Skip table chunking",
           "message": "Tabellen-Chunking überspringen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Inaktiv"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Quellkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c291cmNlX2lk.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "Nur Workflows zurückgeben, die aus diesem Quellkonnektor lesen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Zielkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "Nur Workflows zurückgeben, die in diesen Zielkonnektor schreiben"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.Y3JlYXRlZF9zaW5jZQ.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Erstellt seit"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.Y3JlYXRlZF9zaW5jZQ.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "Die Anzahl der Workflows, die pro Seite zurückgegeben werden"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGFnX25vZGVfY29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Node Configuration ID",
+          "source": "Node configuration ID",
           "message": "Knotenkonfigurations-ID"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGFnX25vZGVfY29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "Nur Workflows zurückgeben, die diese Knotenkonfiguration verwenden.\n\nUnstructured veröffentlicht keine Liste der Knotenkonfigurationen, daher muss dieser Wert aus einem Workflow stammen, der sie bereits verwendet — aus den `workflow_nodes` eines von **Get Workflow** zurückgegebenen Workflows."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c2hvd19vbmx5X3NvZnRfZGVsZXRlZA.display_name": {
-          "source": "Only Deleted",
+          "source": "Only deleted",
           "message": "Nur gelöschte"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c2hvd19vbmx5X3NvZnRfZGVsZXRlZA.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Ein Name für den Workflow"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.display_name": {
-          "source": "Workflow Type",
+          "source": "Workflow type",
           "message": "Workflow-Typ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "Benutzerdefiniert"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Quellkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c291cmNlX2lk.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Der Konnektor, aus dem Dokumente gelesen werden"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Zielkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "Wie oft der Workflow von selbst läuft.  Lassen Sie das Feld leer für einen Workflow, der nur läuft, wenn er ausdrücklich ausgeführt wird."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IDE1IG1pbnV0ZXM.display_name": {
-          "source": "Every 15 Minutes",
+          "source": "Every 15 minutes",
           "message": "Alle 15 Minuten"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IGhvdXI.display_name": {
@@ -1580,7 +1580,7 @@
           "message": "Stündlich"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IDYgaG91cnM.display_name": {
-          "source": "Every 6 Hours",
+          "source": "Every 6 hours",
           "message": "Alle 6 Stunden"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmRhaWx5.display_name": {
@@ -1604,7 +1604,7 @@
           "message": "Die Workflow-Vorlage, aus der aufgebaut wird"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfbm9kZXM.display_name": {
-          "source": "Processing Nodes",
+          "source": "Processing nodes",
           "message": "Verarbeitungsknoten"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfbm9kZXM.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Typ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.cmVwcm9jZXNzX2FsbA.display_name": {
-          "source": "Reprocess All",
+          "source": "Reprocess all",
           "message": "Alles neu verarbeiten"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.cmVwcm9jZXNzX2FsbA.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "Dokumente erneut verarbeiten, die bereits verarbeitet wurden"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "Stabiler Schlüssel"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.a2V5.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "Name"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Quellkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.c291cmNlX2lk.short_desc": {
@@ -1688,7 +1688,7 @@
           "message": "Der Konnektor, aus dem Dokumente gelesen werden"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Zielkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "Der Konnektor, in den Ergebnisse geschrieben werden"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.display_name": {
-          "source": "Workflow Type",
+          "source": "Workflow type",
           "message": "Workflow-Typ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "Der auszuführende Workflow"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cnVuLXdvcmtmbG93.option.aW5wdXRfZmlsZXM.display_name": {
-          "source": "Input Files",
+          "source": "Input files",
           "message": "Eingabedateien"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cnVuLXdvcmtmbG93.option.aW5wdXRfZmlsZXM.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "Geplant"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1qb2Jz.option.c3RhdHVz.allowed-value.c3RyaW5nOklOX1BST0dSRVNT.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "In Bearbeitung"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1qb2Jz.option.c3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
@@ -2004,7 +2004,7 @@
           "message": "Der Auftrag, der die Datei erzeugt hat"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.ZmlsZV9pZA.display_name": {
-          "source": "Output File",
+          "source": "Output file",
           "message": "Ausgabedatei"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.ZmlsZV9pZA.short_desc": {
@@ -2016,7 +2016,7 @@
           "message": "Die herunterzuladende Ausgabedatei; die Liste stammt aus den `output_node_files` des gewählten Auftrags."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.bm9kZV9pZA.display_name": {
-          "source": "Processing Node",
+          "source": "Processing node",
           "message": "Verarbeitungsknoten"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.bm9kZV9pZA.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "Listet Quellkonnektoren auf, optional eingegrenzt auf einen Konnektortyp.\n\nEin Quellkonnektor ist der Ort, aus dem ein Workflow Dokumente liest."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "Konnektortyp"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {
@@ -2196,7 +2196,7 @@
           "message": "Gibt einen Quellkonnektor und seine Konfiguration zurück.  Geheimnisse in der Konfiguration werden geschwärzt zurückgegeben."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Quellkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "Ein Name für den Konnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "Konnektortyp"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {
@@ -3068,7 +3068,7 @@
           "message": "Sas Token"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "Stabiler Schlüssel"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.a2V5.short_desc": {
@@ -3092,7 +3092,7 @@
           "message": "Aktualisiert die Konfiguration eines Quellkonnektors.  Der Konnektortyp kann nicht geändert werden; erstellen Sie stattdessen einen neuen Konnektor."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Quellkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -3828,7 +3828,7 @@
           "message": "Löscht einen Quellkonnektor.  Ein Workflow, der ihn noch verwendet, scheitert beim nächsten Lauf."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Quellkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -3848,7 +3848,7 @@
           "message": "Fordert Unstructured auf, die Verbindung zur Quelle herzustellen und zu melden, ob Zugangsdaten und Ort funktionieren.  Die Prüfung läuft asynchron; lesen Sie das Ergebnis mit **Get Source Connector Check**."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stc291cmNl.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Quellkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stc291cmNl.option.c291cmNlX2lk.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "Gibt die jüngste Verbindungsprüfung des Konnektors zurück, mit ihrem Status und einem etwaigen gemeldeten Fehler."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZS1jaGVjaw.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Quellkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZS1jaGVjaw.option.c291cmNlX2lk.short_desc": {
@@ -3888,7 +3888,7 @@
           "message": "Listet Zielkonnektoren auf, optional eingegrenzt auf einen Konnektortyp.\n\nEin Zielkonnektor ist der Ort, an den ein Workflow seine verarbeitete Ausgabe schreibt - typischerweise ein Vektorspeicher für die Suche."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "Konnektortyp"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.short_desc": {
@@ -3944,7 +3944,7 @@
           "message": "KDB.AI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.allowed-value.c3RyaW5nOm1pbHZ1cw.display_name": {
@@ -4032,7 +4032,7 @@
           "message": "Gibt einen Zielkonnektor und seine Konfiguration zurück.  Geheimnisse in der Konfiguration werden geschwärzt zurückgegeben."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Zielkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -4060,7 +4060,7 @@
           "message": "Ein Name für den Konnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "Konnektortyp"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.short_desc": {
@@ -4116,7 +4116,7 @@
           "message": "KDB.AI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.allowed-value.c3RyaW5nOm1pbHZ1cw.display_name": {
@@ -4816,7 +4816,7 @@
           "message": "Sas Token"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "Stabiler Schlüssel"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.a2V5.short_desc": {
@@ -4840,7 +4840,7 @@
           "message": "Aktualisiert die Konfiguration eines Zielkonnektors.  Der Konnektortyp kann nicht geändert werden; erstellen Sie stattdessen einen neuen Konnektor."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Zielkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5480,7 +5480,7 @@
           "message": "Löscht einen Zielkonnektor.  Ein Workflow, der ihn noch verwendet, scheitert beim nächsten Lauf."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Zielkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5500,7 +5500,7 @@
           "message": "Fordert Unstructured auf, die Verbindung zum Ziel herzustellen und zu melden, ob Zugangsdaten und Ort funktionieren.  Die Prüfung läuft asynchron; lesen Sie das Ergebnis mit **Get Destination Connector Check**."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stZGVzdGluYXRpb24.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Zielkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stZGVzdGluYXRpb24.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5520,7 +5520,7 @@
           "message": "Gibt die jüngste Verbindungsprüfung des Konnektors zurück, mit ihrem Status und einem etwaigen gemeldeten Fehler."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9uLWNoZWNr.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Zielkonnektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9uLWNoZWNr.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5540,7 +5540,7 @@
           "message": "Listet Benachrichtigungskanäle einer Art auf.  Ein Kanal ist der Ort, an den Unstructured Auftragsbenachrichtigungen sendet: eine Webhook-URL oder eine E-Mail-Adresse."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1ub3RpZmljYXRpb24tY2hhbm5lbHM.option.Y2hhbm5lbF90eXBl.display_name": {
-          "source": "Channel Type",
+          "source": "Channel type",
           "message": "Kanaltyp"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1ub3RpZmljYXRpb24tY2hhbm5lbHM.option.Y2hhbm5lbF90eXBl.short_desc": {
@@ -5652,7 +5652,7 @@
           "message": "Zu abonnierende Ereignistypen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Signaturgeheimnis"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.c2VjcmV0.short_desc": {
@@ -5788,7 +5788,7 @@
           "message": "Der zu aktualisierende Kanal"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y2hhbm5lbF90eXBl.display_name": {
-          "source": "Channel Type",
+          "source": "Channel type",
           "message": "Kanaltyp"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y2hhbm5lbF90eXBl.short_desc": {
@@ -5820,7 +5820,7 @@
           "message": "Eine Beschreibung des Kanals, bis zu 255 Zeichen."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "Ereignistypen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.short_desc": {
@@ -5832,27 +5832,27 @@
           "message": "Die Auftragsereignisse, über die dieser Kanal benachrichtigt wird; mindestens eines ist erforderlich."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5zY2hlZHVsZWQ.display_name": {
-          "source": "Job Scheduled",
+          "source": "Job scheduled",
           "message": "Auftrag geplant"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5pbl9wcm9ncmVzcw.display_name": {
-          "source": "Job In Progress",
+          "source": "Job in progress",
           "message": "Auftrag in Bearbeitung"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5wcm9ncmVzcw.display_name": {
-          "source": "Job Progress",
+          "source": "Job progress",
           "message": "Auftragsfortschritt"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5jb21wbGV0ZWQ.display_name": {
-          "source": "Job Completed",
+          "source": "Job completed",
           "message": "Auftrag abgeschlossen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5zdG9wcGVk.display_name": {
-          "source": "Job Stopped",
+          "source": "Job stopped",
           "message": "Auftrag gestoppt"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5mYWlsZWQ.display_name": {
-          "source": "Job Failed",
+          "source": "Job failed",
           "message": "Auftrag fehlgeschlagen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW5hYmxlZA.display_name": {
@@ -5880,7 +5880,7 @@
           "message": "Wohin Webhook-Benachrichtigungen gesendet werden.  HTTPS ist erforderlich."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Signierungsgeheimnis"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.c2VjcmV0.short_desc": {
@@ -5892,7 +5892,7 @@
           "message": "Das Geheimnis, mit dem Unstructured Webhook-Nutzdaten signiert, 24 bis 75 Bytes.  Senden Sie eine leere Zeichenkette, um ein bereits gesetztes Geheimnis zu entfernen."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW1haWxfY29uZmln.display_name": {
-          "source": "Email Settings",
+          "source": "Email settings",
           "message": "E-Mail-Einstellungen"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW1haWxfY29uZmln.short_desc": {
@@ -5980,7 +5980,7 @@
           "message": "Der zu bestätigende Kanal"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dmVyaWZ5LW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y29kZQ.display_name": {
-          "source": "Verification Code",
+          "source": "Verification code",
           "message": "Bestätigungscode"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dmVyaWZ5LW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y29kZQ.short_desc": {
@@ -6036,7 +6036,7 @@
           "message": "Listet die Konfigurationsfelder auf, die ein bestimmter Konnektortyp annimmt, sodass ein Konnektor erstellt werden kann, ohne seinen `config`-Hash zu erraten.\n\nUnstructured typisiert die Konfiguration eines Konnektors als Vereinigung über ein Schema je Konnektortyp — eine S3-Quelle erwartet eine Bucket-URL und Zugangsdaten, eine Confluence-Quelle eine Site-URL und ein API-Token — es gibt also keine einzelne Feldliste, die sich zeigen ließe, bevor der Typ bekannt ist.\n\nDiese Aktion antwortet aus der mit diesem Modul ausgelieferten API-Beschreibung und stellt keine Anfrage an Unstructured."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "Konnektortyp"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.short_desc": {
@@ -6100,7 +6100,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {

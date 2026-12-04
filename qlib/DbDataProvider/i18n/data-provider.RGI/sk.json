@@ -244,7 +244,7 @@
           "message": "Vyhľadá záznamy materializovaného pohľadu, ktoré zodpovedajú kritériám vyhľadávania.\n\nUložené údaje materializovaného pohľadu sa čítajú tak, ako sú, **bez jeho obnovenia**; na obnovenie použite akciu `refresh-materialized-view`. Jeho záznamy nemožno vytvárať, aktualizovať ani odstraňovať."
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Materializovaný pohľad"
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Vyhľadá jediný záznam materializovaného pohľadu, ktorý zodpovedá kritériám vyhľadávania; viac zodpovedajúcich záznamov je chyba.\n\nUložené údaje materializovaného pohľadu sa čítajú tak, ako sú, **bez jeho obnovenia**; na obnovenie použite akciu `refresh-materialized-view`. Jeho záznamy nemožno vytvárať, aktualizovať ani odstraňovať."
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Materializovaný pohľad"
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Obnoví uložené údaje materializovaného pohľadu z jeho definujúceho dopytu.\n\nMožnosti závisia od databázy:\n- **PostgreSQL**: `concurrent` obnovuje bez blokovania čitateľov; vyžaduje jedinečný index na materializovanom pohľade\n- **Oracle**: `method` a `atomic_refresh`; obnovenie implicitne potvrdzuje transakciu, preto ho nemožno vykonať v transakcii\n\nV PostgreSQL sa obnovenie potvrdí, ak už neprebieha transakcia."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Materializovaný pohľad"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Názov materializovaného pohľadu, ako ho uvádza databáza"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.display_name": {
-          "source": "Concurrent Refresh",
+          "source": "Concurrent refresh",
           "message": "Súbežné obnovenie"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Iba PostgreSQL: ak je `True`, materializovaný pohľad sa obnoví pomocou `REFRESH MATERIALIZED VIEW CONCURRENTLY`, čo neblokuje čitateľov.\n\n**Požiadavky:** materializovaný pohľad musí mať jedinečný index, ktorý používa iba názvy stĺpcov a nemá klauzulu `WHERE`, a musí byť už naplnený.\n\nAk je `False` (predvolené), obnovenie uzamkne materializovaný pohľad proti čítaniu, kým sa nedokončí."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.display_name": {
-          "source": "Refresh Method",
+          "source": "Refresh method",
           "message": "Metóda obnovenia"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Použijú sa zmeny zaznamenané v protokoloch materializovaného pohľadu od posledného obnovenia; materializovaný pohľad musí podporovať rýchle obnovenie"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.display_name": {
-          "source": "Atomic Refresh",
+          "source": "Atomic refresh",
           "message": "Atomické obnovenie"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.short_desc": {

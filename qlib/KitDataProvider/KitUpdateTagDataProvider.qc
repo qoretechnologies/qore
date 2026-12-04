@@ -41,7 +41,7 @@ public class KitUpdateTagRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringType,
-                "display_name": "Tag Name",
+                "display_name": "Tag name",
                 "short_desc": "The new tag name",
                 "desc": "The new name for the tag",
                 "required": True,

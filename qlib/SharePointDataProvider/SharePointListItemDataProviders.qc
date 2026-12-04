@@ -40,7 +40,7 @@ public const NonIndexedQueryHeaders = {
 */
 public const ItemFieldsField = {
     "fields": {
-        "display_name": "Column Values",
+        "display_name": "Column values",
         "short_desc": "The values to set for the item's columns",
         "desc": "The values to set for the item's columns, keyed by internal column name. Once a "
             "site and list have been selected the individual columns are offered with their own "

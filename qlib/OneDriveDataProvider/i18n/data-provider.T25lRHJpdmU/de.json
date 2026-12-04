@@ -376,7 +376,7 @@
           "message": "Die ID des Ordners, dessen Elemente aufgelistet werden sollen. Wenn weggelassen, werden Elemente aus dem Stammverzeichnis des Laufwerks aufgelistet"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Suchanfrage"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Die eindeutige Kennung des abzurufenden Elements. Geben Sie entweder `id` oder `path` an"
         },
         "app.T25lRHJpdmU.action.Z2V0LWl0ZW0.option.cGF0aA.display_name": {
-          "source": "Item Path",
+          "source": "Item path",
           "message": "Elementpfad"
         },
         "app.T25lRHJpdmU.action.Z2V0LWl0ZW0.option.cGF0aA.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Einen neuen Ordner in OneDrive erstellen, optional innerhalb eines bestimmten übergeordneten Ordners"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
+          "source": "Folder name",
           "message": "Ordnername"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Eine optionale Beschreibung des Ordners"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "Übergeordnete Ordner-ID"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Die ID des übergeordneten Ordners. Wenn weggelassen, wird der Ordner im Stammverzeichnis des Laufwerks erstellt"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Konfliktverhalten"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Die zu OneDrive hochzuladende Datei, einschließlich Dateiname, Inhalt und MIME-Typ. Verwenden Sie für Dateien, die größer als 4 MB sind, stattdessen die Aktion `create-upload-session`"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Der Dateiname"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "Übergeordnete Ordner-ID"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.short_desc": {
@@ -712,7 +712,7 @@
           "message": "Der Name der hochzuladenden Datei (z. B. `large-file.zip`)"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "Übergeordnete Ordner-ID"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Die ID des übergeordneten Ordners. Wenn weggelassen, wird die Datei in das Stammverzeichnis des Laufwerks hochgeladen"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Konfliktverhalten"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -832,7 +832,7 @@
           "message": "Die eindeutige Kennung des zu aktualisierenden Elements"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Neuer Name"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Gibt eine für Benutzer sichtbare Beschreibung des Elements an"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.display_name": {
-          "source": "New Parent Folder ID",
+          "source": "New parent folder ID",
           "message": "Neue ID des übergeordneten Ordners"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Die eindeutige Kennung der zu kopierenden Datei oder des zu kopierenden Ordners"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Neuer Name"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.bmFtZQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Der neue Name für das kopierte Element. Wenn nicht angegeben, wird derselbe Name wie beim Original verwendet"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2lk.display_name": {
-          "source": "Destination Folder ID",
+          "source": "Destination folder ID",
           "message": "Zielordner-ID"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2lk.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Die ID des Zielordners. Wenn weggelassen, wird das Element in das Stammverzeichnis des Laufwerks kopiert"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.display_name": {
-          "source": "Destination Drive ID",
+          "source": "Destination drive ID",
           "message": "Ziellaufwerk-ID"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Die eindeutige Kennung des Ziellaufwerks. Erforderlich beim Kopieren auf ein anderes Laufwerk"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Konfliktverhalten"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -988,7 +988,7 @@
           "message": "Die eindeutige Kennung des Elements, für das ein Freigabelink erstellt werden soll"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.display_name": {
-          "source": "Link Type",
+          "source": "Link type",
           "message": "Link-Typ"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Einbettbarer Link"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.display_name": {
-          "source": "Link Scope",
+          "source": "Link scope",
           "message": "Link-Bereich"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.short_desc": {

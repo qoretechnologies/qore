@@ -2420,7 +2420,7 @@
           "message": "ID přepisu"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LXN1YnRpdGxlcw.option.c3VidGl0bGVfZm9ybWF0.display_name": {
-          "source": "Subtitle Format",
+          "source": "Subtitle format",
           "message": "Formát titulků"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LXN1YnRpdGxlcw.option.c3VidGl0bGVfZm9ybWF0.short_desc": {
@@ -3132,7 +3132,7 @@
           "message": "Získejte agenta podle ID. Hodnoty hlavičky tajného nástroje jsou maskovány službou."
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Hlasový agent"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LWFnZW50.option.YWdlbnRfaWQ.short_desc": {
@@ -3156,7 +3156,7 @@
           "message": "Aktualizujte pouze pole agenta, která zadáte. Vynechaná pole si zachovají své stávající hodnoty."
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Hlasový agent"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLWFnZW50.option.YWdlbnRfaWQ.short_desc": {
@@ -3676,7 +3676,7 @@
           "message": "Smazat vybraného agenta. Úspěšný požadavek nevrátí žádné tělo."
         },
         "app.QXNzZW1ibHlBSQ.action.ZGVsZXRlLWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Hlasový agent"
         },
         "app.QXNzZW1ibHlBSQ.action.ZGVsZXRlLWFnZW50.option.YWdlbnRfaWQ.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Vrátit pouze relace s tímto stavem."
         },
         "app.QXNzZW1ibHlBSQ.action.bGlzdC1zZXNzaW9ucw.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Hlasový agent"
         },
         "app.QXNzZW1ibHlBSQ.action.bGlzdC1zZXNzaW9ucw.option.YWdlbnRfaWQ.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "Tato akce vrátí dokončenou odpověď. Pro události odeslané serverem použijte nativního klienta."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c3RyZWFt.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Completed Response",
+          "source": "Completed response",
           "message": "Dokončená odpověď"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.dG9vbHM.display_name": {
@@ -4736,7 +4736,7 @@
           "message": "Události"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Tajný podpisový klíč"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.c2VjcmV0.short_desc": {
@@ -4748,7 +4748,7 @@
           "message": "Tajné podepisování, 32–256 tisknutelných ASCII znaků (bez mezer). Pouze zápis; nikdy se nevrátil."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Hlasový agent"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.YWdlbnRfaWQ.short_desc": {
@@ -4824,7 +4824,7 @@
           "message": "Události"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLXdlYmhvb2s.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Tajný podpisový klíč"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLXdlYmhvb2s.option.ZW5hYmxlZA.display_name": {
@@ -4872,7 +4872,7 @@
           "message": "Audio bajty ve formátu WAV nebo raw 16bitový little-endian PCM se vzorkovací frekvencí a konfigurací kanálu."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -5124,7 +5124,7 @@
           "message": "Zda se mají počítat `start`/`end` časová razítka pro každé slovo. Když je `false` (výchozí), nevypočítávají se žádná časová razítka a `start`/`end` jsou z objektů `words` vynechány. Když je `true`, pro každé slovo se vypočítá přesné načasování s dodatečnými náklady na latenci. Slova, která nelze zarovnat, byla `start`/`end` vynechána, nikoli odhadnuta. Přesnost je nejlepší pro anglický zvuk."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.display_name": {
-          "source": "Speech Model",
+          "source": "Speech model",
           "message": "Hlasový model"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.short_desc": {
@@ -5296,7 +5296,7 @@
           "message": "Audio bajty ve formátu WAV nebo raw 16bitový little-endian PCM se vzorkovací frekvencí a konfigurací kanálu."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -5416,7 +5416,7 @@
           "message": "Název souboru"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.display_name": {
-          "source": "Speech Model",
+          "source": "Speech model",
           "message": "Hlasový model"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.short_desc": {
@@ -5540,7 +5540,7 @@
           "message": "Audio bajty ve formátu WAV nebo raw 16bitový little-endian PCM se vzorkovací frekvencí a konfigurací kanálu."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -7544,7 +7544,7 @@
           "message": "K tomuto parametru není aktuálně připojena žádná funkce."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Polling Interval",
+          "source": "Polling interval",
           "message": "Interval dotazování"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -7556,7 +7556,7 @@
           "message": "Kladný interval mezi kontrolami stavu. Výchozí nastavení jsou tři sekundy."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.display_name": {
-          "source": "Overall Transcription Timeout",
+          "source": "Overall transcription timeout",
           "message": "Celkový časový limit přepisu"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.short_desc": {

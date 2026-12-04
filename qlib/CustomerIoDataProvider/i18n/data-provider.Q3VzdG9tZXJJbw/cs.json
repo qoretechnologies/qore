@@ -592,7 +592,7 @@
           "message": "Hodnota primárního identifikátoru"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3R5cGU.display_name": {
-          "source": "Secondary Type",
+          "source": "Secondary type",
           "message": "Sekundární typ"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3R5cGU.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Customer.io ID"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3ZhbHVl.display_name": {
-          "source": "Secondary Value",
+          "source": "Secondary value",
           "message": "Sekundární hodnota"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3ZhbHVl.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Filtr příjemců pro broadcast"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "E-mailové adresy"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.ZW1haWxz.short_desc": {
@@ -976,7 +976,7 @@
           "message": "Seznam ID zákazníků, kterým bude rozesílka odeslána"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.cGVyX3VzZXJfZGF0YQ.display_name": {
-          "source": "Per-User Data",
+          "source": "Per-user data",
           "message": "Data pro jednotlivé uživatele"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.cGVyX3VzZXJfZGF0YQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Seznam ID zákazníků, kterým se má broadcast odeslat"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cGVyX3VzZXJfZGF0YQ.display_name": {
-          "source": "Per-User Data",
+          "source": "Per-user data",
           "message": "Data pro jednotlivé uživatele"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cGVyX3VzZXJfZGF0YQ.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Pole dat pro jednotlivé uživatele pro broadcast"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.aWRfaWdub3JlX21pc3Npbmc.display_name": {
-          "source": "Ignore Missing IDs",
+          "source": "Ignore missing IDs",
           "message": "Ignorovat chybějící ID"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.aWRfaWdub3JlX21pc3Npbmc.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "Odeslat transakční e-mail přes Customer.io pomocí předdefinované šablony transakční zprávy."
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.display_name": {
-          "source": "Transactional Message ID",
+          "source": "Transactional message ID",
           "message": "ID transakční zprávy"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Unikátní identifikátor zákazníka ve vašem systému"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.bWVzc2FnZV9kYXRh.display_name": {
-          "source": "Message Data",
+          "source": "Message data",
           "message": "Data zprávy"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.bWVzc2FnZV9kYXRh.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Přepsat e-mailovou adresu odesílatele"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.cmVwbHlfdG8.display_name": {
-          "source": "Reply To",
+          "source": "Reply to",
           "message": "Adresa pro odpověď"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.cmVwbHlfdG8.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Odeslat transakční push oznámení přes Customer.io pomocí předdefinované šablony transakční zprávy."
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.display_name": {
-          "source": "Transactional Message ID",
+          "source": "Transactional message ID",
           "message": "ID transakční zprávy"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Unikátní identifikátor zákazníka ve vašem systému"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.bWVzc2FnZV9kYXRh.display_name": {
-          "source": "Message Data",
+          "source": "Message data",
           "message": "Data zprávy"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.bWVzc2FnZV9kYXRh.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Přepsat název push oznámení"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "Text těla zprávy"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.Ym9keV90ZXh0.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Získat podrobnosti o snippetu ze služby Customer.io podle názvu snippetu."
         },
         "app.Q3VzdG9tZXJJbw.action.Z2V0LXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
+          "source": "Snippet name",
           "message": "Název snippetu"
         },
         "app.Q3VzdG9tZXJJbw.action.Z2V0LXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Aktualizovat existující snippet v Customer.io."
         },
         "app.Q3VzdG9tZXJJbw.action.dXBkYXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
+          "source": "Snippet name",
           "message": "Název snippetu"
         },
         "app.Q3VzdG9tZXJJbw.action.dXBkYXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "Smazat snippet ze služby Customer.io. Tuto akci nelze vrátit zpět."
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
+          "source": "Snippet name",
           "message": "Název snippetu"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Vytvořit nový export dat v Customer.io pro zákazníky nebo doručení."
         },
         "app.Q3VzdG9tZXJJbw.action.Y3JlYXRlLWV4cG9ydA.option.ZXhwb3J0X3R5cGU.display_name": {
-          "source": "Export Type",
+          "source": "Export type",
           "message": "Typ exportu"
         },
         "app.Q3VzdG9tZXJJbw.action.Y3JlYXRlLWV4cG9ydA.option.ZXhwb3J0X3R5cGU.short_desc": {
@@ -1800,7 +1800,7 @@
           "message": "Push notifikace selhala"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.c3RhcnQ.display_name": {
-          "source": "Start Timestamp",
+          "source": "Start timestamp",
           "message": "Počáteční časové razítko"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.c3RhcnQ.short_desc": {
@@ -1812,7 +1812,7 @@
           "message": "Filtrovat zprávy odeslané v toto časové razítko Unix nebo později"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.ZW5k.display_name": {
-          "source": "End Timestamp",
+          "source": "End timestamp",
           "message": "Koncové časové razítko"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.ZW5k.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "Získat seznam aktivit ze služby Customer.io s volitelným filtrováním podle typu, ID zákazníka a časového rozmezí."
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.display_name": {
-          "source": "Activity Type",
+          "source": "Activity type",
           "message": "Typ aktivity"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.short_desc": {
@@ -1884,7 +1884,7 @@
           "message": "Filtrovat aktivity podle ID zákazníka"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.c3RhcnQ.display_name": {
-          "source": "Start Timestamp",
+          "source": "Start timestamp",
           "message": "Počáteční časové razítko"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.c3RhcnQ.short_desc": {
@@ -1896,7 +1896,7 @@
           "message": "Filtrovat aktivity od tohoto unixového časového razítka (včetně)"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.ZW5k.display_name": {
-          "source": "End Timestamp",
+          "source": "End timestamp",
           "message": "Koncové časové razítko"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.ZW5k.short_desc": {
@@ -1992,7 +1992,7 @@
           "message": "Jedinečný identifikátor zákazníka"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.bmFtZQ.display_name": {
-          "source": "Event Name",
+          "source": "Event name",
           "message": "Název události"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.bmFtZQ.short_desc": {
@@ -2004,7 +2004,7 @@
           "message": "Název události"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.ZGF0YQ.display_name": {
-          "source": "Event Data",
+          "source": "Event data",
           "message": "Data události"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.ZGF0YQ.short_desc": {
@@ -2040,7 +2040,7 @@
           "message": "Zaznamenat anonymní událost v Customer.io, která není vázána na konkrétního zákazníka."
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.bmFtZQ.display_name": {
-          "source": "Event Name",
+          "source": "Event name",
           "message": "Název události"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.bmFtZQ.short_desc": {
@@ -2052,7 +2052,7 @@
           "message": "Název události"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.ZGF0YQ.display_name": {
-          "source": "Event Data",
+          "source": "Event data",
           "message": "Data události"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.ZGF0YQ.short_desc": {
@@ -2124,7 +2124,7 @@
           "message": "URL zobrazené stránky"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stcGFnZS12aWV3.option.ZGF0YQ.display_name": {
-          "source": "Page View Data",
+          "source": "Page view data",
           "message": "Data zobrazení stránky"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stcGFnZS12aWV3.option.ZGF0YQ.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "Zařízení Android"
         },
         "app.Q3VzdG9tZXJJbw.action.YWRkLWRldmljZQ.option.bGFzdF91c2Vk.display_name": {
-          "source": "Last Used",
+          "source": "Last used",
           "message": "Naposledy použito"
         },
         "app.Q3VzdG9tZXJJbw.action.YWRkLWRldmljZQ.option.bGFzdF91c2Vk.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "Jedinečný identifikátor zákazníka"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLWRldmljZQ.option.ZGV2aWNlX3Rva2Vu.display_name": {
-          "source": "Device Token",
+          "source": "Device token",
           "message": "Token zařízení"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLWRldmljZQ.option.ZGV2aWNlX3Rva2Vu.short_desc": {

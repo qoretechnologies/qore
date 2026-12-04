@@ -55,13 +55,13 @@ public class FirecrawlBrandingColorsDataType inherits HashDataType {
                 "type": StringOrNothingType,
             },
             "textPrimary": {
-                "display_name": "Text Primary",
+                "display_name": "Text primary",
                 "short_desc": "Primary text color",
                 "desc": "Primary text color as a hex value",
                 "type": StringOrNothingType,
             },
             "textSecondary": {
-                "display_name": "Text Secondary",
+                "display_name": "Text secondary",
                 "short_desc": "Secondary text color",
                 "desc": "Secondary text color as a hex value",
                 "type": StringOrNothingType,
@@ -239,25 +239,25 @@ public class FirecrawlBrandingTypographyDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "fontFamilies": {
-                "display_name": "Font Families",
+                "display_name": "Font families",
                 "short_desc": "Font family assignments",
                 "desc": "Font family assignments with `primary`, `heading`, and `code` keys",
                 "type": new FirecrawlBrandingFontFamiliesDataType(AutoHashOrNothingType),
             },
             "fontSizes": {
-                "display_name": "Font Sizes",
+                "display_name": "Font sizes",
                 "short_desc": "Font sizes by heading level",
                 "desc": "Font sizes with `h1`, `h2`, `h3`, and `body` keys",
                 "type": new FirecrawlBrandingFontSizesDataType(AutoHashOrNothingType),
             },
             "fontWeights": {
-                "display_name": "Font Weights",
+                "display_name": "Font weights",
                 "short_desc": "Font weight values",
                 "desc": "Font weight values with `light`, `regular`, `medium`, and `bold` keys",
                 "type": new FirecrawlBrandingFontWeightsDataType(AutoHashOrNothingType),
             },
             "lineHeights": {
-                "display_name": "Line Heights",
+                "display_name": "Line heights",
                 "short_desc": "Line height values",
                 "desc": "Line height values with `heading` and `body` keys",
                 "type": new FirecrawlBrandingLineHeightsDataType(AutoHashOrNothingType),
@@ -283,7 +283,7 @@ public class FirecrawlBrandingSpacingDataType inherits HashDataType {
                 "type": SoftIntOrNothingType,
             },
             "borderRadius": {
-                "display_name": "Border Radius",
+                "display_name": "Border radius",
                 "short_desc": "Default border radius",
                 "desc": "Default border radius value",
                 "type": StringOrNothingType,
@@ -321,19 +321,19 @@ public class FirecrawlBrandingButtonStyleDataType inherits HashDataType {
                 "type": StringOrNothingType,
             },
             "textColor": {
-                "display_name": "Text Color",
+                "display_name": "Text color",
                 "short_desc": "Button text color",
                 "desc": "Button text color as a hex value",
                 "type": StringOrNothingType,
             },
             "borderColor": {
-                "display_name": "Border Color",
+                "display_name": "Border color",
                 "short_desc": "Button border color",
                 "desc": "Button border color as a hex value",
                 "type": StringOrNothingType,
             },
             "borderRadius": {
-                "display_name": "Border Radius",
+                "display_name": "Border radius",
                 "short_desc": "Button border radius",
                 "desc": "Button border radius value",
                 "type": StringOrNothingType,
@@ -353,14 +353,14 @@ public class FirecrawlBrandingComponentsDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "buttonPrimary": {
-                "display_name": "Primary Button",
+                "display_name": "Primary button",
                 "short_desc": "Primary button styles",
                 "desc": "Primary button styles including `background`, `textColor`, "
                     "and `borderRadius`",
                 "type": new FirecrawlBrandingButtonStyleDataType(AutoHashOrNothingType),
             },
             "buttonSecondary": {
-                "display_name": "Secondary Button",
+                "display_name": "Secondary button",
                 "short_desc": "Secondary button styles",
                 "desc": "Secondary button styles including `background`, `textColor`, "
                     "`borderColor`, and `borderRadius`",
@@ -399,7 +399,7 @@ public class FirecrawlBrandingImagesDataType inherits HashDataType {
                 "type": StringOrNothingType,
             },
             "ogImage": {
-                "display_name": "OG Image",
+                "display_name": "OG image",
                 "short_desc": "Open Graph image URL",
                 "desc": "URL of the Open Graph image",
                 "type": StringOrNothingType,
@@ -423,7 +423,7 @@ public class FirecrawlBrandingDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "colorScheme": {
-                "display_name": "Color Scheme",
+                "display_name": "Color scheme",
                 "short_desc": "Light or dark color scheme",
                 "desc": "The detected color scheme of the page",
                 "type": StringOrNothingType,

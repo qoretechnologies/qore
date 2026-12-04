@@ -85,7 +85,7 @@ public class UnstructuredPlatformManifest {
             <AllowedValueInfo>{"value": "gcs",                "display_name": "Google Cloud Storage"},
             <AllowedValueInfo>{"value": "google_drive",       "display_name": "Google Drive"},
             <AllowedValueInfo>{"value": "kafka-cloud",        "display_name": "Confluent Kafka"},
-            <AllowedValueInfo>{"value": "local",              "display_name": "Local Files"},
+            <AllowedValueInfo>{"value": "local",              "display_name": "Local files"},
             <AllowedValueInfo>{"value": "mongodb",            "display_name": "MongoDB"},
             <AllowedValueInfo>{"value": "onedrive",           "display_name": "OneDrive"},
             <AllowedValueInfo>{"value": "outlook",            "display_name": "Outlook"},
@@ -117,7 +117,7 @@ public class UnstructuredPlatformManifest {
             <AllowedValueInfo>{"value": "gcs",                            "display_name": "Google Cloud Storage"},
             <AllowedValueInfo>{"value": "kafka-cloud",                    "display_name": "Confluent Kafka"},
             <AllowedValueInfo>{"value": "kdbai",                          "display_name": "KDB.AI"},
-            <AllowedValueInfo>{"value": "local",                          "display_name": "Local Files"},
+            <AllowedValueInfo>{"value": "local",                          "display_name": "Local files"},
             <AllowedValueInfo>{"value": "milvus",                         "display_name": "Milvus"},
             <AllowedValueInfo>{"value": "mongodb",                        "display_name": "MongoDB"},
             <AllowedValueInfo>{"value": "motherduck",                     "display_name": "MotherDuck"},
@@ -162,7 +162,7 @@ public class UnstructuredPlatformManifest {
         */
         const JobStatusValues = (
             <AllowedValueInfo>{"value": "SCHEDULED", "display_name": "Scheduled"},
-            <AllowedValueInfo>{"value": "IN_PROGRESS", "display_name": "In Progress"},
+            <AllowedValueInfo>{"value": "IN_PROGRESS", "display_name": "In progress"},
             <AllowedValueInfo>{"value": "COMPLETED", "display_name": "Completed"},
             <AllowedValueInfo>{"value": "STOPPED", "display_name": "Stopped"},
             <AllowedValueInfo>{"value": "FAILED", "display_name": "Failed"},
@@ -189,12 +189,12 @@ public class UnstructuredPlatformManifest {
 
         #! Notification event types, from the schema's own NotificationEventType enum
         const NotificationEventValues = (
-            <AllowedValueInfo>{"value": "job.scheduled", "display_name": "Job Scheduled"},
-            <AllowedValueInfo>{"value": "job.in_progress", "display_name": "Job In Progress"},
-            <AllowedValueInfo>{"value": "job.progress", "display_name": "Job Progress"},
-            <AllowedValueInfo>{"value": "job.completed", "display_name": "Job Completed"},
-            <AllowedValueInfo>{"value": "job.stopped", "display_name": "Job Stopped"},
-            <AllowedValueInfo>{"value": "job.failed", "display_name": "Job Failed"},
+            <AllowedValueInfo>{"value": "job.scheduled", "display_name": "Job scheduled"},
+            <AllowedValueInfo>{"value": "job.in_progress", "display_name": "Job in progress"},
+            <AllowedValueInfo>{"value": "job.progress", "display_name": "Job progress"},
+            <AllowedValueInfo>{"value": "job.completed", "display_name": "Job completed"},
+            <AllowedValueInfo>{"value": "job.stopped", "display_name": "Job stopped"},
+            <AllowedValueInfo>{"value": "job.failed", "display_name": "Job failed"},
         );
 
         #! Sort directions, restored from the schema's own SortDirection enum
@@ -302,12 +302,12 @@ public class UnstructuredPlatformManifest {
                         "preselected": True,
                     },
                     "source_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Connector",
+                        "display_name": "Source connector",
                         "short_desc": "Return only workflows reading from this source connector",
                         "ref_data": RefSource,
                     },
                     "destination_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Destination Connector",
+                        "display_name": "Destination connector",
                         "short_desc": "Return only workflows writing to this destination connector",
                         "ref_data": RefDestination,
                     },
@@ -324,13 +324,13 @@ public class UnstructuredPlatformManifest {
                         "allowed_values_creatable": True,
                     },
                     "show_only_soft_deleted": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Only Deleted",
+                        "display_name": "Only deleted",
                         "short_desc": "Return only workflows that have been deleted",
                     },
                     # no listing of node configurations exists anywhere in the Platform API, so
                     # this is the one identifier in the application with no dropdown behind it
                     "dag_node_configuration_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Node Configuration ID",
+                        "display_name": "Node configuration ID",
                         "short_desc": "Return only workflows using this node configuration",
                         "desc": "Return only workflows using this node configuration.\n\n"
                             "Unstructured publishes no listing of node configurations, so this "
@@ -338,7 +338,7 @@ public class UnstructuredPlatformManifest {
                             "`workflow_nodes` of a workflow returned by **Get Workflow**.",
                     },
                     "created_since": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created Since",
+                        "display_name": "Created since",
                         "short_desc": "Return only workflows created on or after this date",
                     },
                     "created_before": <RestSchemaFieldOverlayInfo>{
@@ -393,7 +393,7 @@ public class UnstructuredPlatformManifest {
                         "example_value": "Contracts to Pinecone",
                     },
                     "workflow_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Type",
+                        "display_name": "Workflow type",
                         "short_desc": "The preset processing chain to apply",
                         "desc": "The preset processing chain to apply.  Supply `workflow_nodes` "
                             "instead to build the chain yourself.",
@@ -401,13 +401,13 @@ public class UnstructuredPlatformManifest {
                         "allowed_values_creatable": True,
                     },
                     "source_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Connector",
+                        "display_name": "Source connector",
                         "short_desc": "The connector documents are read from",
                         "ref_data": RefSource,
                         "preselected": True,
                     },
                     "destination_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Destination Connector",
+                        "display_name": "Destination connector",
                         "short_desc": "The connector results are written to",
                         "ref_data": RefDestination,
                         "preselected": True,
@@ -424,9 +424,9 @@ public class UnstructuredPlatformManifest {
                             "that runs only when it is run explicitly.",
                         "allowed_values": (
                             <AllowedValueInfo>{"value": "every 15 minutes",
-                                "display_name": "Every 15 Minutes"},
+                                "display_name": "Every 15 minutes"},
                             <AllowedValueInfo>{"value": "every hour", "display_name": "Hourly"},
-                            <AllowedValueInfo>{"value": "every 6 hours", "display_name": "Every 6 Hours"},
+                            <AllowedValueInfo>{"value": "every 6 hours", "display_name": "Every 6 hours"},
                             <AllowedValueInfo>{"value": "daily", "display_name": "Daily"},
                             <AllowedValueInfo>{"value": "weekly", "display_name": "Weekly"},
                             <AllowedValueInfo>{"value": "monthly", "display_name": "Monthly"},
@@ -434,17 +434,17 @@ public class UnstructuredPlatformManifest {
                         "allowed_values_creatable": True,
                     },
                     "reprocess_all": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reprocess All",
+                        "display_name": "Reprocess all",
                         "short_desc": "Reprocess documents that have already been processed",
                     },
                     "workflow_nodes": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Processing Nodes",
+                        "display_name": "Processing nodes",
                         "short_desc": "The processing chain to run, described node by node",
                         "desc": "The processing chain to run, described node by node.  Supply this "
                             "instead of `workflow_type` to build the chain yourself.",
                     },
                     "key": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Stable Key",
+                        "display_name": "Stable key",
                         "short_desc": "A stable identifier for exporting between environments",
                         "desc": "A stable identifier that survives being exported to another "
                             "environment, where the generated ID would not.\n\n"
@@ -472,7 +472,7 @@ public class UnstructuredPlatformManifest {
                         "ref_data": RefWorkflow,
                     },
                     "workflow_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Type",
+                        "display_name": "Workflow type",
                         "short_desc": "The preset processing chain to apply",
                         "allowed_values": WorkflowTypeValues,
                         "allowed_values_creatable": True,
@@ -488,12 +488,12 @@ public class UnstructuredPlatformManifest {
                         "preselected": True,
                     },
                     "source_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Connector",
+                        "display_name": "Source connector",
                         "short_desc": "The connector documents are read from",
                         "ref_data": RefSource,
                     },
                     "destination_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Destination Connector",
+                        "display_name": "Destination connector",
                         "short_desc": "The connector results are written to",
                         "ref_data": RefDestination,
                     },
@@ -540,7 +540,7 @@ public class UnstructuredPlatformManifest {
                         "ref_data": RefWorkflow,
                     },
                     "input_files": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Input Files",
+                        "display_name": "Input files",
                         "short_desc": "Restrict the run to these file IDs",
                         "desc": "Restrict the run to these file IDs.  Leave unset to process "
                             "everything the source connector offers.",
@@ -650,7 +650,7 @@ public class UnstructuredPlatformManifest {
                         "preselected": True,
                     },
                     "file_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Output File",
+                        "display_name": "Output file",
                         "short_desc": "The output file to download",
                         "desc": "The output file to download; the list is the `output_node_files` "
                             "of the selected job.",
@@ -658,7 +658,7 @@ public class UnstructuredPlatformManifest {
                         "depends_on": "job_id",
                     },
                     "node_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Processing Node",
+                        "display_name": "Processing node",
                         "short_desc": "The processing node that produced the file",
                         "desc": "The processing node that produced the file.  Defaults to the last "
                             "node in the workflow, which is the one that writes the output.",
@@ -699,7 +699,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "source_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector Type",
+                        "display_name": "Connector type",
                         "short_desc": "Return only connectors of this type",
                         "allowed_values": SourceTypeValues,
                         "allowed_values_creatable": True,
@@ -719,7 +719,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "source_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Connector",
+                        "display_name": "Source connector",
                         "short_desc": "The connector to return",
                         "ref_data": RefSource,
                     },
@@ -746,7 +746,7 @@ public class UnstructuredPlatformManifest {
                         "example_value": "Contracts bucket",
                     },
                     "type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector Type",
+                        "display_name": "Connector type",
                         "short_desc": "The kind of system documents are read from",
                         "allowed_values": SourceTypeValues,
                         "allowed_values_creatable": True,
@@ -759,7 +759,7 @@ public class UnstructuredPlatformManifest {
                         "sensitive": True,
                     },
                     "key": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Stable Key",
+                        "display_name": "Stable key",
                         "short_desc": "A stable identifier for exporting between environments",
                         "desc": "A stable identifier that survives being exported to another "
                             "environment, where the generated ID would not.\n\n"
@@ -781,7 +781,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "source_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Connector",
+                        "display_name": "Source connector",
                         "short_desc": "The connector to update",
                         "ref_data": RefSource,
                     },
@@ -804,7 +804,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "source_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Connector",
+                        "display_name": "Source connector",
                         "short_desc": "The connector to delete",
                         "ref_data": RefSource,
                     },
@@ -823,7 +823,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "source_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Connector",
+                        "display_name": "Source connector",
                         "short_desc": "The connector to check",
                         "ref_data": RefSource,
                     },
@@ -841,7 +841,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "source_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Connector",
+                        "display_name": "Source connector",
                         "short_desc": "The connector whose check to read",
                         "ref_data": RefSource,
                     },
@@ -862,7 +862,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "destination_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector Type",
+                        "display_name": "Connector type",
                         "short_desc": "Return only connectors of this type",
                         "allowed_values": DestinationTypeValues,
                         "allowed_values_creatable": True,
@@ -882,7 +882,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "destination_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Destination Connector",
+                        "display_name": "Destination connector",
                         "short_desc": "The connector to return",
                         "ref_data": RefDestination,
                     },
@@ -908,7 +908,7 @@ public class UnstructuredPlatformManifest {
                         "example_value": "Contracts index",
                     },
                     "type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector Type",
+                        "display_name": "Connector type",
                         "short_desc": "The kind of system output is written to",
                         "allowed_values": DestinationTypeValues,
                         "allowed_values_creatable": True,
@@ -921,7 +921,7 @@ public class UnstructuredPlatformManifest {
                         "sensitive": True,
                     },
                     "key": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Stable Key",
+                        "display_name": "Stable key",
                         "short_desc": "A stable identifier for exporting between environments",
                         "desc": "A stable identifier that survives being exported to another "
                             "environment, where the generated ID would not.\n\n"
@@ -943,7 +943,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "destination_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Destination Connector",
+                        "display_name": "Destination connector",
                         "short_desc": "The connector to update",
                         "ref_data": RefDestination,
                     },
@@ -966,7 +966,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "destination_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Destination Connector",
+                        "display_name": "Destination connector",
                         "short_desc": "The connector to delete",
                         "ref_data": RefDestination,
                     },
@@ -985,7 +985,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "destination_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Destination Connector",
+                        "display_name": "Destination connector",
                         "short_desc": "The connector to check",
                         "ref_data": RefDestination,
                     },
@@ -1003,7 +1003,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "destination_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Destination Connector",
+                        "display_name": "Destination connector",
                         "short_desc": "The connector whose check to read",
                         "ref_data": RefDestination,
                     },
@@ -1023,7 +1023,7 @@ public class UnstructuredPlatformManifest {
                 "fields": {
                     "unstructured-api-key": ApiKeyOverlay,
                     "channel_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Channel Type",
+                        "display_name": "Channel type",
                         "short_desc": "The kind of channel to list",
                         "desc": "The kind of channel to list.  Channels of different kinds are "
                             "listed separately.",
@@ -1083,7 +1083,7 @@ public class UnstructuredPlatformManifest {
                         # its own copy the same way
                         "fields": {
                             "secret": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Signing Secret",
+                                "display_name": "Signing secret",
                                 "short_desc": "The secret webhook payloads are signed with",
                                 "desc": "The secret Unstructured signs webhook payloads with, 24 to "
                                     "75 bytes.",
@@ -1110,7 +1110,7 @@ public class UnstructuredPlatformManifest {
                         "ref_data": RefChannel,
                     },
                     "channel_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Channel Type",
+                        "display_name": "Channel type",
                         "short_desc": "How notifications are delivered",
                         "desc": "How notifications are delivered.  A channel's type cannot be "
                             "changed once it is created; this only names it.",
@@ -1118,7 +1118,7 @@ public class UnstructuredPlatformManifest {
                         "allowed_values_creatable": True,
                     },
                     "event_types": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Event Types",
+                        "display_name": "Event types",
                         "short_desc": "The job events to be notified about",
                         "desc": "The job events this channel is notified about; at least one is "
                             "required.",
@@ -1143,7 +1143,7 @@ public class UnstructuredPlatformManifest {
                         "example_value": "https://example.com/unstructured-hook",
                     },
                     "secret": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Signing Secret",
+                        "display_name": "Signing secret",
                         "short_desc": "The secret webhook payloads are signed with",
                         "desc": "The secret Unstructured signs webhook payloads with, 24 to 75 "
                             "bytes.  Send an empty string to drop a secret already set.",
@@ -1155,7 +1155,7 @@ public class UnstructuredPlatformManifest {
                         "desc": "A description of the channel, up to 255 characters.",
                     },
                     "email_config": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Email Settings",
+                        "display_name": "Email settings",
                         "short_desc": "Recipients and reply-to for an email channel",
                         "desc": "Additional recipients and the reply-to address for an email "
                             "channel.",
@@ -1197,7 +1197,7 @@ public class UnstructuredPlatformManifest {
                         "ref_data": RefChannel,
                     },
                     "code": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Verification Code",
+                        "display_name": "Verification code",
                         "short_desc": "The six-digit code Unstructured sent to the channel",
                         "desc": "The six-digit code Unstructured sent to the channel's address.",
                         "example_value": "123456",

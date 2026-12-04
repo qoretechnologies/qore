@@ -38,7 +38,7 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
         } + {
             "PageRange": {
                 "type": StringOrNothingType,
-                "display_name": "Page Range",
+                "display_name": "Page range",
                 "short_desc": "The pages to convert",
                 "desc": "The pages to convert, as a range or a comma-separated list.\n\n**Example**: `1-10` or "
                     "`1,2,5`; all pages are converted by default",
@@ -46,13 +46,13 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "AuthUsername": {
                 "type": StringOrNothingType,
-                "display_name": "Authentication User Name",
+                "display_name": "Authentication user name",
                 "short_desc": "The user name for HTTP authentication of the page",
                 "desc": "The user name for a web page that is protected with HTTP authentication",
             },
             "AuthPassword": {
                 "type": StringOrNothingType,
-                "display_name": "Authentication Password",
+                "display_name": "Authentication password",
                 "short_desc": "The password for HTTP authentication of the page",
                 "desc": "The password for a web page that is protected with HTTP authentication",
                 "sensitive": True,
@@ -67,7 +67,7 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "Headers": {
                 "type": StringOrNothingType,
-                "display_name": "HTTP Headers",
+                "display_name": "HTTP headers",
                 "short_desc": "Custom HTTP headers to send with the page request",
                 "desc": "Custom HTTP headers to send with the request for the web page, as `name:value` pairs "
                     "separated by `|`.\n\n"
@@ -77,19 +77,19 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "AdBlock": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Block Ads",
+                "display_name": "Block ads",
                 "short_desc": "Block the ads of the page",
                 "desc": "Set to `True` to block the ads of the web page",
             },
             "CookieConsentBlock": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Remove Cookie Warnings",
+                "display_name": "Remove cookie warnings",
                 "short_desc": "Remove cookie consent banners",
                 "desc": "Set to `True` to try to remove the cookie consent warnings of the web page",
             },
             "WaitElement": {
                 "type": StringOrNothingType,
-                "display_name": "Wait for Element",
+                "display_name": "Wait for element",
                 "short_desc": "CSS selector of an element to wait for",
                 "desc": "The CSS selector of an element that the converter waits for: the conversion begins when "
                     "the element appears in the page.\n\n"
@@ -109,41 +109,41 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "HideElements": {
                 "type": StringOrNothingType,
-                "display_name": "Hide Elements",
+                "display_name": "Hide elements",
                 "short_desc": "CSS selector of the elements to hide",
                 "desc": "The CSS selector of the elements to hide during the conversion.\n\n"
                     "**Example**: `.banner, #chat`",
             },
             "ShowElements": {
                 "type": StringOrNothingType,
-                "display_name": "Show Only Elements",
+                "display_name": "Show only elements",
                 "short_desc": "CSS selector of the only elements to show",
                 "desc": "The CSS selector of the elements to show during the conversion; all other elements are "
                     "hidden",
             },
             "ViewportWidth": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Viewport Width",
+                "display_name": "Viewport width",
                 "short_desc": "The browser viewport width in pixels",
                 "desc": "The width of the browser viewport in pixels, from `200` to `4000`; the default is `1366`",
                 "example_value": 1920,
             },
             "ViewportHeight": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Viewport Height",
+                "display_name": "Viewport height",
                 "short_desc": "The browser viewport height in pixels",
                 "desc": "The height of the browser viewport in pixels, from `200` to `4000`; the default is `1024`",
                 "example_value": 1080,
             },
             "FixedElements": {
                 "type": StringOrNothingType,
-                "display_name": "Fixed Elements",
+                "display_name": "Fixed elements",
                 "short_desc": "How elements with a fixed position are handled",
                 "desc": "How the elements with a fixed CSS position are changed to adapt the page for the PDF",
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "fixed",
-                        "display_name": "Leave Unchanged",
+                        "display_name": "Leave unchanged",
                         "desc": "The elements keep their fixed position (the default)",
                     },
                     <AllowedValueInfo>{
@@ -165,25 +165,25 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "AvoidBreakElements": {
                 "type": StringOrNothingType,
-                "display_name": "Avoid Page Breaks in Elements",
+                "display_name": "Avoid page breaks in elements",
                 "short_desc": "CSS selector of elements not to split across pages",
                 "desc": "The CSS selector of the elements that must not be split by a page break",
             },
             "BreakBeforeElements": {
                 "type": StringOrNothingType,
-                "display_name": "Page Break Before Elements",
+                "display_name": "Page break before elements",
                 "short_desc": "CSS selector of elements that start a new page",
                 "desc": "The CSS selector of the elements to insert a page break before",
             },
             "BreakAfterElements": {
                 "type": StringOrNothingType,
-                "display_name": "Page Break After Elements",
+                "display_name": "Page break after elements",
                 "short_desc": "CSS selector of elements that end a page",
                 "desc": "The CSS selector of the elements to insert a page break after",
             },
             "RespectViewport": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Respect Viewport",
+                "display_name": "Respect viewport",
                 "short_desc": "Show the page as it looks in the browser",
                 "desc": "Set to `False` to create the PDF like the print to PDF function of Chrome; by default, the "
                     "PDF shows the page as it looks in the browser",
@@ -224,7 +224,7 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "PageOrientation": {
                 "type": StringOrNothingType,
-                "display_name": "Page Orientation",
+                "display_name": "Page orientation",
                 "short_desc": "The PDF page orientation",
                 "desc": "The PDF page orientation",
                 "allowed_values": (
@@ -252,28 +252,28 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "MarginTop": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Top Margin",
+                "display_name": "Top margin",
                 "short_desc": "The top page margin in millimeters",
                 "desc": "The top page margin in millimeters; the default is `10`",
                 "example_value": 10,
             },
             "MarginRight": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Right Margin",
+                "display_name": "Right margin",
                 "short_desc": "The right page margin in millimeters",
                 "desc": "The right page margin in millimeters; the default is `10`",
                 "example_value": 10,
             },
             "MarginBottom": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Bottom Margin",
+                "display_name": "Bottom margin",
                 "short_desc": "The bottom page margin in millimeters",
                 "desc": "The bottom page margin in millimeters; the default is `10`",
                 "example_value": 10,
             },
             "MarginLeft": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Left Margin",
+                "display_name": "Left margin",
                 "short_desc": "The left page margin in millimeters",
                 "desc": "The left page margin in millimeters; the default is `10`",
                 "example_value": 10,
@@ -310,7 +310,7 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "ConversionDelay": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Conversion Delay",
+                "display_name": "Conversion delay",
                 "short_desc": "Seconds to wait before creating the PDF",
                 "desc": "The delay in seconds after the page is loaded and before the PDF is created, to let the "
                     "page finish loading; the default is `0`",
@@ -318,7 +318,7 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "CssMediaType": {
                 "type": StringOrNothingType,
-                "display_name": "CSS Media Type",
+                "display_name": "CSS media type",
                 "short_desc": "The CSS media type used for rendering",
                 "desc": "The CSS media type used for rendering the page; other media types can also be given",
                 "allowed_values": (
@@ -344,7 +344,7 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "LoadLazyContent": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Load Lazy Content",
+                "display_name": "Load lazy content",
                 "short_desc": "Load images that load only when visible",
                 "desc": "Set to `True` to load the images of the page that load only when they become visible",
             },

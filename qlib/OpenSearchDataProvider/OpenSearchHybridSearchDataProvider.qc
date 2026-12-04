@@ -153,7 +153,7 @@ public class OpenSearchHybridSearchRequestDataType inherits DataProvider::HashDa
             },
             "pagination_depth": {
                 "type": IntOrNothingType,
-                "display_name": "Pagination Depth",
+                "display_name": "Pagination depth",
                 "short_desc": "Hybrid pagination depth",
                 "desc": "Maximum number of search results to retrieve from each shard for each hybrid subquery",
                 "example_value": 100,

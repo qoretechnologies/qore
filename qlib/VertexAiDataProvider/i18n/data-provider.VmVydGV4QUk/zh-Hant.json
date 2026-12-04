@@ -376,7 +376,7 @@
           "message": "Gemini 對話歷程；每個項目都是一個包含 `role` (`user` / `model`) 與 `parts`（`{text: \"...\"}`、`{inlineData: {mimeType, data}}` 或 `{functionCall: ...}` / `{functionResponse: ...}` 部分的列表）的雜湊"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
+          "source": "System instruction",
           "message": "系統指示"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
@@ -388,7 +388,7 @@
           "message": "選填的系統指令區塊：`{parts: ({text: \"...\"},)}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.display_name": {
-          "source": "Generation Config",
+          "source": "Generation config",
           "message": "生成設定"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.short_desc": {
@@ -412,7 +412,7 @@
           "message": "函式呼叫工具：`{functionDeclarations: ({name, description, parameters},)}` 列表"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbENvbmZpZw.display_name": {
-          "source": "Tool Config",
+          "source": "Tool config",
           "message": "工具設定"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbENvbmZpZw.short_desc": {
@@ -424,7 +424,7 @@
           "message": "工具選取策略：`{functionCallingConfig: {mode: \"AUTO\"|\"ANY\"|\"NONE\"}}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.display_name": {
-          "source": "Safety Settings",
+          "source": "Safety settings",
           "message": "安全設定"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.short_desc": {
@@ -436,7 +436,7 @@
           "message": "各類別的安全過濾閾值；`{category: HARM_CATEGORY_*, threshold: BLOCK_*}` 的列表"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y2FjaGVkQ29udGVudA.display_name": {
-          "source": "Cached Content",
+          "source": "Cached content",
           "message": "快取內容"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y2FjaGVkQ29udGVudA.short_desc": {

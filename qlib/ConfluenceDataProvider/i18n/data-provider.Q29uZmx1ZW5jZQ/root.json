@@ -640,8 +640,8 @@
           "message": "Wiki"
         },
         "app.Q29uZmx1ZW5jZQ.action.Y3JlYXRlUGFnZQ.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Page",
-          "message": "Parent Page"
+          "source": "Parent page",
+          "message": "Parent page"
         },
         "app.Q29uZmx1ZW5jZQ.action.Y3JlYXRlUGFnZQ.option.cGFyZW50SWQ.short_desc": {
           "source": "Create the page under this page",
@@ -1144,8 +1144,8 @@
           "message": "ID of the containing space.\n\nThis currently **does not support moving the page to a different space**."
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlUGFnZQ.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Page",
-          "message": "Parent Page"
+          "source": "Parent page",
+          "message": "Parent page"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlUGFnZQ.option.cGFyZW50SWQ.short_desc": {
           "source": "ID of the parent content",
@@ -1680,8 +1680,8 @@
           "message": "The pagination cursor: take the `cursor` query argument out of the `_links.next` URL in the previous response and pass it here.\n\nIt is opaque and must not be constructed by hand."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3Rz.option.aWQ.display_name": {
-          "source": "Blog Posts",
-          "message": "Blog Posts"
+          "source": "Blog posts",
+          "message": "Blog posts"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3Rz.option.aWQ.short_desc": {
           "source": "Return only these blog posts",
@@ -1880,8 +1880,8 @@
           "message": "Retrieves a blog post. As with a page, the body and the `include-*` extras are returned only when asked for."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3RCeUlk.option.aWQ.display_name": {
-          "source": "Blog Post",
-          "message": "Blog Post"
+          "source": "Blog post",
+          "message": "Blog post"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3RCeUlk.option.aWQ.short_desc": {
           "source": "The ID of the blog post to be returned",
@@ -2088,8 +2088,8 @@
           "message": "Updates a blog post.\n\nAs with a page this is a read-modify-write: `version.number` must be one greater than the current version, and `title`, `body` and `status` are required even when unchanged."
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlQmxvZ1Bvc3Q.option.aWQ.display_name": {
-          "source": "Blog Post",
-          "message": "Blog Post"
+          "source": "Blog post",
+          "message": "Blog post"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlQmxvZ1Bvc3Q.option.aWQ.short_desc": {
           "source": "The ID of the blog post to be updated",
@@ -2300,8 +2300,8 @@
           "message": "Deletes a blog post. As with a page, it goes to the trash unless `purge` is set."
         },
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRlQmxvZ1Bvc3Q.option.aWQ.display_name": {
-          "source": "Blog Post",
-          "message": "Blog Post"
+          "source": "Blog post",
+          "message": "Blog post"
         },
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRlQmxvZ1Bvc3Q.option.aWQ.short_desc": {
           "source": "The ID of the blog post to be deleted",
@@ -2724,8 +2724,8 @@
           "message": "The pagination cursor: take the `cursor` query argument out of the `_links.next` URL in the previous response and pass it here.\n\nIt is opaque and must not be constructed by hand."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.aWRz.display_name": {
-          "source": "Ids",
-          "message": "Ids"
+          "source": "IDs",
+          "message": "IDs"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.aWRz.short_desc": {
           "source": "Filter the results to spaces based on their IDs",

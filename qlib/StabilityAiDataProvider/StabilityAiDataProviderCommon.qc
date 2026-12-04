@@ -34,7 +34,7 @@ public class StabilityAiDataProviderCommon inherits DataProvider::AbstractDataPr
                 "sensitive": True,
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Bearer Token", "short_desc": "API key alias when API Key is absent",
+                "display_name": "Bearer token", "short_desc": "API key alias when API Key is absent",
                 "type": AbstractDataProviderTypeMap."string", "sensitive": True,
                 "desc": "Alternative credential option. An explicitly supplied `apikey` takes precedence.",
             },

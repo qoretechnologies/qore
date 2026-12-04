@@ -39,34 +39,34 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
         #! Constructor options
         const ConstructorOptions = {
             "aws_keyid": <DataProviderOptionInfo>{
-                "display_name": "AWS Key ID",
+                "display_name": "AWS key ID",
                 "short_desc": "The AWS access key ID",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The AWS access key ID to use for authentication",
             },
             "aws_secret": <DataProviderOptionInfo>{
-                "display_name": "AWS Secret",
+                "display_name": "AWS secret",
                 "short_desc": "The AWS secret access key",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The AWS secret access key to use for authentication",
                 "sensitive": True,
             },
             "aws_region": <DataProviderOptionInfo>{
-                "display_name": "AWS Region",
+                "display_name": "AWS region",
                 "short_desc": "The AWS region to use",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The AWS region holding the buckets to be used (ex: `us-east-1`)",
                 "example_value": "us-east-1",
             },
             "aws_token": <DataProviderOptionInfo>{
-                "display_name": "AWS Token",
+                "display_name": "AWS token",
                 "short_desc": "A temporary session token",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "A temporary session token from the AWS Security Token Service",
                 "sensitive": True,
             },
             "path_style": <DataProviderOptionInfo>{
-                "display_name": "Path-Style Addressing",
+                "display_name": "Path-style addressing",
                 "short_desc": "Address buckets in the URI path rather than in the hostname",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Address buckets in the URI path (`https://s3.<region>.amazonaws.com/<bucket>/<key>`) "

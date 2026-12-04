@@ -70,7 +70,7 @@ public class GitLabCommitActionDataType inherits HashDataType {
             },
             "last_commit_id": {
                 "type": StringOrNothingType,
-                "display_name": "Last Commit ID",
+                "display_name": "Last commit ID",
                 "short_desc": "Reject the change if the file has moved on since this commit",
                 "desc": "The commit the file was last changed in. Supplying it makes the change "
                     "conditional: GitLab rejects the commit if somebody else has changed the file since, "
@@ -130,14 +130,14 @@ public class GitLabCreateCommitRequestDataType inherits HashDataType {
             },
             "commit_message": {
                 "type": StringType,
-                "display_name": "Commit Message",
+                "display_name": "Commit message",
                 "short_desc": "The commit message",
                 "desc": "The commit message",
                 "attr": {"preselected": True},
             },
             "actions": {
                 "type": new ListDataType(new GitLabCommitActionDataType(), False),
-                "display_name": "File Changes",
+                "display_name": "File changes",
                 "short_desc": "The file changes making up the commit",
                 "desc": "The file changes this commit makes. Every change is applied in one commit, so "
                     "either all of them land or none of them do",
@@ -145,7 +145,7 @@ public class GitLabCreateCommitRequestDataType inherits HashDataType {
             },
             "start_branch": {
                 "type": StringOrNothingType,
-                "display_name": "Start Branch",
+                "display_name": "Start branch",
                 "short_desc": "Create the target branch from this branch",
                 "desc": "The branch the target branch is created from, when `branch` does not exist yet",
                 "attr": {
@@ -156,7 +156,7 @@ public class GitLabCreateCommitRequestDataType inherits HashDataType {
             },
             "start_sha": {
                 "type": StringOrNothingType,
-                "display_name": "Start Commit",
+                "display_name": "Start commit",
                 "short_desc": "Create the target branch from this commit",
                 "desc": "The commit the target branch is created from, when `branch` does not exist yet",
                 "attr": {
@@ -167,7 +167,7 @@ public class GitLabCreateCommitRequestDataType inherits HashDataType {
             },
             "start_project": {
                 "type": StringOrNothingType,
-                "display_name": "Start Project",
+                "display_name": "Start project",
                 "short_desc": "Take the starting point from a different project",
                 "desc": "The project `start_branch` or `start_sha` refers to, when it is not this one; "
                     "used to commit into a fork from its upstream",
@@ -178,7 +178,7 @@ public class GitLabCreateCommitRequestDataType inherits HashDataType {
             },
             "author_email": {
                 "type": StringOrNothingType,
-                "display_name": "Author Email",
+                "display_name": "Author email",
                 "short_desc": "Record a different author for the commit",
                 "desc": "The email recorded as the commit author; defaults to the authenticated user",
             },
@@ -190,7 +190,7 @@ public class GitLabCreateCommitRequestDataType inherits HashDataType {
             },
             "stats": {
                 "type": BoolOrNothingType,
-                "display_name": "Include Stats",
+                "display_name": "Include stats",
                 "short_desc": "Include the lines added and removed in the response",
                 "desc": "Include the lines added and removed by the commit in the response",
             },

@@ -277,7 +277,7 @@ module DbDataProvider {
                 "deleted.",
             "path_vars": {
                 "view": <DataProviderPathVarInfo>{
-                    "display_name": "Materialized View",
+                    "display_name": "Materialized view",
                     "short_desc": "The name of the materialized view",
                     "desc": "The name of the materialized view",
                 },
@@ -301,7 +301,7 @@ module DbDataProvider {
                 "deleted.",
             "path_vars": {
                 "view": <DataProviderPathVarInfo>{
-                    "display_name": "Materialized View",
+                    "display_name": "Materialized view",
                     "short_desc": "The name of the materialized view",
                     "desc": "The name of the materialized view",
                 },
@@ -327,7 +327,7 @@ module DbDataProvider {
                 "On PostgreSQL, the refresh is committed unless a transaction is already in progress.",
             "path_vars": {
                 "view": <DataProviderPathVarInfo>{
-                    "display_name": "Materialized View",
+                    "display_name": "Materialized view",
                     "short_desc": "The name of the materialized view",
                     "desc": "The name of the materialized view, as the database lists it",
                 },

@@ -42,7 +42,7 @@ public class ConstantContactTagDataType inherits HashDataType {
             },
             "contacts_count": {
                 "type": IntOrNothingType,
-                "display_name": "Contacts Count",
+                "display_name": "Contacts count",
                 "short_desc": "Number of contacts with this tag",
                 "desc": "The number of contacts that have this tag assigned",
             },
@@ -60,7 +60,7 @@ public class ConstantContactTagDataType inherits HashDataType {
             },
             "tag_source": {
                 "type": StringOrNothingType,
-                "display_name": "Tag Source",
+                "display_name": "Tag source",
                 "short_desc": "Source of the tag",
                 "desc": "The source that created the tag",
                 "allowed_values": (
@@ -91,7 +91,7 @@ public class ConstantContactCreateTagRequestDataType inherits HashDataType {
             },
             "tag_source": {
                 "type": StringOrNothingType,
-                "display_name": "Tag Source",
+                "display_name": "Tag source",
                 "short_desc": "Source of the tag",
                 "desc": "The source creating the tag. Default is `Account`",
                 "allowed_values": (

@@ -28,7 +28,7 @@
           "message": "Prijať správu Server Sent Event (SSE)"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Časový limit pripojenia"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Časový limit pripojenia v milisekundách"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Serializácia dát"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.ZGF0YQ.short_desc": {
@@ -128,7 +128,7 @@
           "message": "Ľubovoľný logger na získavanie informácií o operáciách poskytovateľa údajov"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWF4X3JlZGlyZWN0cw.display_name": {
-          "source": "Max HTTP Redirects",
+          "source": "Max HTTP redirects",
           "message": "Maximálny počet presmerovaní HTTP"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWF4X3JlZGlyZWN0cw.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Heslo pre základné overenie HTTP; používa sa iba v prípade, ak v URL nie je nastavené používateľské meno ani heslo a ak sa použije aj možnosť `username`"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.cHJveHk.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "HTTP proxy"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.cHJveHk.short_desc": {
@@ -176,7 +176,7 @@
           "message": "Automaticky sa znova pripojiť pri zatvorení alebo strate spojenia"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Metóda HTTP"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWV0aG9k.short_desc": {
@@ -200,7 +200,7 @@
           "message": "Telo požiadavky, ktoré sa má odoslať s požiadavkou na pripojenie SSE; ak je serializácia nastavená na 'json' a telo nie je reťazec, automaticky sa serializuje do JSON. Platí len pre iné metódy ako GET. Telo sa znova odošle pri každom pokuse o opätovné pripojenie"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGk.display_name": {
-          "source": "AsyncAPI Schema",
+          "source": "AsyncAPI schema",
           "message": "Schéma AsyncAPI"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGk.short_desc": {
@@ -212,7 +212,7 @@
           "message": "URL schéma AsyncAPI alebo cesta k súboru použitá na validáciu prijatých údajov udalosti SSE"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGlfY2hhbm5lbA.display_name": {
-          "source": "AsyncAPI Channel",
+          "source": "AsyncAPI channel",
           "message": "Kanál AsyncAPI"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGlfY2hhbm5lbA.short_desc": {
@@ -224,7 +224,7 @@
           "message": "Názov kanála AsyncAPI, ktorý sa má použiť, keď je nakonfigurovaný `asyncapi`"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Časový limit I/O"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dGltZW91dA.short_desc": {
@@ -236,7 +236,7 @@
           "message": "Maximálny čas v milisekundách, ktorý môže trvať jedna V/V operácia"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Autorizačný token"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW4.short_desc": {
@@ -248,7 +248,7 @@
           "message": "Ľubovoľný bearer token, ktorý sa má použiť pre pripojenie; odovzdá sa ako `Authorization: Bearer ...`  (za predpokladu, že `token_type` je `Bearer`) v hlavičkách požiadavky; túto možnosť nie je možné použiť s možnosťami používateľského mena a hesla ani s overovacími údajmi v URL; ak je táto možnosť nastavená, možnosti OAuth2 sa pri prihlasovaní ignorujú"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "Typ autorizačného tokenu"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW5fdHlwZQ.short_desc": {
@@ -284,7 +284,7 @@
           "message": "Používateľské meno pre základné overenie HTTP; používa sa iba v prípade, ak v URL nie je nastavené používateľské meno ani heslo a ak sa použije aj možnosť `password`"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.c3NlY2xpZW50.display_name": {
-          "source": "ServerSentEvent Client",
+          "source": "ServerSentEvent client",
           "message": "Klient ServerSentEvent"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.c3NlY2xpZW50.short_desc": {

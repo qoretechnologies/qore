@@ -412,7 +412,7 @@
           "message": "Список об'єктів контактів для створення та зв'язування з цим лідом. Кожен контакт може містити поля `name`, `title`, `emails` та `phones`"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.Y29udGFjdHM.field.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "Адреси електронної пошти"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.Y29udGFjdHM.field.ZW1haWxz.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Назва або скорочення штату або провінції"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.emlwY29kZQ.display_name": {
-          "source": "Zip Code",
+          "source": "Zip code",
           "message": "Поштовий індекс"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.emlwY29kZQ.short_desc": {
@@ -848,7 +848,7 @@
           "message": "Посада контакту"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "Адреси електронної пошти"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxz.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Нова посада контакту"
         },
         "app.Q2xvc2U.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "Адреси електронної пошти"
         },
         "app.Q2xvc2U.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Грошова сума можливості в центах (наприклад, 10000 = $100.00)"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "Період суми"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.short_desc": {
@@ -1260,7 +1260,7 @@
           "message": "Основний контакт для цієї можливості"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfY3VycmVuY3k.display_name": {
-          "source": "Value Currency",
+          "source": "Value currency",
           "message": "Валюта суми"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfY3VycmVuY3k.short_desc": {
@@ -1284,7 +1284,7 @@
           "message": "Користувач, якому призначається ця можливість"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV93b24.display_name": {
-          "source": "Date Won",
+          "source": "Date won",
           "message": "Дата виграшу"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV93b24.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "Дата виграшу у форматі РРРР-ММ-ДД"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV9sb3N0.display_name": {
-          "source": "Date Lost",
+          "source": "Date lost",
           "message": "Дата програшу"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV9sb3N0.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Нова грошова вартість у центах"
         },
         "app.Q2xvc2U.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "Період суми"
         },
         "app.Q2xvc2U.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "Фільтрувати можливості за лідом, до якого вони належать"
         },
         "app.Q2xvc2U.action.ZmluZC1vcHBvcnR1bml0aWVz.option.c3RhdHVzX3R5cGU.display_name": {
-          "source": "Status Type",
+          "source": "Status type",
           "message": "Тип статусу"
         },
         "app.Q2xvc2U.action.ZmluZC1vcHBvcnR1bml0aWVz.option.c3RhdHVzX3R5cGU.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "Лід, з яким слід пов’язати завдання"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.X3R5cGU.display_name": {
-          "source": "Task Type",
+          "source": "Task type",
           "message": "Тип завдання"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.X3R5cGU.short_desc": {
@@ -1608,7 +1608,7 @@
           "message": "Термін виконання завдання у форматі YYYY-MM-DD"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Призначено"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRfdG8.short_desc": {
@@ -1640,7 +1640,7 @@
           "message": "Завдання для оновлення"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Призначено"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRfdG8.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "Новий термін виконання у форматі РРРР-ММ-ДД"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.aXNfY29tcGxldGU.display_name": {
-          "source": "Is Complete",
+          "source": "Is complete",
           "message": "Завершено"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.aXNfY29tcGxldGU.short_desc": {
@@ -1740,7 +1740,7 @@
           "message": "Фільтрувати завдання за лідом, з яким вони пов’язані"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.X3R5cGU.display_name": {
-          "source": "Task Type",
+          "source": "Task type",
           "message": "Тип завдання"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.X3R5cGU.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "Завдання вихідного дзвінка"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.aXNfY29tcGxldGU.display_name": {
-          "source": "Is Complete",
+          "source": "Is complete",
           "message": "Завершено"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.aXNfY29tcGxldGU.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Фільтрувати завдання за статусом завершення"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Призначено"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.YXNzaWduZWRfdG8.short_desc": {
@@ -1868,7 +1868,7 @@
           "message": "Тривалість дзвінка в секундах"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNhbGw.option.cGhvbmU.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "Номер телефону"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNhbGw.option.cGhvbmU.short_desc": {
@@ -2160,7 +2160,7 @@
           "message": "Тема електронного листа"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWVtYWls.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "Текст листа"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWVtYWls.option.Ym9keV90ZXh0.short_desc": {
@@ -2664,7 +2664,7 @@
           "message": "Лід, з яким слід пов’язати SMS"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.bG9jYWxfcGhvbmU.display_name": {
-          "source": "Local Phone",
+          "source": "Local phone",
           "message": "Локальний телефон"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.bG9jYWxfcGhvbmU.short_desc": {
@@ -2676,7 +2676,7 @@
           "message": "Локальний номер телефону, з якого надсилається SMS"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.cmVtb3RlX3Bob25l.display_name": {
-          "source": "Remote Phone",
+          "source": "Remote phone",
           "message": "Віддалений телефон"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.cmVtb3RlX3Bob25l.short_desc": {

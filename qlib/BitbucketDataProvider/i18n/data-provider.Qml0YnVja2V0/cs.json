@@ -424,7 +424,7 @@
           "message": "Která stránka výsledků se má vrátit, počínaje 1. Bitbucket toto dokumentuje u každé kolekce, ale deklaruje to téměř u žádné z nich."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Pracovní prostor, ve kterém se má pracovat, zadaný jako jeho slug nebo jako UUID ve složených závorkách.\n\nVše ostatní vázané na pracovní prostor – repozitáře, členové – se načítá z tohoto pracovního prostoru, takže jeho změna způsobí jejich opětovné načtení."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cmVwb19zbHVn.display_name": {
-          "source": "Repository Slug",
+          "source": "Repository slug",
           "message": "Slug repozitáře"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cmVwb19zbHVn.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Která stránka výsledků se má vrátit, počínaje 1. Bitbucket toto dokumentuje u každé kolekce, ale deklaruje to téměř u žádné z nich."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -2012,7 +2012,7 @@
           "message": "Která stránka výsledků se má vrátit, počínaje 1. Bitbucket toto dokumentuje u každé kolekce, ale deklaruje to téměř u žádné z nich."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0c19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0c19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "Která stránka výsledků se má vrátit, počínaje 1. Bitbucket toto dokumentuje u každé kolekce, ale deklaruje to téměř u žádné z nich."
         },
         "app.Qml0YnVja2V0.action.Z2V0UmVwb3J0c0ZvckNvbW1pdA.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.Z2V0UmVwb3J0c0ZvckNvbW1pdA.option.cGFnZWxlbg.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "Která stránka výsledků se má vrátit, počínaje 1. Bitbucket toto dokumentuje u každé kolekce, ale deklaruje to téměř u žádné z nich."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -2564,7 +2564,7 @@
           "message": "Která stránka výsledků se má vrátit, počínaje 1. Bitbucket toto dokumentuje u každé kolekce, ale deklaruje to téměř u žádné z nich."
         },
         "app.Qml0YnVja2V0.action.Z2V0RGVwbG95bWVudHNGb3JSZXBvc2l0b3J5.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.Z2V0RGVwbG95bWVudHNGb3JSZXBvc2l0b3J5.option.cGFnZWxlbg.short_desc": {
@@ -2652,7 +2652,7 @@
           "message": "Která stránka výsledků se má vrátit, počínaje 1. Bitbucket toto dokumentuje u každé kolekce, ale deklaruje to téměř u žádné z nich."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX2dldA.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX2dldA.option.cGFnZWxlbg.short_desc": {
@@ -2712,7 +2712,7 @@
           "message": "Název pull requestu."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.c291cmNl.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "Zdrojová větev"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.c291cmNl.short_desc": {
@@ -2724,7 +2724,7 @@
           "message": "Větev obsahující změny ke sloučení.\n\nBitbucket toto deklaruje jako vnořený objekt; zde je prezentován pouze název větve a odeslán ve formátu, který API očekává.\n\nTato hodnota je odeslána jako vnořený odkaz na větev v Bitbucketu, `{\"branch\": {\"name\": …}}`."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.ZGVzdGluYXRpb24.display_name": {
-          "source": "Destination Branch",
+          "source": "Destination branch",
           "message": "Cílová větev"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.ZGVzdGluYXRpb24.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "Repozitář, se kterým se má pracovat, zadaný jako jeho slug nebo jako UUID ve složených závorkách.\n\nVše ostatní vázané na repozitář – commity, větve, pull requesty – se načítá z tohoto repozitáře, takže jeho změna způsobí jejich opětovné načtení."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -2868,7 +2868,7 @@
           "message": "Repozitář, se kterým se má pracovat, zadaný jako jeho slug nebo jako UUID ve složených závorkách.\n\nVše ostatní vázané na repozitář – commity, větve, pull requesty – se načítá z tohoto repozitáře, takže jeho změna způsobí jejich opětovné načtení."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -2892,7 +2892,7 @@
           "message": "Název pull requestu."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.ZGVzdGluYXRpb24.display_name": {
-          "source": "Destination Branch",
+          "source": "Destination branch",
           "message": "Cílová větev"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.ZGVzdGluYXRpb24.short_desc": {
@@ -2940,7 +2940,7 @@
           "message": "pullrequest"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.c291cmNl.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "Zdrojová větev"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.c291cmNl.short_desc": {
@@ -3000,7 +3000,7 @@
           "message": "Repozitář, se kterým se má pracovat, zadaný jako jeho slug nebo jako UUID ve složených závorkách.\n\nVše ostatní vázané na repozitář – commity, větve, pull requesty – se načítá z tohoto repozitáře, takže jeho změna způsobí jejich opětovné načtení."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3024,7 +3024,7 @@
           "message": "Která stránka výsledků se má vrátit, počínaje 1. Bitbucket toto dokumentuje u každé kolekce, ale deklaruje to téměř u žádné z nich."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -3072,7 +3072,7 @@
           "message": "Repozitář, se kterým se má pracovat, zadaný jako jeho slug nebo jako UUID ve složených závorkách.\n\nVše ostatní vázané na repozitář – commity, větve, pull requesty – se načítá z tohoto repozitáře, takže jeho změna způsobí jejich opětovné načtení."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19wb3N0.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19wb3N0.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3512,7 +3512,7 @@
           "message": "Repozitář, se kterým se má pracovat, zadaný jako jeho slug nebo jako UUID ve složených závorkách.\n\nVše ostatní vázané na repozitář – commity, větve, pull requesty – se načítá z tohoto repozitáře, takže jeho změna způsobí jejich opětovné načtení."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2dldA.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2dldA.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3572,7 +3572,7 @@
           "message": "Repozitář, se kterým se má pracovat, zadaný jako jeho slug nebo jako UUID ve složených závorkách.\n\nVše ostatní vázané na repozitář – commity, větve, pull requesty – se načítá z tohoto repozitáře, takže jeho změna způsobí jejich opětovné načtení."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX3B1dA.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX3B1dA.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3764,7 +3764,7 @@
           "message": "Repozitář, se kterým se má pracovat, zadaný jako jeho slug nebo jako UUID ve složených závorkách.\n\nVše ostatní vázané na repozitář – commity, větve, pull requesty – se načítá z tohoto repozitáře, takže jeho změna způsobí jejich opětovné načtení."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2RlbGV0ZQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2RlbGV0ZQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3836,7 +3836,7 @@
           "message": "Kterou stránku výsledků vyhledávání načíst"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "Kterou stránku výsledků vyhledávání načíst"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.short_desc": {
@@ -3908,7 +3908,7 @@
           "message": "Kolik záznamů vrátit v jednom požadavku, maximálně do limitu Bitbucketu `100`.\n\n`next` v odpovědi představuje URL následující stránky; stránkujte podle jeho přítomnosti, nikoli podle `size`, které Bitbucket neuvádí u každé kolekce."
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.display_name": {
-          "source": "Search code in a Team's repositories",
+          "source": "Search code in a team's repositories",
           "message": "Vyhledat kód v repozitářích týmu"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.short_desc": {
@@ -3956,7 +3956,7 @@
           "message": "Kterou stránku výsledků vyhledávání načíst"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "Vypíše pracovní prostory, ke kterým má ověřený uživatel přístup.\n\n`administrator` zúží výpis na ty, které uživatel spravuje.\n\nToto je **jediný** výpis napříč pracovními prostory, který Bitbucket stále poskytuje, a plní rozbalovací nabídku pracovních prostorů, podle které se filtrují všechny ostatní nabídky Bitbucketu. Záznam obaluje svůj pracovní prostor – `{administrator, workspace: {slug, uuid, links}}` – a neobsahuje zobrazovaný název, takže pracovní prostor je identifikován svým slugem."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.YWRtaW5pc3RyYXRvcg.display_name": {
-          "source": "Administrator Only",
+          "source": "Administrator only",
           "message": "Pouze správce"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.YWRtaW5pc3RyYXRvcg.short_desc": {
@@ -4088,7 +4088,7 @@
           "message": "Která stránka výsledků se má vrátit, počínaje 1. Bitbucket toto dokumentuje u každé kolekce, ale deklaruje to téměř u žádné z nich."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfbWVtYmVyc19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfbWVtYmVyc19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -4136,7 +4136,7 @@
           "message": "Která stránka výsledků se má vrátit, počínaje 1. Bitbucket toto dokumentuje u každé kolekce, ale deklaruje to téměř u žádné z nich."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfcHJvamVjdHNfZ2V0.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Délka stránky"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfcHJvamVjdHNfZ2V0.option.cGFnZWxlbg.short_desc": {

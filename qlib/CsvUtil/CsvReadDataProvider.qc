@@ -56,12 +56,12 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
             },
             <AllowedValueInfo>{
                 "value": "UTF-16LE",
-                "display_name": "UTF-16 Little Endian",
+                "display_name": "UTF-16 little endian",
                 "desc": "Unicode UTF-16, little-endian, without a byte order mark",
             },
             <AllowedValueInfo>{
                 "value": "UTF-16BE",
-                "display_name": "UTF-16 Big Endian",
+                "display_name": "UTF-16 big endian",
                 "desc": "Unicode UTF-16, big-endian, without a byte order mark",
             },
             <AllowedValueInfo>{
@@ -135,12 +135,12 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
         const CsvQuoteValues = (
             <AllowedValueInfo>{
                 "value": "\"",
-                "display_name": "Double Quote",
+                "display_name": "Double quote",
                 "desc": "Double quote (`\"`); the default",
             },
             <AllowedValueInfo>{
                 "value": "'",
-                "display_name": "Single Quote",
+                "display_name": "Single quote",
                 "desc": "Single quote / apostrophe (`'`)",
             },
         );
@@ -169,7 +169,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
         #! Constructor options
         const hash<string, hash<DataProviderOptionInfo>> ConstructorOptions = {
             "path": <DataProviderOptionInfo>{
-                "display_name": "CSV Input Location",
+                "display_name": "CSV input location",
                 "short_desc": "The location of the input file",
                 "type": AbstractDataProviderType::get(StringType, NOTHING, {
                     DTT_FromLocation: True,
@@ -180,14 +180,14 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                     "class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)",
             },
             "data": <DataProviderOptionInfo>{
-                "display_name": "Input Data",
+                "display_name": "Input data",
                 "short_desc": "CSV data to process",
                 "type": AbstractDataProviderTypeMap."data",
                 "desc": "CSV data to process, as text or bytes; bytes are decoded with the `encoding` option; "
                     "conflicts with `stream` and `path`",
             },
             "stream": <DataProviderOptionInfo>{
-                "display_name": "Input Stream",
+                "display_name": "Input stream",
                 "short_desc": "An input stream object for CSV data",
                 "type": AbstractDataProviderType::get(new Type("InputStream")),
                 "desc": "An input stream for CSV data; conflicts with `path` and `data`",
@@ -210,7 +210,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 },
             },
             "encoding": <DataProviderOptionInfo>{
-                "display_name": "Input Character Encoding",
+                "display_name": "Input character encoding",
                 "short_desc": "The Character encoding for the input file",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Character encoding of the input file, stream, or binary `data`; text `data` is read in "
@@ -231,7 +231,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
             },
             "encoding_errors": EncodingErrorsOptionInfo,
             "eol": <DataProviderOptionInfo>{
-                "display_name": "End Of Line Chars",
+                "display_name": "End of line chars",
                 "short_desc": "The end of line / record character(s)",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The end of line character(s); if not specified, then the end-of-line characters will be "
@@ -240,7 +240,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "allowed_values_creatable": True,
             },
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Field Descriptions",
+                "display_name": "Field descriptions",
                 "short_desc": "A hash describing the CSV fields on input",
                 "type": AbstractDataProviderTypeMap."hash",
                 "desc": "A hash describing the CSV fields on input. Keys are field names as given by the "
@@ -274,7 +274,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                     "in this option are ignored.",
             },
             "header_lines": <DataProviderOptionInfo>{
-                "display_name": "Number of Header Lines",
+                "display_name": "Number of header lines",
                 "short_desc": "The number of headers lines in the file",
                 "type": AbstractDataProviderTypeMap."softint",
                 "desc": "The number of header lines skipped at the start of the input; if `header_names` is `true` "
@@ -291,7 +291,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 },
             },
             "header_names": <DataProviderOptionInfo>{
-                "display_name": "Automatically Detect Headers",
+                "display_name": "Automatically detect headers",
                 "short_desc": "If true then headers will be automatically detected from the first header row",
                 "type": AbstractDataProviderTypeMap."softbool",
                 "desc": "if `true` then the object will parse the header names from the first header row, in this "
@@ -300,7 +300,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "has_dependents": True,
             },
             "header_reorder": <DataProviderOptionInfo>{
-                "display_name": "Enforce Header Order",
+                "display_name": "Enforce header order",
                 "short_desc": "If true, then the input data will be reordered in the order of headers",
                 "type": AbstractDataProviderTypeMap."softbool",
                 "desc": "If `true` (the default) then if `headers` are provided, then data fields are reordered to "
@@ -322,7 +322,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 },
             },
             "headers": <DataProviderOptionInfo>{
-                "display_name": "Header Names",
+                "display_name": "Header names",
                 "short_desc": "List of header / column names for the data iterated",
                 "type": AbstractDataProviderType::get(new Type("softlist<string>")),
                 "desc": "List of header / column names for the data iterated; if this is present, then "
@@ -337,7 +337,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 },
             },
             "ignore_empty": <DataProviderOptionInfo>{
-                "display_name": "Ignore Empty Lines",
+                "display_name": "Ignore empty lines",
                 "short_desc": "If true, empty lines will be ignored",
                 "type": AbstractDataProviderTypeMap."softbool",
                 "desc": "If `true` (the default), empty lines are skipped; if `false`, an empty line is returned as a "
@@ -345,7 +345,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "default_value": True,
             },
             "ignore_whitespace": <DataProviderOptionInfo>{
-                "display_name": "Ignore Leading and Trailing Whitespace",
+                "display_name": "Ignore leading and trailing whitespace",
                 "short_desc": "If true, leading and trailing whitespace will be stripped from non-quoted fields",
                 "type": AbstractDataProviderTypeMap."softbool",
                 "desc": "If `true` (the default), leading and trailing whitespace is stripped from non-quoted "
@@ -369,7 +369,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 },
             },
             "quote": <DataProviderOptionInfo>{
-                "display_name": "Quote Char(s)",
+                "display_name": "Quote char(s)",
                 "short_desc": "The quote character(s)",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The field quote character (default: `\"`); a quote character in a quoted field is "
@@ -379,7 +379,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "allowed_values_creatable": True,
             },
             "quote_escape": <DataProviderOptionInfo>{
-                "display_name": "Quote Escape Char(s)",
+                "display_name": "Quote escape char(s)",
                 "short_desc": "Characters before a quote that make it part of a field, for older files",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The escape character(s) before a `quote` character in a quoted field that make it part of "
@@ -393,7 +393,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "example_value": "\\",
             },
             "separator": <DataProviderOptionInfo>{
-                "display_name": "Field Separator",
+                "display_name": "Field separator",
                 "short_desc": "The field separator character(s)",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "the string separating the fields in the file (default: `,`)",
@@ -402,7 +402,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "allowed_values_creatable": True,
             },
             "timezone": <DataProviderOptionInfo>{
-                "display_name": "Timezone Region",
+                "display_name": "Timezone region",
                 "short_desc": "The timezone region to use when parsing dates",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The timezone region to use when parsing dates (ex: `Europe/Prague`); see "
@@ -417,14 +417,14 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 },
             },
             "tolwr": <DataProviderOptionInfo>{
-                "display_name": "Convert Headers to Lower Case",
+                "display_name": "Convert headers to lower case",
                 "short_desc": "Convert all header names to lower case",
                 "type": AbstractDataProviderTypeMap."softbool",
                 "desc": "If `true` (default `false`), all header names will be converted to lower case letters",
                 "default_value": False,
             },
             "verify_columns": <DataProviderOptionInfo>{
-                "display_name": "Verify Columns",
+                "display_name": "Verify columns",
                 "short_desc": "Verifies input data to ensure it has the expected structure",
                 "type": AbstractDataProviderTypeMap."softbool",
                 "desc": "if `true` (default `false`), if a line is parsed with a different column or field count "

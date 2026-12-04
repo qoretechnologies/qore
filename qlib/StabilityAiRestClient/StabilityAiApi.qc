@@ -127,12 +127,12 @@ public class StabilityAiApi {
                         string name = parameter.name;
                         if (name.lwr() == "accept") {
                             fields{"header." + name} = <RestSchemaFieldOverlayInfo>{
-                                "name": "representation", "display_name": "Response Representation",
+                                "name": "representation", "display_name": "Response representation",
                                 "short_desc": "Choose raw media or base64 JSON",
                                 "desc": "Choose the service response representation. Media bytes and metadata are preserved.",
                                 "default_value": parameter.schema.default,
                                 "allowed_values": map <AllowedValueInfo>{"value": $1,
-                                    "display_name": $1 == "application/json" ? "Base64 JSON" : "Raw Media"},
+                                    "display_name": $1 == "application/json" ? "Base64 JSON" : "Raw media"},
                                     parameter.schema."enum",
                             };
                         } else {
@@ -150,14 +150,14 @@ public class StabilityAiApi {
                 item.fields = fields;
                 if (entry.key == "start-background-relight") {
                     item.fields."body.keep_original_background" += <RestSchemaFieldOverlayInfo>{
-                        "codec": RestSchemaActionCodecs::BooleanString, "display_name": "Keep Original Background",
+                        "codec": RestSchemaActionCodecs::BooleanString, "display_name": "Keep original background",
                         "short_desc": "Preserve the original background during lighting changes",
                         "desc": "Keep the existing background when adjusting its lighting.",
                     };
                 }
                 if (entry.value[4] == "legacy-image") {
                     item.fields."path.engine_id" = <RestSchemaFieldOverlayInfo>{
-                        "ref_data": "engines", "display_name": "Legacy Engine",
+                        "ref_data": "engines", "display_name": "Legacy engine",
                         "short_desc": "Available legacy image engine",
                         "desc": "Select an engine returned by the authenticated List Legacy Engines action.",
                         "supports_custom_values": True,

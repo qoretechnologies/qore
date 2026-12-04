@@ -36,7 +36,7 @@ public class PineconeAdminDataProvider inherits RestSchemaActionSetDataProvider 
                 "short_desc": "The service account OAuth2 client ID",
                 "desc": "The OAuth2 client ID of a service account in your Pinecone organization.",
                 "type": AbstractDataProviderTypeMap."string", "required": True, "sensitive": True},
-            "oauth2_client_secret": <DataProviderOptionInfo>{"display_name": "Client Secret",
+            "oauth2_client_secret": <DataProviderOptionInfo>{"display_name": "Client secret",
                 "short_desc": "The service account client secret",
                 "desc": "The secret issued when the service account is created or rotated.",
                 "type": AbstractDataProviderTypeMap."string", "required": True, "sensitive": True},

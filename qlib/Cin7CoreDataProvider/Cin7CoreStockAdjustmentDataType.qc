@@ -85,7 +85,7 @@ public class Cin7CoreStockAdjustmentDataType inherits HashDataType {
             },
             "LastModifiedOn": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "Last modification date",
                 "desc": "Timestamp when the adjustment was last modified",
             },
@@ -175,7 +175,7 @@ public class Cin7CoreStockAdjustmentLineDataType inherits HashDataType {
             },
             "UnitCost": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Unit Cost",
+                "display_name": "Unit cost",
                 "short_desc": "Cost per unit",
                 "desc": "The unit cost for the adjustment",
             },

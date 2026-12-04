@@ -8,7 +8,7 @@ public class StabilityAiWaitRequestType inherits HashDataType {
         const Fields = {
             "job_id": {"display_name": "Job ID", "desc": "Job ID returned by the corresponding start action.",
                 "type": AbstractDataProviderTypeMap."string", "required": True},
-            "operation_timeout": {"display_name": "Wait Timeout", "desc": "Total wait time including status requests.",
+            "operation_timeout": {"display_name": "Wait timeout", "desc": "Total wait time including status requests.",
                 "type": AbstractDataProviderTypeMap."*timeout", "default_value": 5m},
             "poll_interval": {"display_name": "Poll interval", "desc": "Polling delay; at least ten seconds in production.",
                 "type": AbstractDataProviderTypeMap."*timeout", "default_value": 10s},

@@ -100,13 +100,13 @@ public class KeapTaskDataType inherits HashDataType {
             },
             "creation_date": {
                 "type": DateOrNothingType,
-                "display_name": "Creation Date",
+                "display_name": "Creation date",
                 "short_desc": "When the task was created",
                 "desc": "The timestamp when the task was created",
             },
             "modification_date": {
                 "type": DateOrNothingType,
-                "display_name": "Modification Date",
+                "display_name": "Modification date",
                 "short_desc": "When the task was last modified",
                 "desc": "The timestamp when the task was last modified",
             },

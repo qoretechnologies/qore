@@ -31,14 +31,14 @@ public class FreshsalesDataProviderBase inherits DataProvider::AbstractDataProvi
         #! Base constructor options for Freshsales data providers
         const BaseConstructorOptions = {
             "freshsalesrestclient": <DataProviderOptionInfo>{
-                "display_name": "Freshsales REST Client",
+                "display_name": "Freshsales REST client",
                 "short_desc": "The FreshsalesRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo")),
                 "desc": "The RestClientIo object to use for API calls",
             },
             "freshsalesrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Freshsales REST Client Options",
+                "display_name": "Freshsales REST client options",
                 "short_desc": "Options for creating a FreshsalesRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a FreshsalesRestClientIo object if one is not "

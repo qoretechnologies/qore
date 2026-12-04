@@ -352,7 +352,7 @@
           "message": "Crea un nuovo modulo con blocchi di contenuto e impostazioni, facoltativamente basato su un modello o all'interno di uno spazio di lavoro specifico"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.dGl0bGU.display_name": {
-          "source": "Form Title",
+          "source": "Form title",
           "message": "Titolo del modulo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.dGl0bGU.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Oggetto di configurazione specifico del tipo, la cui struttura dipende dal blocco `type`.\n\n**Campi comuni** (la maggior parte dei blocchi di input): `isRequired` (booleano), `isHidden` (booleano), `placeholder` (stringa), `hasDefaultAnswer` (booleano), `defaultAnswer`, `name` (stringa)\n\n**Blocchi di testo** (`INPUT_TEXT`, `TEXTAREA`): `hasMinCharacters`, `minCharacters`, `hasMaxCharacters`, `maxCharacters`\n\n**Blocchi di scelta** (`MULTIPLE_CHOICE`, `CHECKBOX`, `DROPDOWN`): `index` (numero), `isFirst` (booleano), `isLast` (booleano), `allowMultiple`, `hasOtherOption`, `randomize`, `image`, `text`\n\n**Valutazione/Scala** (`RATING`): `stars`; (`LINEAR_SCALE`): `start`, `end`, `step`, `leftLabel`, `rightLabel`\n\n**Caricamento file** (`FILE_UPLOAD`): `hasMultipleFiles`, `maxFiles`, `maxFileSize`, `allowedFiles`\n\n**Testo ricco** (`TEXT`, `TITLE`, intestazioni): `html` (stringa con contenuto testo ricco)\n\n**Esempio** (`INPUT_TEXT`):\n```json\n{\"isRequired\": false, \"isHidden\": false, \"placeholder\": \"Enter your name\"}\n```"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.display_name": {
-          "source": "Block Type",
+          "source": "Block type",
           "message": "Tipo di blocco"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Il discriminatore del tipo di blocco che determina il comportamento e la struttura del payload del blocco"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZPUk1fVElUTEU.display_name": {
-          "source": "Form Title",
+          "source": "Form title",
           "message": "Titolo del modulo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFQ.display_name": {
@@ -480,7 +480,7 @@
           "message": "Divisore"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBR0VfQlJFQUs.display_name": {
-          "source": "Page Break",
+          "source": "Page break",
           "message": "Interruzione pagina"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklNQUdF.display_name": {
@@ -492,11 +492,11 @@
           "message": "Incorpora"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX1ZJREVP.display_name": {
-          "source": "Embed Video",
+          "source": "Embed video",
           "message": "Incorpora video"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX0FVRElP.display_name": {
-          "source": "Embed Audio",
+          "source": "Embed audio",
           "message": "Incorpora audio"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlFVRVNUSU9O.display_name": {
@@ -508,43 +508,43 @@
           "message": "Matrice"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RFWFQ.display_name": {
-          "source": "Text Input",
+          "source": "Text input",
           "message": "Input testo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX05VTUJFUg.display_name": {
-          "source": "Number Input",
+          "source": "Number input",
           "message": "Input numerico"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0VNQUlM.display_name": {
-          "source": "Email Input",
+          "source": "Email input",
           "message": "Input email"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0xJTks.display_name": {
-          "source": "Link Input",
+          "source": "Link input",
           "message": "Input collegamento"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1BIT05FX05VTUJFUg.display_name": {
-          "source": "Phone Number Input",
+          "source": "Phone number input",
           "message": "Inserimento numero telefono"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0RBVEU.display_name": {
-          "source": "Date Input",
+          "source": "Date input",
           "message": "Inserimento data"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RJTUU.display_name": {
-          "source": "Time Input",
+          "source": "Time input",
           "message": "Input tempo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFRBUkVB.display_name": {
-          "source": "Text Area",
+          "source": "Text area",
           "message": "Area testo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZJTEVfVVBMT0FE.display_name": {
-          "source": "File Upload",
+          "source": "File upload",
           "message": "Caricamento File"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkxJTkVBUl9TQ0FMRQ.display_name": {
-          "source": "Linear Scale",
+          "source": "Linear scale",
           "message": "Scala lineare"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBVElORw.display_name": {
@@ -552,11 +552,11 @@
           "message": "Valutazione"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkhJRERFTl9GSUVMRFM.display_name": {
-          "source": "Hidden Fields",
+          "source": "Hidden fields",
           "message": "Campi nascosti"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJUExFX0NIT0lDRV9PUFRJT04.display_name": {
-          "source": "Multiple Choice Option",
+          "source": "Multiple choice option",
           "message": "Opzione scelta multipla"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNIRUNLQk9Y.display_name": {
@@ -564,15 +564,15 @@
           "message": "Casella di controllo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkRST1BET1dOX09QVElPTg.display_name": {
-          "source": "Dropdown Option",
+          "source": "Dropdown option",
           "message": "Opzione elenco a discesa"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBTktJTkdfT1BUSU9O.display_name": {
-          "source": "Ranking Option",
+          "source": "Ranking option",
           "message": "Opzione ranking"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJX1NFTEVDVF9PUFRJT04.display_name": {
-          "source": "Multi Select Option",
+          "source": "Multi select option",
           "message": "Opzione di selezione multipla"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBWU1FTlQ.display_name": {
@@ -584,23 +584,23 @@
           "message": "Firma"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9ST1c.display_name": {
-          "source": "Matrix Row",
+          "source": "Matrix row",
           "message": "Riga della matrice"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9DT0xVTU4.display_name": {
-          "source": "Matrix Column",
+          "source": "Matrix column",
           "message": "Colonna della matrice"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOldBTExFVF9DT05ORUNU.display_name": {
-          "source": "Wallet Connect",
+          "source": "Wallet connect",
           "message": "Wallet Connect"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNPTkRJVElPTkFMX0xPR0lD.display_name": {
-          "source": "Conditional Logic",
+          "source": "Conditional logic",
           "message": "Logica condizionale"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBTENVTEFURURfRklFTERT.display_name": {
-          "source": "Calculated Fields",
+          "source": "Calculated fields",
           "message": "Campi calcolati"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBUFRDSEE.display_name": {
@@ -608,7 +608,7 @@
           "message": "Captcha"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJFU1BPTkRFTlRfQ09VTlRSWQ.display_name": {
-          "source": "Respondent Country",
+          "source": "Respondent country",
           "message": "Paese del rispondente"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dXVpZA.display_name": {
@@ -660,7 +660,7 @@
           "message": "Configurazione del modulo, incluse le opzioni di chiusura, notifiche e visualizzazione"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.display_name": {
-          "source": "Close Date",
+          "source": "Close date",
           "message": "Data di chiusura"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.short_desc": {
@@ -672,7 +672,7 @@
           "message": "La data in cui il modulo si chiuderà automaticamente, nel formato `YYYY-MM-DD` (ad esempio `2025-12-31`)"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.display_name": {
-          "source": "Close Message Description",
+          "source": "Close message description",
           "message": "Descrizione messaggio chiuso"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.short_desc": {
@@ -684,7 +684,7 @@
           "message": "La descrizione visualizzata quando un utente tenta di accedere a un modulo chiuso"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.display_name": {
-          "source": "Close Message Title",
+          "source": "Close message title",
           "message": "Titolo messaggio chiuso"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Il titolo visualizzato quando un utente tenta di accedere a un modulo chiuso"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.display_name": {
-          "source": "Close Time",
+          "source": "Close time",
           "message": "Ora chiusura"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.short_desc": {
@@ -708,7 +708,7 @@
           "message": "L'ora in cui il modulo si chiuderà automaticamente, in formato `HH:mm` a 24 ore (es. `23:59`)"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.display_name": {
-          "source": "Close Timezone",
+          "source": "Close timezone",
           "message": "Fuso orario chiusura"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.short_desc": {
@@ -720,7 +720,7 @@
           "message": "Il fuso orario per la data/ora di chiusura programmata del modulo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.display_name": {
-          "source": "Has Partial Submissions",
+          "source": "Has partial submissions",
           "message": "Ha invii parziali"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.short_desc": {
@@ -732,7 +732,7 @@
           "message": "`True` per salvare le invii parziali quando i rispondenti non completano il modulo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.display_name": {
-          "source": "Has Progress Bar",
+          "source": "Has progress bar",
           "message": "Ha barra di avanzamento"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.short_desc": {
@@ -744,7 +744,7 @@
           "message": "`True` per visualizzare una barra di avanzamento nei moduli multipagina"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Respondent Email Notifications",
+          "source": "Respondent email notifications",
           "message": "Notifiche email rispondente"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -756,7 +756,7 @@
           "message": "`True` per inviare email di conferma ai rispondenti dopo l'invio"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Self Email Notifications",
+          "source": "Self email notifications",
           "message": "Notifiche email autore"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -768,7 +768,7 @@
           "message": "`True` per inviare notifiche email al proprietario del modulo in caso di nuovi invii"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.display_name": {
-          "source": "Is Closed",
+          "source": "Is closed",
           "message": "Chiuso"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.short_desc": {
@@ -792,7 +792,7 @@
           "message": "Il codice lingua del modulo (massimo 12 caratteri)"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.display_name": {
-          "source": "Page Auto Jump",
+          "source": "Page auto jump",
           "message": "Salto automatico della pagina"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.short_desc": {
@@ -816,7 +816,7 @@
           "message": "Password opzionale richiesta per accedere al modulo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.display_name": {
-          "source": "Redirect on Completion",
+          "source": "Redirect on completion",
           "message": "Reindirizzamento al completamento"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.short_desc": {
@@ -828,7 +828,7 @@
           "message": "URL a cui reindirizzare i rispondenti dopo l'invio del modulo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.display_name": {
-          "source": "Respondent Email Body",
+          "source": "Respondent email body",
           "message": "Corpo email rispondente"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.short_desc": {
@@ -840,7 +840,7 @@
           "message": "Il contenuto del corpo per le email di conferma al rispondente"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Respondent Email From Name",
+          "source": "Respondent email from name",
           "message": "Nome mittente email rispondente"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.short_desc": {
@@ -852,7 +852,7 @@
           "message": "Il nome visualizzato dell'invio per le email di conferma del rispondente"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Respondent Email Reply-To",
+          "source": "Respondent email Reply-To",
           "message": "Indirizzo Reply-To email rispondente"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.short_desc": {
@@ -864,7 +864,7 @@
           "message": "L'indirizzo email di risposta per le email di conferma del rispondente"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.display_name": {
-          "source": "Respondent Email Subject",
+          "source": "Respondent email subject",
           "message": "Oggetto email rispondente"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.short_desc": {
@@ -876,7 +876,7 @@
           "message": "La riga dell'oggetto per le email di conferma al rispondente"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.display_name": {
-          "source": "Respondent Email To",
+          "source": "Respondent email to",
           "message": "Indirizzo email rispondente"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.short_desc": {
@@ -888,7 +888,7 @@
           "message": "L'indirizzo email a cui inviare le email di conferma ai rispondenti"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.display_name": {
-          "source": "Save for Later",
+          "source": "Save for later",
           "message": "Salva per dopo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.short_desc": {
@@ -900,7 +900,7 @@
           "message": "`True` per consentire ai rispondenti di salvare il proprio avanzamento e tornare in seguito"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.display_name": {
-          "source": "Self Email Body",
+          "source": "Self email body",
           "message": "Corpo email autore"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.short_desc": {
@@ -912,7 +912,7 @@
           "message": "Il contenuto del corpo per le email di notifica al proprietario del modulo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Self Email From Name",
+          "source": "Self email from name",
           "message": "Nome mittente email autore"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.short_desc": {
@@ -924,7 +924,7 @@
           "message": "Il nome visualizzato dell'invio per le email di notifica del proprietario del modulo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Self Email Reply-To",
+          "source": "Self email Reply-To",
           "message": "Indirizzo risposta email autore"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.short_desc": {
@@ -936,7 +936,7 @@
           "message": "L'indirizzo email di risposta per le email di notifica del proprietario"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.display_name": {
-          "source": "Self Email Subject",
+          "source": "Self email subject",
           "message": "Oggetto email autore"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.short_desc": {
@@ -948,7 +948,7 @@
           "message": "La riga dell'oggetto per le email di notifica al proprietario del modulo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.display_name": {
-          "source": "Self Email To",
+          "source": "Self email to",
           "message": "Destinatario email autore"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.short_desc": {
@@ -972,7 +972,7 @@
           "message": "Stili CSS personalizzati applicati al modulo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.display_name": {
-          "source": "Data Retention Duration",
+          "source": "Data retention duration",
           "message": "Durata conservazione dati"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.short_desc": {
@@ -984,7 +984,7 @@
           "message": "Il valore di durata per quanto a lungo i dati di invio vengono mantenuti"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.display_name": {
-          "source": "Data Retention Unit",
+          "source": "Data retention unit",
           "message": "Unità durata conservazione dati"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "Anni"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.display_name": {
-          "source": "Submissions Limit",
+          "source": "Submissions limit",
           "message": "Limite richieste"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "Il numero massimo di invii consentiti prima che il modulo si chiuda automaticamente"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.display_name": {
-          "source": "Unique Submission Key",
+          "source": "Unique submission key",
           "message": "Chiave di invio univoca"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Oggetto di configurazione specifico del tipo, la cui struttura dipende dal blocco `type`.\n\n**Campi comuni** (la maggior parte dei blocchi di input): `isRequired` (booleano), `isHidden` (booleano), `placeholder` (stringa), `hasDefaultAnswer` (booleano), `defaultAnswer`, `name` (stringa)\n\n**Blocchi di testo** (`INPUT_TEXT`, `TEXTAREA`): `hasMinCharacters`, `minCharacters`, `hasMaxCharacters`, `maxCharacters`\n\n**Blocchi di scelta** (`MULTIPLE_CHOICE`, `CHECKBOX`, `DROPDOWN`): `index` (numero), `isFirst` (booleano), `isLast` (booleano), `allowMultiple`, `hasOtherOption`, `randomize`, `image`, `text`\n\n**Valutazione/Scala** (`RATING`): `stars`; (`LINEAR_SCALE`): `start`, `end`, `step`, `leftLabel`, `rightLabel`\n\n**Caricamento file** (`FILE_UPLOAD`): `hasMultipleFiles`, `maxFiles`, `maxFileSize`, `allowedFiles`\n\n**Testo ricco** (`TEXT`, `TITLE`, intestazioni): `html` (stringa con contenuto testo ricco)\n\n**Esempio** (`INPUT_TEXT`):\n```json\n{\"isRequired\": false, \"isHidden\": false, \"placeholder\": \"Enter your name\"}\n```"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.display_name": {
-          "source": "Block Type",
+          "source": "Block type",
           "message": "Tipo di blocco"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Il discriminatore del tipo di blocco che determina il comportamento e la struttura del payload del blocco"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZPUk1fVElUTEU.display_name": {
-          "source": "Form Title",
+          "source": "Form title",
           "message": "Titolo del modulo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFQ.display_name": {
@@ -1224,7 +1224,7 @@
           "message": "Divisore"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBR0VfQlJFQUs.display_name": {
-          "source": "Page Break",
+          "source": "Page break",
           "message": "Interruzione pagina"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklNQUdF.display_name": {
@@ -1236,11 +1236,11 @@
           "message": "Incorpora"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX1ZJREVP.display_name": {
-          "source": "Embed Video",
+          "source": "Embed video",
           "message": "Incorpora video"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX0FVRElP.display_name": {
-          "source": "Embed Audio",
+          "source": "Embed audio",
           "message": "Incorpora audio"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlFVRVNUSU9O.display_name": {
@@ -1252,43 +1252,43 @@
           "message": "Matrice"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RFWFQ.display_name": {
-          "source": "Text Input",
+          "source": "Text input",
           "message": "Input testo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX05VTUJFUg.display_name": {
-          "source": "Number Input",
+          "source": "Number input",
           "message": "Input numerico"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0VNQUlM.display_name": {
-          "source": "Email Input",
+          "source": "Email input",
           "message": "Input email"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0xJTks.display_name": {
-          "source": "Link Input",
+          "source": "Link input",
           "message": "Input collegamento"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1BIT05FX05VTUJFUg.display_name": {
-          "source": "Phone Number Input",
+          "source": "Phone number input",
           "message": "Inserimento numero telefono"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0RBVEU.display_name": {
-          "source": "Date Input",
+          "source": "Date input",
           "message": "Inserimento data"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RJTUU.display_name": {
-          "source": "Time Input",
+          "source": "Time input",
           "message": "Input tempo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFRBUkVB.display_name": {
-          "source": "Text Area",
+          "source": "Text area",
           "message": "Area testo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZJTEVfVVBMT0FE.display_name": {
-          "source": "File Upload",
+          "source": "File upload",
           "message": "Caricamento File"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkxJTkVBUl9TQ0FMRQ.display_name": {
-          "source": "Linear Scale",
+          "source": "Linear scale",
           "message": "Scala lineare"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBVElORw.display_name": {
@@ -1296,11 +1296,11 @@
           "message": "Valutazione"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkhJRERFTl9GSUVMRFM.display_name": {
-          "source": "Hidden Fields",
+          "source": "Hidden fields",
           "message": "Campi nascosti"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJUExFX0NIT0lDRV9PUFRJT04.display_name": {
-          "source": "Multiple Choice Option",
+          "source": "Multiple choice option",
           "message": "Opzione scelta multipla"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNIRUNLQk9Y.display_name": {
@@ -1308,15 +1308,15 @@
           "message": "Casella di controllo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkRST1BET1dOX09QVElPTg.display_name": {
-          "source": "Dropdown Option",
+          "source": "Dropdown option",
           "message": "Opzione elenco a discesa"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBTktJTkdfT1BUSU9O.display_name": {
-          "source": "Ranking Option",
+          "source": "Ranking option",
           "message": "Opzione ranking"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJX1NFTEVDVF9PUFRJT04.display_name": {
-          "source": "Multi Select Option",
+          "source": "Multi select option",
           "message": "Opzione di selezione multipla"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBWU1FTlQ.display_name": {
@@ -1328,23 +1328,23 @@
           "message": "Firma"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9ST1c.display_name": {
-          "source": "Matrix Row",
+          "source": "Matrix row",
           "message": "Riga della matrice"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9DT0xVTU4.display_name": {
-          "source": "Matrix Column",
+          "source": "Matrix column",
           "message": "Colonna della matrice"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOldBTExFVF9DT05ORUNU.display_name": {
-          "source": "Wallet Connect",
+          "source": "Wallet connect",
           "message": "Wallet Connect"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNPTkRJVElPTkFMX0xPR0lD.display_name": {
-          "source": "Conditional Logic",
+          "source": "Conditional logic",
           "message": "Logica condizionale"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBTENVTEFURURfRklFTERT.display_name": {
-          "source": "Calculated Fields",
+          "source": "Calculated fields",
           "message": "Campi calcolati"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBUFRDSEE.display_name": {
@@ -1352,7 +1352,7 @@
           "message": "Captcha"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJFU1BPTkRFTlRfQ09VTlRSWQ.display_name": {
-          "source": "Respondent Country",
+          "source": "Respondent country",
           "message": "Paese del rispondente"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dXVpZA.display_name": {
@@ -1380,7 +1380,7 @@
           "message": "Configurazione modulo aggiornata"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.display_name": {
-          "source": "Close Date",
+          "source": "Close date",
           "message": "Data di chiusura"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.short_desc": {
@@ -1392,7 +1392,7 @@
           "message": "La data in cui il modulo si chiuderà automaticamente, nel formato `YYYY-MM-DD` (ad esempio `2025-12-31`)"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.display_name": {
-          "source": "Close Message Description",
+          "source": "Close message description",
           "message": "Descrizione messaggio chiuso"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "La descrizione visualizzata quando un utente tenta di accedere a un modulo chiuso"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.display_name": {
-          "source": "Close Message Title",
+          "source": "Close message title",
           "message": "Titolo messaggio chiuso"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.short_desc": {
@@ -1416,7 +1416,7 @@
           "message": "Il titolo visualizzato quando un utente tenta di accedere a un modulo chiuso"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.display_name": {
-          "source": "Close Time",
+          "source": "Close time",
           "message": "Ora chiusura"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.short_desc": {
@@ -1428,7 +1428,7 @@
           "message": "L'ora in cui il modulo si chiuderà automaticamente, in formato `HH:mm` a 24 ore (es. `23:59`)"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.display_name": {
-          "source": "Close Timezone",
+          "source": "Close timezone",
           "message": "Fuso orario chiusura"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.short_desc": {
@@ -1440,7 +1440,7 @@
           "message": "Il fuso orario per la data/ora di chiusura programmata del modulo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.display_name": {
-          "source": "Has Partial Submissions",
+          "source": "Has partial submissions",
           "message": "Ha invii parziali"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "`True` per salvare le invii parziali quando i rispondenti non completano il modulo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.display_name": {
-          "source": "Has Progress Bar",
+          "source": "Has progress bar",
           "message": "Ha barra di avanzamento"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "`True` per visualizzare una barra di avanzamento nei moduli multipagina"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Respondent Email Notifications",
+          "source": "Respondent email notifications",
           "message": "Notifiche email rispondente"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "`True` per inviare email di conferma ai rispondenti dopo l'invio"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Self Email Notifications",
+          "source": "Self email notifications",
           "message": "Notifiche email autore"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "`True` per inviare notifiche email al proprietario del modulo in caso di nuovi invii"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.display_name": {
-          "source": "Is Closed",
+          "source": "Is closed",
           "message": "Chiuso"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "Il codice lingua del modulo (massimo 12 caratteri)"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.display_name": {
-          "source": "Page Auto Jump",
+          "source": "Page auto jump",
           "message": "Salto automatico della pagina"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "Password opzionale richiesta per accedere al modulo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.display_name": {
-          "source": "Redirect on Completion",
+          "source": "Redirect on completion",
           "message": "Reindirizzamento al completamento"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "URL a cui reindirizzare i rispondenti dopo l'invio del modulo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.display_name": {
-          "source": "Respondent Email Body",
+          "source": "Respondent email body",
           "message": "Corpo email rispondente"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.short_desc": {
@@ -1560,7 +1560,7 @@
           "message": "Il contenuto del corpo per le email di conferma al rispondente"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Respondent Email From Name",
+          "source": "Respondent email from name",
           "message": "Nome mittente email rispondente"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "Il nome visualizzato dell'invio per le email di conferma del rispondente"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Respondent Email Reply-To",
+          "source": "Respondent email Reply-To",
           "message": "Indirizzo Reply-To email rispondente"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.short_desc": {
@@ -1584,7 +1584,7 @@
           "message": "L'indirizzo email di risposta per le email di conferma del rispondente"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.display_name": {
-          "source": "Respondent Email Subject",
+          "source": "Respondent email subject",
           "message": "Oggetto email rispondente"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.short_desc": {
@@ -1596,7 +1596,7 @@
           "message": "La riga dell'oggetto per le email di conferma al rispondente"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.display_name": {
-          "source": "Respondent Email To",
+          "source": "Respondent email to",
           "message": "Indirizzo email rispondente"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.short_desc": {
@@ -1608,7 +1608,7 @@
           "message": "L'indirizzo email a cui inviare le email di conferma ai rispondenti"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.display_name": {
-          "source": "Save for Later",
+          "source": "Save for later",
           "message": "Salva per dopo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.short_desc": {
@@ -1620,7 +1620,7 @@
           "message": "`True` per consentire ai rispondenti di salvare il proprio avanzamento e tornare in seguito"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.display_name": {
-          "source": "Self Email Body",
+          "source": "Self email body",
           "message": "Corpo email autore"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "Il contenuto del corpo per le email di notifica al proprietario del modulo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Self Email From Name",
+          "source": "Self email from name",
           "message": "Nome mittente email autore"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "Il nome visualizzato dell'invio per le email di notifica del proprietario del modulo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Self Email Reply-To",
+          "source": "Self email Reply-To",
           "message": "Indirizzo risposta email autore"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.short_desc": {
@@ -1656,7 +1656,7 @@
           "message": "L'indirizzo email di risposta per le email di notifica del proprietario"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.display_name": {
-          "source": "Self Email Subject",
+          "source": "Self email subject",
           "message": "Oggetto email autore"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "La riga dell'oggetto per le email di notifica al proprietario del modulo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.display_name": {
-          "source": "Self Email To",
+          "source": "Self email to",
           "message": "Destinatario email autore"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "Stili CSS personalizzati applicati al modulo"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.display_name": {
-          "source": "Data Retention Duration",
+          "source": "Data retention duration",
           "message": "Durata conservazione dati"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.short_desc": {
@@ -1704,7 +1704,7 @@
           "message": "Il valore di durata per quanto a lungo i dati di invio vengono mantenuti"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.display_name": {
-          "source": "Data Retention Unit",
+          "source": "Data retention unit",
           "message": "Unità durata conservazione dati"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.short_desc": {
@@ -1740,7 +1740,7 @@
           "message": "Anni"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.display_name": {
-          "source": "Submissions Limit",
+          "source": "Submissions limit",
           "message": "Limite richieste"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "Il numero massimo di invii consentiti prima che il modulo si chiuda automaticamente"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.display_name": {
-          "source": "Unique Submission Key",
+          "source": "Unique submission key",
           "message": "Chiave di invio univoca"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.short_desc": {
@@ -2076,7 +2076,7 @@
           "message": "L'URL di destinazione a cui verranno recapitati gli eventi del webhook"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "Tipi di eventi"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.short_desc": {
@@ -2088,11 +2088,11 @@
           "message": "Elenco dei tipi di evento a cui iscriversi; l'unico valore valido è `FORM_RESPONSE`"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.allowed-value.c3RyaW5nOkZPUk1fUkVTUE9OU0U.display_name": {
-          "source": "Form Response",
+          "source": "Form response",
           "message": "Risposta al modulo"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Segreto di firma"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "Segreto facoltativo utilizzato per firmare i payload del webhook a scopo di verifica"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "Intestazioni HTTP"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Elenco facoltativo di oggetti intestazione HTTP personalizzati (coppie nome/valore) inviati con le richieste del webhook"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.display_name": {
-          "source": "Header Name",
+          "source": "Header name",
           "message": "Nome intestazione"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Il nome dell'intestazione HTTP personalizzata"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.display_name": {
-          "source": "Header Value",
+          "source": "Header value",
           "message": "Valore intestazione"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "Il valore dell'intestazione HTTP personalizzata"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXh0ZXJuYWxTdWJzY3JpYmVy.display_name": {
-          "source": "External Subscriber",
+          "source": "External subscriber",
           "message": "Sottoscrittore esterno"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXh0ZXJuYWxTdWJzY3JpYmVy.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "L'URL di destinazione a cui verranno recapitati gli eventi del webhook"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "Tipi di eventi"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.short_desc": {
@@ -2212,11 +2212,11 @@
           "message": "Elenco dei tipi di evento a cui iscriversi; l'unico valore valido è `FORM_RESPONSE`"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.allowed-value.c3RyaW5nOkZPUk1fUkVTUE9OU0U.display_name": {
-          "source": "Form Response",
+          "source": "Form response",
           "message": "Risposta al modulo"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aXNFbmFibGVk.display_name": {
-          "source": "Is Enabled",
+          "source": "Is enabled",
           "message": "È abilitato"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aXNFbmFibGVk.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "Imposta su `True` per abilitare o su `False` per disabilitare il webhook"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Segreto di firma"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "Segreto aggiornato per la firma del payload"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "Intestazioni HTTP"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "Elenco aggiornato degli oggetti intestazione HTTP personalizzati"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.display_name": {
-          "source": "Header Name",
+          "source": "Header name",
           "message": "Nome intestazione"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.short_desc": {
@@ -2264,7 +2264,7 @@
           "message": "Il nome dell'intestazione HTTP personalizzata"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.display_name": {
-          "source": "Header Value",
+          "source": "Header value",
           "message": "Valore intestazione"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.short_desc": {

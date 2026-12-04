@@ -98,7 +98,7 @@ public class ElevenLabsCreatePronunciationDictionaryRequestType inherits HashDat
                 "attr": {"preselected": True},
             },
             "workspace_access": {
-                "display_name": "Workspace Access",
+                "display_name": "Workspace access",
                 "short_desc": "Access level for workspace members",
                 "desc": "The access level for workspace members",
                 "type": AbstractDataProviderTypeMap."*string",

@@ -62,7 +62,7 @@ public class SquarespaceProductVariantDataType inherits HashDataType {
             },
             "shippingMeasurements": {
                 "type": new SquarespaceShippingMeasurementsDataType(AutoHashOrNothingType),
-                "display_name": "Shipping Measurements",
+                "display_name": "Shipping measurements",
                 "short_desc": "The shipping measurements",
                 "desc": "The shipping measurements for the variant (`weight`, `dimensions`)",
             },

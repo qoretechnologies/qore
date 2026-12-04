@@ -1890,7 +1890,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Constructor options
         const ConstructorOptions = {
             "atomic_transfer":  <DataProviderOptionInfo>{
-                "display_name": "Atomic File Transfer",
+                "display_name": "Atomic file transfer",
                 "short_desc": "Use an atomic file transfer mechanism",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Use an atomic transfer mechanism with `local_dir` where remote files are first moved to a "
@@ -1901,7 +1901,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "local_dir": <DataProviderOptionInfo>{
-                "display_name": "Local Directory",
+                "display_name": "Local directory",
                 "short_desc": "A local directory that will be used to retrieve files",
                 "type": AbstractDataProviderType::get(StringType, NOTHING, {
                     DTT_FromFile: True,
@@ -1911,7 +1911,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "mask": <DataProviderOptionInfo>{
-                "display_name": "Glob Mask",
+                "display_name": "Glob mask",
                 "short_desc": "The glob mask to use to match files to poll",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is "
@@ -1920,7 +1920,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "minage": <DataProviderOptionInfo>{
-                "display_name": "Minimum Polling Age",
+                "display_name": "Minimum polling age",
                 "short_desc": "The minimum age of files to poll in seconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "An integer giving the minimum file age in seconds before the file will be polled; this is "
@@ -1947,7 +1947,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "error_delay": <DataProviderOptionInfo>{
-                "display_name": "Error Retry Delay",
+                "display_name": "Error retry delay",
                 "short_desc": "The delay in seconds before retrying after an FTP error",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The number of seconds to wait before polling again after an FTP error and after a refused "
@@ -1961,14 +1961,14 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "regex": <DataProviderOptionInfo>{
-                "display_name": "Regular Expression Match",
+                "display_name": "Regular expression match",
                 "short_desc": "If true then the 'mask' argument is treated as a regular expression",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `true` then `mask` is treated as a regular expression instead of a glob pattern",
             },
 
             "remote_file_disposition": <DataProviderOptionInfo>{
-                "display_name": "Remote File Disposition",
+                "display_name": "Remote file disposition",
                 "short_desc": "Delete or move remote file after processing?",
                 "desc": "Delete or move remote file after processing? If `MOVE`, `remote_file_move_target` must also "
                     "be set",
@@ -1999,7 +1999,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "remote_file_move_target": <DataProviderOptionInfo>{
-                "display_name": "Remote File Move Target",
+                "display_name": "Remote file move target",
                 "short_desc": "The target template for the remote file after processing",
                 "desc": "The target template for the remote file after processing; use `%s` for the original file "
                     "name. This option is only used when `remote_file_disposition` is `MOVE`, otherwise it is "
@@ -2008,7 +2008,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "reopt": <DataProviderOptionInfo>{
-                "display_name": "Regular Expression Options",
+                "display_name": "Regular expression options",
                 "short_desc": "A bitfield of regular expression options",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "A bitfield of regular expression options (`1` = ignore case, `2` = treat EOL as a regular "
@@ -2016,7 +2016,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "sort_desc": <DataProviderOptionInfo>{
-                "display_name": "Sort Descending",
+                "display_name": "Sort descending",
                 "short_desc": "Sort files in descending order",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Sort descending; if not given then an ascending sort is assumed if a `sort_type` is given",
@@ -2030,7 +2030,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "tempfile_template":  <DataProviderOptionInfo>{
-                "display_name": "Temporary Filename Template",
+                "display_name": "Temporary filename template",
                 "short_desc": "The template for temporary filenames",
                 "desc": "The template for temporary filenames; use `%s` for the original filename",
                 "type": AbstractDataProviderTypeMap."string",

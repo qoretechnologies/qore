@@ -536,7 +536,7 @@
           "message": "Název uvedené daně"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.display_name": {
-          "source": "Tax Percentage",
+          "source": "Tax percentage",
           "message": "Procento daně"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Zda uplatnit slevu před výpočtem daně"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Platební podmínky"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Poznámky k zobrazení na faktuře"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "Obchodní podmínky"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Obchodní podmínky k zobrazení na faktuře"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
-          "source": "Shipping Charge",
+          "source": "Shipping charge",
           "message": "Poplatek za dopravu"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
@@ -1008,7 +1008,7 @@
           "message": "Název uvedené daně"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.display_name": {
-          "source": "Tax Percentage",
+          "source": "Tax percentage",
           "message": "Procento daně"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "Zda uplatnit slevu před výpočtem daně"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Platební podmínky"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "Poznámky k zobrazení na faktuře"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "Obchodní podmínky"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "Obchodní podmínky k zobrazení na faktuře"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
-          "source": "Shipping Charge",
+          "source": "Shipping charge",
           "message": "Poplatek za dopravu"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
@@ -1376,7 +1376,7 @@
           "message": "Dodavatel pro přijatou fakturu"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.YmlsbF9udW1iZXI.display_name": {
-          "source": "Bill Number",
+          "source": "Bill number",
           "message": "Číslo přijaté faktury"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.YmlsbF9udW1iZXI.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "Jedinečný sekvenční identifikátor přijaté faktury"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.ZGF0ZQ.display_name": {
-          "source": "Bill Date",
+          "source": "Bill date",
           "message": "Datum přijaté faktury"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.ZGF0ZQ.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "Dodavatel pro přijatou fakturu"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.YmlsbF9udW1iZXI.display_name": {
-          "source": "Bill Number",
+          "source": "Bill number",
           "message": "Číslo přijaté faktury"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.YmlsbF9udW1iZXI.short_desc": {
@@ -1496,7 +1496,7 @@
           "message": "Jedinečný identifikátor přijaté faktury"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.ZGF0ZQ.display_name": {
-          "source": "Bill Date",
+          "source": "Bill date",
           "message": "Datum přijaté faktury"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.ZGF0ZQ.short_desc": {
@@ -1784,7 +1784,7 @@
           "message": "Seznam faktur s poli: `invoice_id`, `amount_applied`"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YWNjb3VudF9pZA.display_name": {
-          "source": "Deposit Account",
+          "source": "Deposit account",
           "message": "Účet pro vklad"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YWNjb3VudF9pZA.short_desc": {
@@ -2000,7 +2000,7 @@
           "message": "Právní název společnosti (max. 200 znaků)"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.display_name": {
-          "source": "Contact Persons",
+          "source": "Contact persons",
           "message": "Kontaktní osoby"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "Dodací adresa s poli: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Platební podmínky"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -2136,7 +2136,7 @@
           "message": "Právní název společnosti"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.display_name": {
-          "source": "Contact Persons",
+          "source": "Contact persons",
           "message": "Kontaktní osoby"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "Dodací adresa s poli: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Platební podmínky"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {

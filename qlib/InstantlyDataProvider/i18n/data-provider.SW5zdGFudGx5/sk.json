@@ -388,15 +388,15 @@
           "message": "Údržba"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hY2NvdW50cw.option.c3RhdHVz.allowed-value.aW50Oi0x.display_name": {
-          "source": "Connection Error",
+          "source": "Connection error",
           "message": "Chyba pripojenia"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hY2NvdW50cw.option.c3RhdHVz.allowed-value.aW50Oi0y.display_name": {
-          "source": "Soft Bounce",
+          "source": "Soft bounce",
           "message": "Soft bounce"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hY2NvdW50cw.option.c3RhdHVz.allowed-value.aW50Oi0z.display_name": {
-          "source": "Sending Error",
+          "source": "Sending error",
           "message": "Chyba odosielania"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.display_name": {
@@ -456,7 +456,7 @@
           "message": "AirMail"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.ZGFpbHlfbGltaXQ.display_name": {
-          "source": "Daily Limit",
+          "source": "Daily limit",
           "message": "Denný limit"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.ZGFpbHlfbGltaXQ.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Maximálny počet e-mailov, ktoré možno za deň odoslať z tohto účtu"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.d2FybXVwX3N0YXR1cw.display_name": {
-          "source": "Warmup Status",
+          "source": "Warmup status",
           "message": "Stav zahrievania"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.d2FybXVwX3N0YXR1cw.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Jedinečné UUID účtu na aktualizáciu"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYWNjb3VudA.option.ZGFpbHlfbGltaXQ.display_name": {
-          "source": "Daily Limit",
+          "source": "Daily limit",
           "message": "Denný limit"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYWNjb3VudA.option.ZGFpbHlfbGltaXQ.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Maximálny počet e-mailov, ktoré možno za deň odoslať z tohto účtu"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYWNjb3VudA.option.dHJhY2tpbmdfZG9tYWlu.display_name": {
-          "source": "Tracking Domain",
+          "source": "Tracking domain",
           "message": "Sledovacia doména"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYWNjb3VudA.option.dHJhY2tpbmdfZG9tYWlu.short_desc": {
@@ -780,7 +780,7 @@
           "message": "Dokončené"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jYW1wYWlnbnM.option.c3RhdHVz.allowed-value.aW50OjQ.display_name": {
-          "source": "Running Subsequences",
+          "source": "Running subsequences",
           "message": "Spustené podsekvencie"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jYW1wYWlnbnM.option.bmFtZQ.display_name": {
@@ -832,7 +832,7 @@
           "message": "Zoznam e-mailových adries účtov, ktoré sa majú použiť na odosielanie v tejto kampani"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZGFpbHlfbGltaXQ.display_name": {
-          "source": "Daily Limit",
+          "source": "Daily limit",
           "message": "Denný limit"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZGFpbHlfbGltaXQ.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Časové pásmo na plánovanie kampane (napr. `America/New_York`)"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.c3RvcF9vbl9yZXBseQ.display_name": {
-          "source": "Stop on Reply",
+          "source": "Stop on reply",
           "message": "Zastaviť po odpovedi"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.c3RvcF9vbl9yZXBseQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Ak je `True`, kampaň prestane potenciálnemu zákazníkovi odosielať nadväzujúce e-maily po tom, ako odpovie"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.bGlua190cmFja2luZw.display_name": {
-          "source": "Link Tracking",
+          "source": "Link tracking",
           "message": "Sledovanie odkazov"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.bGlua190cmFja2luZw.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Ak `True`, kliknutia na odkazy v e-mailoch kampane budú sledované"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.b3Blbl90cmFja2luZw.display_name": {
-          "source": "Open Tracking",
+          "source": "Open tracking",
           "message": "Sledovanie otvorení"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.b3Blbl90cmFja2luZw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Hodnota oneskorenia pred odoslaním ďalšej e-mailovej správy; jednotka je určená poľom `delay_unit` (predvolené hodnoty sú dni)"
         },
         "app.SW5zdGFudGx5.type.YWN0aW9uOlkzSmxZWFJsTFdOaGJYQmhhV2R1Okluc3RhbnRseUNhbXBhaWduU3RlcERhdGFUeXBlOmhhc2g8YXV0bz4jOGFlYjliOTZjNDQ1MjlkYjBjNTljOTBiMjE2MDczZTA0YzRlMGViM2Y2ZDFjOGE4NjlkYzNjMTY5NGE0OTY0Zg.field.ZGVsYXlfdW5pdA.display_name": {
-          "source": "Delay Unit",
+          "source": "Delay unit",
           "message": "Jednotka oneskorenia"
         },
         "app.SW5zdGFudGx5.type.YWN0aW9uOlkzSmxZWFJsTFdOaGJYQmhhV2R1Okluc3RhbnRseUNhbXBhaWduU3RlcERhdGFUeXBlOmhhc2g8YXV0bz4jOGFlYjliOTZjNDQ1MjlkYjBjNTljOTBiMjE2MDczZTA0YzRlMGViM2Y2ZDFjOGE4NjlkYzNjMTY5NGE0OTY0Zg.field.ZGVsYXlfdW5pdA.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "Predmet e-mailu; podporuje premenné šablóny ako `{{firstName}}`"
         },
         "app.SW5zdGFudGx5.type.YWN0aW9uOlkzSmxZWFJsTFdOaGJYQmhhV2R1Okluc3RhbnRseUNhbXBhaWduVmFyaWFudERhdGFUeXBlOmhhc2g8YXV0bz4jMTBhYmU0Njc5Y2NhODM5ODYwOTEwYTIyOTIxNmVmYzY2MzFlMWRjOTlmZGYyOTczNzJjNDFhOGRkOTM3NTAzZg.field.dl9kaXNhYmxlZA.display_name": {
-          "source": "Variant Disabled",
+          "source": "Variant disabled",
           "message": "Variant zakázaný"
         },
         "app.SW5zdGFudGx5.type.YWN0aW9uOlkzSmxZWFJsTFdOaGJYQmhhV2R1Okluc3RhbnRseUNhbXBhaWduVmFyaWFudERhdGFUeXBlOmhhc2g8YXV0bz4jMTBhYmU0Njc5Y2NhODM5ODYwOTEwYTIyOTIxNmVmYzY2MzFlMWRjOTlmZGYyOTczNzJjNDFhOGRkOTM3NTAzZg.field.dl9kaXNhYmxlZA.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "Aktualizovaný názov kampane"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY2FtcGFpZ24.option.ZGFpbHlfbGltaXQ.display_name": {
-          "source": "Daily Limit",
+          "source": "Daily limit",
           "message": "Denný limit"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY2FtcGFpZ24.option.ZGFpbHlfbGltaXQ.short_desc": {
@@ -1164,7 +1164,7 @@
           "message": "Dokončené"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWNhbXBhaWduLXN0YXR1cw.option.c3RhdHVz.allowed-value.aW50OjQ.display_name": {
-          "source": "Running Subsequences",
+          "source": "Running subsequences",
           "message": "Spustené podsekvencie"
         },
         "app.SW5zdGFudGx5.action.c2hhcmUtY2FtcGFpZ24.display_name": {
@@ -1300,7 +1300,7 @@
           "message": "Získať zoznam podsekvencií pre kampaň s voliteľným filtrovaním."
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jYW1wYWlnbi1zdWJzZXF1ZW5jZXM.option.cGFyZW50X2NhbXBhaWdu.display_name": {
-          "source": "Parent Campaign",
+          "source": "Parent campaign",
           "message": "Nadradená kampaň"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jYW1wYWlnbi1zdWJzZXF1ZW5jZXM.option.cGFyZW50X2NhbXBhaWdu.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Zoznam UUID leadov, ktoré sa majú presunúť"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fY2FtcGFpZ25faWQ.display_name": {
-          "source": "To Campaign ID",
+          "source": "To campaign ID",
           "message": "ID cieľovej kampane"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fY2FtcGFpZ25faWQ.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "Jedinečný identifikátor (UUID) leada na aktualizáciu"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.display_name": {
-          "source": "Interest Status",
+          "source": "Interest status",
           "message": "Stav záujmu"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "Má záujem"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm5vdF9pbnRlcmVzdGVk.display_name": {
-          "source": "Not Interested",
+          "source": "Not interested",
           "message": "Nemá záujem"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm5ldXRyYWw.display_name": {
@@ -2068,11 +2068,11 @@
           "message": "Neutrálny"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm1lZXRpbmdfYm9va2Vk.display_name": {
-          "source": "Meeting Booked",
+          "source": "Meeting booked",
           "message": "Stretnutie dohodnuté"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm1lZXRpbmdfY29tcGxldGVk.display_name": {
-          "source": "Meeting Completed",
+          "source": "Meeting completed",
           "message": "Stretnutie dokončené"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOmNsb3NlZA.display_name": {
@@ -2080,11 +2080,11 @@
           "message": "Zatvorené"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm91dF9vZl9vZmZpY2U.display_name": {
-          "source": "Out of Office",
+          "source": "Out of office",
           "message": "Mimo kancelárie"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOndyb25nX3BlcnNvbg.display_name": {
-          "source": "Wrong Person",
+          "source": "Wrong person",
           "message": "Nesprávna osoba"
         },
         "app.SW5zdGFudGx5.action.YnVsay1hc3NpZ24tbGVhZHM.display_name": {
@@ -2232,7 +2232,7 @@
           "message": "Získať podrobné informácie o konkrétnom zozname potenciálnych zákazníkov."
         },
         "app.SW5zdGFudGx5.action.Z2V0LWxlYWQtbGlzdA.option.aWQ.display_name": {
-          "source": "Lead List ID",
+          "source": "Lead list ID",
           "message": "ID zoznamu potenciálnych zákazníkov"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWxlYWQtbGlzdA.option.aWQ.short_desc": {
@@ -2256,7 +2256,7 @@
           "message": "Aktualizovať vlastnosti existujúceho zoznamu leadov v službe Instantly."
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZC1saXN0.option.aWQ.display_name": {
-          "source": "Lead List ID",
+          "source": "Lead list ID",
           "message": "ID zoznamu potenciálnych zákazníkov"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZC1saXN0.option.aWQ.short_desc": {
@@ -2292,7 +2292,7 @@
           "message": "Odstrániť zoznam leadov zo služby Instantly. Túto akciu nie je možné vrátiť späť."
         },
         "app.SW5zdGFudGx5.action.ZGVsZXRlLWxlYWQtbGlzdA.option.aWQ.display_name": {
-          "source": "Lead List ID",
+          "source": "Lead list ID",
           "message": "ID zoznamu potenciálnych zákazníkov"
         },
         "app.SW5zdGFudGx5.action.ZGVsZXRlLWxlYWQtbGlzdA.option.aWQ.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "Filtrovať štítky podľa názvu (napr. `Hot Lead`)"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1sZWFkLWxhYmVscw.option.aW50ZXJlc3Rfc3RhdHVz.display_name": {
-          "source": "Interest Status",
+          "source": "Interest status",
           "message": "Stav záujmu"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1sZWFkLWxhYmVscw.option.aW50ZXJlc3Rfc3RhdHVz.short_desc": {
@@ -2388,7 +2388,7 @@
           "message": "Názov štítka, ktorý sa má vytvoriť"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQtbGFiZWw.option.aW50ZXJlc3Rfc3RhdHVzX2xhYmVs.display_name": {
-          "source": "Interest Status Label",
+          "source": "Interest status label",
           "message": "Štítok stavu záujmu"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQtbGFiZWw.option.aW50ZXJlc3Rfc3RhdHVzX2xhYmVs.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "Nový názov štítka"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZC1sYWJlbA.option.aW50ZXJlc3Rfc3RhdHVzX2xhYmVs.display_name": {
-          "source": "Interest Status Label",
+          "source": "Interest status label",
           "message": "Štítok stavu záujmu"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZC1sYWJlbA.option.aW50ZXJlc3Rfc3RhdHVzX2xhYmVs.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "Jedinečný identifikátor (UUID) štítka, ktorý sa má vymazať"
         },
         "app.SW5zdGFudGx5.action.ZGVsZXRlLWxlYWQtbGFiZWw.option.cmVhc3NpZ25lZF9zdGF0dXM.display_name": {
-          "source": "Reassigned Status",
+          "source": "Reassigned status",
           "message": "Preradený stav"
         },
         "app.SW5zdGFudGx5.action.ZGVsZXRlLWxlYWQtbGFiZWw.option.cmVhc3NpZ25lZF9zdGF0dXM.short_desc": {
@@ -2592,7 +2592,7 @@
           "message": "Filtrovať e-maily podľa UUID potenciálneho zákazníka"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1lbWFpbHM.option.dWVfdHlwZQ.display_name": {
-          "source": "Email Type",
+          "source": "Email type",
           "message": "Typ e-mailu"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1lbWFpbHM.option.dWVfdHlwZQ.short_desc": {
@@ -2872,7 +2872,7 @@
           "message": "Pridať nový e-mail alebo doménu do zoznamu blokovaných na zabránenie odosielaniu."
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWJsb2NrLWxpc3QtZW50cnk.option.YmxfdmFsdWU.display_name": {
-          "source": "Block List Value",
+          "source": "Block list value",
           "message": "Hodnota zoznamu blokovaných"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWJsb2NrLWxpc3QtZW50cnk.option.YmxfdmFsdWU.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "Jedinečné UUID záznamu v zozname blokovaných na aktualizáciu"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYmxvY2stbGlzdA.option.YmxfdmFsdWU.display_name": {
-          "source": "Block List Value",
+          "source": "Block list value",
           "message": "Hodnota zoznamu blokovaných"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYmxvY2stbGlzdA.option.YmxfdmFsdWU.short_desc": {
@@ -3248,7 +3248,7 @@
           "message": "Automatizovaný"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWluYm94LXBsYWNlbWVudC10ZXN0.option.c2VuZGluZ19tZXRob2Q.display_name": {
-          "source": "Sending Method",
+          "source": "Sending method",
           "message": "Spôsob odosielania"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWluYm94LXBsYWNlbWVudC10ZXN0.option.c2VuZGluZ19tZXRob2Q.short_desc": {
@@ -3264,7 +3264,7 @@
           "message": "Z Instantly"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWluYm94LXBsYWNlbWVudC10ZXN0.option.c2VuZGluZ19tZXRob2Q.allowed-value.aW50OjI.display_name": {
-          "source": "From Outside",
+          "source": "From outside",
           "message": "Zvonku"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWluYm94LXBsYWNlbWVudC10ZXN0.display_name": {

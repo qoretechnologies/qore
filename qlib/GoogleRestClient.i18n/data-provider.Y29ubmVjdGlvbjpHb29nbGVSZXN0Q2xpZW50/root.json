@@ -76,8 +76,8 @@
           "message": "A connection to the [Google Drive](https://www.google.com/drive/) cloud REST API"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "Full Drive Access",
-          "message": "Full Drive Access"
+          "source": "Full Drive access",
+          "message": "Full Drive access"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZl.short_desc": {
           "source": "Access to all of the user's Drive content",
@@ -88,8 +88,8 @@
           "message": "Set client options for the Google Drive API with access to all of the user's Drive content; required to reach files the application did not create"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZlLWZpbGU.display_name": {
-          "source": "Application Files Only",
-          "message": "Application Files Only"
+          "source": "Application files only",
+          "message": "Application files only"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZlLWZpbGU.short_desc": {
           "source": "Access only to files this application created or the user opened with it",

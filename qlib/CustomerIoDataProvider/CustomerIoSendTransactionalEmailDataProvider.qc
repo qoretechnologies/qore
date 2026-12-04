@@ -65,7 +65,7 @@ public class CustomerIoSendTransactionalEmailRequestDataType inherits HashDataTy
         const Fields = {
             "transactional_message_id": {
                 "type": IntType,
-                "display_name": "Transactional Message ID",
+                "display_name": "Transactional message ID",
                 "short_desc": "The transactional message template ID",
                 "desc": "The transactional message template ID to use for the email",
                 "required": True,
@@ -87,7 +87,7 @@ public class CustomerIoSendTransactionalEmailRequestDataType inherits HashDataTy
             },
             "message_data": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Message Data",
+                "display_name": "Message data",
                 "short_desc": "Data for Liquid merge tags in the message",
                 "desc": "Data for Liquid merge tags in the message template",
             },
@@ -99,7 +99,7 @@ public class CustomerIoSendTransactionalEmailRequestDataType inherits HashDataTy
             },
             "reply_to": {
                 "type": StringOrNothingType,
-                "display_name": "Reply To",
+                "display_name": "Reply to",
                 "short_desc": "Override reply-to email",
                 "desc": "Override the reply-to email address",
             },
@@ -135,7 +135,7 @@ public class CustomerIoSendTransactionalEmailResponseDataType inherits HashDataT
             },
             "queued_at": {
                 "type": IntOrNothingType,
-                "display_name": "Queued At",
+                "display_name": "Queued at",
                 "short_desc": "Unix timestamp when queued",
                 "desc": "Unix timestamp when the email was queued for delivery",
             },

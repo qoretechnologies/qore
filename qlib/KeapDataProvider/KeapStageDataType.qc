@@ -38,7 +38,7 @@ public class KeapStageDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Stage Name",
+                "display_name": "Stage name",
                 "short_desc": "The stage name",
                 "desc": "The name of the pipeline stage",
                 "example_value": "Prospecting",

@@ -86,7 +86,7 @@ public class FreshsalesAppointmentDataType inherits HashDataType {
             },
             "targetable_type": {
                 "type": StringOrNothingType,
-                "display_name": "Target Type",
+                "display_name": "Target type",
                 "short_desc": "Associated record type",
                 "desc": "The type of record associated with this appointment",
             },
@@ -161,7 +161,7 @@ public class FreshsalesCreateAppointmentRequestDataType inherits HashDataType {
             },
             "targetable_type": {
                 "type": StringOrNothingType,
-                "display_name": "Target Type",
+                "display_name": "Target type",
                 "short_desc": "Associated record type",
                 "desc": "The type of record to associate: `Contact`, `SalesAccount`, or `Deal`",
                 "has_dependents": True,

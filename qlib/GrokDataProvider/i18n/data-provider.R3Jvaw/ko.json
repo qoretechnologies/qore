@@ -460,7 +460,7 @@
           "message": "메시지 작성자가 도구입니다"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "도구 호출 ID"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -472,7 +472,7 @@
           "message": "이 메시지가 응답하는 도구 호출"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "도구 호출"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -544,7 +544,7 @@
           "message": "도구 유형"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "빈도 페널티"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -556,7 +556,7 @@
           "message": "-2.0에서 2.0 사이의 숫자입니다. 양수 값은 지금까지 텍스트에 나타난 빈도를 기반으로 새 토큰에 페널티를 부여하여 모델이 동일한 줄을 그대로 반복할 가능성을 줄입니다."
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probability",
+          "source": "Log probability",
           "message": "로그 확률"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bG9ncHJvYnM.short_desc": {
@@ -568,7 +568,7 @@
           "message": "출력 토큰의 로그 확률을 반환할지 여부입니다. `true`(이)면 메시지 내용에 반환된 각 출력 토큰의 로그 확률을 반환합니다."
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probability",
+          "source": "Top log probability",
           "message": "상위 로그 확률"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -580,7 +580,7 @@
           "message": "각 토큰 위치에서 반환할 가능성이 가장 높은 토큰 수를 지정하는 0에서 8 사이의 정수입니다. 이 매개변수를 사용하는 경우 `logprobs`을(를) `true`(으)로 설정해야 합니다"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.display_name": {
-          "source": "Max Completion Tokens",
+          "source": "Max completion tokens",
           "message": "최대 완성 토큰 수"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.short_desc": {
@@ -592,7 +592,7 @@
           "message": "표시되는 출력 토큰 및 추론 토큰을 포함하여 완성에 생성할 수 있는 토큰 수의 상한선"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens (Deprecated)",
+          "source": "Max tokens (deprecated)",
           "message": "최대 토큰 수(지원 중단됨)"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWF4X3Rva2Vucw.short_desc": {
@@ -604,7 +604,7 @@
           "message": "채팅 완성에서 생성할 수 있는 최대 토큰 수입니다. 지원 중단됨; 대신 max_completion_tokens를 사용하세요."
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bg.display_name": {
-          "source": "Number of Choices",
+          "source": "Number of choices",
           "message": "선택 항목 수"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bg.short_desc": {
@@ -616,7 +616,7 @@
           "message": "각 입력 메시지에 대해 생성할 채팅 완성 선택 항목의 수입니다. 모든 선택 항목에서 생성된 토큰 수에 따라 요금이 부과됩니다."
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "존재 페널티"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "-2.0에서 2.0 사이의 숫자입니다. 양수 값은 지금까지 텍스트에 나타났는지 여부를 기반으로 새 토큰에 페널티를 부여하여 모델이 새로운 주제를 이야기할 가능성을 높입니다."
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "로짓 바이어스"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bG9naXRfYmlhcw.short_desc": {
@@ -640,7 +640,7 @@
           "message": "완성에 지정된 토큰이 나타날 가능성을 수정합니다. 토큰 ID(문자열 형태)를 `-100`에서 `100` 사이의 바이어스 값으로 매핑합니다. `-100` 또는 `100` 값은 관련 토큰의 금지 또는 독점 선택을 초래합니다.\n\n**예**: 텍스트 끝 토큰을 방지하기 위한 `{\"50256\": -100}`"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "추론 노력"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -724,7 +724,7 @@
           "message": "표준 텍스트 출력을 지정합니다"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON 객체"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -736,7 +736,7 @@
           "message": "모델이 출력 시 유효한 JSON을 생성해야 함을 지정합니다"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -760,7 +760,7 @@
           "message": "검색 결과의 시작 날짜(ISO-8601 형식, YYYY-MM-DD)"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "최대 검색 결과 수"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -772,7 +772,7 @@
           "message": "쿼리당 최대 검색 결과 수"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "검색 모드"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "모델이 검색 시기를 자동으로 결정하도록 함"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "인용문 반환"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -868,7 +868,7 @@
           "message": "지정된 경우, 시스템은 동일한 시드와 매개변수를 사용한 반복 요청이 동일한 결과를 반환하도록 결정론적으로 샘플링하기 위해 최선을 다합니다."
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "중지 시퀀스"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RvcA.short_desc": {
@@ -892,7 +892,7 @@
           "message": "`true`(이)면 부분 메시지 델타가 사용 가능해지는 대로 데이터 전용 서버 전송 이벤트로 전송되며, 스트림은 `data: [DONE]` 메시지로 종료됩니다."
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.display_name": {
-          "source": "Stream Options",
+          "source": "Stream options",
           "message": "스트림 옵션"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.short_desc": {
@@ -904,7 +904,7 @@
           "message": "스트리밍 응답을 위한 옵션입니다. `stream: true`(으)로 설정한 경우에만 설정하세요."
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Include Usage?",
+          "source": "Include usage?",
           "message": "사용 포함?"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -916,7 +916,7 @@
           "message": "설정된 경우, `data: [DONE]` 메시지 전에 추가 청크가 스트리밍됨. 이 청크의 usage 필드는 전체 요청의 토큰 사용 통계를 표시함"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "샘플링 온도"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "함수용"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "도구 선택"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "모델이 하나 이상의 도구를 호출해야 합니다"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "병렬 도구 호출"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "참가자의 선택적 이름"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "빈도 페널티"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "-2.0에서 2.0 사이의 숫자입니다. 양수 값은 지금까지 텍스트에 나타난 빈도를 기반으로 새 토큰에 페널티를 부여하여 모델이 동일한 줄을 그대로 반복할 가능성을 줄입니다."
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probability",
+          "source": "Log probability",
           "message": "로그 확률"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bG9ncHJvYnM.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "출력 토큰의 로그 확률을 반환할지 여부입니다. `true`(이)면 메시지 내용에 반환된 각 출력 토큰의 로그 확률을 반환합니다."
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probability",
+          "source": "Top log probability",
           "message": "상위 로그 확률"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "각 토큰 위치에서 반환할 가능성이 가장 높은 토큰 수를 지정하는 0에서 8 사이의 정수입니다. 이 매개변수를 사용하는 경우 `logprobs`을(를) `true`(으)로 설정해야 합니다"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.display_name": {
-          "source": "Max Completion Tokens",
+          "source": "Max completion tokens",
           "message": "최대 완성 토큰 수"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "표시되는 출력 토큰 및 추론 토큰을 포함하여 완성에 생성할 수 있는 토큰 수의 상한선"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens (Deprecated)",
+          "source": "Max tokens (deprecated)",
           "message": "최대 토큰 수(지원 중단됨)"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bWF4X3Rva2Vucw.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "채팅 완성에서 생성할 수 있는 최대 토큰 수입니다. 지원 중단됨; 대신 max_completion_tokens를 사용하세요."
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "존재 페널티"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "-2.0에서 2.0 사이의 숫자입니다. 양수 값은 지금까지 텍스트에 나타났는지 여부를 기반으로 새 토큰에 페널티를 부여하여 모델이 새로운 주제를 이야기할 가능성을 높입니다."
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "로짓 바이어스"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bG9naXRfYmlhcw.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "완성에 지정된 토큰이 나타날 가능성을 수정합니다. 토큰 ID(문자열 형태)를 `-100`에서 `100` 사이의 바이어스 값으로 매핑합니다. `-100` 또는 `100` 값은 관련 토큰의 금지 또는 독점 선택을 초래합니다.\n\n**예**: 텍스트 끝 토큰을 방지하기 위한 `{\"50256\": -100}`"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "추론 노력"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "표준 텍스트 출력을 지정합니다"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON 객체"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "모델이 출력 시 유효한 JSON을 생성해야 함을 지정합니다"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "검색 결과의 시작 날짜(ISO-8601 형식, YYYY-MM-DD)"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "최대 검색 결과 수"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "쿼리당 최대 검색 결과 수"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "검색 모드"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "모델이 검색 시기를 자동으로 결정하도록 함"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "인용문 반환"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "지정된 경우, 시스템은 동일한 시드와 매개변수를 사용한 반복 요청이 동일한 결과를 반환하도록 결정론적으로 샘플링하기 위해 최선을 다합니다."
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "중지 시퀀스"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RvcA.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "`true`(이)면 부분 메시지 델타가 사용 가능해지는 대로 데이터 전용 서버 전송 이벤트로 전송되며, 스트림은 `data: [DONE]` 메시지로 종료됩니다."
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.display_name": {
-          "source": "Stream Options",
+          "source": "Stream options",
           "message": "스트림 옵션"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "스트리밍 응답을 위한 옵션입니다. `stream: true`(으)로 설정한 경우에만 설정하세요."
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Include Usage?",
+          "source": "Include usage?",
           "message": "사용 포함?"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "설정된 경우, `data: [DONE]` 메시지 전에 추가 청크가 스트리밍됨. 이 청크의 usage 필드는 전체 요청의 토큰 사용 통계를 표시함"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "샘플링 온도"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "함수용"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "도구 선택"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "모델이 하나 이상의 도구를 호출해야 합니다"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "병렬 도구 호출"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "모델 컨텍스트의 최상단에 삽입되는 시스템(또는 개발자) 메시지"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "샘플링 온도"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "0과 2 사이의 샘플링 온도입니다. 값이 높을수록 출력이 더 무작위해집니다."
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "Max Output Tokens"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "입력을 반복하지 않고 연속적인 컨텍스트로 사용할 이전 응답의 고유 ID"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udGV4dF9rZXk.display_name": {
-          "source": "Context Key",
+          "source": "Context key",
           "message": "컨텍스트 키"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udGV4dF9rZXk.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "대화 컨텍스트를 로드하고 저장하는 데 사용되는 불투명 식별자입니다. 대화 컨텍스트 저장소가 구성된 경우에만 사용됩니다"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X3R1cm5z.display_name": {
-          "source": "Max Turns",
+          "source": "Max turns",
           "message": "최대 턴 수"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X3R1cm5z.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "최대 사고"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.display_name": {
-          "source": "Generate Summary",
+          "source": "Generate summary",
           "message": "요약 생성"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "사용자 정의 함수 도구"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "웹 검색"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "내장 웹 검색 도구"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "도구 선택"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "모델이 하나 이상의 도구를 호출해야 합니다"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "병렬 도구 호출"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "병렬 도구 실행 허용 여부"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -2308,7 +2308,7 @@
           "message": "검색 결과의 시작 날짜(ISO-8601 형식, YYYY-MM-DD)"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "최대 검색 결과 수"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "쿼리당 최대 검색 결과 수"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "검색 모드"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -2368,7 +2368,7 @@
           "message": "모델이 검색 시기를 자동으로 결정하도록 함"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "인용문 반환"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "응답에 첨부할 키-값 쌍의 집합입니다. 최대 16개 쌍, 키는 최대 64자, 값은 최대 512자입니다."
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dGV4dA.display_name": {
-          "source": "Text Format",
+          "source": "Text format",
           "message": "텍스트 서식"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dGV4dA.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "스키마의 목적에 대한 인간이 읽을 수 있는 설명"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "스키마 이름"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.bmFtZQ.short_desc": {
@@ -2536,7 +2536,7 @@
           "message": "JSON 스키마에 부합하는 구조화된 출력"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON 객체"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "모델 응답에 포함할 추가 출력 데이터"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.display_name": {
-          "source": "Prompt Cache Key",
+          "source": "Prompt cache key",
           "message": "프롬프트 캐시 키"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.short_desc": {
@@ -2572,7 +2572,7 @@
           "message": "유사한 요청에 대한 응답을 캐시하여 캐시 적중률을 최적화하기 위해 xAI에서 사용됨"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probabilities",
+          "source": "Log probabilities",
           "message": "로그 확률"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bG9ncHJvYnM.short_desc": {
@@ -2584,7 +2584,7 @@
           "message": "출력 토큰의 로그 확률을 반환할지 여부입니다. `true`인 경우 각 출력 토큰의 로그 확률을 반환합니다"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probabilities",
+          "source": "Top log probabilities",
           "message": "상위 로그 확률"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "`true`인 경우 응답이 백그라운드에서 비동기식으로 처리됩니다. 반환된 응답 ID와 함께 `get-response` 액션을 사용하여 결과를 폴링하세요"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "서비스 계층"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "모델 컨텍스트의 최상단에 삽입되는 시스템(또는 개발자) 메시지"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "샘플링 온도"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -2824,7 +2824,7 @@
           "message": "0과 2 사이의 샘플링 온도입니다. 값이 높을수록 출력이 더 무작위해집니다."
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "Max Output Tokens"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
@@ -2848,7 +2848,7 @@
           "message": "입력을 반복하지 않고 연속적인 컨텍스트로 사용할 이전 응답의 고유 ID"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udGV4dF9rZXk.display_name": {
-          "source": "Context Key",
+          "source": "Context key",
           "message": "컨텍스트 키"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udGV4dF9rZXk.short_desc": {
@@ -2860,7 +2860,7 @@
           "message": "대화 컨텍스트를 로드하고 저장하는 데 사용되는 불투명 식별자입니다. 대화 컨텍스트 저장소가 구성된 경우에만 사용됩니다"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X3R1cm5z.display_name": {
-          "source": "Max Turns",
+          "source": "Max turns",
           "message": "최대 턴 수"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X3R1cm5z.short_desc": {
@@ -2944,7 +2944,7 @@
           "message": "최대 사고"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.display_name": {
-          "source": "Generate Summary",
+          "source": "Generate summary",
           "message": "요약 생성"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.short_desc": {
@@ -3136,7 +3136,7 @@
           "message": "사용자 정의 함수 도구"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "웹 검색"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.short_desc": {
@@ -3148,7 +3148,7 @@
           "message": "내장 웹 검색 도구"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "도구 선택"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -3196,7 +3196,7 @@
           "message": "모델이 하나 이상의 도구를 호출해야 합니다"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "병렬 도구 호출"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -3208,7 +3208,7 @@
           "message": "병렬 도구 실행 허용 여부"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -3232,7 +3232,7 @@
           "message": "검색 결과의 시작 날짜(ISO-8601 형식, YYYY-MM-DD)"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "최대 검색 결과 수"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -3244,7 +3244,7 @@
           "message": "쿼리당 최대 검색 결과 수"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "검색 모드"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -3292,7 +3292,7 @@
           "message": "모델이 검색 시기를 자동으로 결정하도록 함"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "인용문 반환"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -3352,7 +3352,7 @@
           "message": "응답에 첨부할 키-값 쌍의 집합입니다. 최대 16개 쌍, 키는 최대 64자, 값은 최대 512자입니다."
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dGV4dA.display_name": {
-          "source": "Text Format",
+          "source": "Text format",
           "message": "텍스트 서식"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dGV4dA.short_desc": {
@@ -3388,7 +3388,7 @@
           "message": "스키마의 목적에 대한 인간이 읽을 수 있는 설명"
         },
         "app.R3Jvaw.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "스키마 이름"
         },
         "app.R3Jvaw.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.bmFtZQ.short_desc": {
@@ -3460,7 +3460,7 @@
           "message": "JSON 스키마에 부합하는 구조화된 출력"
         },
         "app.R3Jvaw.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON 객체"
         },
         "app.R3Jvaw.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -3484,7 +3484,7 @@
           "message": "모델 응답에 포함할 추가 출력 데이터"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.display_name": {
-          "source": "Prompt Cache Key",
+          "source": "Prompt cache key",
           "message": "프롬프트 캐시 키"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.short_desc": {
@@ -3496,7 +3496,7 @@
           "message": "유사한 요청에 대한 응답을 캐시하여 캐시 적중률을 최적화하기 위해 xAI에서 사용됨"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probabilities",
+          "source": "Log probabilities",
           "message": "로그 확률"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bG9ncHJvYnM.short_desc": {
@@ -3508,7 +3508,7 @@
           "message": "출력 토큰의 로그 확률을 반환할지 여부입니다. `true`인 경우 각 출력 토큰의 로그 확률을 반환합니다"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probabilities",
+          "source": "Top log probabilities",
           "message": "상위 로그 확률"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "`true`인 경우 응답이 백그라운드에서 비동기식으로 처리됩니다. 반환된 응답 ID와 함께 `get-response` 액션을 사용하여 결과를 폴링하세요"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "서비스 계층"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VydmljZV90aWVy.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "모델 컨텍스트의 최상단에 삽입되는 시스템(또는 개발자) 메시지"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "샘플링 온도"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "0과 2 사이의 샘플링 온도입니다. 값이 높을수록 출력이 더 무작위해집니다."
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "Max Output Tokens"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
@@ -3772,7 +3772,7 @@
           "message": "입력을 반복하지 않고 연속적인 컨텍스트로 사용할 이전 응답의 고유 ID"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.Y29udGV4dF9rZXk.display_name": {
-          "source": "Context Key",
+          "source": "Context key",
           "message": "컨텍스트 키"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.Y29udGV4dF9rZXk.short_desc": {
@@ -3784,7 +3784,7 @@
           "message": "대화 컨텍스트를 로드하고 저장하는 데 사용되는 불투명 식별자입니다. 대화 컨텍스트 저장소가 구성된 경우에만 사용됩니다"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bWF4X3R1cm5z.display_name": {
-          "source": "Max Turns",
+          "source": "Max turns",
           "message": "최대 턴 수"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bWF4X3R1cm5z.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "최대 사고"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.display_name": {
-          "source": "Generate Summary",
+          "source": "Generate summary",
           "message": "요약 생성"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.short_desc": {
@@ -4060,7 +4060,7 @@
           "message": "사용자 정의 함수 도구"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "웹 검색"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.short_desc": {
@@ -4072,7 +4072,7 @@
           "message": "내장 웹 검색 도구"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "도구 선택"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -4120,7 +4120,7 @@
           "message": "모델이 하나 이상의 도구를 호출해야 합니다"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "병렬 도구 호출"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -4132,7 +4132,7 @@
           "message": "병렬 도구 실행 허용 여부"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "검색 매개변수"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -4156,7 +4156,7 @@
           "message": "검색 결과의 시작 날짜(ISO-8601 형식, YYYY-MM-DD)"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "최대 검색 결과 수"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -4168,7 +4168,7 @@
           "message": "쿼리당 최대 검색 결과 수"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "검색 모드"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -4216,7 +4216,7 @@
           "message": "모델이 검색 시기를 자동으로 결정하도록 함"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "인용문 반환"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -4276,7 +4276,7 @@
           "message": "응답에 첨부할 키-값 쌍의 집합입니다. 최대 16개 쌍, 키는 최대 64자, 값은 최대 512자입니다."
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dGV4dA.display_name": {
-          "source": "Text Format",
+          "source": "Text format",
           "message": "텍스트 서식"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dGV4dA.short_desc": {
@@ -4312,7 +4312,7 @@
           "message": "스키마의 목적에 대한 인간이 읽을 수 있는 설명"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sTFdScGNtVmpkQTpHcm9rVGV4dEZvcm1hdENvbmZpZ0RhdGFUeXBlOkdyb2tUZXh0Rm9ybWF0Q29uZmlnIzcyMDIzOTdlYzg3YTZlMDk3YWQxMWYzNDVmZTczMzgzZTc0MDkzMzk4YTNlOGVhZTYxYWEwZmEyNGM5MDBkOGY.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "스키마 이름"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sTFdScGNtVmpkQTpHcm9rVGV4dEZvcm1hdENvbmZpZ0RhdGFUeXBlOkdyb2tUZXh0Rm9ybWF0Q29uZmlnIzcyMDIzOTdlYzg3YTZlMDk3YWQxMWYzNDVmZTczMzgzZTc0MDkzMzk4YTNlOGVhZTYxYWEwZmEyNGM5MDBkOGY.field.bmFtZQ.short_desc": {
@@ -4384,7 +4384,7 @@
           "message": "JSON 스키마에 부합하는 구조화된 출력"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sTFdScGNtVmpkQTpHcm9rVGV4dEZvcm1hdENvbmZpZ0RhdGFUeXBlOkdyb2tUZXh0Rm9ybWF0Q29uZmlnIzcyMDIzOTdlYzg3YTZlMDk3YWQxMWYzNDVmZTczMzgzZTc0MDkzMzk4YTNlOGVhZTYxYWEwZmEyNGM5MDBkOGY.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON 객체"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sTFdScGNtVmpkQTpHcm9rVGV4dEZvcm1hdENvbmZpZ0RhdGFUeXBlOkdyb2tUZXh0Rm9ybWF0Q29uZmlnIzcyMDIzOTdlYzg3YTZlMDk3YWQxMWYzNDVmZTczMzgzZTc0MDkzMzk4YTNlOGVhZTYxYWEwZmEyNGM5MDBkOGY.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -4408,7 +4408,7 @@
           "message": "모델 응답에 포함할 추가 출력 데이터"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cHJvbXB0X2NhY2hlX2tleQ.display_name": {
-          "source": "Prompt Cache Key",
+          "source": "Prompt cache key",
           "message": "프롬프트 캐시 키"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cHJvbXB0X2NhY2hlX2tleQ.short_desc": {
@@ -4420,7 +4420,7 @@
           "message": "유사한 요청에 대한 응답을 캐시하여 캐시 적중률을 최적화하기 위해 xAI에서 사용됨"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probabilities",
+          "source": "Log probabilities",
           "message": "로그 확률"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bG9ncHJvYnM.short_desc": {
@@ -4432,7 +4432,7 @@
           "message": "출력 토큰의 로그 확률을 반환할지 여부입니다. `true`인 경우 각 출력 토큰의 로그 확률을 반환합니다"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probabilities",
+          "source": "Top log probabilities",
           "message": "상위 로그 확률"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -4456,7 +4456,7 @@
           "message": "`true`인 경우 응답이 백그라운드에서 비동기식으로 처리됩니다. 반환된 응답 ID와 함께 `get-response` 액션을 사용하여 결과를 폴링하세요"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "서비스 계층"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VydmljZV90aWVy.short_desc": {

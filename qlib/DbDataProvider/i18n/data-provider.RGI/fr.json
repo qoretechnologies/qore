@@ -244,7 +244,7 @@
           "message": "Recherche les enregistrements d'une vue matérialisée qui correspondent aux critères de recherche.\n\nLes données stockées de la vue matérialisée sont lues telles quelles, **sans l'actualiser** ; utilisez l'action `refresh-materialized-view` pour l'actualiser. Ses enregistrements ne peuvent être ni créés, ni mis à jour, ni supprimés."
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Vue matérialisée"
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Recherche l'unique enregistrement d'une vue matérialisée qui correspond aux critères de recherche ; plus d'un enregistrement correspondant est une erreur.\n\nLes données stockées de la vue matérialisée sont lues telles quelles, **sans l'actualiser** ; utilisez l'action `refresh-materialized-view` pour l'actualiser. Ses enregistrements ne peuvent être ni créés, ni mis à jour, ni supprimés."
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Vue matérialisée"
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Actualise les données stockées d'une vue matérialisée à partir de sa requête de définition.\n\nLes options dépendent de la base de données :\n- **PostgreSQL** : `concurrent` actualise sans bloquer les lecteurs ; cela nécessite un index unique sur la vue matérialisée\n- **Oracle** : `method` et `atomic_refresh` ; l'actualisation valide implicitement, elle ne peut donc pas être effectuée dans une transaction\n\nSous PostgreSQL, l'actualisation est validée, sauf si une transaction est déjà en cours."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Vue matérialisée"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Le nom de la vue matérialisée, tel que la base de données le liste"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.display_name": {
-          "source": "Concurrent Refresh",
+          "source": "Concurrent refresh",
           "message": "Actualisation concurrente"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "PostgreSQL uniquement : si `True`, la vue matérialisée est actualisée avec `REFRESH MATERIALIZED VIEW CONCURRENTLY`, qui ne bloque pas les lecteurs.\n\n**Prérequis :** la vue matérialisée doit avoir un index unique qui n'utilise que des noms de colonnes et n'a pas de clause `WHERE`, et elle doit déjà être remplie.\n\nSi `False` (valeur par défaut), l'actualisation verrouille la vue matérialisée en lecture jusqu'à ce qu'elle soit terminée."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.display_name": {
-          "source": "Refresh Method",
+          "source": "Refresh method",
           "message": "Méthode d'actualisation"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Les modifications enregistrées dans les journaux de la vue matérialisée depuis la dernière actualisation sont appliquées ; la vue matérialisée doit prendre en charge l'actualisation rapide"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.display_name": {
-          "source": "Atomic Refresh",
+          "source": "Atomic refresh",
           "message": "Actualisation atomique"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.short_desc": {

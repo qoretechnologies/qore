@@ -49,7 +49,7 @@ public class SendCloudBrandDataType inherits HashDataType {
             },
             "sender_addresses": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Sender Addresses",
+                "display_name": "Sender addresses",
                 "short_desc": "Associated sender addresses",
                 "desc": "List of sender-address IDs (or address hashes) associated with this brand",
             },

@@ -40,7 +40,7 @@ public class QoreAnomalyDetectionProcessor inherits AbstractAnalyticsProcessor {
         #! Constructor options
         const ConstructorOptions = AbstractAnalyticsProcessor::BaseConstructorOptions + {
             "threshold": <DataProviderOptionInfo>{
-                "display_name": "Anomaly Threshold",
+                "display_name": "Anomaly threshold",
                 "short_desc": "Z-score threshold for flagging anomalies",
                 "desc": "How many standard deviations from the average a value must be to "
                     "count as anomalous (this is called a *z-score*); for example, a "

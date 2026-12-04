@@ -38,20 +38,20 @@ public class ChargebeeCreateSubscriptionRequestDataType inherits HashDataType {
             },
             "subscription_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Subscription Items",
+                "display_name": "Subscription items",
                 "short_desc": "List of item price objects",
                 "desc": "List of subscription item objects containing item_price_id, quantity, "
                     "unit_price, etc.",
             },
             "trial_end": {
                 "type": IntOrNothingType,
-                "display_name": "Trial End",
+                "display_name": "Trial end",
                 "short_desc": "Trial end timestamp",
                 "desc": "The time at which the trial ends for the subscription (Unix timestamp in seconds)",
             },
             "billing_cycles": {
                 "type": IntOrNothingType,
-                "display_name": "Billing Cycles",
+                "display_name": "Billing cycles",
                 "short_desc": "Number of billing cycles",
                 "desc": "The number of billing cycles the subscription runs before cancelling",
             },
@@ -63,7 +63,7 @@ public class ChargebeeCreateSubscriptionRequestDataType inherits HashDataType {
             },
             "auto_collection": {
                 "type": StringOrNothingType,
-                "display_name": "Auto Collection",
+                "display_name": "Auto collection",
                 "short_desc": "Auto-collect payments",
                 "desc": "Whether to automatically collect charges for this subscription",
                 "allowed_values": (

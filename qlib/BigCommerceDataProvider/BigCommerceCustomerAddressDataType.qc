@@ -71,7 +71,7 @@ public class BigCommerceCustomerAddressDataType inherits HashDataType {
                 "desc": "City name",
             },
             "state_or_province": {
-                "display_name": "State/Province",
+                "display_name": "State/province",
                 "type": StringType,
                 "desc": "State or province name",
             },

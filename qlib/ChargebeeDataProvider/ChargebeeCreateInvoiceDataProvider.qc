@@ -44,13 +44,13 @@ public class ChargebeeCreateInvoiceRequestDataType inherits HashDataType {
             },
             "invoice_note": {
                 "type": StringOrNothingType,
-                "display_name": "Invoice Note",
+                "display_name": "Invoice note",
                 "short_desc": "Note on the invoice",
                 "desc": "A note to be displayed on the invoice",
             },
             "item_prices": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Item Prices",
+                "display_name": "Item prices",
                 "short_desc": "List of item price objects",
                 "desc": "List of item price objects with item_price_id, quantity, and unit_price",
             },

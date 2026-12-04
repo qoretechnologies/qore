@@ -114,7 +114,7 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
                     "desc": "Qdrant filter conditions with `must`, `should`, and `must_not` clauses",
                 },
                 "score_threshold": <DataProviderOptionInfo>{
-                    "display_name": "Score Threshold",
+                    "display_name": "Score threshold",
                     "short_desc": "Minimum score cutoff",
                     "type": AbstractDataProviderTypeMap."*float",
                     "desc": "The minimum score threshold; points with a score below this value will be excluded",
@@ -134,13 +134,13 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
                         "engine-specific options",
                 },
                 "with_payload": <DataProviderOptionInfo>{
-                    "display_name": "With Payload",
+                    "display_name": "With payload",
                     "short_desc": "Include payload in results",
                     "type": AbstractDataProviderTypeMap."*softbool",
                     "desc": "Whether to return payload data with results; default: `True`",
                 },
                 "with_vector": <DataProviderOptionInfo>{
-                    "display_name": "With Vector",
+                    "display_name": "With vector",
                     "short_desc": "Include vectors in results",
                     "type": AbstractDataProviderTypeMap."*softbool",
                     "desc": "Whether to return vectors with results",

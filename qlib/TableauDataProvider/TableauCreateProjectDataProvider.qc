@@ -54,14 +54,14 @@ public class TableauCreateProjectRequestDataType inherits HashDataType {
             },
             "content_permissions": {
                 "type": StringOrNothingType,
-                "display_name": "Content Permissions",
+                "display_name": "Content permissions",
                 "short_desc": "The content permissions mode",
                 "desc": "The content permissions mode for the project",
                 "preselected": True,
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "ManagedByOwner", "display_name": "Managed By Owner"},
-                    <AllowedValueInfo>{"value": "LockedToProject", "display_name": "Locked To Project"},
-                    <AllowedValueInfo>{"value": "LockedToProjectWithoutNested", "display_name": "Locked To Project Without Nested"},
+                    <AllowedValueInfo>{"value": "ManagedByOwner", "display_name": "Managed by owner"},
+                    <AllowedValueInfo>{"value": "LockedToProject", "display_name": "Locked to project"},
+                    <AllowedValueInfo>{"value": "LockedToProjectWithoutNested", "display_name": "Locked to project without nested"},
                 ),
             },
         };

@@ -388,8 +388,8 @@
           "message": "The primary email address of the contact. At least one of `email`, `mobile_number`, or `twitter` is recommended"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.bW9iaWxlX251bWJlcg.display_name": {
-          "source": "Mobile Number",
-          "message": "Mobile Number"
+          "source": "Mobile number",
+          "message": "Mobile number"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.bW9iaWxlX251bWJlcg.short_desc": {
           "source": "Mobile phone number",
@@ -460,8 +460,8 @@
           "message": "The state or province of the contact"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.emlwY29kZQ.display_name": {
-          "source": "Zip Code",
-          "message": "Zip Code"
+          "source": "Zip code",
+          "message": "Zip code"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.emlwY29kZQ.short_desc": {
           "source": "Postal code",
@@ -544,8 +544,8 @@
           "message": "The ID of the user to assign as owner"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.bGVhZF9zb3VyY2VfaWQ.display_name": {
-          "source": "Lead Source ID",
-          "message": "Lead Source ID"
+          "source": "Lead source ID",
+          "message": "Lead source ID"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.bGVhZF9zb3VyY2VfaWQ.short_desc": {
           "source": "Lead source identifier",
@@ -592,8 +592,8 @@
           "message": "The ID of the contact's status classification"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.bGlmZWN5Y2xlX3N0YWdlX2lk.display_name": {
-          "source": "Lifecycle Stage ID",
-          "message": "Lifecycle Stage ID"
+          "source": "Lifecycle stage ID",
+          "message": "Lifecycle stage ID"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWNvbnRhY3Q.option.bGlmZWN5Y2xlX3N0YWdlX2lk.short_desc": {
           "source": "Lifecycle stage identifier",
@@ -664,8 +664,8 @@
           "message": "The primary email address of the contact. At least one of `email`, `mobile_number`, or `twitter` is recommended"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.bW9iaWxlX251bWJlcg.display_name": {
-          "source": "Mobile Number",
-          "message": "Mobile Number"
+          "source": "Mobile number",
+          "message": "Mobile number"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.bW9iaWxlX251bWJlcg.short_desc": {
           "source": "Mobile phone number",
@@ -736,8 +736,8 @@
           "message": "The state or province of the contact"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.emlwY29kZQ.display_name": {
-          "source": "Zip Code",
-          "message": "Zip Code"
+          "source": "Zip code",
+          "message": "Zip code"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.emlwY29kZQ.short_desc": {
           "source": "Postal code",
@@ -820,8 +820,8 @@
           "message": "The ID of the user to assign as owner"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.bGVhZF9zb3VyY2VfaWQ.display_name": {
-          "source": "Lead Source ID",
-          "message": "Lead Source ID"
+          "source": "Lead source ID",
+          "message": "Lead source ID"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.bGVhZF9zb3VyY2VfaWQ.short_desc": {
           "source": "Lead source identifier",
@@ -868,8 +868,8 @@
           "message": "The ID of the contact's status classification"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.bGlmZWN5Y2xlX3N0YWdlX2lk.display_name": {
-          "source": "Lifecycle Stage ID",
-          "message": "Lifecycle Stage ID"
+          "source": "Lifecycle stage ID",
+          "message": "Lifecycle stage ID"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWNvbnRhY3Q.option.bGlmZWN5Y2xlX3N0YWdlX2lk.short_desc": {
           "source": "Lifecycle stage identifier",
@@ -1028,8 +1028,8 @@
           "message": "The state or province of the account"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFjY291bnQ.option.emlwY29kZQ.display_name": {
-          "source": "Zip Code",
-          "message": "Zip Code"
+          "source": "Zip code",
+          "message": "Zip code"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFjY291bnQ.option.emlwY29kZQ.short_desc": {
           "source": "Postal code",
@@ -1076,8 +1076,8 @@
           "message": "The website URL of the account"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFjY291bnQ.option.aW5kdXN0cnlfdHlwZV9pZA.display_name": {
-          "source": "Industry Type ID",
-          "message": "Industry Type ID"
+          "source": "Industry type ID",
+          "message": "Industry type ID"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFjY291bnQ.option.aW5kdXN0cnlfdHlwZV9pZA.short_desc": {
           "source": "Industry category",
@@ -1100,8 +1100,8 @@
           "message": "The ID of the business type for this account"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFjY291bnQ.option.bnVtYmVyX29mX2VtcGxveWVlcw.display_name": {
-          "source": "Number of Employees",
-          "message": "Number of Employees"
+          "source": "Number of employees",
+          "message": "Number of employees"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFjY291bnQ.option.bnVtYmVyX29mX2VtcGxveWVlcw.short_desc": {
           "source": "Employee count",
@@ -1112,8 +1112,8 @@
           "message": "The number of employees at the account"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFjY291bnQ.option.YW5udWFsX3JldmVudWU.display_name": {
-          "source": "Annual Revenue",
-          "message": "Annual Revenue"
+          "source": "Annual revenue",
+          "message": "Annual revenue"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFjY291bnQ.option.YW5udWFsX3JldmVudWU.short_desc": {
           "source": "Yearly revenue",
@@ -1184,8 +1184,8 @@
           "message": "The ID of the territory this account belongs to"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFjY291bnQ.option.cGFyZW50X3NhbGVzX2FjY291bnRfaWQ.display_name": {
-          "source": "Parent Account ID",
-          "message": "Parent Account ID"
+          "source": "Parent account ID",
+          "message": "Parent account ID"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFjY291bnQ.option.cGFyZW50X3NhbGVzX2FjY291bnRfaWQ.short_desc": {
           "source": "Parent company ID",
@@ -1268,8 +1268,8 @@
           "message": "The state or province of the account"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFjY291bnQ.option.emlwY29kZQ.display_name": {
-          "source": "Zip Code",
-          "message": "Zip Code"
+          "source": "Zip code",
+          "message": "Zip code"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFjY291bnQ.option.emlwY29kZQ.short_desc": {
           "source": "Postal code",
@@ -1316,8 +1316,8 @@
           "message": "The website URL of the account"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFjY291bnQ.option.aW5kdXN0cnlfdHlwZV9pZA.display_name": {
-          "source": "Industry Type ID",
-          "message": "Industry Type ID"
+          "source": "Industry type ID",
+          "message": "Industry type ID"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFjY291bnQ.option.aW5kdXN0cnlfdHlwZV9pZA.short_desc": {
           "source": "Industry category",
@@ -1340,8 +1340,8 @@
           "message": "The ID of the business type for this account"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFjY291bnQ.option.bnVtYmVyX29mX2VtcGxveWVlcw.display_name": {
-          "source": "Number of Employees",
-          "message": "Number of Employees"
+          "source": "Number of employees",
+          "message": "Number of employees"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFjY291bnQ.option.bnVtYmVyX29mX2VtcGxveWVlcw.short_desc": {
           "source": "Employee count",
@@ -1352,8 +1352,8 @@
           "message": "The number of employees at the account"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFjY291bnQ.option.YW5udWFsX3JldmVudWU.display_name": {
-          "source": "Annual Revenue",
-          "message": "Annual Revenue"
+          "source": "Annual revenue",
+          "message": "Annual revenue"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFjY291bnQ.option.YW5udWFsX3JldmVudWU.short_desc": {
           "source": "Yearly revenue",
@@ -1424,8 +1424,8 @@
           "message": "The ID of the territory this account belongs to"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFjY291bnQ.option.cGFyZW50X3NhbGVzX2FjY291bnRfaWQ.display_name": {
-          "source": "Parent Account ID",
-          "message": "Parent Account ID"
+          "source": "Parent account ID",
+          "message": "Parent account ID"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFjY291bnQ.option.cGFyZW50X3NhbGVzX2FjY291bnRfaWQ.short_desc": {
           "source": "Parent company ID",
@@ -1576,8 +1576,8 @@
           "message": "The ID of the currency for this deal. If not specified, the account's default currency is used"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.ZGVhbF9zdGFnZV9pZA.display_name": {
-          "source": "Deal Stage ID",
-          "message": "Deal Stage ID"
+          "source": "Deal stage ID",
+          "message": "Deal stage ID"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.ZGVhbF9zdGFnZV9pZA.short_desc": {
           "source": "Pipeline stage",
@@ -1600,8 +1600,8 @@
           "message": "The ID of the deal pipeline"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.ZGVhbF90eXBlX2lk.display_name": {
-          "source": "Deal Type ID",
-          "message": "Deal Type ID"
+          "source": "Deal type ID",
+          "message": "Deal type ID"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.ZGVhbF90eXBlX2lk.short_desc": {
           "source": "Deal category",
@@ -1612,8 +1612,8 @@
           "message": "The ID of the deal type/category"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.ZGVhbF9yZWFzb25faWQ.display_name": {
-          "source": "Deal Reason ID",
-          "message": "Deal Reason ID"
+          "source": "Deal reason ID",
+          "message": "Deal reason ID"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.ZGVhbF9yZWFzb25faWQ.short_desc": {
           "source": "Win/loss reason",
@@ -1636,8 +1636,8 @@
           "message": "The ID of the user to assign as owner"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.bGVhZF9zb3VyY2VfaWQ.display_name": {
-          "source": "Lead Source ID",
-          "message": "Lead Source ID"
+          "source": "Lead source ID",
+          "message": "Lead source ID"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.bGVhZF9zb3VyY2VfaWQ.short_desc": {
           "source": "Lead source identifier",
@@ -1660,8 +1660,8 @@
           "message": "The ID of the campaign associated with this deal"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.ZGVhbF9wYXltZW50X3N0YXR1c19pZA.display_name": {
-          "source": "Payment Status ID",
-          "message": "Payment Status ID"
+          "source": "Payment status ID",
+          "message": "Payment status ID"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.ZGVhbF9wYXltZW50X3N0YXR1c19pZA.short_desc": {
           "source": "Payment status",
@@ -1684,8 +1684,8 @@
           "message": "The ID of the territory for this deal"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.ZXhwZWN0ZWRfY2xvc2U.display_name": {
-          "source": "Expected Close",
-          "message": "Expected Close"
+          "source": "Expected close",
+          "message": "Expected close"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.ZXhwZWN0ZWRfY2xvc2U.short_desc": {
           "source": "Expected close date",
@@ -1696,8 +1696,8 @@
           "message": "The anticipated closure date (format: `YYYY-MM-DD`)"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.Y2xvc2VkX2RhdGU.display_name": {
-          "source": "Closed Date",
-          "message": "Closed Date"
+          "source": "Closed date",
+          "message": "Closed date"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWRlYWw.option.Y2xvc2VkX2RhdGU.short_desc": {
           "source": "Actual close date",
@@ -1792,8 +1792,8 @@
           "message": "The ID of the currency for this deal. If not specified, the account's default currency is used"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.ZGVhbF9zdGFnZV9pZA.display_name": {
-          "source": "Deal Stage ID",
-          "message": "Deal Stage ID"
+          "source": "Deal stage ID",
+          "message": "Deal stage ID"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.ZGVhbF9zdGFnZV9pZA.short_desc": {
           "source": "Pipeline stage",
@@ -1816,8 +1816,8 @@
           "message": "The ID of the deal pipeline"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.ZGVhbF90eXBlX2lk.display_name": {
-          "source": "Deal Type ID",
-          "message": "Deal Type ID"
+          "source": "Deal type ID",
+          "message": "Deal type ID"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.ZGVhbF90eXBlX2lk.short_desc": {
           "source": "Deal category",
@@ -1828,8 +1828,8 @@
           "message": "The ID of the deal type/category"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.ZGVhbF9yZWFzb25faWQ.display_name": {
-          "source": "Deal Reason ID",
-          "message": "Deal Reason ID"
+          "source": "Deal reason ID",
+          "message": "Deal reason ID"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.ZGVhbF9yZWFzb25faWQ.short_desc": {
           "source": "Win/loss reason",
@@ -1852,8 +1852,8 @@
           "message": "The ID of the user to assign as owner"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.bGVhZF9zb3VyY2VfaWQ.display_name": {
-          "source": "Lead Source ID",
-          "message": "Lead Source ID"
+          "source": "Lead source ID",
+          "message": "Lead source ID"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.bGVhZF9zb3VyY2VfaWQ.short_desc": {
           "source": "Lead source identifier",
@@ -1876,8 +1876,8 @@
           "message": "The ID of the campaign associated with this deal"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.ZGVhbF9wYXltZW50X3N0YXR1c19pZA.display_name": {
-          "source": "Payment Status ID",
-          "message": "Payment Status ID"
+          "source": "Payment status ID",
+          "message": "Payment status ID"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.ZGVhbF9wYXltZW50X3N0YXR1c19pZA.short_desc": {
           "source": "Payment status",
@@ -1900,8 +1900,8 @@
           "message": "The ID of the territory for this deal"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.ZXhwZWN0ZWRfY2xvc2U.display_name": {
-          "source": "Expected Close",
-          "message": "Expected Close"
+          "source": "Expected close",
+          "message": "Expected close"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.ZXhwZWN0ZWRfY2xvc2U.short_desc": {
           "source": "Expected close date",
@@ -1912,8 +1912,8 @@
           "message": "The anticipated closure date (format: `YYYY-MM-DD`)"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.Y2xvc2VkX2RhdGU.display_name": {
-          "source": "Closed Date",
-          "message": "Closed Date"
+          "source": "Closed date",
+          "message": "Closed date"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWRlYWw.option.Y2xvc2VkX2RhdGU.short_desc": {
           "source": "Actual close date",
@@ -2096,8 +2096,8 @@
           "message": "The ID of the user to assign to this task"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLXRhc2s.option.dGFyZ2V0YWJsZV90eXBl.display_name": {
-          "source": "Target Type",
-          "message": "Target Type"
+          "source": "Target type",
+          "message": "Target type"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLXRhc2s.option.dGFyZ2V0YWJsZV90eXBl.short_desc": {
           "source": "Associated record type",
@@ -2144,8 +2144,8 @@
           "message": "The ID of the task outcome"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLXRhc2s.option.dGFza190eXBlX2lk.display_name": {
-          "source": "Task Type ID",
-          "message": "Task Type ID"
+          "source": "Task type ID",
+          "message": "Task type ID"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLXRhc2s.option.dGFza190eXBlX2lk.short_desc": {
           "source": "Task type",
@@ -2248,8 +2248,8 @@
           "message": "The ID of the user to assign to this task"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLXRhc2s.option.dGFyZ2V0YWJsZV90eXBl.display_name": {
-          "source": "Target Type",
-          "message": "Target Type"
+          "source": "Target type",
+          "message": "Target type"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLXRhc2s.option.dGFyZ2V0YWJsZV90eXBl.short_desc": {
           "source": "Associated record type",
@@ -2296,8 +2296,8 @@
           "message": "The ID of the task outcome"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLXRhc2s.option.dGFza190eXBlX2lk.display_name": {
-          "source": "Task Type ID",
-          "message": "Task Type ID"
+          "source": "Task type ID",
+          "message": "Task type ID"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLXRhc2s.option.dGFza190eXBlX2lk.short_desc": {
           "source": "Task type",
@@ -2364,12 +2364,12 @@
           "message": "Open"
         },
         "app.RnJlc2hzYWxlcw.action.bGlzdC10YXNrcw.option.ZmlsdGVy.allowed-value.c3RyaW5nOmR1ZSB0b2RheQ.display_name": {
-          "source": "Due Today",
-          "message": "Due Today"
+          "source": "Due today",
+          "message": "Due today"
         },
         "app.RnJlc2hzYWxlcw.action.bGlzdC10YXNrcw.option.ZmlsdGVy.allowed-value.c3RyaW5nOmR1ZSB0b21vcnJvdw.display_name": {
-          "source": "Due Tomorrow",
-          "message": "Due Tomorrow"
+          "source": "Due tomorrow",
+          "message": "Due tomorrow"
         },
         "app.RnJlc2hzYWxlcw.action.bGlzdC10YXNrcw.option.ZmlsdGVy.allowed-value.c3RyaW5nOm92ZXJkdWU.display_name": {
           "source": "Overdue",
@@ -2492,8 +2492,8 @@
           "message": "The location of the appointment"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFwcG9pbnRtZW50.option.dGFyZ2V0YWJsZV90eXBl.display_name": {
-          "source": "Target Type",
-          "message": "Target Type"
+          "source": "Target type",
+          "message": "Target type"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLWFwcG9pbnRtZW50.option.dGFyZ2V0YWJsZV90eXBl.short_desc": {
           "source": "Associated record type",
@@ -2624,8 +2624,8 @@
           "message": "The location of the appointment"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFwcG9pbnRtZW50.option.dGFyZ2V0YWJsZV90eXBl.display_name": {
-          "source": "Target Type",
-          "message": "Target Type"
+          "source": "Target type",
+          "message": "Target type"
         },
         "app.RnJlc2hzYWxlcw.action.dXBkYXRlLWFwcG9pbnRtZW50.option.dGFyZ2V0YWJsZV90eXBl.short_desc": {
           "source": "Associated record type",
@@ -2772,8 +2772,8 @@
           "message": "The content/body of the note"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLW5vdGU.option.dGFyZ2V0YWJsZV90eXBl.display_name": {
-          "source": "Target Type",
-          "message": "Target Type"
+          "source": "Target type",
+          "message": "Target type"
         },
         "app.RnJlc2hzYWxlcw.action.Y3JlYXRlLW5vdGU.option.dGFyZ2V0YWJsZV90eXBl.short_desc": {
           "source": "Associated record type",

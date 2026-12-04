@@ -16,7 +16,7 @@ public class BaseLinkerCreatePackageRequestDataType inherits HashDataType {
                 "ref_data": "orders",
             },
             "courier_code": {
-                "display_name": "Courier Code",
+                "display_name": "Courier code",
                 "short_desc": "Courier to use",
                 "type": SoftStringType,
                 "required": True,
@@ -32,7 +32,7 @@ public class BaseLinkerCreatePackageRequestDataType inherits HashDataType {
                 "depends_on": ("courier_code",),
             },
             "fields": {
-                "display_name": "Courier Fields",
+                "display_name": "Courier fields",
                 "short_desc": "Courier-specific field values",
                 "type": new ListDataType("fields", new BaseLinkerCourierFieldDataType(), True),
                 "desc": "Courier-specific field values; see `list-courier-fields` for definitions. "

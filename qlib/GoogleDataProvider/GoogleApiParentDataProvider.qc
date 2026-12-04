@@ -49,21 +49,21 @@ public class GoogleApiParentDataProvider inherits GoogleDataProviderBase {
                 "desc": "Sets the OAuth2 client ID",
             },
             "oauth2_client_secret": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client Secret",
+                "display_name": "OAuth2 client secret",
                 "short_desc": "Sets the OAuth2 client secret",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The OAuth2 client secret",
                 "sensitive": True,
             },
             "oauth2_refresh_token": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Refresh Token",
+                "display_name": "OAuth2 refresh token",
                 "short_desc": "Sets the OAuth2 refresh token",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The OAuth2 refresh token, if known; complements option `token`",
                 "sensitive": True,
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Authorization Token",
+                "display_name": "Authorization token",
                 "short_desc": "Set an authorization token to be included in requests",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Any authorization token to use for the connection; will be passed as "

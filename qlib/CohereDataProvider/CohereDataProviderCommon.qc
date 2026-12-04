@@ -30,7 +30,7 @@ public class CohereDataProviderCommon inherits DataProvider::AbstractDataProvide
 
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Cohere API Key",
+                "display_name": "Cohere API key",
                 "short_desc": "Cohere API key for Bearer authentication",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Cohere API key.",
@@ -67,7 +67,7 @@ public class CohereDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "desc": "Retained for compatibility; each action selects its documented API version.",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "v2", "display_name": "V2"},
-                    <AllowedValueInfo>{"value": "v1", "display_name": "V1 (Legacy)"},
+                    <AllowedValueInfo>{"value": "v1", "display_name": "V1 (legacy)"},
                 ),
                 "default_value": DefaultCohereApiVersion,
             },

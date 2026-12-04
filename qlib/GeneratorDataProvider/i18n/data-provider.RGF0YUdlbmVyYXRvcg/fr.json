@@ -28,7 +28,7 @@
           "message": "Générer un flux d'enregistrements avec un nombre, des types de champs et une stratégie de génération de données configurables pour tester les pipelines de données"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.Y291bnQ.display_name": {
-          "source": "Record Count",
+          "source": "Record count",
           "message": "Nombre d'enregistrements"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.Y291bnQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Le nombre total d'enregistrements à générer dans le flux de sortie ; doit être un entier non négatif ; prend par défaut 10"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c3RyYXRlZ3k.display_name": {
-          "source": "Generation Strategy",
+          "source": "Generation strategy",
           "message": "Stratégie de génération"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c3RyYXRlZ3k.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Générer des valeurs pseudo-aléatoires pour chaque champ"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.display_name": {
-          "source": "Field Definitions",
+          "source": "Field definitions",
           "message": "Définitions des champs"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Le nom du champ dans l'enregistrement généré"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.dHlwZQ.display_name": {
-          "source": "Field Type",
+          "source": "Field type",
           "message": "Type de champ"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.dHlwZQ.short_desc": {
@@ -128,7 +128,7 @@
           "message": "Valeurs de date/heure"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.aW5jbHVkZV9udWxscw.display_name": {
-          "source": "Include Nulls",
+          "source": "Include nulls",
           "message": "Inclure les valeurs nulles"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.aW5jbHVkZV9udWxscw.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Lorsque `True` et que la stratégie est `random`, environ 10%% des valeurs de champ seront définies sur `NOTHING` (null) ; utile pour tester la gestion des valeurs nulles dans les pipelines de données ; prend par défaut `False`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c2VlZA.display_name": {
-          "source": "Random Seed",
+          "source": "Random seed",
           "message": "Seed aléatoire"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c2VlZA.short_desc": {
@@ -176,7 +176,7 @@
           "message": "Générer un flux d'enregistrements en répétant et en faisant varier un enregistrement modèle avec une randomisation optionnelle pour tester les pipelines de données"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.dGVtcGxhdGU.display_name": {
-          "source": "Template Record",
+          "source": "Template record",
           "message": "Enregistrement modèle"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.dGVtcGxhdGU.short_desc": {
@@ -188,7 +188,7 @@
           "message": "Un hash représentant un enregistrement unique dont la structure et les valeurs serviront de base à tous les enregistrements générés ; les types de champs sont déduits des valeurs du modèle ; chaque enregistrement généré fait varier les valeurs du modèle en fonction de l'index de l'enregistrement ou de manière aléatoire"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.Y291bnQ.display_name": {
-          "source": "Record Count",
+          "source": "Record count",
           "message": "Nombre d'enregistrements"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.Y291bnQ.short_desc": {
@@ -200,7 +200,7 @@
           "message": "Le nombre total d'enregistrements à générer à partir du modèle ; doit être un entier non négatif ; valeur par défaut : 10"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c3RyYXRlZ3k.display_name": {
-          "source": "Generation Strategy",
+          "source": "Generation strategy",
           "message": "Stratégie de génération"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c3RyYXRlZ3k.short_desc": {
@@ -220,7 +220,7 @@
           "message": "Appliquer des variations aléatoires aux valeurs du modèle"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.aW5jbHVkZV9udWxscw.display_name": {
-          "source": "Include Nulls",
+          "source": "Include nulls",
           "message": "Inclure les valeurs nulles"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.aW5jbHVkZV9udWxscw.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Lorsque `True` et que la stratégie est `random`, environ 10%% des valeurs de champ seront définies sur `NOTHING` (null) ; utile pour tester la gestion des valeurs nulles dans les pipelines de données ; prend par défaut `False`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c2VlZA.display_name": {
-          "source": "Random Seed",
+          "source": "Random seed",
           "message": "Seed aléatoire"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c2VlZA.short_desc": {

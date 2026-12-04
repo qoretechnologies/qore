@@ -73,7 +73,7 @@ public class Cin7CoreProductDataType inherits HashDataType {
             },
             "CostingMethod": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Costing Method",
+                "display_name": "Costing method",
                 "short_desc": "Costing method",
                 "desc": "The inventory costing method",
                 "allowed_values": (
@@ -137,13 +137,13 @@ public class Cin7CoreProductDataType inherits HashDataType {
             },
             "WeightUnits": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Weight Units",
+                "display_name": "Weight units",
                 "short_desc": "Weight unit",
                 "desc": "Weight unit of measure",
             },
             "DimensionUnits": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Dimension Units",
+                "display_name": "Dimension units",
                 "short_desc": "Dimension unit",
                 "desc": "Dimension unit of measure",
             },
@@ -155,25 +155,25 @@ public class Cin7CoreProductDataType inherits HashDataType {
             },
             "MinimumBeforeReorder": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Reorder Point",
+                "display_name": "Reorder point",
                 "short_desc": "Minimum before reorder",
                 "desc": "Stock level that triggers reorder",
             },
             "ReorderQuantity": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Reorder Quantity",
+                "display_name": "Reorder quantity",
                 "short_desc": "Reorder qty",
                 "desc": "Quantity to reorder",
             },
             "PriceTiers": {
                 "type": new ListDataType("PriceTiers", new Cin7CorePriceTierDataType(), True),
-                "display_name": "Price Tiers",
+                "display_name": "Price tiers",
                 "short_desc": "Pricing tiers",
                 "desc": "List of price tier settings",
             },
             "SupplierInfo": {
                 "type": new ListDataType("SupplierInfo", new Cin7CoreProductSupplierDataType(), True),
-                "display_name": "Supplier Info",
+                "display_name": "Supplier info",
                 "short_desc": "Supplier details",
                 "desc": "List of supplier information",
             },
@@ -185,7 +185,7 @@ public class Cin7CoreProductDataType inherits HashDataType {
             },
             "LastModifiedOn": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "Last modification date",
                 "desc": "Timestamp when the product was last modified",
             },
@@ -247,7 +247,7 @@ public class Cin7CoreProductAvailabilityDataType inherits HashDataType {
             },
             "OnHand": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "On Hand",
+                "display_name": "On hand",
                 "short_desc": "Quantity on hand",
                 "desc": "Current quantity in stock",
             },
@@ -265,7 +265,7 @@ public class Cin7CoreProductAvailabilityDataType inherits HashDataType {
             },
             "OnOrder": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "On Order",
+                "display_name": "On order",
                 "short_desc": "Quantity on order",
                 "desc": "Quantity on purchase orders",
             },
@@ -285,7 +285,7 @@ public class Cin7CorePriceTierDataType inherits HashDataType {
         const Fields = {
             "PriceTierName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Price Tier Name",
+                "display_name": "Price tier name",
                 "short_desc": "Tier name",
                 "desc": "The name of the price tier",
             },
@@ -317,13 +317,13 @@ public class Cin7CoreProductSupplierDataType inherits HashDataType {
             },
             "SupplierInventoryCode": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Supplier Inventory Code",
+                "display_name": "Supplier inventory code",
                 "short_desc": "Supplier SKU",
                 "desc": "The supplier's inventory code for this product",
             },
             "SupplierProductName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Supplier Product Name",
+                "display_name": "Supplier product name",
                 "short_desc": "Supplier product name",
                 "desc": "The product name as used by the supplier",
             },
@@ -335,7 +335,7 @@ public class Cin7CoreProductSupplierDataType inherits HashDataType {
             },
             "FixedCost": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Fixed Cost",
+                "display_name": "Fixed cost",
                 "short_desc": "Fixed cost",
                 "desc": "The fixed cost from this supplier",
             },
@@ -347,7 +347,7 @@ public class Cin7CoreProductSupplierDataType inherits HashDataType {
             },
             "DropShip": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Drop Ship",
+                "display_name": "Drop ship",
                 "short_desc": "Drop ship flag",
                 "desc": "Whether this supplier supports drop shipping",
             },
@@ -359,7 +359,7 @@ public class Cin7CoreProductSupplierDataType inherits HashDataType {
             },
             "LastSupplied": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Last Supplied",
+                "display_name": "Last supplied",
                 "short_desc": "Last supplied date",
                 "desc": "The date this product was last supplied",
             },

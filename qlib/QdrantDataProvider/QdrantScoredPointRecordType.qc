@@ -63,7 +63,7 @@ public class QdrantScoredPointRecordType inherits DataProvider::HashDataType {
             },
             "shard_key": {
                 "type": AutoType,
-                "display_name": "Shard Key",
+                "display_name": "Shard key",
                 "short_desc": "Shard key",
                 "desc": "The shard key if applicable",
             },

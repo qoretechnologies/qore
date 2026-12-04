@@ -38,7 +38,7 @@ public class OneDriveDataProviderBase inherits DataProvider::AbstractDataProvide
                 "desc": "The OAuth2 client ID from your Azure app registration",
             },
             "oauth2_client_secret": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client Secret",
+                "display_name": "OAuth2 client secret",
                 "short_desc": "The OAuth2 client secret for Microsoft Graph API",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The OAuth2 client secret from your Azure app registration",

@@ -56,7 +56,7 @@ public class BedrockConverseRequestDataType inherits HashDataType {
                 ),
             },
             "system": {
-                "display_name": "System Prompt",
+                "display_name": "System prompt",
                 "short_desc": "Optional system prompt blocks",
                 "type": AutoListOrNothingType,
                 "desc": "Optional system instruction blocks; each is a hash like "
@@ -64,7 +64,7 @@ public class BedrockConverseRequestDataType inherits HashDataType {
                 "example_value": ({"text": "You are a concise financial analyst."},),
             },
             "inferenceConfig": {
-                "display_name": "Inference Config",
+                "display_name": "Inference config",
                 "short_desc": "Generation knobs",
                 "type": AutoHashOrNothingType,
                 "desc": "Generation parameters: "
@@ -73,7 +73,7 @@ public class BedrockConverseRequestDataType inherits HashDataType {
                 "example_value": {"maxTokens": 1024, "temperature": 0.0},
             },
             "toolConfig": {
-                "display_name": "Tool Config",
+                "display_name": "Tool config",
                 "short_desc": "Tool definitions for function calling",
                 "type": AutoHashOrNothingType,
                 "desc": "Tool configuration: "
@@ -82,7 +82,7 @@ public class BedrockConverseRequestDataType inherits HashDataType {
                     "(`{auto: {}}`, `{any: {}}`, or `{tool: {name: \"...\"}}`)",
             },
             "guardrailConfig": {
-                "display_name": "Guardrail Config",
+                "display_name": "Guardrail config",
                 "short_desc": "Bedrock Guardrails to apply",
                 "type": AutoHashOrNothingType,
                 "desc": "Apply Bedrock Guardrails: "
@@ -90,7 +90,7 @@ public class BedrockConverseRequestDataType inherits HashDataType {
                     "(`string`), `trace` (`enabled` / `disabled`)",
             },
             "additionalModelRequestFields": {
-                "display_name": "Additional Model Request Fields",
+                "display_name": "Additional model request fields",
                 "short_desc": "Model-family-specific request fields",
                 "type": AutoHashOrNothingType,
                 "desc": "Model-family-specific request fields not covered by the "
@@ -117,7 +117,7 @@ public class BedrockConverseResponseDataType inherits HashDataType {
                     "of content blocks (`{text: \"...\"}`, `{toolUse: {...}}`)",
             },
             "stopReason": {
-                "display_name": "Stop Reason",
+                "display_name": "Stop reason",
                 "short_desc": "Why generation stopped",
                 "type": StringType,
                 "desc": "Why generation stopped — one of `end_turn`, `tool_use`, "
@@ -159,7 +159,7 @@ public class BedrockEmbedRequestDataType inherits HashDataType {
                 "example_value": "amazon.titan-embed-text-v2:0",
             },
             "inputText": {
-                "display_name": "Input Text",
+                "display_name": "Input text",
                 "short_desc": "Text to embed (Titan; single-string)",
                 "type": StringOrNothingType,
                 "desc": "Text to embed when using a Titan model (single-string body)",
@@ -174,15 +174,15 @@ public class BedrockEmbedRequestDataType inherits HashDataType {
                     "shape per model family",
             },
             "input_type": {
-                "display_name": "Cohere Input Type",
+                "display_name": "Cohere input type",
                 "short_desc": "Cohere embedding input-type hint",
                 "type": StringOrNothingType,
                 "desc": "Cohere embedding input-type hint",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "search_document",
-                        "display_name": "Search Document"},
+                        "display_name": "Search document"},
                     <AllowedValueInfo>{"value": "search_query",
-                        "display_name": "Search Query"},
+                        "display_name": "Search query"},
                     <AllowedValueInfo>{"value": "classification",
                         "display_name": "Classification"},
                     <AllowedValueInfo>{"value": "clustering",

@@ -147,19 +147,19 @@ public class Cin7CoreUpdateSupplierRequestDataType inherits HashDataType {
             },
             "PaymentTerm": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Term",
+                "display_name": "Payment term",
                 "short_desc": "Payment terms",
                 "desc": "The payment terms for this supplier",
             },
             "AccountPayable": {
                 "type": StringOrNothingType,
-                "display_name": "Account Payable",
+                "display_name": "Account payable",
                 "short_desc": "Accounts payable account",
                 "desc": "The accounts payable account for this supplier",
             },
             "TaxRule": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Rule",
+                "display_name": "Tax rule",
                 "short_desc": "Tax rule",
                 "desc": "The tax rule to apply to this supplier",
             },

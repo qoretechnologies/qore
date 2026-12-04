@@ -193,7 +193,7 @@ public class OpenAiTranscribeAudioRequestType inherits HashDataType {
         #! fields
         const Fields = {
             "file": {
-                "display_name": "Audio File",
+                "display_name": "Audio file",
                 "short_desc": "The audio file to transcribe",
                 "desc": "The audio file to transcribe, in one of the following formats: `flac`, `mp3`, `mp4`, "
                     "`mpeg`, `mpga`, `m4a`, `ogg`, `wav`, or `webm`; the file name must have a matching "
@@ -256,12 +256,12 @@ public class OpenAiTranscribeAudioRequestType inherits HashDataType {
                         "desc": "A JSON object with the transcribed text",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Plain Text",
+                        "display_name": "Plain text",
                         "value": "text",
                         "desc": "The transcribed text only (`whisper-1` only)",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "SRT Subtitles",
+                        "display_name": "SRT subtitles",
                         "value": "srt",
                         "desc": "SubRip subtitles with timestamps (`whisper-1` only)",
                     },
@@ -272,7 +272,7 @@ public class OpenAiTranscribeAudioRequestType inherits HashDataType {
                             "segments (`whisper-1` only)",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "WebVTT Subtitles",
+                        "display_name": "WebVTT subtitles",
                         "value": "vtt",
                         "desc": "Web Video Text Tracks subtitles with timestamps (`whisper-1` only)",
                     },
@@ -355,7 +355,7 @@ public class OpenAiTranscriptionSegmentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."int",
             },
             "seek": {
-                "display_name": "Seek Offset",
+                "display_name": "Seek offset",
                 "short_desc": "Seek offset of the segment",
                 "desc": "Seek offset of the segment",
                 "type": AbstractDataProviderTypeMap."int",
@@ -391,21 +391,21 @@ public class OpenAiTranscriptionSegmentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."float",
             },
             "avg_logprob": {
-                "display_name": "Average Log Probability",
+                "display_name": "Average log probability",
                 "short_desc": "Average logprob of the segment",
                 "desc": "Average logprob of the segment; if the value is lower than `-1`, consider the logprobs "
                     "failed",
                 "type": AbstractDataProviderTypeMap."float",
             },
             "compression_ratio": {
-                "display_name": "Compression Ratio",
+                "display_name": "Compression ratio",
                 "short_desc": "Compression ratio of the segment",
                 "desc": "Compression ratio of the segment; if the value is greater than `2.4`, consider the "
                     "compression failed",
                 "type": AbstractDataProviderTypeMap."float",
             },
             "no_speech_prob": {
-                "display_name": "No Speech Probability",
+                "display_name": "No speech probability",
                 "short_desc": "Probability of no speech in the segment",
                 "desc": "Probability of no speech in the segment; if the value is higher than `1.0` and the "
                     "`avg_logprob` is below `-1`, consider this segment silent",

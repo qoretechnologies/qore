@@ -60,13 +60,13 @@ public class GoHighLevelCreateOpportunityRequestDataType inherits HashDataType {
             },
             "pipelineStageId": {
                 "type": StringOrNothingType,
-                "display_name": "Pipeline Stage ID",
+                "display_name": "Pipeline stage ID",
                 "short_desc": "The pipeline stage ID",
                 "desc": "The pipeline stage ID",
             },
             "monetaryValue": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Monetary Value",
+                "display_name": "Monetary value",
                 "short_desc": "The monetary value",
                 "desc": "The monetary value",
             },

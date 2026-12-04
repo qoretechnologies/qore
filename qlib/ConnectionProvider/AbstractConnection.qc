@@ -1075,7 +1075,7 @@ class MyDataProvider inherits AbstractDataProvider {
         string cname = self.className();
         string desc = sprintf("%s connection", cname);
         return <ConnectionSchemeInfo>{
-            "display_name": sprintf("%s Connection", cname),
+            "display_name": sprintf("%s connection", cname),
             "short_desc": desc,
             "desc": desc,
             "cls": Class::getClass(self),

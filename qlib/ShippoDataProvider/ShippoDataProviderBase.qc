@@ -31,19 +31,19 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
         #! Base constructor options for Shippo data providers
         const BaseConstructorOptions = {
             "shipporestclient": <DataProviderOptionInfo>{
-                "display_name": "Shippo REST Client",
+                "display_name": "Shippo REST client",
                 "short_desc": "The ShippoRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("ShippoRestClient::ShippoRestClientIo")),
                 "desc": "The `ShippoRestClientIo` object to use for API calls",
             },
             "shipporestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Shippo REST Client Options",
+                "display_name": "Shippo REST client options",
                 "short_desc": "Options for creating a ShippoRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ShippoRestClientIo` object if one is not provided directly",
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Token",
+                "display_name": "API token",
                 "short_desc": "Shippo API token",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "The Shippo API token for authentication. Use this OR OAuth2 credentials.",

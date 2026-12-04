@@ -47,7 +47,7 @@ public class SendCloudParcelItemDataType inherits HashDataType {
             },
             "value": {
                 "type": SoftStringType,
-                "display_name": "Unit Value",
+                "display_name": "Unit value",
                 "short_desc": "Unit declared value",
                 "desc": "Declared value per unit (string-encoded decimal) in the parcel currency",
                 "required": True,
@@ -55,7 +55,7 @@ public class SendCloudParcelItemDataType inherits HashDataType {
             },
             "weight": {
                 "type": SoftStringType,
-                "display_name": "Unit Weight",
+                "display_name": "Unit weight",
                 "short_desc": "Weight per unit (kg)",
                 "desc": "Weight of a single unit (string-encoded decimal in kilograms)",
                 "required": True,
@@ -63,7 +63,7 @@ public class SendCloudParcelItemDataType inherits HashDataType {
             },
             "hs_code": {
                 "type": SoftStringOrNothingType,
-                "display_name": "HS Code",
+                "display_name": "HS code",
                 "short_desc": "Harmonized System code",
                 "desc": "Harmonized System (customs tariff) code of the item",
             },
@@ -94,19 +94,19 @@ public class SendCloudParcelItemDataType inherits HashDataType {
             },
             "return_reason": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Return Reason",
+                "display_name": "Return reason",
                 "short_desc": "Return reason code",
                 "desc": "Return-specific reason code (only used for return items)",
             },
             "return_message": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Return Message",
+                "display_name": "Return message",
                 "short_desc": "Return message",
                 "desc": "Customer-supplied message explaining the return reason",
             },
             "mid_code": {
                 "type": SoftStringOrNothingType,
-                "display_name": "MID Code",
+                "display_name": "MID code",
                 "short_desc": "Manufacturer identification code",
                 "desc": "Manufacturer identification code (used for US customs)",
             },

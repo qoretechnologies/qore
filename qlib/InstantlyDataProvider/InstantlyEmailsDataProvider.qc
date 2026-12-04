@@ -58,7 +58,7 @@ public class InstantlyEmailsDataProvider inherits InstantlyDataProviderBase {
                 "desc": "Filter emails by lead UUID",
             },
             "ue_type": <DataProviderOptionInfo>{
-                "display_name": "Email Type",
+                "display_name": "Email type",
                 "short_desc": "Filter by email type",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Filter emails by type: `1` = Campaign, `2` = Received, `3` = Sent, `4` = Scheduled",

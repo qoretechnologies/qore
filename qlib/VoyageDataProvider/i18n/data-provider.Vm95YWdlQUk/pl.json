@@ -364,43 +364,43 @@
           "message": "Wybierz model Voyage AI, który ma zostać użyty do konwersji tekstu na osadzenia.\n\n**Zalecane modele**:\n- `voyage-4-large` — najwyższa jakość, najlepszy dla treści wielojęzycznych i złożonych dokumentów\n- `voyage-4` — dobra równowaga jakości i szybkości dla większości przypadków użycia\n- `voyage-4-lite` — najszybszy i najtańszy, dobry dla obciążeń o dużym wolumenie lub wrażliwych na opóźnienia\n- `voyage-code-3` — wyspecjalizowany w wyszukiwaniu i pobieraniu kodu źródłowego\n\n**Modele dziedzinowe** (trenowane na wyspecjalizowanych danych):\n- `voyage-finance-2` — dokumenty finansowe, zgłoszenia SEC, raporty o wynikach\n- `voyage-law-2` — umowy prawne, orzecznictwo, przepisy"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS00LWxhcmdl.display_name": {
-          "source": "Voyage 4 Large - Best Quality (general-purpose, multilingual)",
+          "source": "Voyage 4 Large - best quality (general-purpose, multilingual)",
           "message": "Voyage 4 Large – Najlepsza jakość (ogólnego przeznaczenia, wielojęzyczny)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS00.display_name": {
-          "source": "Voyage 4 - Balanced (good quality and speed)",
+          "source": "Voyage 4 - balanced (good quality and speed)",
           "message": "Voyage 4 – Zrównoważony (dobra jakość i szybkość)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS00LWxpdGU.display_name": {
-          "source": "Voyage 4 Lite - Fastest (high-volume workloads)",
+          "source": "Voyage 4 Lite - fastest (high-volume workloads)",
           "message": "Voyage 4 Lite – Najszybszy (duże obciążenia)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS1jb2RlLTM.display_name": {
-          "source": "Voyage Code 3 - Code Search (source code retrieval)",
+          "source": "Voyage Code 3 - code search (source code retrieval)",
           "message": "Voyage Code 3 – Wyszukiwanie kodu (pobieranie kodu źródłowego)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS1maW5hbmNlLTI.display_name": {
-          "source": "Voyage Finance 2 - Finance (SEC filings, earnings)",
+          "source": "Voyage Finance 2 - finance (SEC filings, earnings)",
           "message": "Voyage Finance 2 – Finanse (zgłoszenia SEC, wyniki finansowe)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS1sYXctMg.display_name": {
-          "source": "Voyage Law 2 - Legal (contracts, case law)",
+          "source": "Voyage Law 2 - legal (contracts, case law)",
           "message": "Voyage Law 2 – Prawo (umowy, orzecznictwo)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS0zLWxhcmdl.display_name": {
-          "source": "Voyage 3 Large - Previous Gen (general-purpose)",
+          "source": "Voyage 3 Large - previous gen (general-purpose)",
           "message": "Voyage 3 Large – Poprzednia generacja (ogólnego przeznaczenia)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS0z.display_name": {
-          "source": "Voyage 3 - Previous Gen (balanced)",
+          "source": "Voyage 3 - previous gen (balanced)",
           "message": "Voyage 3 – Poprzednia generacja (zrównoważony)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS1tdWx0aWxpbmd1YWwtMg.display_name": {
-          "source": "Voyage Multilingual 2 - Previous Gen (multilingual)",
+          "source": "Voyage Multilingual 2 - previous gen (multilingual)",
           "message": "Voyage Multilingual 2 – Poprzednia generacja (wielojęzyczny)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.display_name": {
-          "source": "Input Text",
+          "source": "Input text",
           "message": "Tekst wejściowy"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.short_desc": {
@@ -424,15 +424,15 @@
           "message": "Informuje model, czy tekst wejściowy jest zapytaniem wyszukiwania, czy dokumentem do przeszukania. Optymalizuje to osadzenia pod kątem większej dokładności wyszukiwania.\n\n- Użyj opcji **Zapytanie** podczas osadzania pytania wyszukiwania użytkownika (np. `\"How do I reset my password?\"`)\n- Użyj opcji **Dokument** podczas osadzania treści, która będzie przeszukiwana (np. artykuły z bazy wiedzy, opisy produktów)\n\nPozostaw puste, jeśli nie używasz osadzeń do wyszukiwania/pobierania"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5.display_name": {
-          "source": "Query - Search question (e.g., user's search input)",
+          "source": "Query - search question (e.g., user's search input)",
           "message": "Zapytanie — pytanie wyszukiwania (np. dane wejściowe wyszukiwania użytkownika)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmRvY3VtZW50.display_name": {
-          "source": "Document - Content to be searched (e.g., articles, products)",
+          "source": "Document - content to be searched (e.g., articles, products)",
           "message": "Dokument — treść do przeszukania (np. artykuły, produkty)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.display_name": {
-          "source": "Output Dimensions",
+          "source": "Output dimensions",
           "message": "Wymiary wyjściowe"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.short_desc": {
@@ -444,23 +444,23 @@
           "message": "Kontroluje rozmiar wyjściowych wektorów osadzeń. Wyższe wymiary dają dokładniejsze wyniki, ale zużywają więcej miejsca w pamięci i pamięci RAM.\n\n- **256** — najmniejszy, ~4x mniej miejsca, dobry do wyszukiwania przybliżonego na dużą skalę\n- **512** — kompaktowy, dobra równowaga dla większości zastosowań\n- **1024** — domyślny, zalecany do wyszukiwania o wysokiej dokładności\n- **2048** — najwyższa dokładność, najlepszy, gdy rozmiar pamięci nie ma znaczenia\n\nNie wszystkie modele obsługują wszystkie wymiary. Wartość domyślna to `1024`"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.allowed-value.aW50OjI1Ng.display_name": {
-          "source": "256 - Smallest (least storage)",
+          "source": "256 - smallest (least storage)",
           "message": "256 – Najmniejszy (najmniej miejsca w pamięci)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.allowed-value.aW50OjUxMg.display_name": {
-          "source": "512 - Compact (good balance)",
+          "source": "512 - compact (good balance)",
           "message": "512 – Kompaktowy (dobra równowaga)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.allowed-value.aW50OjEwMjQ.display_name": {
-          "source": "1024 - Default (recommended)",
+          "source": "1024 - default (recommended)",
           "message": "1024 – Domyślny (zalecany)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.allowed-value.aW50OjIwNDg.display_name": {
-          "source": "2048 - Largest (highest accuracy)",
+          "source": "2048 - largest (highest accuracy)",
           "message": "2048 – Największy (najwyższa dokładność)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dHJ1bmNhdGlvbg.display_name": {
-          "source": "Auto-Truncate Long Text",
+          "source": "Auto-truncate long text",
           "message": "Automatyczne obcinanie długiego tekstu"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dHJ1bmNhdGlvbg.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Gdy włączone (domyślnie), tekst zbyt długi dla modelu jest automatycznie skracany. Gdy wyłączone, zwracany jest błąd, co jest przydatne, jeśli musisz upewnić się, że przetworzony został cały tekst"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.display_name": {
-          "source": "Output Precision",
+          "source": "Output precision",
           "message": "Precyzja danych wyjściowych"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.short_desc": {
@@ -484,23 +484,23 @@
           "message": "Steruje precyzją numeryczną wartości osadzenia. Niższa precyzja zużywa mniej pamięci kosztem niewielkiego spadku dokładności.\n\n- **Float** — pełna precyzja (domyślnie), najlepsza dokładność\n- **Int8/Uint8** — 4x mniej pamięci, minimalna utrata dokładności\n- **Binary/Unsigned Binary** — 32x mniej pamięci, odpowiednie do przybliżonego wyszukiwania na dużą skalę\n\nUżyj wartości domyślnej (`float`), chyba że musisz zoptymalizować przechowywanie milionów osadzeń"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOmZsb2F0.display_name": {
-          "source": "Float - Full Precision (default, best accuracy)",
+          "source": "Float - full precision (default, best accuracy)",
           "message": "Zmiennoprzecinkowy (Float) — pełna precyzja (domyślnie, najlepsza dokładność)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOmludDg.display_name": {
-          "source": "Int8 - Compact (4x less storage, minimal accuracy loss)",
+          "source": "Int8 - compact (4x less storage, minimal accuracy loss)",
           "message": "Int8 — kompaktowy (4x mniej pamięci, minimalna utrata dokładności)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOnVpbnQ4.display_name": {
-          "source": "Uint8 - Compact Unsigned (4x less storage)",
+          "source": "Uint8 - compact unsigned (4x less storage)",
           "message": "Uint8 — kompaktowy bez znaku (4x mniej pamięci)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Binary - Minimal Storage (32x less, for large-scale search)",
+          "source": "Binary - minimal storage (32x less, for large-scale search)",
           "message": "Binarny — minimalna pamięć (32x mniej, do wyszukiwania na dużą skalę)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOnViaW5hcnk.display_name": {
-          "source": "Unsigned Binary - Minimal Storage (32x less)",
+          "source": "Unsigned binary - minimal storage (32x less)",
           "message": "Binarny bez znaku — minimalna pamięć (32x mniej)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
@@ -516,7 +516,7 @@
           "message": "Steruje formatowaniem wektorów osadzania w odpowiedzi API.\n\nDomyślnie osadzenia są zwracane jako zwykłe tablice liczb. Ustaw na `base64`, aby otrzymywać dane binarne zakodowane w base64, co może być bardziej wydajne przy transferze sieciowym podczas korzystania z kompaktowych typów wyjściowych, takich jak `int8` lub `binary`"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.allowed-value.c3RyaW5nOmJhc2U2NA.display_name": {
-          "source": "Base64 - Encoded Binary (efficient for compact types)",
+          "source": "Base64 - encoded binary (efficient for compact types)",
           "message": "Base64 — zakodowane dane binarne (wydajne dla typów kompaktowych)"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.display_name": {
@@ -544,19 +544,19 @@
           "message": "Wybierz model Voyage AI, który ma zostać użyty do ponownego rankingowania dokumentów.\n\n- `rerank-2.5` — najlepsza jakość, najdokładniejsza ocena trafności\n- `rerank-2.5-lite` — szybszy i tańszy, dobry dla obciążeń o dużym wolumenie\n- `rerank-2` — model poprzedniej generacji"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.bW9kZWw.allowed-value.c3RyaW5nOnJlcmFuay0yLjU.display_name": {
-          "source": "Rerank 2.5 - Best Quality (most accurate relevance scoring)",
+          "source": "Rerank 2.5 - best quality (most accurate relevance scoring)",
           "message": "Rerank 2.5 – Najlepsza jakość (najdokładniejsza ocena trafności)"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.bW9kZWw.allowed-value.c3RyaW5nOnJlcmFuay0yLjUtbGl0ZQ.display_name": {
-          "source": "Rerank 2.5 Lite - Fastest (high-volume workloads)",
+          "source": "Rerank 2.5 Lite - fastest (high-volume workloads)",
           "message": "Rerank 2.5 Lite – Najszybszy (duże obciążenia)"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.bW9kZWw.allowed-value.c3RyaW5nOnJlcmFuay0y.display_name": {
-          "source": "Rerank 2 - Previous Generation",
+          "source": "Rerank 2 - previous generation",
           "message": "Rerank 2 – Poprzednia generacja"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.cXVlcnk.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Zapytanie wyszukiwania"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.cXVlcnk.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Lista dokumentów tekstowych do uszeregowania według trafności względem zapytania wyszukiwania. Mogą to być pełne dokumenty, akapity lub krótkie fragmenty tekstu.\n\n**Przykład**: `[\"Guide to canceling subscriptions...\", \"Billing FAQ...\", \"How to upgrade your plan...\"]`\n\nMaksymalnie **1 000** dokumentów na żądanie"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.dG9wX2s.display_name": {
-          "source": "Number of Results",
+          "source": "Number of results",
           "message": "Liczba wyników"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.dG9wX2s.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Ogranicza wyniki tylko do najbardziej trafnych dokumentów.\n\nNa przykład ustaw na `5`, aby uzyskać tylko 5 najbardziej trafnych dokumentów. Jeśli nie określono, zwracane są wszystkie dokumenty posortowane według wyniku trafności"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Include Document Text",
+          "source": "Include document text",
           "message": "Dołącz treść dokumentu"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Gdy włączone, każdy wynik zawiera pełny tekst dokumentu obok jego wyniku trafności. Jest to wygodne, gdy chcesz wyświetlić wyniki bezpośrednio, bez konieczności wyszukiwania dokumentów według ich indeksu.\n\nDomyślnie wyłączone, aby zmniejszyć rozmiar odpowiedzi"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.dHJ1bmNhdGlvbg.display_name": {
-          "source": "Auto-Truncate Long Text",
+          "source": "Auto-truncate long text",
           "message": "Automatyczne obcinanie długiego tekstu"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.dHJ1bmNhdGlvbg.short_desc": {

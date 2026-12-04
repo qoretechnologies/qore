@@ -39,19 +39,19 @@ public class ZohoBooksDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Base constructor options for Zoho Books data providers
         const BaseConstructorOptions = {
             "zohobooksrestclient": <DataProviderOptionInfo>{
-                "display_name": "Zoho Books REST Client",
+                "display_name": "Zoho Books REST client",
                 "short_desc": "The ZohoBooksRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("ZohoBooksRestClient::ZohoBooksRestClientIo")),
                 "desc": "The `ZohoBooksRestClientIo` object to use for API calls",
             },
             "zohobooksrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Zoho Books REST Client Options",
+                "display_name": "Zoho Books REST client options",
                 "short_desc": "Options for creating a ZohoBooksRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ZohoBooksRestClientIo` object if one is not provided directly",
             },
             "subdomain": <DataProviderOptionInfo>{
-                "display_name": "Sub Domain",
+                "display_name": "Sub domain",
                 "short_desc": "Zoho subdomain",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Zoho subdomain for your account (zoho or zohocloud)",

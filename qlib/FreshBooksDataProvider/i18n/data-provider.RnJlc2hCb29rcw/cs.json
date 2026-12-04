@@ -444,7 +444,7 @@
           "message": "Město"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWNsaWVudA.option.cF9wcm92aW5jZQ.display_name": {
-          "source": "Province/State",
+          "source": "Province/state",
           "message": "Provincie/stát"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWNsaWVudA.option.cF9wcm92aW5jZQ.short_desc": {
@@ -564,7 +564,7 @@
           "message": "Město"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWNsaWVudA.option.cF9wcm92aW5jZQ.display_name": {
-          "source": "Province/State",
+          "source": "Province/state",
           "message": "Provincie/stát"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWNsaWVudA.option.cF9wcm92aW5jZQ.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Obchodní podmínky"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWVzdGltYXRl.option.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
+          "source": "PO number",
           "message": "Číslo PO"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWVzdGltYXRl.option.cG9fbnVtYmVy.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Obchodní podmínky"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWVzdGltYXRl.option.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
+          "source": "PO number",
           "message": "Číslo PO"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWVzdGltYXRl.option.cG9fbnVtYmVy.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "ID účtu FreshBooks pro koncové body účetního API"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWV4cGVuc2U.option.c3RhZmZpZA.display_name": {
-          "source": "Staff Member",
+          "source": "Staff member",
           "message": "Zaměstnanec"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWV4cGVuc2U.option.c3RhZmZpZA.short_desc": {
@@ -1332,7 +1332,7 @@
           "message": "Název daně"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWV4cGVuc2U.option.dGF4UGVyY2VudDE.display_name": {
-          "source": "Tax Percent",
+          "source": "Tax percent",
           "message": "Procento daně"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWV4cGVuc2U.option.dGF4UGVyY2VudDE.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Výdaj k aktualizaci"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWV4cGVuc2U.option.c3RhZmZpZA.display_name": {
-          "source": "Staff Member",
+          "source": "Staff member",
           "message": "Zaměstnanec"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWV4cGVuc2U.option.c3RhZmZpZA.short_desc": {
@@ -1440,7 +1440,7 @@
           "message": "Název daně"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWV4cGVuc2U.option.dGF4UGVyY2VudDE.display_name": {
-          "source": "Tax Percent",
+          "source": "Tax percent",
           "message": "Procento daně"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWV4cGVuc2U.option.dGF4UGVyY2VudDE.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Datum faktury ve formátu YYYY-MM-DD"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX29mZnNldF9kYXlz.display_name": {
-          "source": "Due in Days",
+          "source": "Due in days",
           "message": "Splatnost ve dnech"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX29mZnNldF9kYXlz.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "Obchodní podmínky"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWludm9pY2U.option.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
+          "source": "PO number",
           "message": "Číslo PO"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWludm9pY2U.option.cG9fbnVtYmVy.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "Datum faktury ve formátu YYYY-MM-DD"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWludm9pY2U.option.ZHVlX29mZnNldF9kYXlz.display_name": {
-          "source": "Due in Days",
+          "source": "Due in days",
           "message": "Splatnost ve dnech"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWludm9pY2U.option.ZHVlX29mZnNldF9kYXlz.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Kód měny"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWludm9pY2U.option.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
+          "source": "PO number",
           "message": "Číslo PO"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWludm9pY2U.option.cG9fbnVtYmVy.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "Skladová jednotka (SKU)"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWl0ZW0.option.dW5pdF9jb3N0.display_name": {
-          "source": "Unit Cost",
+          "source": "Unit cost",
           "message": "Jednotková cena"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWl0ZW0.option.dW5pdF9jb3N0.short_desc": {
@@ -2084,7 +2084,7 @@
           "message": "Skladová jednotka (SKU)"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWl0ZW0.option.dW5pdF9jb3N0.display_name": {
-          "source": "Unit Cost",
+          "source": "Unit cost",
           "message": "Jednotková cena"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWl0ZW0.option.dW5pdF9jb3N0.short_desc": {

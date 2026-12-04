@@ -95,7 +95,7 @@ module DiscordDataProvider {
             "desc": "Get info about a Discord server accessible to the user",
             "path_vars": {
                 "guild": <DataProviderPathVarInfo>{
-                    "display_name": "Server Name",
+                    "display_name": "Server name",
                     "short_desc": "The name of the Discord server",
                     "desc": "The name of the Discord server (also called a \"guild\")",
                     "example_value": "My Server",

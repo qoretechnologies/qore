@@ -225,7 +225,7 @@ public class AssemblyAiTranscriptsManifest {
                 "groups": ("Transcription",),
                 "fields": {
                     "transcript_id": <RestSchemaFieldOverlayInfo>{"display_name": "Transcript", "ref_data": "transcripts", "supports_custom_values": True},
-                    "subtitle_format": <RestSchemaFieldOverlayInfo>{"display_name": "Subtitle Format", "default_value": "srt", "allowed_values": (<AllowedValueInfo>{"value": "srt", "display_name": "SubRip (SRT)"}, <AllowedValueInfo>{"value": "vtt", "display_name": "WebVTT"})},
+                    "subtitle_format": <RestSchemaFieldOverlayInfo>{"display_name": "Subtitle format", "default_value": "srt", "allowed_values": (<AllowedValueInfo>{"value": "srt", "display_name": "SubRip (SRT)"}, <AllowedValueInfo>{"value": "vtt", "display_name": "WebVTT"})},
                 },
             },
             <RestSchemaActionInfo>{

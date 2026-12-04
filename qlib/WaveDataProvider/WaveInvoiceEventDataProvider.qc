@@ -53,7 +53,7 @@ public class WaveInvoiceEventDataProvider inherits WaveDataProviderBase, DataPro
                 "desc": "The type of events to watch for",
                 "default_value": EVENT_INVOICE_CREATED,
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": EVENT_INVOICE_CREATED, "display_name": "Invoice Created",
+                    <AllowedValueInfo>{"value": EVENT_INVOICE_CREATED, "display_name": "Invoice created",
                         "desc": "Watch for newly created invoices"},
                 ),
             },

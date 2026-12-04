@@ -388,15 +388,15 @@
           "message": "유지보수"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hY2NvdW50cw.option.c3RhdHVz.allowed-value.aW50Oi0x.display_name": {
-          "source": "Connection Error",
+          "source": "Connection error",
           "message": "연결 오류"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hY2NvdW50cw.option.c3RhdHVz.allowed-value.aW50Oi0y.display_name": {
-          "source": "Soft Bounce",
+          "source": "Soft bounce",
           "message": "소프트 반송"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hY2NvdW50cw.option.c3RhdHVz.allowed-value.aW50Oi0z.display_name": {
-          "source": "Sending Error",
+          "source": "Sending error",
           "message": "발송 오류"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.display_name": {
@@ -456,7 +456,7 @@
           "message": "AirMail"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.ZGFpbHlfbGltaXQ.display_name": {
-          "source": "Daily Limit",
+          "source": "Daily limit",
           "message": "일일 한도"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.ZGFpbHlfbGltaXQ.short_desc": {
@@ -468,7 +468,7 @@
           "message": "이 계정에서 하루에 보낼 수 있는 최대 이메일 수"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.d2FybXVwX3N0YXR1cw.display_name": {
-          "source": "Warmup Status",
+          "source": "Warmup status",
           "message": "웜업 상태"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.d2FybXVwX3N0YXR1cw.short_desc": {
@@ -536,7 +536,7 @@
           "message": "업데이트할 고유 계정 UUID"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYWNjb3VudA.option.ZGFpbHlfbGltaXQ.display_name": {
-          "source": "Daily Limit",
+          "source": "Daily limit",
           "message": "일일 한도"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYWNjb3VudA.option.ZGFpbHlfbGltaXQ.short_desc": {
@@ -548,7 +548,7 @@
           "message": "이 계정에서 하루에 보낼 수 있는 최대 이메일 수"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYWNjb3VudA.option.dHJhY2tpbmdfZG9tYWlu.display_name": {
-          "source": "Tracking Domain",
+          "source": "Tracking domain",
           "message": "추적 도메인"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYWNjb3VudA.option.dHJhY2tpbmdfZG9tYWlu.short_desc": {
@@ -780,7 +780,7 @@
           "message": "완료됨"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jYW1wYWlnbnM.option.c3RhdHVz.allowed-value.aW50OjQ.display_name": {
-          "source": "Running Subsequences",
+          "source": "Running subsequences",
           "message": "실행 중인 하위 시퀀스"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jYW1wYWlnbnM.option.bmFtZQ.display_name": {
@@ -832,7 +832,7 @@
           "message": "이 캠페인에서 발송에 사용할 계정 이메일 주소 목록"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZGFpbHlfbGltaXQ.display_name": {
-          "source": "Daily Limit",
+          "source": "Daily limit",
           "message": "일일 한도"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZGFpbHlfbGltaXQ.short_desc": {
@@ -856,7 +856,7 @@
           "message": "캠페인 일정을 위한 표준 시간대(예: `America/New_York`)"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.c3RvcF9vbl9yZXBseQ.display_name": {
-          "source": "Stop on Reply",
+          "source": "Stop on reply",
           "message": "회신 시 중단"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.c3RvcF9vbl9yZXBseQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "`True`(이)면 리드가 회신한 후 해당 리드에 대한 후속 이메일 발송을 중단합니다"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.bGlua190cmFja2luZw.display_name": {
-          "source": "Link Tracking",
+          "source": "Link tracking",
           "message": "링크 추적"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.bGlua190cmFja2luZw.short_desc": {
@@ -880,7 +880,7 @@
           "message": "`True`(이)면 캠페인 이메일 내 링크의 클릭을 추적합니다"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.b3Blbl90cmFja2luZw.display_name": {
-          "source": "Open Tracking",
+          "source": "Open tracking",
           "message": "오픈 추적"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.b3Blbl90cmFja2luZw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "다음 이메일을 보낼 때까지의 지연 값; 단위는 `delay_unit` 필드에 의해 결정됩니다 (기본값은 일)"
         },
         "app.SW5zdGFudGx5.type.YWN0aW9uOlkzSmxZWFJsTFdOaGJYQmhhV2R1Okluc3RhbnRseUNhbXBhaWduU3RlcERhdGFUeXBlOmhhc2g8YXV0bz4jOGFlYjliOTZjNDQ1MjlkYjBjNTljOTBiMjE2MDczZTA0YzRlMGViM2Y2ZDFjOGE4NjlkYzNjMTY5NGE0OTY0Zg.field.ZGVsYXlfdW5pdA.display_name": {
-          "source": "Delay Unit",
+          "source": "Delay unit",
           "message": "지연 단위"
         },
         "app.SW5zdGFudGx5.type.YWN0aW9uOlkzSmxZWFJsTFdOaGJYQmhhV2R1Okluc3RhbnRseUNhbXBhaWduU3RlcERhdGFUeXBlOmhhc2g8YXV0bz4jOGFlYjliOTZjNDQ1MjlkYjBjNTljOTBiMjE2MDczZTA0YzRlMGViM2Y2ZDFjOGE4NjlkYzNjMTY5NGE0OTY0Zg.field.ZGVsYXlfdW5pdA.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "이메일 제목 줄; `{{firstName}}`과 같은 템플릿 변수를 지원합니다"
         },
         "app.SW5zdGFudGx5.type.YWN0aW9uOlkzSmxZWFJsTFdOaGJYQmhhV2R1Okluc3RhbnRseUNhbXBhaWduVmFyaWFudERhdGFUeXBlOmhhc2g8YXV0bz4jMTBhYmU0Njc5Y2NhODM5ODYwOTEwYTIyOTIxNmVmYzY2MzFlMWRjOTlmZGYyOTczNzJjNDFhOGRkOTM3NTAzZg.field.dl9kaXNhYmxlZA.display_name": {
-          "source": "Variant Disabled",
+          "source": "Variant disabled",
           "message": "변형 비활성화됨"
         },
         "app.SW5zdGFudGx5.type.YWN0aW9uOlkzSmxZWFJsTFdOaGJYQmhhV2R1Okluc3RhbnRseUNhbXBhaWduVmFyaWFudERhdGFUeXBlOmhhc2g8YXV0bz4jMTBhYmU0Njc5Y2NhODM5ODYwOTEwYTIyOTIxNmVmYzY2MzFlMWRjOTlmZGYyOTczNzJjNDFhOGRkOTM3NTAzZg.field.dl9kaXNhYmxlZA.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "캠페인의 업데이트된 이름"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY2FtcGFpZ24.option.ZGFpbHlfbGltaXQ.display_name": {
-          "source": "Daily Limit",
+          "source": "Daily limit",
           "message": "일일 한도"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY2FtcGFpZ24.option.ZGFpbHlfbGltaXQ.short_desc": {
@@ -1164,7 +1164,7 @@
           "message": "완료됨"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWNhbXBhaWduLXN0YXR1cw.option.c3RhdHVz.allowed-value.aW50OjQ.display_name": {
-          "source": "Running Subsequences",
+          "source": "Running subsequences",
           "message": "실행 중인 하위 시퀀스"
         },
         "app.SW5zdGFudGx5.action.c2hhcmUtY2FtcGFpZ24.display_name": {
@@ -1300,7 +1300,7 @@
           "message": "선택적 필터링을 적용하여 캠페인의 하위 시퀀스 목록을 검색합니다."
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jYW1wYWlnbi1zdWJzZXF1ZW5jZXM.option.cGFyZW50X2NhbXBhaWdu.display_name": {
-          "source": "Parent Campaign",
+          "source": "Parent campaign",
           "message": "상위 캠페인"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jYW1wYWlnbi1zdWJzZXF1ZW5jZXM.option.cGFyZW50X2NhbXBhaWdu.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "이동할 리드 UUID 목록"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fY2FtcGFpZ25faWQ.display_name": {
-          "source": "To Campaign ID",
+          "source": "To campaign ID",
           "message": "대상 캠페인 ID"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fY2FtcGFpZ25faWQ.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "업데이트할 리드의 고유 식별자(UUID)"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.display_name": {
-          "source": "Interest Status",
+          "source": "Interest status",
           "message": "관심 상태"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "관심 있음"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm5vdF9pbnRlcmVzdGVk.display_name": {
-          "source": "Not Interested",
+          "source": "Not interested",
           "message": "관심 없음"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm5ldXRyYWw.display_name": {
@@ -2068,11 +2068,11 @@
           "message": "중립"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm1lZXRpbmdfYm9va2Vk.display_name": {
-          "source": "Meeting Booked",
+          "source": "Meeting booked",
           "message": "미팅 예약됨"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm1lZXRpbmdfY29tcGxldGVk.display_name": {
-          "source": "Meeting Completed",
+          "source": "Meeting completed",
           "message": "미팅 완료됨"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOmNsb3NlZA.display_name": {
@@ -2080,11 +2080,11 @@
           "message": "닫힘"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm91dF9vZl9vZmZpY2U.display_name": {
-          "source": "Out of Office",
+          "source": "Out of office",
           "message": "부재중"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOndyb25nX3BlcnNvbg.display_name": {
-          "source": "Wrong Person",
+          "source": "Wrong person",
           "message": "잘못된 담당자"
         },
         "app.SW5zdGFudGx5.action.YnVsay1hc3NpZ24tbGVhZHM.display_name": {
@@ -2232,7 +2232,7 @@
           "message": "특정 리드 목록에 대한 상세 정보를 조회합니다."
         },
         "app.SW5zdGFudGx5.action.Z2V0LWxlYWQtbGlzdA.option.aWQ.display_name": {
-          "source": "Lead List ID",
+          "source": "Lead list ID",
           "message": "리드 목록 ID"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWxlYWQtbGlzdA.option.aWQ.short_desc": {
@@ -2256,7 +2256,7 @@
           "message": "Instantly에서 기존 리드 목록의 속성을 업데이트합니다."
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZC1saXN0.option.aWQ.display_name": {
-          "source": "Lead List ID",
+          "source": "Lead list ID",
           "message": "리드 목록 ID"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZC1saXN0.option.aWQ.short_desc": {
@@ -2292,7 +2292,7 @@
           "message": "Instantly에서 리드 목록을 삭제합니다. 이 작업은 실행 취소할 수 없습니다."
         },
         "app.SW5zdGFudGx5.action.ZGVsZXRlLWxlYWQtbGlzdA.option.aWQ.display_name": {
-          "source": "Lead List ID",
+          "source": "Lead list ID",
           "message": "리드 목록 ID"
         },
         "app.SW5zdGFudGx5.action.ZGVsZXRlLWxlYWQtbGlzdA.option.aWQ.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "이름으로 레이블 필터링(예: `Hot Lead`)"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1sZWFkLWxhYmVscw.option.aW50ZXJlc3Rfc3RhdHVz.display_name": {
-          "source": "Interest Status",
+          "source": "Interest status",
           "message": "관심 상태"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1sZWFkLWxhYmVscw.option.aW50ZXJlc3Rfc3RhdHVz.short_desc": {
@@ -2388,7 +2388,7 @@
           "message": "생성할 라벨의 이름"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQtbGFiZWw.option.aW50ZXJlc3Rfc3RhdHVzX2xhYmVs.display_name": {
-          "source": "Interest Status Label",
+          "source": "Interest status label",
           "message": "관심 상태 라벨"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQtbGFiZWw.option.aW50ZXJlc3Rfc3RhdHVzX2xhYmVs.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "레이블의 새 이름"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZC1sYWJlbA.option.aW50ZXJlc3Rfc3RhdHVzX2xhYmVs.display_name": {
-          "source": "Interest Status Label",
+          "source": "Interest status label",
           "message": "관심 상태 라벨"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZC1sYWJlbA.option.aW50ZXJlc3Rfc3RhdHVzX2xhYmVs.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "삭제할 라벨의 고유 식별자(UUID)"
         },
         "app.SW5zdGFudGx5.action.ZGVsZXRlLWxlYWQtbGFiZWw.option.cmVhc3NpZ25lZF9zdGF0dXM.display_name": {
-          "source": "Reassigned Status",
+          "source": "Reassigned status",
           "message": "재할당된 상태"
         },
         "app.SW5zdGFudGx5.action.ZGVsZXRlLWxlYWQtbGFiZWw.option.cmVhc3NpZ25lZF9zdGF0dXM.short_desc": {
@@ -2592,7 +2592,7 @@
           "message": "리드 UUID로 이메일 필터링"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1lbWFpbHM.option.dWVfdHlwZQ.display_name": {
-          "source": "Email Type",
+          "source": "Email type",
           "message": "이메일 유형"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1lbWFpbHM.option.dWVfdHlwZQ.short_desc": {
@@ -2872,7 +2872,7 @@
           "message": "발송을 방지하기 위해 새 이메일 또는 도메인을 차단 목록에 추가합니다."
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWJsb2NrLWxpc3QtZW50cnk.option.YmxfdmFsdWU.display_name": {
-          "source": "Block List Value",
+          "source": "Block list value",
           "message": "차단 목록 값"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWJsb2NrLWxpc3QtZW50cnk.option.YmxfdmFsdWU.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "업데이트할 고유 차단 목록 항목 UUID"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYmxvY2stbGlzdA.option.YmxfdmFsdWU.display_name": {
-          "source": "Block List Value",
+          "source": "Block list value",
           "message": "차단 목록 값"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYmxvY2stbGlzdA.option.YmxfdmFsdWU.short_desc": {
@@ -3248,7 +3248,7 @@
           "message": "자동화됨"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWluYm94LXBsYWNlbWVudC10ZXN0.option.c2VuZGluZ19tZXRob2Q.display_name": {
-          "source": "Sending Method",
+          "source": "Sending method",
           "message": "발송 방법"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWluYm94LXBsYWNlbWVudC10ZXN0.option.c2VuZGluZ19tZXRob2Q.short_desc": {
@@ -3264,7 +3264,7 @@
           "message": "Instantly에서"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWluYm94LXBsYWNlbWVudC10ZXN0.option.c2VuZGluZ19tZXRob2Q.allowed-value.aW50OjI.display_name": {
-          "source": "From Outside",
+          "source": "From outside",
           "message": "외부에서"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWluYm94LXBsYWNlbWVudC10ZXN0.display_name": {

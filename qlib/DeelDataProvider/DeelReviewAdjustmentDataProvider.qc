@@ -39,7 +39,7 @@ public class DeelReviewAdjustmentRequestDataType inherits HashDataType {
             },
             "status": {
                 "type": StringType,
-                "display_name": "Review Status",
+                "display_name": "Review status",
                 "short_desc": "The review decision",
                 "desc": "The review decision for the invoice adjustment: `approved` or `declined`",
                 "required": True,

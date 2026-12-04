@@ -54,14 +54,14 @@ public class VertexAiGenerateContentRequestDataType inherits HashDataType {
                 ),
             },
             "systemInstruction": {
-                "display_name": "System Instruction",
+                "display_name": "System instruction",
                 "short_desc": "Optional system-instruction block",
                 "type": AutoHashOrNothingType,
                 "desc": "Optional system-instruction block: "
                     "`{parts: ({text: \"...\"},)}`",
             },
             "generationConfig": {
-                "display_name": "Generation Config",
+                "display_name": "Generation config",
                 "short_desc": "Generation knobs",
                 "type": AutoHashOrNothingType,
                 "desc": "Generation parameters: "
@@ -80,21 +80,21 @@ public class VertexAiGenerateContentRequestDataType inherits HashDataType {
                     "`{functionDeclarations: ({name, description, parameters},)}`",
             },
             "toolConfig": {
-                "display_name": "Tool Config",
+                "display_name": "Tool config",
                 "short_desc": "Tool-selection policy",
                 "type": AutoHashOrNothingType,
                 "desc": "Tool selection policy: "
                     "`{functionCallingConfig: {mode: \"AUTO\"|\"ANY\"|\"NONE\"}}`",
             },
             "safetySettings": {
-                "display_name": "Safety Settings",
+                "display_name": "Safety settings",
                 "short_desc": "Safety-filter thresholds",
                 "type": AutoListOrNothingType,
                 "desc": "Per-category safety-filter thresholds; list of "
                     "`{category: HARM_CATEGORY_*, threshold: BLOCK_*}`",
             },
             "cachedContent": {
-                "display_name": "Cached Content",
+                "display_name": "Cached content",
                 "short_desc": "Vertex context-caching reference",
                 "type": StringOrNothingType,
                 "desc": "Reference to a previously-created cached-content "
@@ -123,13 +123,13 @@ public class VertexAiGenerateContentResponseDataType inherits HashDataType {
                     "`safetyRatings`",
             },
             "promptFeedback": {
-                "display_name": "Prompt Feedback",
+                "display_name": "Prompt feedback",
                 "short_desc": "Safety-filter results on the prompt",
                 "type": AutoHashOrNothingType,
                 "desc": "Safety-filter results on the prompt side",
             },
             "usageMetadata": {
-                "display_name": "Usage Metadata",
+                "display_name": "Usage metadata",
                 "short_desc": "Token usage counters",
                 "type": AutoHashOrNothingType,
                 "desc": "Token usage: `promptTokenCount`, "
@@ -137,7 +137,7 @@ public class VertexAiGenerateContentResponseDataType inherits HashDataType {
                     "`cachedContentTokenCount`, `thoughtsTokenCount`",
             },
             "modelVersion": {
-                "display_name": "Model Version",
+                "display_name": "Model version",
                 "short_desc": "Resolved model version",
                 "type": StringOrNothingType,
                 "desc": "The actual model version that served the request",

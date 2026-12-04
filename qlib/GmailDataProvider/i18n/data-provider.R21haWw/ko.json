@@ -352,7 +352,7 @@
           "message": "계정에서 메시지 검색"
         },
         "app.R21haWw.action.bGlzdA.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "검색 기준"
         },
         "app.R21haWw.action.bGlzdA.option.cQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "메시지를 가져오기 위한 Gmail 검색 기준(예: `in:inbox to:me@gmail.com subject:hello is:unread`)"
         },
         "app.R21haWw.action.bGlzdA.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "최대 결과 수"
         },
         "app.R21haWw.action.bGlzdA.option.bWF4UmVzdWx0cw.short_desc": {
@@ -376,7 +376,7 @@
           "message": "반환할 최대 결과 수"
         },
         "app.R21haWw.action.bGlzdA.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
+          "source": "Include spam and trash?",
           "message": "스팸 및 휴지통 포함 여부"
         },
         "app.R21haWw.action.bGlzdA.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
@@ -484,7 +484,7 @@
           "message": "새 이메일에 반응합니다. 새 이메일이 도착하면 메시지 본문을 포함한 모든 메시지 정보가 출력 데이터로 반환됩니다."
         },
         "app.R21haWw.action.d2F0Y2g.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "검색 기준"
         },
         "app.R21haWw.action.d2F0Y2g.option.cQ.short_desc": {
@@ -496,7 +496,7 @@
           "message": "일치하는 메시지를 찾기 위한 Gmail 검색 기준입니다(예: `in:inbox to:me@gmail.com subject:hello is:unread`)."
         },
         "app.R21haWw.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "메시지를 삭제하시겠습니까?"
         },
         "app.R21haWw.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "일치하는 이메일을 확인하는 주기(초 단위)입니다. 최솟값은 30이며, 더 작은 숫자를 입력하면 최소 폴링 주기로 설정됩니다."
         },
         "app.R21haWw.action.d2F0Y2g.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachments?",
+          "source": "Retrieve attachments?",
           "message": "첨부 파일을 가져오시겠습니까?"
         },
         "app.R21haWw.action.d2F0Y2g.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {
@@ -544,7 +544,7 @@
           "message": "일치하는 메시지의 시작 날짜 및 시간을 설정합니다."
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3RfbW9kZQ.display_name": {
-          "source": "Latest Message Only?",
+          "source": "Latest message only?",
           "message": "최신 메시지만 처리하시겠습니까?"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3RfbW9kZQ.short_desc": {
@@ -556,7 +556,7 @@
           "message": "백로그를 다시 재생하는 대신 최신 메시지로 축소합니다.\n\n일부 피드는 로그가 아닌 스냅샷입니다. 즉, 각 메시지가 현재 상태를 다시 나타내므로 서비스 중단 후에는 마지막 메시지만 처리할 가치가 있습니다. 이 옵션을 설정하면 각 폴링 주기는 가장 최신의 일치하는 메시지를 담은 그룹당 하나의 이벤트(`snapshot_key` 참조)를 발생시키고, 축소되어 생략된 메시지를 이벤트의 `superseded_count` 및 `superseded_ids` 필드에 보고합니다. 축소된 메시지는 전체 내용을 가져오지 않으므로 백로그가 많더라도 메시지별로 한 번씩이 아닌 단 한 번의 메시지 조회 비용만 발생합니다.\n\n모든 메시지를 처리해야 하는 피드의 경우 이 옵션을 설정하지 마십시오."
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.display_name": {
-          "source": "Snapshot Grouping",
+          "source": "Snapshot grouping",
           "message": "스냅샷 그룹화"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.short_desc": {
@@ -568,7 +568,7 @@
           "message": "각 그룹에서 최신 메시지가 선택되기 전에 일치하는 메시지를 그룹화하는 방법입니다. `snapshot_mode`이(가) 설정되어 있지 않으면 무시됩니다.\n\n- `all`: 하나의 글로벌 그룹으로, 각 주기는 가장 최신의 일치하는 메시지를 담은 단일 이벤트를 발생시킵니다.\n- `thread`: Gmail 스레드별로 그룹화하여, 각 주기는 해당 스레드의 최신 메시지를 담은 스레드당 하나의 이벤트를 발생시킵니다."
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.display_name": {
-          "source": "Latest Overall",
+          "source": "Latest overall",
           "message": "전체 최신 항목"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.desc": {
@@ -576,7 +576,7 @@
           "message": "일치하는 가장 최신 메시지 하나만 유지"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.display_name": {
-          "source": "Latest Per Thread",
+          "source": "Latest per thread",
           "message": "스레드별 최신 항목"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.desc": {
@@ -584,7 +584,7 @@
           "message": "각 Gmail 스레드에서 가장 최신 메시지 유지"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.display_name": {
-          "source": "Superseded Message Action",
+          "source": "Superseded message action",
           "message": "대체된 메시지 작업"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.short_desc": {
@@ -604,7 +604,7 @@
           "message": "대체된 메시지를 사서함에 보관"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.display_name": {
-          "source": "Move to Trash",
+          "source": "Move to trash",
           "message": "휴지통으로 이동"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.desc": {
@@ -612,7 +612,7 @@
           "message": "대체된 메시지를 Gmail 휴지통으로 이동"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.display_name": {
-          "source": "Delete Permanently",
+          "source": "Delete permanently",
           "message": "영구 삭제"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.desc": {
@@ -620,7 +620,7 @@
           "message": "대체된 메시지를 영구적으로 삭제"
         },
         "app.R21haWw.action.d2F0Y2g.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.display_name": {
-          "source": "Maximum Messages Per Cycle",
+          "source": "Maximum messages per cycle",
           "message": "주기당 최대 메시지 수"
         },
         "app.R21haWw.action.d2F0Y2g.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.short_desc": {
@@ -644,7 +644,7 @@
           "message": "새 이메일 첨부 파일에 반응"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "검색 기준"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cQ.short_desc": {
@@ -656,7 +656,7 @@
           "message": "일치하는 메시지를 찾기 위한 Gmail 검색 기준입니다(예: `in:inbox to:me@gmail.com subject:hello is:unread`)."
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "첨부 파일 패턴"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -668,7 +668,7 @@
           "message": "첨부 파일과 일치시킬 선택적 파일 이름 패턴(glob)입니다. 설정하지 않으면 모든 첨부 파일이 보고됩니다. 설정하면 패턴과 일치하는 첨부 파일만 보고됩니다. 기본적으로 glob 패턴은 대소문자를 구분하지 않으며, 대소문자를 구분하도록 하려면 `ignore_case` 옵션을 `false`(으)로 설정하십시오."
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "메시지를 삭제하시겠습니까?"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -680,7 +680,7 @@
           "message": "이벤트를 발생시킨 후 일치하는 각 메시지를 영구적으로 삭제하시겠습니까? 모든 첨부 파일이 첨부 기준을 충족하지 못해 이벤트를 전혀 발생시키지 않은 메시지를 포함하여 일치하는 모든 메시지가 삭제됩니다.\n\n**이벤트 소비자가 이후에 메시지를 어떻게 처리하든 상관없이 이벤트가 발생하자마자 메시지가 삭제됩니다.** 처리 중간에 실패하거나 시간 초과가 발생하거나 재시작된 소비자는 이미 첨부 파일의 유일한 사본을 잃어버리게 되며, Gmail 삭제는 취소할 수 없습니다.\n\n원본 메시지를 손실해서는 안 되는 워크로드의 경우, 이 옵션을 설정하지 않고 처리가 성공한 후 각 첨부 파일 이벤트에 포함된 `message_id`와 함께 소비자의 `delete-message` 또는 `trash-message` 작업을 사용하십시오."
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Glob Case?",
+          "source": "Ignore glob case?",
           "message": "Glob 대소문자를 무시하시겠습니까?"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -716,7 +716,7 @@
           "message": "일치하는 메시지의 시작 날짜 및 시간을 설정합니다."
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3RfbW9kZQ.display_name": {
-          "source": "Latest Message Only?",
+          "source": "Latest message only?",
           "message": "최신 메시지만 처리하시겠습니까?"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3RfbW9kZQ.short_desc": {
@@ -728,7 +728,7 @@
           "message": "백로그를 다시 재생하는 대신 최신 메시지로 축소합니다.\n\n일부 피드는 로그가 아닌 스냅샷입니다. 즉, 각 메시지가 현재 상태를 다시 나타내므로 서비스 중단 후에는 마지막 메시지만 처리할 가치가 있습니다. 이 옵션을 설정하면 각 폴링 주기는 가장 최신의 일치하는 메시지를 담은 그룹당 하나의 이벤트(`snapshot_key` 참조)를 발생시키고, 축소되어 생략된 메시지를 이벤트의 `superseded_count` 및 `superseded_ids` 필드에 보고합니다. 축소된 메시지는 전체 내용을 가져오지 않으므로 백로그가 많더라도 메시지별로 한 번씩이 아닌 단 한 번의 메시지 조회 비용만 발생합니다.\n\n모든 메시지를 처리해야 하는 피드의 경우 이 옵션을 설정하지 마십시오."
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.display_name": {
-          "source": "Snapshot Grouping",
+          "source": "Snapshot grouping",
           "message": "스냅샷 그룹화"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.short_desc": {
@@ -740,7 +740,7 @@
           "message": "각 그룹에서 최신 메시지가 선택되기 전에 일치하는 메시지를 그룹화하는 방법입니다. `snapshot_mode`이(가) 설정되어 있지 않으면 무시됩니다.\n\n- `all`: 하나의 글로벌 그룹으로, 각 주기는 가장 최신의 일치하는 메시지를 담은 단일 이벤트를 발생시킵니다.\n- `thread`: Gmail 스레드별로 그룹화하여, 각 주기는 해당 스레드의 최신 메시지를 담은 스레드당 하나의 이벤트를 발생시킵니다."
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.display_name": {
-          "source": "Latest Overall",
+          "source": "Latest overall",
           "message": "전체 최신 항목"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.desc": {
@@ -748,7 +748,7 @@
           "message": "일치하는 가장 최신 메시지 하나만 유지"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.display_name": {
-          "source": "Latest Per Thread",
+          "source": "Latest per thread",
           "message": "스레드별 최신 항목"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.desc": {
@@ -756,7 +756,7 @@
           "message": "각 Gmail 스레드에서 가장 최신 메시지 유지"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.display_name": {
-          "source": "Superseded Message Action",
+          "source": "Superseded message action",
           "message": "대체된 메시지 작업"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.short_desc": {
@@ -776,7 +776,7 @@
           "message": "대체된 메시지를 사서함에 보관"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.display_name": {
-          "source": "Move to Trash",
+          "source": "Move to trash",
           "message": "휴지통으로 이동"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.desc": {
@@ -784,7 +784,7 @@
           "message": "대체된 메시지를 Gmail 휴지통으로 이동"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.display_name": {
-          "source": "Delete Permanently",
+          "source": "Delete permanently",
           "message": "영구 삭제"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.desc": {
@@ -792,7 +792,7 @@
           "message": "대체된 메시지를 영구적으로 삭제"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.display_name": {
-          "source": "Maximum Messages Per Cycle",
+          "source": "Maximum messages per cycle",
           "message": "주기당 최대 메시지 수"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.short_desc": {
@@ -912,7 +912,7 @@
           "message": "이메일 제목"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keQ.display_name": {
-          "source": "Message Body",
+          "source": "Message body",
           "message": "메시지 본문"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keQ.short_desc": {
@@ -936,7 +936,7 @@
           "message": "메시지의 모든 첨부 파일"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
+          "source": "Attachment data",
           "message": "첨부 파일 데이터"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
@@ -948,7 +948,7 @@
           "message": "데이터, 파일 이름 및 MIME 유형을 포함한 첨부 파일"
         },
         "app.R21haWw.type.YWN0aW9uOmMyVnVaQzF0WlhOellXZGw6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.R21haWw.type.YWN0aW9uOmMyVnVaQzF0WlhOellXZGw6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "파일 이름"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
+          "source": "Attachment encoding",
           "message": "첨부 파일 인코딩"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
@@ -1104,7 +1104,7 @@
           "message": "콘텐츠 인코딩 없음(권장하지 않음)"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1140,7 +1140,7 @@
           "message": "첨부 파일과 함께 전송할 선택적 헤더"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
+          "source": "Plain-text alternative",
           "message": "일반 텍스트 대체본"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.cGxhaW4tYm9keQ.short_desc": {
@@ -1152,7 +1152,7 @@
           "message": "본문이 비어 있지 않은 text/html 문자열이면 이 비어 있지 않은 일반 텍스트를 multipart/alternative 메시지에서 먼저 보냅니다. 본문만 보내려면 생략하십시오."
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
+          "source": "Body encoding",
           "message": "본문 인코딩"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.short_desc": {
@@ -1188,7 +1188,7 @@
           "message": "콘텐츠 인코딩 없음(권장하지 않음)"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "바이너리 데이터에 적합"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
+          "source": "Body MIME type",
           "message": "본문 MIME 유형"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1taW1lLXR5cGU.short_desc": {
@@ -1272,7 +1272,7 @@
           "message": "메시지를 추가할 Gmail 스레드의 ID입니다. 기존 대화 안에서 답장하려면 이 값을 설정하세요. Gmail은 `subject`이(가) 스레드의 제목과 일치하고 `in_reply_to`(또는 `references`)가 스레드 내 메시지를 가리킬 때만 이 값을 적용합니다. 감시 이벤트는 이 값을 `threadId`(으)로 전달합니다."
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.aW5fcmVwbHlfdG8.display_name": {
-          "source": "In Reply To",
+          "source": "In reply to",
           "message": "답장 대상"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.aW5fcmVwbHlfdG8.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "계정에서 메시지를 검색하고, `list`이(가) 반환하는 메시지 ID와 스레드 ID만이 아니라 일치하는 각 메시지를 메타데이터와 함께 반환합니다. 일치하는 각 메시지는 요청한 `format`(으)로 개별 조회되므로 `maxResults`개의 메시지가 있는 한 페이지에는 `maxResults` + 1회의 API 요청이 필요합니다. `maxResults`을(를) 작게 유지하고 다음 페이지는 `pageToken`(으)로 조회하세요."
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "검색 기준"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cQ.short_desc": {
@@ -1320,7 +1320,7 @@
           "message": "메시지를 가져오기 위한 Gmail 검색 기준(예: `in:inbox to:me@gmail.com subject:hello is:unread`)"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "최대 결과 수"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWF4UmVzdWx0cw.short_desc": {
@@ -1332,7 +1332,7 @@
           "message": "반환할 최대 결과 수입니다. 반환되는 메시지마다 API 요청이 한 번 추가로 필요합니다."
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
+          "source": "Include spam and trash?",
           "message": "스팸 및 휴지통 포함 여부"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
@@ -1368,7 +1368,7 @@
           "message": "목록에서 특정 결과 페이지를 가져오기 위한 페이지 토큰"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.Zm9ybWF0.display_name": {
-          "source": "Message Format",
+          "source": "Message format",
           "message": "메시지 형식"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.Zm9ybWF0.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "모든 헤더와 MIME 본문 파트를 포함한 전체 메시지입니다. 첨부 파일 데이터는 포함되지 않으므로 `get-attachment`(으)로 가져와야 합니다."
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWV0YWRhdGFfaGVhZGVycw.display_name": {
-          "source": "Metadata Headers",
+          "source": "Metadata headers",
           "message": "메타데이터 헤더"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWV0YWRhdGFfaGVhZGVycw.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "라벨을 변경할 메시지의 ID입니다. 감시 이벤트는 이 값을 `message_id`(으)로 전달합니다."
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.YWRkTGFiZWxJZHM.display_name": {
-          "source": "Labels to Add",
+          "source": "Labels to add",
           "message": "추가할 라벨"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.YWRkTGFiZWxJZHM.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "메시지에 추가할 라벨의 ID입니다. 라벨은 이름이 아니라 ID(예: `INBOX`, `STARRED`, `Label_12`)로 식별됩니다."
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.cmVtb3ZlTGFiZWxJZHM.display_name": {
-          "source": "Labels to Remove",
+          "source": "Labels to remove",
           "message": "제거할 라벨"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.cmVtb3ZlTGFiZWxJZHM.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "계정에 새 사용자 라벨을 만들고 `modify-message-labels`이(가) 사용하는 ID와 함께 반환합니다."
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bmFtZQ.display_name": {
-          "source": "Label Name",
+          "source": "Label name",
           "message": "라벨 이름"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bmFtZQ.short_desc": {
@@ -1524,7 +1524,7 @@
           "message": "라벨의 표시 이름입니다. 라벨을 다른 라벨 아래에 중첩하려면 `/`을(를) 사용하세요(예: `Projects/Alpha`)."
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.display_name": {
-          "source": "Label List Visibility",
+          "source": "Label list visibility",
           "message": "라벨 목록 표시 여부"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "라벨 목록에 라벨을 표시합니다"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOmxhYmVsU2hvd0lmVW5yZWFk.display_name": {
-          "source": "Show If Unread",
+          "source": "Show if unread",
           "message": "읽지 않은 항목이 있을 때 표시"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOmxhYmVsU2hvd0lmVW5yZWFk.desc": {
@@ -1560,7 +1560,7 @@
           "message": "라벨 목록에 라벨을 표시하지 않습니다"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bWVzc2FnZUxpc3RWaXNpYmlsaXR5.display_name": {
-          "source": "Message List Visibility",
+          "source": "Message list visibility",
           "message": "메시지 목록 표시 여부"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bWVzc2FnZUxpc3RWaXNpYmlsaXR5.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "이메일 제목"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keQ.display_name": {
-          "source": "Message Body",
+          "source": "Message body",
           "message": "메시지 본문"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keQ.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "메시지의 모든 첨부 파일"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
+          "source": "Attachment data",
           "message": "첨부 파일 데이터"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "데이터, 파일 이름 및 MIME 유형을 포함한 첨부 파일"
         },
         "app.R21haWw.type.YWN0aW9uOlkzSmxZWFJsTFdSeVlXWjA6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.R21haWw.type.YWN0aW9uOlkzSmxZWFJsTFdSeVlXWjA6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "파일 이름"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
+          "source": "Attachment encoding",
           "message": "첨부 파일 인코딩"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "콘텐츠 인코딩 없음(권장하지 않음)"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1876,7 +1876,7 @@
           "message": "첨부 파일과 함께 전송할 선택적 헤더"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
+          "source": "Plain-text alternative",
           "message": "일반 텍스트 대체본"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.cGxhaW4tYm9keQ.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "본문이 비어 있지 않은 text/html 문자열이면 이 비어 있지 않은 일반 텍스트를 multipart/alternative 메시지에서 먼저 보냅니다. 본문만 보내려면 생략하십시오."
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
+          "source": "Body encoding",
           "message": "본문 인코딩"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "콘텐츠 인코딩 없음(권장하지 않음)"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "바이너리 데이터에 적합"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
+          "source": "Body MIME type",
           "message": "본문 MIME 유형"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1taW1lLXR5cGU.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "메시지를 추가할 Gmail 스레드의 ID입니다. 기존 대화 안에서 답장하려면 이 값을 설정하세요. Gmail은 `subject`이(가) 스레드의 제목과 일치하고 `in_reply_to`(또는 `references`)가 스레드 내 메시지를 가리킬 때만 이 값을 적용합니다. 감시 이벤트는 이 값을 `threadId`(으)로 전달합니다."
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.aW5fcmVwbHlfdG8.display_name": {
-          "source": "In Reply To",
+          "source": "In reply to",
           "message": "답장 대상"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.aW5fcmVwbHlfdG8.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "계정에서 임시보관 메일을 검색합니다. 각 임시보관 메일은 자체 ID와 함께 포함된 메시지의 ID 및 스레드 ID를 함께 반환합니다. 임시보관 메일의 내용을 가져오려면 `get-draft`을(를) 사용하세요."
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "검색 기준"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cQ.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "임시보관 메일을 가져오기 위한 Gmail 검색 기준입니다(예: `to:me@gmail.com subject:hello`). 설정하지 않으면 모든 임시보관 메일이 반환됩니다."
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "최대 결과 수"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.bWF4UmVzdWx0cw.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "반환할 최대 결과 수"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
+          "source": "Include spam and trash?",
           "message": "스팸 및 휴지통 포함 여부"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "가져올 임시보관 메일의 ID입니다. `list-drafts`와 `create-draft`은(는) 이 값을 `id`(으)로 반환합니다."
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.display_name": {
-          "source": "Message Format",
+          "source": "Message format",
           "message": "메시지 형식"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.short_desc": {

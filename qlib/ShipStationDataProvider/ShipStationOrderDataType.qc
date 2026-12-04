@@ -237,10 +237,10 @@ public class ShipStationOrderDataType inherits HashDataType {
                 "desc": "The delivery confirmation type",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "none", "display_name": "None"},
-                    <AllowedValueInfo>{"value": "delivery", "display_name": "Delivery Confirmation"},
-                    <AllowedValueInfo>{"value": "signature", "display_name": "Signature Required"},
-                    <AllowedValueInfo>{"value": "adult_signature", "display_name": "Adult Signature"},
-                    <AllowedValueInfo>{"value": "direct_signature", "display_name": "Direct Signature"},
+                    <AllowedValueInfo>{"value": "delivery", "display_name": "Delivery confirmation"},
+                    <AllowedValueInfo>{"value": "signature", "display_name": "Signature required"},
+                    <AllowedValueInfo>{"value": "adult_signature", "display_name": "Adult signature"},
+                    <AllowedValueInfo>{"value": "direct_signature", "display_name": "Direct signature"},
                 ),
             },
             "shipDate": {

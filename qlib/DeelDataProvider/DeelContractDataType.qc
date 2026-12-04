@@ -108,7 +108,7 @@ public class DeelContractDataType inherits HashDataType {
             },
             "payment_cycle": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Cycle",
+                "display_name": "Payment cycle",
                 "short_desc": "The payment cycle",
                 "desc": "The payment cycle for the contract (e.g., `weekly`, `monthly`)",
             },
@@ -127,7 +127,7 @@ public class DeelContractDataType inherits HashDataType {
             },
             "scope_of_work": {
                 "type": StringOrNothingType,
-                "display_name": "Scope of Work",
+                "display_name": "Scope of work",
                 "short_desc": "Description of the work",
                 "desc": "A description of the work to be performed",
             },

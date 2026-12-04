@@ -115,17 +115,17 @@ module ApolloDataProvider {
                     "example_value": "john@example.com",
                 },
                 "title": <ActionOptionInfo>{
-                    "display_name": "Job Title",
+                    "display_name": "Job title",
                     "short_desc": "Contact job title",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "organization_name": <ActionOptionInfo>{
-                    "display_name": "Organization Name",
+                    "display_name": "Organization name",
                     "short_desc": "The company name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "phone_number": <ActionOptionInfo>{
-                    "display_name": "Phone Number",
+                    "display_name": "Phone number",
                     "short_desc": "Contact phone number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -182,12 +182,12 @@ module ApolloDataProvider {
                     "preselected": True,
                 },
                 "title": <ActionOptionInfo>{
-                    "display_name": "Job Title",
+                    "display_name": "Job title",
                     "short_desc": "Contact job title",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "organization_name": <ActionOptionInfo>{
-                    "display_name": "Organization Name",
+                    "display_name": "Organization name",
                     "short_desc": "The company name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -198,12 +198,12 @@ module ApolloDataProvider {
                     "ref_data": "users",
                 },
                 "phone_number": <ActionOptionInfo>{
-                    "display_name": "Phone Number",
+                    "display_name": "Phone number",
                     "short_desc": "Contact phone number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "present_raw_address": <ActionOptionInfo>{
-                    "display_name": "Present Address",
+                    "display_name": "Present address",
                     "short_desc": "Contact current location",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -460,7 +460,7 @@ module ApolloDataProvider {
                     "preselected": True,
                 },
                 "closed_date": <ActionOptionInfo>{
-                    "display_name": "Close Date",
+                    "display_name": "Close date",
                     "short_desc": "Expected close date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Expected close date in ISO 8601 format",
@@ -528,7 +528,7 @@ module ApolloDataProvider {
                     "preselected": True,
                 },
                 "closed_date": <ActionOptionInfo>{
-                    "display_name": "Close Date",
+                    "display_name": "Close date",
                     "short_desc": "Expected close date",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -638,7 +638,7 @@ module ApolloDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "organization_name": <ActionOptionInfo>{
-                    "display_name": "Organization Name",
+                    "display_name": "Organization name",
                     "short_desc": "Person company name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -745,7 +745,7 @@ module ApolloDataProvider {
             "output_type": AbstractDataProviderTypeMap."list",
             "options": {
                 "person_titles": <ActionOptionInfo>{
-                    "display_name": "Job Titles",
+                    "display_name": "Job titles",
                     "short_desc": "Filter by job titles",
                     "type": AbstractDataProviderTypeMap."*softlist",
                     "desc": "List of job titles to search for",
@@ -769,7 +769,7 @@ module ApolloDataProvider {
                     "preselected": True,
                 },
                 "organization_domains": <ActionOptionInfo>{
-                    "display_name": "Organization Domains",
+                    "display_name": "Organization domains",
                     "short_desc": "Filter by company domains",
                     "type": AbstractDataProviderTypeMap."*softlist",
                 },
@@ -810,7 +810,7 @@ module ApolloDataProvider {
                     "type": AbstractDataProviderTypeMap."*softlist",
                 },
                 "organization_num_employees_ranges": <ActionOptionInfo>{
-                    "display_name": "Employee Ranges",
+                    "display_name": "Employee ranges",
                     "short_desc": "Filter by employee count",
                     "type": AbstractDataProviderTypeMap."*softlist",
                     "desc": "Employee count ranges (e.g., `1,10` or `1001,5000`)",

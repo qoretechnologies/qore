@@ -412,11 +412,11 @@
           "message": "Instrucciones que guían la respuesta."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Maximum Output Tokens",
+          "source": "Maximum output tokens",
           "message": "Tokens máximos de salida"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
-          "source": "Maximum Output Tokens",
+          "source": "Maximum output tokens",
           "message": "Tokens máximos de salida"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.desc": {
@@ -460,11 +460,11 @@
           "message": "Funciones, herramientas integradas de navegador o de código, y servidores remotos MCP. Vea la [guía de Respuestas](https://console.groq.com/docs/responses-api)."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.YWxsb3dlZF90b29scw.display_name": {
-          "source": "Allowed Tools",
+          "source": "Allowed tools",
           "message": "Herramientas permitidas"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.YWxsb3dlZF90b29scw.short_desc": {
-          "source": "Allowed Tools",
+          "source": "Allowed tools",
           "message": "Herramientas permitidas"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.YWxsb3dlZF90b29scw.desc": {
@@ -512,11 +512,11 @@
           "message": "Explique cuándo usar la función."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aGVhZGVycw.display_name": {
-          "source": "Server Headers",
+          "source": "Server headers",
           "message": "Encabezados del servidor"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aGVhZGVycw.short_desc": {
-          "source": "Server Headers",
+          "source": "Server headers",
           "message": "Encabezados del servidor"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aGVhZGVycw.desc": {
@@ -524,11 +524,11 @@
           "message": "Autenticación y otras cabeceras HTTP enviadas por Groq al servidor MCP."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bmFtZQ.display_name": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "Nombre de función"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bmFtZQ.short_desc": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "Nombre de función"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bmFtZQ.desc": {
@@ -548,11 +548,11 @@
           "message": "Esquema JSON que describe los argumentos de la función."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.cmVxdWlyZV9hcHByb3ZhbA.display_name": {
-          "source": "Require Approval",
+          "source": "Require approval",
           "message": "Requiere aprobación"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.cmVxdWlyZV9hcHByb3ZhbA.short_desc": {
-          "source": "Require Approval",
+          "source": "Require approval",
           "message": "Requiere aprobación"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.cmVxdWlyZV9hcHByb3ZhbA.desc": {
@@ -568,11 +568,11 @@
           "message": "Siempre"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2Rlc2NyaXB0aW9u.display_name": {
-          "source": "Server Description",
+          "source": "Server description",
           "message": "Descripción del servidor"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2Rlc2NyaXB0aW9u.short_desc": {
-          "source": "Server Description",
+          "source": "Server description",
           "message": "Descripción del servidor"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2Rlc2NyaXB0aW9u.desc": {
@@ -580,11 +580,11 @@
           "message": "Ayuda al modelo a decidir cuándo llamar a este servidor MCP."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2xhYmVs.display_name": {
-          "source": "Server Label",
+          "source": "Server label",
           "message": "Etiqueta del servidor"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2xhYmVs.short_desc": {
-          "source": "Server Label",
+          "source": "Server label",
           "message": "Etiqueta del servidor"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2xhYmVs.desc": {
@@ -632,11 +632,11 @@
           "message": "Función"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmJyb3dzZXJfc2VhcmNo.display_name": {
-          "source": "Browser Search",
+          "source": "Browser search",
           "message": "Búsqueda en navegador"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Execution",
+          "source": "Code execution",
           "message": "Ejecución de código"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOm1jcA.display_name": {
@@ -644,11 +644,11 @@
           "message": "Servidor MCP remoto"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Elección de herramienta"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.short_desc": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Elección de herramienta"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.desc": {
@@ -668,11 +668,11 @@
           "message": "Requerido"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Llamadas de herramientas en paralelo"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Llamadas de herramientas en paralelo"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.desc": {
@@ -744,11 +744,11 @@
           "message": "Configure salida de texto o JSON estructurado."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Nombre del esquema"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.bmFtZQ.short_desc": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Nombre del esquema"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.bmFtZQ.desc": {
@@ -796,7 +796,7 @@
           "message": "Texto"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Objeto JSON"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fc2NoZW1h.display_name": {
@@ -816,11 +816,11 @@
           "message": "Hasta dieciséis pares de metadatos."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Nivel de servicio"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.short_desc": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Nivel de servicio"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.desc": {
@@ -864,7 +864,7 @@
           "message": "Groq actualmente solo admite `False`."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c3RvcmU.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Do Not Store",
+          "source": "Do not store",
           "message": "No almacenar"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.display_name": {
@@ -892,7 +892,7 @@
           "message": "Archivo con `name`, contenido binario o base64 `content`, y opcionalmente `mime_type`."
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Datos del archivo"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1060,11 +1060,11 @@
           "message": "Devuelve JSON, JSON detallado con marcas de tiempo o texto plano."
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOmpzb24.display_name": {
-          "source": "Json",
+          "source": "JSON",
           "message": "JSON"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZlcmJvc2VfanNvbg.display_name": {
-          "source": "Verbose Json",
+          "source": "Verbose JSON",
           "message": "JSON detallado"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
@@ -1096,11 +1096,11 @@
           "message": "Código de idioma ISO 639-1; omita para detectarlo automáticamente."
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "Granularidades de marca de tiempo"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "Granularidades de marca de tiempo"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.desc": {
@@ -1140,7 +1140,7 @@
           "message": "Archivo con `name`, contenido binario o base64 `content`, y opcional `mime_type`."
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Datos del archivo"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1308,11 +1308,11 @@
           "message": "Devuelve JSON, JSON detallado con marcas de tiempo o texto plano."
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOmpzb24.display_name": {
-          "source": "Json",
+          "source": "JSON",
           "message": "JSON"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZlcmJvc2VfanNvbg.display_name": {
-          "source": "Verbose Json",
+          "source": "Verbose JSON",
           "message": "JSON detallado"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
@@ -1380,11 +1380,11 @@
           "message": "Voz para el modelo seleccionado. Las opciones de voz Orpheus siguen la guía publicada del modelo."
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Audio Format",
+          "source": "Audio format",
           "message": "Formato de audio"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
-          "source": "Audio Format",
+          "source": "Audio format",
           "message": "Formato de audio"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.desc": {
@@ -1488,7 +1488,7 @@
           "message": "Archivo con nombre `name`, contenido binario sin procesar o en base64 `content`, y opcionalmente `mime_type`."
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Datos del archivo"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1620,11 +1620,11 @@
           "message": "Suba entradas `batch` en formato JSONL, o un archivo ZIP de `fine_tuning` que contenga un adaptador LoRA preentrenado. **LoRA requiere acceso empresarial.**"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmJhdGNo.display_name": {
-          "source": "Batch Input",
+          "source": "Batch input",
           "message": "Entrada por lotes"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmZpbmVfdHVuaW5n.display_name": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "Adaptador LoRA"
         },
         "app.R3JvcQ.action.bGlzdC1maWxlcw.display_name": {
@@ -1724,11 +1724,11 @@
           "message": "Envíe un archivo de solicitudes de inferencia para procesamiento por lotes.\n\nDevuelve el lote inmediatamente. Use `Get Batch` más tarde para inspeccionar el progreso y descargar sus `output_file_id` con `Download File`. El uso de inferencia se factura por Groq."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.display_name": {
-          "source": "Input File",
+          "source": "Input file",
           "message": "Archivo de entrada"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.short_desc": {
-          "source": "Input File",
+          "source": "Input file",
           "message": "Archivo de entrada"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.desc": {
@@ -1748,15 +1748,15 @@
           "message": "La operación de inferencia utilizada por cada solicitud en el lote."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9jaGF0L2NvbXBsZXRpb25z.display_name": {
-          "source": "Chat Completions",
+          "source": "Chat completions",
           "message": "Completar conversaciones"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2NyaXB0aW9ucw.display_name": {
-          "source": "Audio Transcriptions",
+          "source": "Audio transcriptions",
           "message": "Transcripciones de audio"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2xhdGlvbnM.display_name": {
-          "source": "Audio Translations",
+          "source": "Audio translations",
           "message": "Traducciones de audio"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.display_name": {
@@ -1856,11 +1856,11 @@
           "message": "Registrar un adaptador preentrenado para inferencia especializada.\n\n**Se requiere acceso empresarial.** Sube un adaptador LoRA entrenado externamente con `purpose` establecido en `fine_tuning`. Groq aloja adaptadores y no entrena modelos. Consulta la [guía de LoRA](https://console.groq.com/docs/lora)."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.aW5wdXRfZmlsZV9pZA.display_name": {
-          "source": "Adapter File",
+          "source": "Adapter file",
           "message": "Archivo del Adaptador"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.aW5wdXRfZmlsZV9pZA.short_desc": {
-          "source": "Adapter File",
+          "source": "Adapter file",
           "message": "Archivo del Adaptador"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.aW5wdXRfZmlsZV9pZA.desc": {
@@ -1892,11 +1892,11 @@
           "message": "Versión exacta del modelo base de Groq utilizada al entrenar externamente el adaptador."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.dHlwZQ.display_name": {
-          "source": "Adapter Type",
+          "source": "Adapter type",
           "message": "Tipo de Adaptador"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.dHlwZQ.short_desc": {
-          "source": "Adapter Type",
+          "source": "Adapter type",
           "message": "Tipo de Adaptador"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.dHlwZQ.desc": {
@@ -1932,11 +1932,11 @@
           "message": "Inspeccionar un adaptador registrado y su identificador de modelo.\n\n**Se requiere acceso empresarial.** Sube un adaptador LoRA entrenado externamente con `purpose` establecido en `fine_tuning`. Groq aloja adaptadores y no entrena modelos. Consulta la [guía de LoRA](https://console.groq.com/docs/lora)."
         },
         "app.R3JvcQ.action.Z2V0LWZpbmUtdHVuaW5n.option.aWQ.display_name": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "Adaptador LoRA"
         },
         "app.R3JvcQ.action.Z2V0LWZpbmUtdHVuaW5n.option.aWQ.short_desc": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "Adaptador LoRA"
         },
         "app.R3JvcQ.action.Z2V0LWZpbmUtdHVuaW5n.option.aWQ.desc": {
@@ -1956,11 +1956,11 @@
           "message": "Elimine un adaptador registrado de su organización.\n\n**Se requiere acceso empresarial.** Cargue un adaptador LoRA entrenado externamente con `purpose` establecido en `fine_tuning`. Groq hospeda adaptadores y no entrena modelos. Consulte la [guía de LoRA](https://console.groq.com/docs/lora)."
         },
         "app.R3JvcQ.action.ZGVsZXRlLWZpbmUtdHVuaW5n.option.aWQ.display_name": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "Adaptador LoRA"
         },
         "app.R3JvcQ.action.ZGVsZXRlLWZpbmUtdHVuaW5n.option.aWQ.short_desc": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "Adaptador LoRA"
         },
         "app.R3JvcQ.action.ZGVsZXRlLWZpbmUtdHVuaW5n.option.aWQ.desc": {
@@ -2044,7 +2044,7 @@
           "message": "Herramienta - resultado de invocación de herramienta"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ID de llamada a herramienta"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Requerido cuando `role` es `tool` — identifica cuál de los `tool_calls` anteriores del mensaje del asistente es el resultado que se está devolviendo."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Llamadas a herramientas"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Lista de llamadas a herramientas emitidas por el asistente. Presente solo en mensajes del asistente que eligieron invocar una herramienta."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "Llamada a función"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.ZnVuY3Rpb24.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "Hash con `name` (cadena) y `arguments` (cadena codificada en JSON) que describen la función que el modelo desea invocar."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.aWQ.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ID de llamada a herramienta"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.aWQ.short_desc": {
@@ -2132,11 +2132,11 @@
           "message": "Controla la aleatoriedad de la salida. Rango de `0.0` a `2.0`. El valor predeterminado es `1.0`."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.display_name": {
-          "source": "Maximum Completion Tokens",
+          "source": "Maximum completion tokens",
           "message": "Tokens máximos de finalización"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.short_desc": {
-          "source": "Maximum Completion Tokens",
+          "source": "Maximum completion tokens",
           "message": "Tokens máximos de finalización"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.desc": {
@@ -2144,11 +2144,11 @@
           "message": "Límite máximo de tokens incluyendo razonamiento y salida visible."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Llamadas de herramientas en paralelo"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Llamadas de herramientas en paralelo"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cGFyYWxsZWxfdG9vbF9jYWxscw.desc": {
@@ -2156,11 +2156,11 @@
           "message": "Permitir múltiples llamadas de herramientas en una sola respuesta."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZGlzYWJsZV90b29sX3ZhbGlkYXRpb24.display_name": {
-          "source": "Disable Tool Validation",
+          "source": "Disable tool validation",
           "message": "Deshabilitar validación de herramientas"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZGlzYWJsZV90b29sX3ZhbGlkYXRpb24.short_desc": {
-          "source": "Disable Tool Validation",
+          "source": "Disable tool validation",
           "message": "Deshabilitar validación de herramientas"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZGlzYWJsZV90b29sX3ZhbGlkYXRpb24.desc": {
@@ -2168,11 +2168,11 @@
           "message": "Permitir llamadas de herramientas que no estén en `tools`; útil para el envío de herramientas externas."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.aW5jbHVkZV9yZWFzb25pbmc.display_name": {
-          "source": "Include Reasoning",
+          "source": "Include reasoning",
           "message": "Incluir razonamiento"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.aW5jbHVkZV9yZWFzb25pbmc.short_desc": {
-          "source": "Include Reasoning",
+          "source": "Include reasoning",
           "message": "Incluir razonamiento"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.aW5jbHVkZV9yZWFzb25pbmc.desc": {
@@ -2180,11 +2180,11 @@
           "message": "Incluir razonamiento en la respuesta; mutuamente excluyente con `reasoning_format`."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "Esfuerzo de razonamiento"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "Esfuerzo de razonamiento"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.desc": {
@@ -2224,11 +2224,11 @@
           "message": "Máximo"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2Zvcm1hdA.display_name": {
-          "source": "Reasoning Format",
+          "source": "Reasoning format",
           "message": "Formato de razonamiento"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2Zvcm1hdA.short_desc": {
-          "source": "Reasoning Format",
+          "source": "Reasoning format",
           "message": "Format de razonamiento"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2Zvcm1hdA.desc": {
@@ -2248,11 +2248,11 @@
           "message": "Analizado"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Nivel de servicio"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.short_desc": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Nivel de servicio"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.desc": {
@@ -2264,7 +2264,7 @@
           "message": "Automático"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOm9uX2RlbWFuZA.display_name": {
-          "source": "On Demand",
+          "source": "On demand",
           "message": "Por demanda"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmZsZXg.display_name": {
@@ -2276,11 +2276,11 @@
           "message": "Rendimiento"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29tcG91bmRfY3VzdG9t.display_name": {
-          "source": "Compound Configuration",
+          "source": "Compound configuration",
           "message": "Configuración compuesta"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29tcG91bmRfY3VzdG9t.short_desc": {
-          "source": "Compound Configuration",
+          "source": "Compound configuration",
           "message": "Configuración compuesta"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29tcG91bmRfY3VzdG9t.desc": {
@@ -2300,11 +2300,11 @@
           "message": "Seleccionar modelos para responder y razonar."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.YW5zd2VyaW5nX21vZGVs.display_name": {
-          "source": "Answering Model",
+          "source": "Answering model",
           "message": "Modelo de respuesta"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.YW5zd2VyaW5nX21vZGVs.short_desc": {
-          "source": "Answering Model",
+          "source": "Answering model",
           "message": "Modelo de respuesta"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.YW5zd2VyaW5nX21vZGVs.desc": {
@@ -2312,11 +2312,11 @@
           "message": "Seleccionar un modelo para este rol en la inferencia compuesta."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.cmVhc29uaW5nX21vZGVs.display_name": {
-          "source": "Reasoning Model",
+          "source": "Reasoning model",
           "message": "Modelo de razonamiento"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.cmVhc29uaW5nX21vZGVs.short_desc": {
-          "source": "Reasoning Model",
+          "source": "Reasoning model",
           "message": "Modelo de razonamiento"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.cmVhc29uaW5nX21vZGVs.desc": {
@@ -2336,11 +2336,11 @@
           "message": "Elija herramientas disponibles para la inferencia de Compound."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.display_name": {
-          "source": "Enabled Tools",
+          "source": "Enabled tools",
           "message": "Herramientas habilitadas"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.short_desc": {
-          "source": "Enabled Tools",
+          "source": "Enabled tools",
           "message": "Herramientas habilitadas"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.desc": {
@@ -2348,15 +2348,15 @@
           "message": "Limitar las herramientas que puede ejecutar Compound. `visit_website` y `wolfram_alpha` requieren la versión `latest` de Compound; establezca `Groq-Model-Version` en los encabezados de conexión."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "Búsqueda web"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOnZpc2l0X3dlYnNpdGU.display_name": {
-          "source": "Visit Website",
+          "source": "Visit website",
           "message": "Visitar sitio web"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Execution",
+          "source": "Code execution",
           "message": "Ejecución de código"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOndvbGZyYW1fYWxwaGE.display_name": {
@@ -2364,11 +2364,11 @@
           "message": "Wolfram Alpha"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.d29sZnJhbV9zZXR0aW5ncw.display_name": {
-          "source": "Wolfram Settings",
+          "source": "Wolfram settings",
           "message": "Configuración Wolfram"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.d29sZnJhbV9zZXR0aW5ncw.short_desc": {
-          "source": "Wolfram Settings",
+          "source": "Wolfram settings",
           "message": "Configuración Wolfram"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.d29sZnJhbV9zZXR0aW5ncw.desc": {
@@ -2376,11 +2376,11 @@
           "message": "Credenciales para la herramienta Wolfram Alpha."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FXb2xmcmFtU2V0dGluZ3NEYXRhVHlwZToqaGFzaDxhdXRvPiNjNGRmNDhkMDJjYWE1OTExNzU2YWJkODA4ZTM4NTQ0ODFhZmIxOWU1ZjUyYTAyMjZhZGEzOWEwODAxYWY4ZmI5.field.YXV0aG9yaXphdGlvbg.display_name": {
-          "source": "Wolfram Authorization",
+          "source": "Wolfram authorization",
           "message": "Autorización Wolfram"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FXb2xmcmFtU2V0dGluZ3NEYXRhVHlwZToqaGFzaDxhdXRvPiNjNGRmNDhkMDJjYWE1OTExNzU2YWJkODA4ZTM4NTQ0ODFhZmIxOWU1ZjUyYTAyMjZhZGEzOWEwODAxYWY4ZmI5.field.YXV0aG9yaXphdGlvbg.short_desc": {
-          "source": "Wolfram Authorization",
+          "source": "Wolfram authorization",
           "message": "Autorización Wolfram"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FXb2xmcmFtU2V0dGluZ3NEYXRhVHlwZToqaGFzaDxhdXRvPiNjNGRmNDhkMDJjYWE1OTExNzU2YWJkODA4ZTM4NTQ0ODFhZmIxOWU1ZjUyYTAyMjZhZGEzOWEwODAxYWY4ZmI5.field.YXV0aG9yaXphdGlvbg.desc": {
@@ -2436,11 +2436,11 @@
           "message": "Contenido del documento usado para fundamentar la respuesta."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FUZXh0RG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzNiOWE4ZTEyNmEyMDhjNTY4NTBlZDkxOGIzNGI3MTRiYTdkNzQ5ZjRiZjEyNjMzOTkwODM0YzAyMGI4N2ZiYWQ.field.dHlwZQ.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Tipo de origen"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FUZXh0RG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzNiOWE4ZTEyNmEyMDhjNTY4NTBlZDkxOGIzNGI3MTRiYTdkNzQ5ZjRiZjEyNjMzOTkwODM0YzAyMGI4N2ZiYWQ.field.dHlwZQ.short_desc": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Tipo de origen"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FUZXh0RG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzNiOWE4ZTEyNmEyMDhjNTY4NTBlZDkxOGIzNGI3MTRiYTdkNzQ5ZjRiZjEyNjMzOTkwODM0YzAyMGI4N2ZiYWQ.field.dHlwZQ.desc": {
@@ -2464,11 +2464,11 @@
           "message": "Contenido del documento estructurado."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Tipo de origen"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.short_desc": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Tipo de origen"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.desc": {
@@ -2476,15 +2476,15 @@
           "message": "Documento JSON en línea."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb24.display_name": {
-          "source": "Json",
+          "source": "JSON",
           "message": "JSON"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.display_name": {
-          "source": "Search Settings",
+          "source": "Search settings",
           "message": "Configuración de búsqueda"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.short_desc": {
-          "source": "Search Settings",
+          "source": "Search settings",
           "message": "Configuración de búsqueda"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.desc": {
@@ -2504,11 +2504,11 @@
           "message": "Código de país para resultados web localizados."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Excluir dominios"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.ZXhjbHVkZV9kb21haW5z.short_desc": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Excluir dominios"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.ZXhjbHVkZV9kb21haW5z.desc": {
@@ -2516,11 +2516,11 @@
           "message": "Excluir estos dominios de los resultados web."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9kb21haW5z.display_name": {
-          "source": "Include Domains",
+          "source": "Include domains",
           "message": "Incluir dominios"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9kb21haW5z.short_desc": {
-          "source": "Include Domains",
+          "source": "Include domains",
           "message": "Incluir dominios"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9kb21haW5z.desc": {
@@ -2528,11 +2528,11 @@
           "message": "Restringir los resultados web a estos dominios."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9pbWFnZXM.display_name": {
-          "source": "Include Images",
+          "source": "Include images",
           "message": "Incluir imágenes"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9pbWFnZXM.short_desc": {
-          "source": "Include Images",
+          "source": "Include images",
           "message": "Incluir imágenes"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9pbWFnZXM.desc": {
@@ -2540,11 +2540,11 @@
           "message": "Incluir URLs de imágenes en los resultados de búsqueda."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2l0YXRpb25fb3B0aW9ucw.display_name": {
-          "source": "Citation Options",
+          "source": "Citation options",
           "message": "Opciones de cita"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2l0YXRpb25fb3B0aW9ucw.short_desc": {
-          "source": "Citation Options",
+          "source": "Citation options",
           "message": "Opciones de cita"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2l0YXRpb25fb3B0aW9ucw.desc": {
@@ -2584,7 +2584,7 @@
           "message": "Punto de corte del muestreo por núcleo. Rango de `0.0` a `1.0`. Normalmente se deja en `1.0`."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Secuencias de parada"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -2632,11 +2632,11 @@
           "message": "Explique cuándo debe usar esta función el modelo."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FGdW5jdGlvbkRlZmluaXRpb25EYXRhVHlwZToqaGFzaDxhdXRvPiM4NDgxN2JiNjg5MmI2NDI2M2U5YzNmZmY1Y2IxZmE4YmMwZTY2ZjQ5MTllNzM4ZDMwNDIxYmQwODk0Mjc3YzM2.field.bmFtZQ.display_name": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "Nombre de función"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FGdW5jdGlvbkRlZmluaXRpb25EYXRhVHlwZToqaGFzaDxhdXRvPiM4NDgxN2JiNjg5MmI2NDI2M2U5YzNmZmY1Y2IxZmE4YmMwZTY2ZjQ5MTllNzM4ZDMwNDIxYmQwODk0Mjc3YzM2.field.bmFtZQ.short_desc": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "Nombre de función"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FGdW5jdGlvbkRlZmluaXRpb25EYXRhVHlwZToqaGFzaDxhdXRvPiM4NDgxN2JiNjg5MmI2NDI2M2U5YzNmZmY1Y2IxZmE4YmMwZTY2ZjQ5MTllNzM4ZDMwNDIxYmQwODk0Mjc3YzM2.field.bmFtZQ.desc": {
@@ -2684,15 +2684,15 @@
           "message": "Función"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmJyb3dzZXJfc2VhcmNo.display_name": {
-          "source": "Browser Search",
+          "source": "Browser search",
           "message": "Búsqueda en navegador"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Interpreter",
+          "source": "Code interpreter",
           "message": "Interprete de código"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Elección de herramienta"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -2752,11 +2752,11 @@
           "message": "Explique la respuesta estructurada prevista."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uU2NoZW1hRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZGE4M2Q4YWVlYjBmMWNmZmMzNjIzNWVmN2EyZTllY2IxNGIzYzk0ZjMyN2ZlZjhhOGNiNjc0NjE1YjYzYTc0MA.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Nombre del esquema"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uU2NoZW1hRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZGE4M2Q4YWVlYjBmMWNmZmMzNjIzNWVmN2EyZTllY2IxNGIzYzk0ZjMyN2ZlZjhhOGNiNjc0NjE1YjYzYTc0MA.field.bmFtZQ.short_desc": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Nombre del esquema"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uU2NoZW1hRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZGE4M2Q4YWVlYjBmMWNmZmMzNjIzNWVmN2EyZTllY2IxNGIzYzk0ZjMyN2ZlZjhhOGNiNjc0NjE1YjYzYTc0MA.field.bmFtZQ.desc": {
@@ -2804,7 +2804,7 @@
           "message": "Texto"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Objeto JSON"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fc2NoZW1h.display_name": {

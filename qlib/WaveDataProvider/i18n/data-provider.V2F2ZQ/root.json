@@ -604,8 +604,8 @@
           "message": "The description of the sales tax"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXNhbGVzLXRheA.option.dGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
-          "message": "Tax Number"
+          "source": "Tax number",
+          "message": "Tax number"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXNhbGVzLXRheA.option.dGF4TnVtYmVy.short_desc": {
           "source": "The tax number",
@@ -616,8 +616,8 @@
           "message": "The tax registration number"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXNhbGVzLXRheA.option.aXNDb21wb3VuZA.display_name": {
-          "source": "Is Compound",
-          "message": "Is Compound"
+          "source": "Is compound",
+          "message": "Is compound"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXNhbGVzLXRheA.option.aXNDb21wb3VuZA.short_desc": {
           "source": "Whether the tax is compound",
@@ -628,8 +628,8 @@
           "message": "Whether the tax is a compound tax (calculated on top of other taxes)"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXNhbGVzLXRheA.option.aXNSZWNvdmVyYWJsZQ.display_name": {
-          "source": "Is Recoverable",
-          "message": "Is Recoverable"
+          "source": "Is recoverable",
+          "message": "Is recoverable"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXNhbGVzLXRheA.option.aXNSZWNvdmVyYWJsZQ.short_desc": {
           "source": "Whether the tax is recoverable",
@@ -1060,8 +1060,8 @@
           "message": "The subheading of the invoice"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.option.cG9OdW1iZXI.display_name": {
-          "source": "PO Number",
-          "message": "PO Number"
+          "source": "PO number",
+          "message": "PO number"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.option.cG9OdW1iZXI.short_desc": {
           "source": "The purchase order number",

@@ -54,7 +54,7 @@ public class PaddleEventDataTypeBase inherits HashDataType {
                 "desc": "The type of event, such as `transaction.completed` or `subscription.canceled`",
             },
             "occurred_at": {
-                "display_name": "Occurred At",
+                "display_name": "Occurred at",
                 "short_desc": "When the event occurred",
                 "type": StringOrNothingType,
                 "desc": "When the event occurred, as an RFC 3339 timestamp.\n\n"

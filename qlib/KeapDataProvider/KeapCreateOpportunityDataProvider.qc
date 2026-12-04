@@ -62,19 +62,19 @@ public class KeapCreateOpportunityRequestDataType inherits HashDataType {
             },
             "estimated_close_time": {
                 "type": DateOrNothingType,
-                "display_name": "Estimated Close Time",
+                "display_name": "Estimated close time",
                 "short_desc": "The estimated close date",
                 "desc": "The estimated close date/time of the opportunity",
             },
             "projected_revenue_high": {
                 "type": FloatOrNothingType,
-                "display_name": "Projected Revenue High",
+                "display_name": "Projected revenue high",
                 "short_desc": "High revenue estimate",
                 "desc": "The high estimate of projected revenue for the opportunity",
             },
             "projected_revenue_low": {
                 "type": FloatOrNothingType,
-                "display_name": "Projected Revenue Low",
+                "display_name": "Projected revenue low",
                 "short_desc": "Low revenue estimate",
                 "desc": "The low estimate of projected revenue for the opportunity",
             },
@@ -86,7 +86,7 @@ public class KeapCreateOpportunityRequestDataType inherits HashDataType {
             },
             "next_action_notes": {
                 "type": StringOrNothingType,
-                "display_name": "Next Action Notes",
+                "display_name": "Next action notes",
                 "short_desc": "Notes for the next action",
                 "desc": "Notes about the next action to take for this opportunity",
             },
@@ -98,7 +98,7 @@ public class KeapCreateOpportunityRequestDataType inherits HashDataType {
             },
             "include_in_forecast": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Include in Forecast",
+                "display_name": "Include in forecast",
                 "short_desc": "Include in revenue forecast",
                 "desc": "Whether to include this opportunity in the revenue forecast",
             },

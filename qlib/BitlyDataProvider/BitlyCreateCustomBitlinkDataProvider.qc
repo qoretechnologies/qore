@@ -32,7 +32,7 @@ public class BitlyCreateCustomBitlinkRequestDataType inherits HashDataType {
         const Fields = {
             "custom_bitlink": {
                 "type": StringType,
-                "display_name": "Custom Bitlink",
+                "display_name": "Custom bitlink",
                 "short_desc": "The custom back-half URL",
                 "desc": "The custom bitlink to create (e.g., `mydom.ain/custom-slug`)",
                 "required": True,

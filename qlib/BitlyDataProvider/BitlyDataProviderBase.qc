@@ -31,14 +31,14 @@ public class BitlyDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! Base constructor options for Bitly data providers
         const BaseConstructorOptions = {
             "bitlyrestclient": <DataProviderOptionInfo>{
-                "display_name": "Bitly REST Client",
+                "display_name": "Bitly REST client",
                 "short_desc": "The BitlyRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo")),
                 "desc": "The RestClientIo object to use for API calls",
             },
             "bitlyrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Bitly REST Client Options",
+                "display_name": "Bitly REST client options",
                 "short_desc": "Options for creating a BitlyRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a BitlyRestClientIo object if one is not provided "

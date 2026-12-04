@@ -61,13 +61,13 @@ public class SendCloudReturnProductDataType inherits HashDataType {
             },
             "return_reason": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Return Reason",
+                "display_name": "Return reason",
                 "short_desc": "Return reason code",
                 "desc": "Numeric code identifying the return reason",
             },
             "return_message": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Return Message",
+                "display_name": "Return message",
                 "short_desc": "Customer message",
                 "desc": "Customer-supplied message describing the return reason",
             },
@@ -164,13 +164,13 @@ public class SendCloudReturnRefundRequestDataType inherits HashDataType {
         const Fields = {
             "refund_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Refund Type",
+                "display_name": "Refund type",
                 "short_desc": "Type of refund",
                 "desc": "Type of refund offered (`money`, `store_credit`, `exchange`)",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "money", "display_name": "Money",
                         "desc": "Monetary refund"},
-                    <AllowedValueInfo>{"value": "store_credit", "display_name": "Store Credit",
+                    <AllowedValueInfo>{"value": "store_credit", "display_name": "Store credit",
                         "desc": "Store credit"},
                     <AllowedValueInfo>{"value": "exchange", "display_name": "Exchange",
                         "desc": "Exchange for another product"},
@@ -178,7 +178,7 @@ public class SendCloudReturnRefundRequestDataType inherits HashDataType {
             },
             "total_refund": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Total Refund",
+                "display_name": "Total refund",
                 "short_desc": "Total refund amount",
                 "desc": "Total refund amount (string-encoded decimal)",
             },
@@ -200,7 +200,7 @@ public class SendCloudReturnCreateRequestDataType inherits HashDataType {
         const Fields = {
             "outgoing_parcel": {
                 "type": SoftIntType,
-                "display_name": "Outgoing Parcel",
+                "display_name": "Outgoing parcel",
                 "short_desc": "The parcel being returned",
                 "desc": "ID of the original outgoing parcel being returned.  Used to derive "
                     "the customer pickup address (`from_address` on the v3 return) and the "
@@ -211,7 +211,7 @@ public class SendCloudReturnCreateRequestDataType inherits HashDataType {
             },
             "shipping_option_code": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Return Shipping Option Code",
+                "display_name": "Return shipping option code",
                 "short_desc": "v3 shipping_option_code for the return shipment",
                 "desc": "v3 shipping option code to use for the return (e.g. `dpd:return/return`).  "
                     "Required for v3-cohort accounts; if omitted, the data provider attempts to "
@@ -259,11 +259,11 @@ public class SendCloudReturnCreateRequestDataType inherits HashDataType {
                         "desc": "Product damaged"},
                     <AllowedValueInfo>{"value": "defective", "display_name": "Defective",
                         "desc": "Product defective"},
-                    <AllowedValueInfo>{"value": "wrong_product", "display_name": "Wrong Product",
+                    <AllowedValueInfo>{"value": "wrong_product", "display_name": "Wrong product",
                         "desc": "Wrong product delivered"},
-                    <AllowedValueInfo>{"value": "not_as_described", "display_name": "Not as Described",
+                    <AllowedValueInfo>{"value": "not_as_described", "display_name": "Not as described",
                         "desc": "Product not as described"},
-                    <AllowedValueInfo>{"value": "no_longer_needed", "display_name": "No Longer Needed",
+                    <AllowedValueInfo>{"value": "no_longer_needed", "display_name": "No longer needed",
                         "desc": "Product no longer needed"},
                     <AllowedValueInfo>{"value": "other", "display_name": "Other",
                         "desc": "Other reason"},

@@ -37,7 +37,7 @@ public class OneDriveGetItemRequestDataType inherits HashDataType {
                 "ref_data": "items",
             },
             "path": {
-                "display_name": "Item Path",
+                "display_name": "Item path",
                 "short_desc": "The item path to retrieve",
                 "desc": "The path of the item relative to the drive root (e.g., `/Documents/file.txt`). "
                     "Provide either `id` or `path`",

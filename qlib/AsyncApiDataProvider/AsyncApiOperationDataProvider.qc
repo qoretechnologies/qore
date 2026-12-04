@@ -43,19 +43,19 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "reply_topic": <DataProviderOptionInfo>{
-                "display_name": "Reply Topic",
+                "display_name": "Reply topic",
                 "short_desc": "Reply topic for broker request/reply flows",
                 "desc": "Optional broker reply topic used by MQTT or Kafka-style request/reply flows.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "response_topic": <DataProviderOptionInfo>{
-                "display_name": "Response Topic",
+                "display_name": "Response topic",
                 "short_desc": "MQTT response topic",
                 "desc": "Optional MQTT response topic.  This mirrors the AsyncAPI MQTT message binding name.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "key": <DataProviderOptionInfo>{
-                "display_name": "Message Key",
+                "display_name": "Message key",
                 "short_desc": "Broker message key",
                 "desc": "Optional broker message key, for example the Kafka record key.",
                 "type": AbstractDataProviderTypeMap."*string",

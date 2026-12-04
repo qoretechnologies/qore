@@ -60,7 +60,7 @@ public class RestSchemaDataProvider inherits RestSchemaDataProviderCommon {
         #! Constructor options
         const ConstructorOptions = {
             "lax_parsing": <DataProviderOptionInfo>{
-                "display_name": "Lax Parsing",
+                "display_name": "Lax parsing",
                 "short_desc": "Sets lax parsing for REST schemas",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True` then common errors in REST schemas will be ignored; some schemas with "

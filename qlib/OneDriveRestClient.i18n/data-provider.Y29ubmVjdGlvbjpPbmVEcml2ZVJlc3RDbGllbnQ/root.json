@@ -28,16 +28,16 @@
           "message": "Azure AD tenant ID for authentication; use `common` for multi-tenant apps, `organizations` for work/school accounts only, `consumers` for personal accounts only, or provide a specific tenant ID or domain name"
         },
         "connection.T25lRHJpdmVSZXN0Q2xpZW50.scheme.T25lRHJpdmVSZXN0Q29ubmVjdGlvbg.option.dGVuYW50.allowed_values.c3RyaW5nOmNvbW1vbg.display_name": {
-          "source": "Common (All Account Types)",
-          "message": "Common (All Account Types)"
+          "source": "Common (all account types)",
+          "message": "Common (all account types)"
         },
         "connection.T25lRHJpdmVSZXN0Q2xpZW50.scheme.T25lRHJpdmVSZXN0Q29ubmVjdGlvbg.option.dGVuYW50.allowed_values.c3RyaW5nOm9yZ2FuaXphdGlvbnM.display_name": {
-          "source": "Organizations (Work/School Only)",
-          "message": "Organizations (Work/School Only)"
+          "source": "Organizations (work/school only)",
+          "message": "Organizations (work/school only)"
         },
         "connection.T25lRHJpdmVSZXN0Q2xpZW50.scheme.T25lRHJpdmVSZXN0Q29ubmVjdGlvbg.option.dGVuYW50.allowed_values.c3RyaW5nOmNvbnN1bWVycw.display_name": {
-          "source": "Consumers (Personal Only)",
-          "message": "Consumers (Personal Only)"
+          "source": "Consumers (personal only)",
+          "message": "Consumers (personal only)"
         },
         "connection.T25lRHJpdmVSZXN0Q2xpZW50.scheme.U2hhcmVQb2ludFJlc3RDb25uZWN0aW9u.display_name": {
           "source": "Microsoft SharePoint",

@@ -388,7 +388,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "내부 메모"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -416,11 +416,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "문의 양식"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "고객센터"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dmlh.display_name": {
@@ -476,11 +476,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "문의 양식"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "고객센터"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y3VzdG9tZXI.display_name": {
@@ -556,7 +556,7 @@
           "message": "메시지의 HTML 본문입니다. `body_text` 또는 `body_html` 중 하나를 입력하세요."
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "본문 텍스트"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Ym9keV90ZXh0.short_desc": {
@@ -592,7 +592,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "내부 메모"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -620,11 +620,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "문의 양식"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "고객센터"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.ZXh0ZXJuYWxfaWQ.display_name": {
@@ -640,7 +640,7 @@
           "message": "통합 시스템에서 메시지에 대한 외부 식별자"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.ZnJvbV9hZ2VudA.display_name": {
-          "source": "From Agent",
+          "source": "From agent",
           "message": "상담원 발신"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.ZnJvbV9hZ2VudA.short_desc": {
@@ -776,11 +776,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "문의 양식"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "고객센터"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.c3RhdHVz.display_name": {
@@ -832,7 +832,7 @@
           "message": "긴급"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.display_name": {
-          "source": "Assignee User",
+          "source": "Assignee user",
           "message": "담당 사용자"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.short_desc": {
@@ -856,7 +856,7 @@
           "message": "할당할 사용자 또는 팀의 ID"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.display_name": {
-          "source": "Assignee Team",
+          "source": "Assignee team",
           "message": "담당 팀"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.short_desc": {
@@ -916,7 +916,7 @@
           "message": "태그의 16진수 색상 코드(예: `#F58D86`)"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "태그 이름"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "새 제목(최대 998자)"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.display_name": {
-          "source": "Assignee User",
+          "source": "Assignee user",
           "message": "담당 사용자"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "할당할 사용자 또는 팀의 ID"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.display_name": {
-          "source": "Assignee Team",
+          "source": "Assignee team",
           "message": "담당 팀"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "태그의 16진수 색상 코드(예: `#F58D86`)"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "태그 이름"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "티켓을 스팸으로 표시할지 여부"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.c25vb3plX2RhdGV0aW1l.display_name": {
-          "source": "Snooze Until",
+          "source": "Snooze until",
           "message": "스누즈 기한"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.c25vb3plX2RhdGV0aW1l.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "닫힘"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.YXNzaWduZWVfdXNlcl9pZA.display_name": {
-          "source": "Assignee User ID",
+          "source": "Assignee user ID",
           "message": "담당 사용자 ID"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.YXNzaWduZWVfdXNlcl9pZA.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "내부 메모"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -1352,11 +1352,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "문의 양식"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "고객센터"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.bGltaXQ.display_name": {
@@ -2124,7 +2124,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "내부 메모"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -2152,11 +2152,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "문의 양식"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "고객센터"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.dmlh.display_name": {
@@ -2212,15 +2212,15 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "문의 양식"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "고객센터"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "본문 텍스트"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.short_desc": {
@@ -2256,7 +2256,7 @@
           "message": "메시지 제목(이메일 채널용)"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.display_name": {
-          "source": "From Agent",
+          "source": "From agent",
           "message": "상담원 발신"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.short_desc": {
@@ -2512,7 +2512,7 @@
           "message": "업데이트할 메시지의 ID"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "본문 텍스트"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "내부 메모"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -2588,11 +2588,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "문의 양식"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "고객센터"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.dmlh.display_name": {
@@ -2648,11 +2648,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "문의 양식"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "고객센터"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.c3ViamVjdA.display_name": {
@@ -2668,7 +2668,7 @@
           "message": "메시지의 업데이트된 제목"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.display_name": {
-          "source": "From Agent",
+          "source": "From agent",
           "message": "상담원 발신"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.short_desc": {

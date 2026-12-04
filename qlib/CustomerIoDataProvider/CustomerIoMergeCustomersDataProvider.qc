@@ -52,7 +52,7 @@ public class CustomerIoMergeCustomersRequestDataType inherits HashDataType {
             },
             "secondary_type": {
                 "type": StringType,
-                "display_name": "Secondary Type",
+                "display_name": "Secondary type",
                 "short_desc": "Secondary identifier type",
                 "desc": "Secondary identifier type (id, email, or cio_id)",
                 "required": True,
@@ -65,7 +65,7 @@ public class CustomerIoMergeCustomersRequestDataType inherits HashDataType {
             },
             "secondary_value": {
                 "type": StringType,
-                "display_name": "Secondary Value",
+                "display_name": "Secondary value",
                 "short_desc": "Secondary identifier value",
                 "desc": "Secondary identifier value",
                 "required": True,

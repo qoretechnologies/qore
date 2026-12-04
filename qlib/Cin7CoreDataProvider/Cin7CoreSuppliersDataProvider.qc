@@ -60,13 +60,13 @@ public class Cin7CoreSuppliersDataProvider inherits Cin7CoreDataProviderBase {
                 "preselected": True,
             },
             "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return suppliers modified after this date/time",
             },
             "IncludeDeprecated": <DataProviderOptionInfo>{
-                "display_name": "Include Deprecated",
+                "display_name": "Include deprecated",
                 "short_desc": "Include deprecated suppliers",
                 "type": AbstractDataProviderType::get(BoolOrNothingType),
                 "desc": "Include deprecated/inactive suppliers in results",

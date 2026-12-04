@@ -28,7 +28,7 @@
           "message": "Procedura obsługi zdarzenia musi przenieść plik, zmienić jego nazwę lub go usunąć. W przeciwnym razie plik zostanie ponownie dostarczony przy następnym odpytywaniu. Przenieś go poza monitorowany katalog lub zmień jego nazwę tak, aby nie pasowała już do wzorca."
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.display_name": {
-          "source": "Polling Mask",
+          "source": "Polling mask",
           "message": "Maska odpytywania"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Interwał w sekundach między kolejnymi skanowaniami w poszukiwaniu plików"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "Dopasowanie wyrażenia regularnego"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Jeśli `true`, to `mask` jest traktowany jako wyrażenie regularne zamiast wzorca glob"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "Opcje wyrażeń regularnych"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Pole bitowe opcji wyrażeń regularnych (`1` = ignoruj wielkość liter, `2` = traktuj EOL jako zwykły znak); ignorowane, jeśli `regex` to nie `true`"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "Minimalny wiek skanowania"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Liczba całkowita określająca minimalny wiek pliku w sekundach przed jego zeskanowaniem; ma to na celu obejście nieatomowych operacji przesyłania plików.\n\nJeśli ta opcja jest konieczna, ustaw jej wartość na większą niż najdłuższy przewidywany czas przesyłania pliku"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "Sortuj malejąco"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.short_desc": {

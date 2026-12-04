@@ -104,7 +104,7 @@ public class ZohoBooksLineItemDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "tax_percentage": {
-                "display_name": "Tax Percentage",
+                "display_name": "Tax percentage",
                 "short_desc": "Tax rate percentage",
                 "desc": "The tax percentage applied",
                 "type": SoftFloatOrNothingType,

@@ -523,7 +523,7 @@ public class EmpathicBuildingRestConnection inherits RestClient::RestConnection 
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("EmpathicBuildingDataProvider",
             "EmpathicBuildingRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Haltian Empathic Building REST Connection",
+            "display_name": "Haltian Empathic Building REST connection",
             "short_desc": "A connection to a Haltian Empathic Building REST server",
             "desc": "A connection to a Haltian Empathic Building REST server",
             "cls": Class::forName("EmpathicBuildingRestConnection"),

@@ -41,13 +41,13 @@ public class TallySubmissionDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "isCompleted": {
-                "display_name": "Is Completed",
+                "display_name": "Is completed",
                 "short_desc": "Whether the submission is completed",
                 "desc": "`True` if the submission has been fully completed by the respondent",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "submittedAt": {
-                "display_name": "Submitted At",
+                "display_name": "Submitted at",
                 "short_desc": "Submission timestamp",
                 "desc": "Timestamp when the submission was submitted",
                 "type": AbstractDataProviderTypeMap."*date",

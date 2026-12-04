@@ -52,7 +52,7 @@ public class KeapCampaignsDataProvider inherits KeapDataProviderBase {
                 "desc": "Field to order results by",
             },
             "order_direction": <DataProviderOptionInfo>{
-                "display_name": "Order Direction",
+                "display_name": "Order direction",
                 "short_desc": "Sort direction",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Sort direction for results",

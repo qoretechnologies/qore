@@ -32,7 +32,7 @@ public class CsvProfileRequestDataType inherits HashDataType {
         #! Field descriptions
         const Fields = {
             "path": {
-                "display_name": "CSV Input Location",
+                "display_name": "CSV input location",
                 "short_desc": "The location of the CSV file to profile",
                 "type": AbstractDataProviderType::get(StringOrNothingType, NOTHING, {
                     DTT_FromLocation: True,
@@ -42,7 +42,7 @@ public class CsvProfileRequestDataType inherits HashDataType {
                 "example_value": "file:///data/po-confirmations.csv",
             },
             "data": {
-                "display_name": "CSV Data",
+                "display_name": "CSV data",
                 "short_desc": "The CSV content to profile",
                 "type": AbstractDataProviderTypeMap."*data",
                 "desc": "The CSV content to profile, as text or bytes; conflicts with `path`",
@@ -64,7 +64,7 @@ public class CsvProfileRequestDataType inherits HashDataType {
                 "example_value": "windows-1250",
             },
             "quote": {
-                "display_name": "Quote Character",
+                "display_name": "Quote character",
                 "short_desc": "The field quote character, instead of the double quote",
                 "type": StringOrNothingType,
                 "desc": "The field quote character (default: `\"`); fields are read with it, and separators inside "
@@ -72,7 +72,7 @@ public class CsvProfileRequestDataType inherits HashDataType {
                 "example_value": "'",
             },
             "header_row": {
-                "display_name": "Header Row",
+                "display_name": "Header row",
                 "short_desc": "The row holding the column names, or 0 for none",
                 "type": SoftIntOrNothingType,
                 "desc": "The 1-based row holding the column names, or `0` if the data has none; when not given, the "
@@ -80,7 +80,7 @@ public class CsvProfileRequestDataType inherits HashDataType {
                     "column names are",
             },
             "max_rows": {
-                "display_name": "Maximum Rows",
+                "display_name": "Maximum rows",
                 "short_desc": "The maximum number of rows read",
                 "type": SoftIntOrNothingType,
                 "desc": "The maximum number of rows read and profiled; the total row count is still reported, and "
@@ -88,14 +88,14 @@ public class CsvProfileRequestDataType inherits HashDataType {
                 "default_value": CsvProfiler::DefaultMaxRows,
             },
             "sample_rows": {
-                "display_name": "Sample Rows",
+                "display_name": "Sample rows",
                 "short_desc": "The number of sample rows returned",
                 "type": SoftIntOrNothingType,
                 "desc": "The number of sample data rows returned",
                 "default_value": 5,
             },
             "redact": {
-                "display_name": "Redact Samples",
+                "display_name": "Redact samples",
                 "short_desc": "Return sample values redacted to their shape",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True` (the default), sample values and counter-examples are redacted to their shape: "

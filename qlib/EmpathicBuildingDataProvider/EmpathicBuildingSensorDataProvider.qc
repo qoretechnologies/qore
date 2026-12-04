@@ -215,7 +215,7 @@ public class EmpathicBuildingMeasurementType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."int",
             },
             "valid_to": {
-                "display_name": "Valid Timestamp",
+                "display_name": "Valid timestamp",
                 "short_desc": "Valid timestamp",
                 "desc": "Valid timestamp",
                 "type": AbstractDataProviderTypeMap."date",
@@ -267,7 +267,7 @@ public class EmpathicBuildingSensorType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "virtual_sensor_id": {
-                "display_name": "Virtual Sensor ID",
+                "display_name": "Virtual sensor ID",
                 "short_desc": "Virtual sensor ID",
                 "desc": "Virtual sensor ID",
                 "type": AbstractDataProviderTypeMap."string",
@@ -291,7 +291,7 @@ public class EmpathicBuildingSensorType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "vendor": {
-                "display_name": "Sensor Vendor",
+                "display_name": "Sensor vendor",
                 "short_desc": "Sensor vendor",
                 "desc": "Sensor vendor",
                 "type": AbstractDataProviderTypeMap."string",
@@ -303,19 +303,19 @@ public class EmpathicBuildingSensorType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "previous_measurement": {
-                "display_name": "Previous Measurement",
+                "display_name": "Previous measurement",
                 "short_desc": "Previous measurement",
                 "desc": "Previous measurement",
                 "type": EmpathicBuildingMeasurementType,
             },
             "last_measurement": {
-                "display_name": "Last Measurement",
+                "display_name": "Last measurement",
                 "short_desc": "Last measurement",
                 "desc": "Last measurement",
                 "type": EmpathicBuildingMeasurementType,
             },
             "last_communication_time": {
-                "display_name": "Last Communication Time",
+                "display_name": "Last communication time",
                 "short_desc": "Last communication time",
                 "desc": "Last communication time",
                 "type": AbstractDataProviderTypeMap."date",
@@ -333,7 +333,7 @@ public class EmpathicBuildingSensorType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."bool",
             },
             "last_confirmed_occupation": {
-                "display_name": "Last Confirmed Occupancy",
+                "display_name": "Last confirmed occupancy",
                 "short_desc": "Last confirmed occupancy timestamp",
                 "desc": "Last confirmed occupancy timestamp",
                 "type": AbstractDataProviderTypeMap."date",

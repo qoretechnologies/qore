@@ -117,7 +117,7 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "SubTotal": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Sub Total",
+                "display_name": "Sub total",
                 "short_desc": "Order subtotal",
                 "desc": "The subtotal before tax",
             },
@@ -135,7 +135,7 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "SalesOrderLines": {
                 "type": new ListDataType("SalesOrderLines", new UnleashedSalesOrderLineDataType(), True),
-                "display_name": "Sales Order Lines",
+                "display_name": "Sales order lines",
                 "short_desc": "Order line items",
                 "desc": "The line items for this sales order",
             },
@@ -159,13 +159,13 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "DeliverySuburb": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Suburb",
+                "display_name": "Delivery suburb",
                 "short_desc": "Delivery suburb",
                 "desc": "The suburb for delivery",
             },
             "DeliveryCity": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery City",
+                "display_name": "Delivery city",
                 "short_desc": "Delivery city",
                 "desc": "The city for delivery",
             },
@@ -177,13 +177,13 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "DeliveryCountry": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Country",
+                "display_name": "Delivery country",
                 "short_desc": "Delivery country",
                 "desc": "The country for delivery",
             },
             "DeliveryPostCode": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Post Code",
+                "display_name": "Delivery post code",
                 "short_desc": "Delivery postal code",
                 "desc": "The postal code for delivery",
             },
@@ -201,13 +201,13 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "CreatedOn": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Created On",
+                "display_name": "Created on",
                 "short_desc": "Creation date",
                 "desc": "When the order was created",
             },
             "LastModifiedOn": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Last Modified On",
+                "display_name": "Last modified on",
                 "short_desc": "Last modification date",
                 "desc": "When the order was last modified",
             },
@@ -274,7 +274,7 @@ public class UnleashedSalesOrderLineDataType inherits HashDataType {
             },
             "LineTax": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Line Tax",
+                "display_name": "Line tax",
                 "short_desc": "Tax for line",
                 "desc": "The tax amount for this line",
             },

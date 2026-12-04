@@ -30,7 +30,7 @@ public class BigCommerceUpdateBlogPostRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "blog_post_id": {
-                "display_name": "Blog Post ID",
+                "display_name": "Blog post ID",
                 "short_desc": "The blog post to update",
                 "type": IntType,
                 "desc": "The ID of the blog post to update",
@@ -62,7 +62,7 @@ public class BigCommerceUpdateBlogPostRequestDataType inherits HashDataType {
                 "desc": "Array of tag strings for categorization",
             },
             "is_published": {
-                "display_name": "Is Published",
+                "display_name": "Is published",
                 "short_desc": "Publish the post",
                 "type": SoftBoolOrNothingType,
                 "desc": "Whether the blog post is published and visible",
@@ -80,19 +80,19 @@ public class BigCommerceUpdateBlogPostRequestDataType inherits HashDataType {
                 "desc": "Author name of the blog post",
             },
             "thumbnail_path": {
-                "display_name": "Thumbnail Path",
+                "display_name": "Thumbnail path",
                 "short_desc": "Thumbnail image path",
                 "type": StringOrNothingType,
                 "desc": "Path to the thumbnail image",
             },
             "meta_description": {
-                "display_name": "Meta Description",
+                "display_name": "Meta description",
                 "short_desc": "SEO description",
                 "type": StringOrNothingType,
                 "desc": "SEO meta description",
             },
             "meta_keywords": {
-                "display_name": "Meta Keywords",
+                "display_name": "Meta keywords",
                 "short_desc": "SEO keywords",
                 "type": StringOrNothingType,
                 "desc": "SEO meta keywords",

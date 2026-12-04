@@ -21,12 +21,12 @@ public class InsightlyNoteDataType inherits HashDataType {
                 "short_desc": "Note body content", "desc": "The body content of the note",
             },
             "LINK_SUBJECT_ID": {
-                "type": SoftIntOrNothingType, "display_name": "Link Subject ID",
+                "type": SoftIntOrNothingType, "display_name": "Link subject ID",
                 "short_desc": "Linked subject identifier",
                 "desc": "The ID of the object this note is linked to",
             },
             "LINK_SUBJECT_TYPE": {
-                "type": SoftStringOrNothingType, "display_name": "Link Subject Type",
+                "type": SoftStringOrNothingType, "display_name": "Link subject type",
                 "short_desc": "Linked subject type",
                 "desc": "The type of object this note is linked to",
                 "allowed_values": LinkSubjectTypeAllowedValues,
@@ -45,7 +45,7 @@ public class InsightlyNoteDataType inherits HashDataType {
             "NOTELINKS": {
                 "type": new ListDataType("InsightlyNoteLinkList",
                     new InsightlyNoteLinkDataType(), True),
-                "display_name": "Note Links",
+                "display_name": "Note links",
                 "short_desc": "Related object links",
                 "desc": "A list of links to related objects",
             },
@@ -55,7 +55,7 @@ public class InsightlyNoteDataType inherits HashDataType {
                 "desc": "The UTC timestamp when the note was created",
             },
             "DATE_UPDATED_UTC": {
-                "type": SoftDateOrNothingType, "display_name": "Date Updated",
+                "type": SoftDateOrNothingType, "display_name": "Date updated",
                 "short_desc": "Last update timestamp (UTC)",
                 "desc": "The UTC timestamp when the note was last updated",
             },

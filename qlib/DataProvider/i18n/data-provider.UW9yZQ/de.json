@@ -28,7 +28,7 @@
           "message": "Pipeline-Datensätze entweder mit einem strukturierten `where_cond`-Ausdruck oder einer `dpql_where`-Zeichenfolge filtern; übereinstimmende Datensätze werden weitergeleitet, nicht übereinstimmende Datensätze werden verworfen"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.display_name": {
-          "source": "Filter Expression",
+          "source": "Filter expression",
           "message": "Filterausdruck"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Ein boolescher Ausdruck zum Filtern von Datensätzen; übereinstimmende Datensätze werden weitergeleitet, nicht übereinstimmende Datensätze werden verworfen"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.display_name": {
-          "source": "DPQL Filter",
+          "source": "DPQL filter",
           "message": "DPQL-Filter"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Bestimmte Felder aus jedem Datensatz auswählen und optional umbenennen; nur die ausgewählten Felder erscheinen in der Ausgabe.\n\nVerwenden Sie `name`, um ein Feld unverändert zu belassen, oder `new_name=old_name`, um es umzubenennen"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Field List",
+          "source": "Field list",
           "message": "Feldliste"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Ein oder mehrere Felder aus jedem Datensatz entfernen, der die Pipeline durchläuft; Felder, die nicht in der Entfernungsliste enthalten sind, werden unverändert weitergeleitet"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Fields to Remove",
+          "source": "Fields to remove",
           "message": "Zu entfernende Felder"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Der Name des Datensatzfelds, auf das der Suchen-und-Ersetzen-Vorgang angewendet werden soll; das Feld muss einen Zeichenfolgenwert enthalten; unterstützt Punktnotation für verschachtelte Felder (z. B. `address.street`)"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.display_name": {
-          "source": "Search Pattern",
+          "source": "Search pattern",
           "message": "Suchmuster"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Die Suchzeichenfolge oder das reguläre Ausdrucksmuster, das im Feldwert gesucht werden soll; wenn der Regex-Modus aktiviert ist, wird die vollständige Qore-Syntax für reguläre Ausdrücke unterstützt"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.display_name": {
-          "source": "Replacement String",
+          "source": "Replacement string",
           "message": "Ersetzungszeichenfolge"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Die Ersetzungszeichenfolge, die für Treffer eingesetzt werden soll"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.display_name": {
-          "source": "Use Regex",
+          "source": "Use regex",
           "message": "Regex verwenden"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Wenn `True`, wird das Suchmuster als regulärer Ausdruck behandelt; wenn `False`, wird es als literale Zeichenfolge behandelt"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.display_name": {
-          "source": "Regex Options",
+          "source": "Regex options",
           "message": "Regex-Optionen"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Eine Liste von Optionsnamen für reguläre Ausdrücke, die beim Ausführen des Regex-Abgleichs angewendet werden sollen (z. B. `RE_Global`, `RE_Caseless`)"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.display_name": {
-          "source": "Dot Matches Newline?",
+          "source": "Dot matches newline?",
           "message": "Punkt stimmt mit Zeilenumbruch überein?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Das Punktzeichen `.` stimmt auch mit einem Zeilenumbruch überein"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.display_name": {
-          "source": "Extended Regex?",
+          "source": "Extended regex?",
           "message": "Erweitertes Regex?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Zeichenabgleiche stimmen mit dem vollständigen Unicode-Zeichensatz überein"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.display_name": {
-          "source": "Ignore Case?",
+          "source": "Ignore case?",
           "message": "Groß-/Kleinschreibung ignorieren?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Die Anzahl der Datensätze begrenzen, die die Pipeline durchlaufen; die ersten N Datensätze werden durchgelassen und alle nachfolgenden Datensätze werden verworfen"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "Datensatzbegrenzung"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Laufende Statistiken über ein gleitendes Fenster von Datensätzen für jedes konfigurierte numerische Feld berechnen; gibt ein Analyseereignis pro Feld aus, wenn jedes Fenster voll ist.\n\nBerechnete Statistiken:\n- `count`, `sum`, `avg` (Mittelwert)\n- `min_val`, `max_val`\n- `stddev` (Standardabweichung), `variance`"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Feldnamen"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.short_desc": {
@@ -340,7 +340,7 @@
           "message": "Berechnet den einfachen gleitenden Durchschnitt (`SMA`) und den exponentiell gleitenden Durchschnitt (`EMA`) für jedes konfigurierte numerische Feld; gibt ein Analytics-Ereignis pro Eingabedatensatz mit den aktuellen Werten für `SMA` und `EMA` aus"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Feldnamen"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Die Anzahl der Datensätze, die in jedem Analysefenster gesammelt werden sollen; bei Prozessoren auf Fensterebene wird ein Ereignis ausgegeben, wenn das Fenster voll ist; bei Prozessoren auf Datensatzebene steuert dies die Größe des gleitenden Fensters.\n\n**Hinweis zur Dimensionierung**: Verwenden Sie `20`–`50` für Echtzeitwarnungen, bei denen eine schnelle Reaktion wichtig ist, `100`–`500` für allgemeine Trend- und Statistikanalysen oder `1000`+ für hochfrequente Daten, bei denen stabile Langzeitstatistiken erforderlich sind; das Fenster muss groß genug sein, um mindestens einen vollständigen Zyklus jedes Musters zu erfassen, das Sie erkennen möchten"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.display_name": {
-          "source": "EMA Smoothing Factor",
+          "source": "EMA smoothing factor",
           "message": "EMA-Glättungsfaktor"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Lineare Regressions-Trendanalyse (`slope`, `intercept`, `r_squared`, `direction`) über ein Fenster von Datensätzen für jedes konfigurierte numerische Feld berechnen; gibt ein Analyseereignis pro Feld aus, wenn jedes Fenster mit der Trendrichtung (`rising`, `falling` oder `flat`) voll ist"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Feldnamen"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Die Anzahl der Datensätze, die in jedem Analysefenster gesammelt werden sollen; bei Prozessoren auf Fensterebene wird ein Ereignis ausgegeben, wenn das Fenster voll ist; bei Prozessoren auf Datensatzebene steuert dies die Größe des gleitenden Fensters.\n\n**Hinweis zur Dimensionierung**: Verwenden Sie `20`–`50` für Echtzeitwarnungen, bei denen eine schnelle Reaktion wichtig ist, `100`–`500` für allgemeine Trend- und Statistikanalysen oder `1000`+ für hochfrequente Daten, bei denen stabile Langzeitstatistiken erforderlich sind; das Fenster muss groß genug sein, um mindestens einen vollständigen Zyklus jedes Musters zu erfassen, das Sie erkennen möchten"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.display_name": {
-          "source": "Direction Threshold",
+          "source": "Direction threshold",
           "message": "Richtungsschwellenwert"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Erkennt anomale Werte in jedem konfigurierten numerischen Feld mithilfe der Z-Score-Analyse anhand eines gleitenden Fensters; gibt pro Eingabedatensatz ein Analyseereignis aus, das angibt, ob der Wert den konfigurierten `threshold` überschreitet"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Feldnamen"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Die Anzahl der Datensätze, die in jedem Analysefenster gesammelt werden sollen; bei Prozessoren auf Fensterebene wird ein Ereignis ausgegeben, wenn das Fenster voll ist; bei Prozessoren auf Datensatzebene steuert dies die Größe des gleitenden Fensters.\n\n**Hinweis zur Dimensionierung**: Verwenden Sie `20`–`50` für Echtzeitwarnungen, bei denen eine schnelle Reaktion wichtig ist, `100`–`500` für allgemeine Trend- und Statistikanalysen oder `1000`+ für hochfrequente Daten, bei denen stabile Langzeitstatistiken erforderlich sind; das Fenster muss groß genug sein, um mindestens einen vollständigen Zyklus jedes Musters zu erfassen, das Sie erkennen möchten"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.display_name": {
-          "source": "Anomaly Threshold",
+          "source": "Anomaly threshold",
           "message": "Anomalie-Schwellenwert"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Analysiert die Verteilung numerischer Werte in jedem Fenster durch Berechnung von Perzentilen (Median, Quartile und benutzerdefinierte Werte), Interquartilsabstand (`iqr`), Schiefe (ob die Daten nach links oder rechts neigen) und Kurtosis (ob sich Werte dicht bündeln oder streuen).\n\nBeispielsweise kann für Transaktionsbeträge angezeigt werden, dass 50 % unter 100 $ liegen, 90 % unter 500 $ liegen und die Spanne zwischen dem 25. und 75. Perzentil 200 $ beträgt."
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Feldnamen"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Die Anzahl der Datensätze, die in jedem Analysefenster gesammelt werden sollen; bei Prozessoren auf Fensterebene wird ein Ereignis ausgegeben, wenn das Fenster voll ist; bei Prozessoren auf Datensatzebene steuert dies die Größe des gleitenden Fensters.\n\n**Hinweis zur Dimensionierung**: Verwenden Sie `20`–`50` für Echtzeitwarnungen, bei denen eine schnelle Reaktion wichtig ist, `100`–`500` für allgemeine Trend- und Statistikanalysen oder `1000`+ für hochfrequente Daten, bei denen stabile Langzeitstatistiken erforderlich sind; das Fenster muss groß genug sein, um mindestens einen vollständigen Zyklus jedes Musters zu erfassen, das Sie erkennen möchten"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.display_name": {
-          "source": "Percentile Values",
+          "source": "Percentile values",
           "message": "Perzentilwerte"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Berechnet den Pearson-Korrelationskoeffizienten zwischen allen Paaren konfigurierter numerischer Felder, um zu messen, wie stark sie sich gemeinsam verändern. Die Werte reichen von `-1.0` (vollkommen gegenläufige Beziehung) bis `1.0` (vollkommen direkte Beziehung), wobei `0.0` bedeutet, dass keine lineare Beziehung besteht.\n\nBeispielsweise kann gezeigt werden, dass Temperatur und Eisverkäufe stark korrelieren (`0.92`), während Luftfeuchtigkeit und Verkäufe schwach korrelieren (`-0.15`)."
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Feldnamen"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Berechnet die zeitversetzte Kreuzkorrelation zwischen zwei Feldern, um festzustellen, ob Änderungen in einem Feld nach einer Verzögerung Änderungen in einem anderen vorhersagen.\n\nBeispielsweise kann gezeigt werden, dass ein Anstieg der Marketingausgaben mit höheren Umsätzen 3 Perioden später korreliert (`lag = 3`, `correlation = 0.85`)."
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.display_name": {
-          "source": "First Field",
+          "source": "First field",
           "message": "Erstes Feld"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Das erste numerische Feld für die Kreuzkorrelationsanalyse; unterstützt Punktnotation für verschachtelte Felder (z. B. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.display_name": {
-          "source": "Second Field",
+          "source": "Second field",
           "message": "Zweites Feld"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Die Anzahl der Datensätze, die vor der Berechnung von Kreuzkorrelationen gesammelt werden sollen.\n\n**Hinweis zur Dimensionierung**: Verwenden Sie mindestens `50` für einfache Verzögerungserkennung, `200`+ für zuverlässige Ergebnisse; das Fenster muss mindestens das 4-fache der maximal erwarteten Verzögerung betragen"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.display_name": {
-          "source": "Maximum Lag",
+          "source": "Maximum lag",
           "message": "Maximale Verzögerung"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Erstellt eine Häufigkeitsverteilung, indem der Wertebereich in Klassen (Bins) unterteilt und gezählt wird, wie viele Werte in jede Klasse fallen. Unterstützt `uniform`- (gleiche Breite) und `quantile`-Binning (gleiche Anzahl).\n\nFür Antwortzeiten kann es beispielsweise zeigen, dass 80 % der Anfragen in 0–100 ms abgeschlossen werden, 15 % in 100–200 ms und 5 % über 200 ms dauern."
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Feldnamen"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Die Anzahl der Datensätze, die in jedem Analysefenster gesammelt werden sollen; bei Prozessoren auf Fensterebene wird ein Ereignis ausgegeben, wenn das Fenster voll ist; bei Prozessoren auf Datensatzebene steuert dies die Größe des gleitenden Fensters.\n\n**Hinweis zur Dimensionierung**: Verwenden Sie `20`–`50` für Echtzeitwarnungen, bei denen eine schnelle Reaktion wichtig ist, `100`–`500` für allgemeine Trend- und Statistikanalysen oder `1000`+ für hochfrequente Daten, bei denen stabile Langzeitstatistiken erforderlich sind; das Fenster muss groß genug sein, um mindestens einen vollständigen Zyklus jedes Musters zu erfassen, das Sie erkennen möchten"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.display_name": {
-          "source": "Number of Bins",
+          "source": "Number of bins",
           "message": "Anzahl der Klassen"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Die Anzahl der Klassen (Bins), in die der Wertebereich unterteilt werden soll; mehr Klassen zeigen feinere Details, erfordern jedoch mehr Daten, um aussagekräftig zu sein; Standard: `10`"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.display_name": {
-          "source": "Binning Method",
+          "source": "Binning method",
           "message": "Klasseneinteilungsmethode"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Berechnet die `rate_of_change` (erste Ableitung), `acceleration` (zweite Ableitung) und `percent_change` für jeden Datensatz relativ zu seinem Verlauf im gleitenden Fenster.\n\nBeispielsweise kann angezeigt werden, dass der Umsatz um 1.000 $/Periode wächst und sich beschleunigt (die Wachstumsrate selbst nimmt zu)."
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Feldnamen"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.short_desc": {
@@ -720,7 +720,7 @@
           "message": "Die Anzahl der Datensätze, die in jedem Analysefenster gesammelt werden sollen; bei Prozessoren auf Fensterebene wird ein Ereignis ausgegeben, wenn das Fenster voll ist; bei Prozessoren auf Datensatzebene steuert dies die Größe des gleitenden Fensters.\n\n**Hinweis zur Dimensionierung**: Verwenden Sie `20`–`50` für Echtzeitwarnungen, bei denen eine schnelle Reaktion wichtig ist, `100`–`500` für allgemeine Trend- und Statistikanalysen oder `1000`+ für hochfrequente Daten, bei denen stabile Langzeitstatistiken erforderlich sind; das Fenster muss groß genug sein, um mindestens einen vollständigen Zyklus jedes Musters zu erfassen, das Sie erkennen möchten"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.display_name": {
-          "source": "Apply Smoothing",
+          "source": "Apply smoothing",
           "message": "Glättung anwenden"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.short_desc": {
@@ -744,7 +744,7 @@
           "message": "Überwacht einen Prozess mithilfe einer EWMA-Regelkarte (Exponentially Weighted Moving Average), um festzustellen, wann Werte außerhalb des normalen Betriebsbereichs abdriften. Der EWMA glättet Rauschen und erkennt gleichzeitig anhaltende Verschiebungen. Jeder Datensatz wird als `normal`, `upper_violation` oder `lower_violation` klassifiziert.\n\nEr kann beispielsweise erkennen, wenn die durchschnittliche Antwortzeit eines Servers allmählich über seinen Normalbereich hinaus nach oben abdriftet."
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Feldnamen"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.short_desc": {
@@ -768,7 +768,7 @@
           "message": "Die Anzahl der Datensätze, die in jedem Analysefenster gesammelt werden sollen; bei Prozessoren auf Fensterebene wird ein Ereignis ausgegeben, wenn das Fenster voll ist; bei Prozessoren auf Datensatzebene steuert dies die Größe des gleitenden Fensters.\n\n**Hinweis zur Dimensionierung**: Verwenden Sie `20`–`50` für Echtzeitwarnungen, bei denen eine schnelle Reaktion wichtig ist, `100`–`500` für allgemeine Trend- und Statistikanalysen oder `1000`+ für hochfrequente Daten, bei denen stabile Langzeitstatistiken erforderlich sind; das Fenster muss groß genug sein, um mindestens einen vollständigen Zyklus jedes Musters zu erfassen, das Sie erkennen möchten"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.display_name": {
-          "source": "Smoothing Factor",
+          "source": "Smoothing factor",
           "message": "Glättungsfaktor"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.short_desc": {
@@ -780,7 +780,7 @@
           "message": "Wie schnell der EWMA auf Änderungen reagiert; höhere Werte (näher an `1.0`) reagieren schneller, sind jedoch anfälliger für Rauschen; niedrigere Werte erzeugen glattere Trends.\n\n**Typische Werte**: `0.1` (langsam, glatt – am besten zum Erkennen kleiner dauerhafter Verschiebungen), `0.2` (Standard), `0.4` (reaktionsschnell – näher am Rohsignal); muss zwischen `0` (exklusiv) und `1` (inklusiv) liegen; Standard: `0.2`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.display_name": {
-          "source": "Control Limit Width",
+          "source": "Control limit width",
           "message": "Breite der Regelgrenzen"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.short_desc": {
@@ -792,7 +792,7 @@
           "message": "Wie breit die Regelgrenzen als Vielfaches der Standardabweichung sind; größere Werte bedeuten weniger Fehlalarme, aber eine langsamere Erkennung echter Verschiebungen.\n\n**Typische Werte**: `2.0` (empfindlich – erfasst kleine Verschiebungen schnell), `3.0` (Standard – gute Balance zwischen Empfindlichkeit und Fehlalarmen); Standard: `3.0`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.display_name": {
-          "source": "Target Value",
+          "source": "Target value",
           "message": "Zielwert"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.short_desc": {
@@ -816,7 +816,7 @@
           "message": "Erkennt wiederkehrende zyklische Muster in den Daten mithilfe von Autokorrelationsanalysen. Erkennt automatisch die dominante Periode, ohne dass der Benutzer sie im Voraus angeben muss.\n\nBeispielsweise kann erkannt werden, dass Verkaufsdaten ein wöchentliches Muster (`period = 7`) mit einer Korrelation von `0.85` aufweisen oder dass ein Temperatursensor sowohl tägliche (`period = 24`) als auch jährliche Muster zeigt."
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Feldnamen"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.short_desc": {
@@ -840,7 +840,7 @@
           "message": "Die Anzahl der Datensätze, die in jedem Analysefenster gesammelt werden sollen; bei Prozessoren auf Fensterebene wird ein Ereignis ausgegeben, wenn das Fenster voll ist; bei Prozessoren auf Datensatzebene steuert dies die Größe des gleitenden Fensters.\n\n**Hinweis zur Dimensionierung**: Verwenden Sie `20`–`50` für Echtzeitwarnungen, bei denen eine schnelle Reaktion wichtig ist, `100`–`500` für allgemeine Trend- und Statistikanalysen oder `1000`+ für hochfrequente Daten, bei denen stabile Langzeitstatistiken erforderlich sind; das Fenster muss groß genug sein, um mindestens einen vollständigen Zyklus jedes Musters zu erfassen, das Sie erkennen möchten"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.display_name": {
-          "source": "Maximum Period",
+          "source": "Maximum period",
           "message": "Maximale Periode"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.short_desc": {
@@ -852,7 +852,7 @@
           "message": "Die maximale Periode (in Datensätzen), nach der gesucht werden soll; auf `0` setzen, um automatisch `window_size / 3` zu verwenden; die Fenstergröße sollte mindestens das 3-Fache der erwarteten maximalen Periode betragen; Standard: `0` (auto)"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.display_name": {
-          "source": "Minimum Correlation",
+          "source": "Minimum correlation",
           "message": "Minimale Korrelation"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.short_desc": {
@@ -876,7 +876,7 @@
           "message": "Datensätze nach einem oder mehreren Feldwerten gruppieren und Aggregatfunktionen pro Gruppe berechnen; gibt beim Leeren einen Ausgabedatensatz pro Gruppe mit den Gruppenfeldwerten und berechneten Aggregaten aus.\n\nUnterstützte Aggregatfunktionen: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
-          "source": "Aggregate Expressions",
+          "source": "Aggregate expressions",
           "message": "Aggregatausdrücke"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.short_desc": {
@@ -888,7 +888,7 @@
           "message": "Kommagetrennte Aggregatausdrücke im Format `name=op(field)` oder `op(field)`.\n\nUnterstützte Operationen: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nDer Name des Ausgabefelds ist standardmäßig `op_field` (oder `count` für `count()`). Beispiel: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
-          "source": "Group By Fields",
+          "source": "Group by fields",
           "message": "Gruppierungsfelder"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.short_desc": {

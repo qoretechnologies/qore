@@ -64,7 +64,7 @@ public class FirecrawlParseRequestDataType inherits HashDataType {
                 ),
             },
             "onlyMainContent": {
-                "display_name": "Only Main Content",
+                "display_name": "Only main content",
                 "short_desc": "Extract only the main content",
                 "desc": "If `True`, only the main content of the document is returned, "
                     "excluding headers, navigation, footers, etc. Defaults to `True`",
@@ -78,7 +78,7 @@ public class FirecrawlParseRequestDataType inherits HashDataType {
                 "type": SoftListOrNothingType,
             },
             "excludeTags": {
-                "display_name": "Exclude Tags",
+                "display_name": "Exclude tags",
                 "short_desc": "HTML tags to exclude",
                 "desc": "List of HTML tags to exclude from the output (e.g., `nav`, `footer`)",
                 "type": SoftListOrNothingType,
@@ -106,21 +106,21 @@ public class FirecrawlParseRequestDataType inherits HashDataType {
                     new FirecrawlParsersDataType(AutoHashOrNothingType), True),
             },
             "skipTlsVerification": {
-                "display_name": "Skip TLS Verification",
+                "display_name": "Skip TLS verification",
                 "short_desc": "Skip TLS certificate verification",
                 "desc": "If `True`, TLS certificate verification is skipped for any embedded "
                     "resource fetches performed during parsing. Defaults to `True`",
                 "type": SoftBoolOrNothingType,
             },
             "removeBase64Images": {
-                "display_name": "Remove Base64 Images",
+                "display_name": "Remove Base64 images",
                 "short_desc": "Remove base64-encoded images",
                 "desc": "If `True`, base64-encoded images are stripped from the output (alt "
                     "text is preserved). Defaults to `True`",
                 "type": SoftBoolOrNothingType,
             },
             "blockAds": {
-                "display_name": "Block Ads",
+                "display_name": "Block ads",
                 "short_desc": "Block advertisements",
                 "desc": "If `True`, advertisements and popups are blocked. Defaults to `True`",
                 "type": SoftBoolOrNothingType,
@@ -137,7 +137,7 @@ public class FirecrawlParseRequestDataType inherits HashDataType {
                 ),
             },
             "zeroDataRetention": {
-                "display_name": "Zero Data Retention",
+                "display_name": "Zero data retention",
                 "short_desc": "Disable Firecrawl-side data retention",
                 "desc": "If `True`, Firecrawl does not retain any parsed data on its "
                     "servers after returning the response. Enterprise feature — contact "

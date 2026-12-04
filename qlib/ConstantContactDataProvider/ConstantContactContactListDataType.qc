@@ -66,7 +66,7 @@ public class ConstantContactContactListDataType inherits HashDataType {
             },
             "membership_count": {
                 "type": IntOrNothingType,
-                "display_name": "Membership Count",
+                "display_name": "Membership count",
                 "short_desc": "Number of contacts in the list",
                 "desc": "The number of contacts that are members of the list",
             },

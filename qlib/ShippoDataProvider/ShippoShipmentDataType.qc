@@ -111,7 +111,7 @@ public class ShippoShipmentDataType inherits HashDataType {
             },
             "customs_declaration": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Customs Declaration",
+                "display_name": "Customs declaration",
                 "short_desc": "Customs declaration ID",
                 "desc": "Object ID of the customs declaration for international shipments",
             },

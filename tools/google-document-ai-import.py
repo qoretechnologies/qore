@@ -38,8 +38,8 @@ OPERATIONS = [
     ("v1", "locations.processors.enable", "enable-processor", "Enable processor", "Start enabling a processor for document processing"),
     ("v1", "locations.processors.disable", "disable-processor", "Disable processor", "Start disabling a processor"),
     ("v1", "locations.processors.setDefaultProcessorVersion", "set-default-version", "Set default version", "Select the version used when processing without a version ID"),
-    ("v1", "locations.processors.process", "_process", "Process Document Contract", "Process a document with the default processor version"),
-    ("v1", "locations.processors.processorVersions.process", "_process-version", "Process Version Contract", "Process a document with a selected processor version"),
+    ("v1", "locations.processors.process", "_process", "Process document contract", "Process a document with the default processor version"),
+    ("v1", "locations.processors.processorVersions.process", "_process-version", "Process version contract", "Process a document with a selected processor version"),
     ("v1", "locations.processors.batchProcess", "start-batch-processing", "Start batch processing", "Submit documents in Cloud Storage for batch processing"),
     ("v1", "locations.processors.processorVersions.batchProcess", "start-version-batch-processing", "Start version batch processing", "Submit a batch using a selected processor version"),
     ("v1", "locations.processors.processorVersions.list", "list-processor-versions", "List processor versions", "List the versions belonging to a processor"),
@@ -79,12 +79,12 @@ PATH_FIELDS = {
     "projectsId": ("project_id", "Project ID", None),
     "locationsId": ("location", "Location", None),
     "processorsId": ("processor_id", "Processor ID", "processors"),
-    "processorVersionsId": ("processor_version_id", "Processor Version ID", "processor-versions"),
-    "processorTypesId": ("processor_type", "Processor Type", "processor-types"),
+    "processorVersionsId": ("processor_version_id", "Processor version ID", "processor-versions"),
+    "processorTypesId": ("processor_type", "Processor type", "processor-types"),
     "operationsId": ("operation_id", "Operation ID", None),
     "evaluationsId": ("evaluation_id", "Evaluation ID", "evaluations"),
     "schemasId": ("schema_id", "Schema ID", "schemas"),
-    "schemaVersionsId": ("schema_version_id", "Schema Version ID", "schema-versions"),
+    "schemaVersionsId": ("schema_version_id", "Schema version ID", "schema-versions"),
 }
 
 
@@ -107,11 +107,11 @@ def manifest(version, declarations):
                     fields[wire]["depends_on"] = parents
         request = method.get("request", {}).get("$ref")
         if action == "create-processor":
-            fields.update({"type": {"display_name": "Processor Type", "required": True, "ref_data": "processor-types",
+            fields.update({"type": {"display_name": "Processor type", "required": True, "ref_data": "processor-types",
                                      "supports_custom_values": True},
-                           "displayName": {"display_name": "Display Name", "required": True}})
+                           "displayName": {"display_name": "Display name", "required": True}})
         if action == "set-default-version":
-            fields["defaultProcessorVersion"] = {"display_name": "Default Processor Version", "ref_data": "processor-versions",
+            fields["defaultProcessorVersion"] = {"display_name": "Default processor version", "ref_data": "processor-versions",
                                                   "depends_on": ["processor_id"], "supports_custom_values": True}
         if action.startswith("start-") and "batch" in action:
             fields["inputDocuments"] = {"required": True, "sensitive": True}

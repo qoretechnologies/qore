@@ -52,9 +52,9 @@ public class InstantlyAccountDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": 1, "display_name": "Active"},
                     <AllowedValueInfo>{"value": 2, "display_name": "Paused"},
                     <AllowedValueInfo>{"value": 3, "display_name": "Maintenance"},
-                    <AllowedValueInfo>{"value": -1, "display_name": "Connection Error"},
-                    <AllowedValueInfo>{"value": -2, "display_name": "Soft Bounce"},
-                    <AllowedValueInfo>{"value": -3, "display_name": "Sending Error"},
+                    <AllowedValueInfo>{"value": -1, "display_name": "Connection error"},
+                    <AllowedValueInfo>{"value": -2, "display_name": "Soft bounce"},
+                    <AllowedValueInfo>{"value": -3, "display_name": "Sending error"},
                 ),
             },
             "provider_code": {
@@ -72,7 +72,7 @@ public class InstantlyAccountDataType inherits HashDataType {
                 ),
             },
             "warmup_status": {
-                "display_name": "Warmup Status",
+                "display_name": "Warmup status",
                 "short_desc": "Warmup status code",
                 "type": IntOrNothingType,
                 "desc": "The warmup status: `0` = Paused, `1` = Active, `-1` = Banned, "
@@ -81,18 +81,18 @@ public class InstantlyAccountDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": 0, "display_name": "Paused"},
                     <AllowedValueInfo>{"value": 1, "display_name": "Active"},
                     <AllowedValueInfo>{"value": -1, "display_name": "Banned"},
-                    <AllowedValueInfo>{"value": -2, "display_name": "Spam Unknown"},
+                    <AllowedValueInfo>{"value": -2, "display_name": "Spam unknown"},
                     <AllowedValueInfo>{"value": -3, "display_name": "Suspended"},
                 ),
             },
             "daily_limit": {
-                "display_name": "Daily Limit",
+                "display_name": "Daily limit",
                 "short_desc": "Email sending limit per day",
                 "type": IntOrNothingType,
                 "desc": "The maximum number of emails that can be sent per day from this account",
             },
             "tracking_domain": {
-                "display_name": "Tracking Domain",
+                "display_name": "Tracking domain",
                 "short_desc": "Custom tracking domain",
                 "type": StringOrNothingType,
                 "desc": "The custom tracking domain configured for this account",

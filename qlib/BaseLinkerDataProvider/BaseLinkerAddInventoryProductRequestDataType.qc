@@ -38,7 +38,7 @@ public class BaseLinkerAddInventoryProductRequestDataType inherits HashDataType 
                 "depends_on": ("inventory_id",),
             },
             "is_bundle": {
-                "display_name": "Is Bundle",
+                "display_name": "Is bundle",
                 "short_desc": "Whether this product is a bundle",
                 "type": SoftBoolOrNothingType,
             },
@@ -96,12 +96,12 @@ public class BaseLinkerAddInventoryProductRequestDataType inherits HashDataType 
                 "type": SoftIntOrNothingType,
                 "desc": "Internal product rating in the range `0`-`5`, where `0` means no rating.",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": 0, "display_name": "No Rating"},
-                    <AllowedValueInfo>{"value": 1, "display_name": "1 Star"},
-                    <AllowedValueInfo>{"value": 2, "display_name": "2 Stars"},
-                    <AllowedValueInfo>{"value": 3, "display_name": "3 Stars"},
-                    <AllowedValueInfo>{"value": 4, "display_name": "4 Stars"},
-                    <AllowedValueInfo>{"value": 5, "display_name": "5 Stars"},
+                    <AllowedValueInfo>{"value": 0, "display_name": "No rating"},
+                    <AllowedValueInfo>{"value": 1, "display_name": "1 star"},
+                    <AllowedValueInfo>{"value": 2, "display_name": "2 stars"},
+                    <AllowedValueInfo>{"value": 3, "display_name": "3 stars"},
+                    <AllowedValueInfo>{"value": 4, "display_name": "4 stars"},
+                    <AllowedValueInfo>{"value": 5, "display_name": "5 stars"},
                 ),
             },
             "manufacturer_id": {
@@ -141,7 +141,7 @@ public class BaseLinkerAddInventoryProductRequestDataType inherits HashDataType 
                 "desc": "Map of `{\"<warehouse_id>\": \"<location>\"}`.",
             },
             "text_fields": {
-                "display_name": "Text Fields",
+                "display_name": "Text fields",
                 "short_desc": "Multilang text fields",
                 "type": AbstractDataProviderType::get(AutoHashOrNothingType),
                 "desc": "Multilang text fields keyed as `<field>|<lang>|<source_id>` "
@@ -183,7 +183,7 @@ public class BaseLinkerAddInventoryProductRequestDataType inherits HashDataType 
                 "desc": "List of tag names (strings) to associate with this product.",
             },
             "bundle_products": {
-                "display_name": "Bundle Products",
+                "display_name": "Bundle products",
                 "short_desc": "Products included in this bundle",
                 "type": AbstractDataProviderType::get(AutoHashOrNothingType),
                 "desc": "Map of `{\"<product_id>\": <quantity>}` where each key is the "

@@ -75,7 +75,7 @@ public class CircleMessageResponseDataType inherits HashDataType {
             },
             "chat_room_id": {
                 "type": IntOrNothingType,
-                "display_name": "Chat Room ID",
+                "display_name": "Chat room ID",
                 "short_desc": "ID of the chat room",
                 "desc": "The ID of the chat room the message was sent in",
             },

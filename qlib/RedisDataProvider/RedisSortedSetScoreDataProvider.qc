@@ -129,13 +129,13 @@ public class RedisSortedSetScoreRequestDataType inherits DataProvider::HashDataT
                 "example_value": "member1",
             },
             "min": {
-                "display_name": "Min Score",
+                "display_name": "Min score",
                 "short_desc": "Minimum score for ZCOUNT",
                 "desc": "Min score for ZCOUNT",
                 "type": AutoType,
             },
             "max": {
-                "display_name": "Max Score",
+                "display_name": "Max score",
                 "short_desc": "Maximum score for ZCOUNT",
                 "desc": "Max score for ZCOUNT",
                 "type": AutoType,

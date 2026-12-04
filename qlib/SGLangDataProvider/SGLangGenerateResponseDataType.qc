@@ -30,13 +30,13 @@ public class SGLangGenerateResponseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "text": {
-                "display_name": "Generated Text",
+                "display_name": "Generated text",
                 "desc": "The generated completion text.  When a constraint (`json_schema`, `regex`, "
                     "`ebnf`) was applied, this string is guaranteed to satisfy it.",
                 "type": AbstractDataProviderTypeMap."softstring",
             },
             "meta_info": {
-                "display_name": "Meta Info",
+                "display_name": "Meta info",
                 "desc": "Hash of generation metadata including `prompt_tokens`, `completion_tokens`, "
                     "`finish_reason`, `cached_tokens`, and (when requested) per-token log "
                     "probabilities.",

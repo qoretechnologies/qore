@@ -76,7 +76,7 @@ public class UnleashedCreditNotesDataProvider inherits UnleashedDataProviderBase
                 "desc": "Return credit notes until this date (YYYY-MM-DD)",
             },
             "modifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return credit notes modified after this date/time",

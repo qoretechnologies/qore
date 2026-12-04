@@ -388,8 +388,8 @@
           "message": "The email subject line"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.dGV4dA.display_name": {
-          "source": "Text Body",
-          "message": "Text Body"
+          "source": "Text body",
+          "message": "Text body"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.dGV4dA.short_desc": {
           "source": "Plain text body",
@@ -400,8 +400,8 @@
           "message": "Plain text version of the email body"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.aHRtbA.display_name": {
-          "source": "HTML Body",
-          "message": "HTML Body"
+          "source": "HTML body",
+          "message": "HTML body"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.aHRtbA.short_desc": {
           "source": "HTML body",
@@ -448,8 +448,8 @@
           "message": "Tags for message categorization and tracking"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZw.display_name": {
-          "source": "Enable Tracking",
-          "message": "Enable Tracking"
+          "source": "Enable tracking",
+          "message": "Enable tracking"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZw.short_desc": {
           "source": "Enable click/open tracking",
@@ -460,8 +460,8 @@
           "message": "Enable tracking for this message"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1jbGlja3M.display_name": {
-          "source": "Track Clicks",
-          "message": "Track Clicks"
+          "source": "Track clicks",
+          "message": "Track clicks"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1jbGlja3M.short_desc": {
           "source": "Track link clicks",
@@ -472,8 +472,8 @@
           "message": "Enable click tracking for this message"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1vcGVucw.display_name": {
-          "source": "Track Opens",
-          "message": "Track Opens"
+          "source": "Track opens",
+          "message": "Track opens"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1vcGVucw.short_desc": {
           "source": "Track email opens",
@@ -508,8 +508,8 @@
           "message": "Validate an email address using Mailgun's email validation API. Returns information about deliverability, risk assessment, and suggested corrections."
         },
         "app.TWFpbGd1bg.action.dmFsaWRhdGUtZW1haWw.option.YWRkcmVzcw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.TWFpbGd1bg.action.dmFsaWRhdGUtZW1haWw.option.YWRkcmVzcw.short_desc": {
           "source": "Email address to validate",
@@ -532,8 +532,8 @@
           "message": "Add a new member to a Mailgun mailing list. Supports custom variables and upsert mode."
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
-          "message": "Mailing List"
+          "source": "Mailing list",
+          "message": "Mailing list"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
           "source": "The mailing list to add the member to",
@@ -544,8 +544,8 @@
           "message": "Select the mailing list to add the member to"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.YWRkcmVzcw.display_name": {
-          "source": "Member Email",
-          "message": "Member Email"
+          "source": "Member email",
+          "message": "Member email"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.YWRkcmVzcw.short_desc": {
           "source": "Email address to add",
@@ -616,8 +616,8 @@
           "message": "Retrieve a specific member from a Mailgun mailing list by their email address."
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
-          "message": "Mailing List"
+          "source": "Mailing list",
+          "message": "Mailing list"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
           "source": "The mailing list to get the member from",
@@ -628,8 +628,8 @@
           "message": "Select the mailing list to get the member from"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.display_name": {
-          "source": "Member Email",
-          "message": "Member Email"
+          "source": "Member email",
+          "message": "Member email"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.short_desc": {
           "source": "Email address to retrieve",
@@ -652,8 +652,8 @@
           "message": "Remove a member from a Mailgun mailing list by their email address."
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
-          "message": "Mailing List"
+          "source": "Mailing list",
+          "message": "Mailing list"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
           "source": "The mailing list to remove the member from",
@@ -664,8 +664,8 @@
           "message": "Select the mailing list to remove the member from"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.display_name": {
-          "source": "Member Email",
-          "message": "Member Email"
+          "source": "Member email",
+          "message": "Member email"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.short_desc": {
           "source": "Email address to remove",
@@ -688,8 +688,8 @@
           "message": "List all members of a Mailgun mailing list with optional filtering by subscription status."
         },
         "app.TWFpbGd1bg.action.bGlzdC1tYWlsaW5nLWxpc3QtbWVtYmVycw.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
-          "message": "Mailing List"
+          "source": "Mailing list",
+          "message": "Mailing list"
         },
         "app.TWFpbGd1bg.action.bGlzdC1tYWlsaW5nLWxpc3QtbWVtYmVycw.option.bGlzdF9hZGRyZXNz.short_desc": {
           "source": "The mailing list to list members from",

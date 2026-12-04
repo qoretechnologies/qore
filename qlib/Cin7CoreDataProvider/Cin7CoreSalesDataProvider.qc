@@ -53,7 +53,7 @@ public class Cin7CoreSalesDataProvider inherits Cin7CoreDataProviderBase {
                 "preselected": True,
             },
             "SaleOrderNumber": <DataProviderOptionInfo>{
-                "display_name": "Sale Order Number",
+                "display_name": "Sale order number",
                 "short_desc": "Filter by order number",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by sale order number",
@@ -78,13 +78,13 @@ public class Cin7CoreSalesDataProvider inherits Cin7CoreDataProviderBase {
                 "desc": "Filter by customer name",
             },
             "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return sales modified after this date/time",
             },
             "CreatedSince": <DataProviderOptionInfo>{
-                "display_name": "Created Since",
+                "display_name": "Created since",
                 "short_desc": "Filter by creation date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return sales created after this date/time",

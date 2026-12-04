@@ -352,8 +352,8 @@
           "message": "Calls Textract's `DetectDocumentText` API to extract the text content of a document. Synchronous PDF and TIFF inputs must have one page. Returns a list of `Block` objects (`PAGE`, `LINE`, `WORD`) with text, confidence, and bounding-box geometry.\n\n**Pass the document via one of:**\n- `document_bytes` — raw bytes (PNG / JPEG / PDF / TIFF, max 10 MB)\n- `document_path` — local file path (read and uploaded as bytes)\n- `s3_bucket` + `s3_name` — S3 object reference (also limited to 10 MB)"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
-          "message": "Document Bytes"
+          "source": "Document bytes",
+          "message": "Document bytes"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
           "source": "Raw bytes of the document (PNG / JPEG / PDF / TIFF)",
@@ -376,8 +376,8 @@
           "message": "Local file path.  The file is read and uploaded as `Bytes`.  Mutually exclusive with `document_bytes` and the `s3_*` fields."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfYnVja2V0.display_name": {
-          "source": "S3 Bucket",
-          "message": "S3 Bucket"
+          "source": "S3 bucket",
+          "message": "S3 bucket"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfYnVja2V0.short_desc": {
           "source": "S3 bucket containing the document",
@@ -388,8 +388,8 @@
           "message": "Name of the S3 bucket containing the document.  Use together with `s3_name`.  Mutually exclusive with `document_bytes` and `document_path`."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfbmFtZQ.display_name": {
-          "source": "S3 Object Name",
-          "message": "S3 Object Name"
+          "source": "S3 object name",
+          "message": "S3 object name"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfbmFtZQ.short_desc": {
           "source": "S3 object key (path within the bucket)",
@@ -400,8 +400,8 @@
           "message": "S3 object key (path within the bucket)."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfdmVyc2lvbg.display_name": {
-          "source": "S3 Object Version",
-          "message": "S3 Object Version"
+          "source": "S3 object version",
+          "message": "S3 object version"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfdmVyc2lvbg.short_desc": {
           "source": "Optional S3 object version ID",
@@ -424,8 +424,8 @@
           "message": "Calls Textract's `AnalyzeDocument` API to extract text plus structural features.  `feature_types` selects which features to extract — pass at least one of `TABLES`, `FORMS`, `SIGNATURES`, `LAYOUT`, `QUERIES`.\n\nWhen `QUERIES` is included, also pass a `queries` list — each query has a `Text` field with the question to ask."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZmVhdHVyZV90eXBlcw.display_name": {
-          "source": "Feature Types",
-          "message": "Feature Types"
+          "source": "Feature types",
+          "message": "Feature types"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZmVhdHVyZV90eXBlcw.short_desc": {
           "source": "Which structural features to extract (list)",
@@ -504,8 +504,8 @@
           "message": "Question to answer, for example `What is the invoice total?`."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
-          "message": "Document Bytes"
+          "source": "Document bytes",
+          "message": "Document bytes"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
           "source": "Raw bytes of the document (PNG / JPEG / PDF / TIFF)",
@@ -528,8 +528,8 @@
           "message": "Local file path.  The file is read and uploaded as `Bytes`."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfYnVja2V0.display_name": {
-          "source": "S3 Bucket",
-          "message": "S3 Bucket"
+          "source": "S3 bucket",
+          "message": "S3 bucket"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfYnVja2V0.short_desc": {
           "source": "S3 bucket containing the document",
@@ -540,8 +540,8 @@
           "message": "Name of the S3 bucket containing the document."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfbmFtZQ.display_name": {
-          "source": "S3 Object Name",
-          "message": "S3 Object Name"
+          "source": "S3 object name",
+          "message": "S3 object name"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfbmFtZQ.short_desc": {
           "source": "S3 object key",
@@ -552,8 +552,8 @@
           "message": "S3 object key (path within the bucket)."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfdmVyc2lvbg.display_name": {
-          "source": "S3 Object Version",
-          "message": "S3 Object Version"
+          "source": "S3 object version",
+          "message": "S3 object version"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfdmVyc2lvbg.short_desc": {
           "source": "Optional S3 object version ID",
@@ -564,8 +564,8 @@
           "message": "Optional S3 object version ID for versioned buckets."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.aHVtYW5fbG9vcF9jb25maWc.display_name": {
-          "source": "Human Review",
-          "message": "Human Review"
+          "source": "Human review",
+          "message": "Human review"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.aHVtYW5fbG9vcF9jb25maWc.short_desc": {
           "source": "Human review settings for existing Amazon A2I customers only",

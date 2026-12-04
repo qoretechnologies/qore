@@ -39,7 +39,7 @@ public class CustomerIoDeleteDeviceRequestDataType inherits HashDataType {
             },
             "device_token": {
                 "type": StringType,
-                "display_name": "Device Token",
+                "display_name": "Device token",
                 "short_desc": "The device token to remove",
                 "desc": "The device token to remove",
                 "required": True,

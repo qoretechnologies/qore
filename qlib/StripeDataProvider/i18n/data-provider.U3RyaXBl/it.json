@@ -536,7 +536,7 @@
           "message": "Recupera una singola transazione di saldo, mostrando l'importo lordo, la commissione applicata da Stripe e l'importo netto accreditato sul saldo.\n\nIl campo `source` rimanda all'evento che l'ha generata: l'addebito, il rimborso o la contestazione."
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.display_name": {
-          "source": "Balance Transaction",
+          "source": "Balance transaction",
           "message": "Transazione di saldo"
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.short_desc": {
@@ -656,7 +656,7 @@
           "message": "Recupera un account connesso, compreso il suo `requirements`: le informazioni di cui Stripe ha ancora bisogno prima che l'account possa accettare pagamenti o ricevere payout.\n\nIl controllo di `requirements.currently_due` consente a un flusso di onboarding di sapere cosa richiedere successivamente al titolare dell'account."
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Account connesso"
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.ZXhwYW5k.display_name": {
@@ -684,7 +684,7 @@
           "message": "Aggiorna un account collegato. Vengono modificati solo i campi forniti; tutto il resto viene lasciato invariato.\n\nIn questo modo un flusso di onboarding invia i dettagli richiesti da Stripe in `requirements` dell'account, come `business_profile`, `company` o `individual`."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Account connesso"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.ZW1haWw.display_name": {
@@ -2252,7 +2252,7 @@
           "message": "Fatture"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.ZGVmYXVsdF9hY2NvdW50X3RheF9pZHM.display_name": {
-          "source": "Default account tax ids",
+          "source": "Default account tax IDs",
           "message": "ID tasse conto predefinito"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.aG9zdGVkX3BheW1lbnRfbWV0aG9kX3NhdmU.display_name": {
@@ -2428,7 +2428,7 @@
           "message": "Elimina un account connesso.\n\n**Questa operazione non può essere annullata.** Stripe la consente solo per gli account creati dalla piattaforma stessa e privi di saldo residuo; un account con fondi deve prima essere liquidato."
         },
         "app.U3RyaXBl.action.ZGVsZXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Account connesso"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.display_name": {
@@ -2444,7 +2444,7 @@
           "message": "Crea un URL monouso che indirizza il titolare di un account connesso all'onboarding ospitato da Stripe, dove immette l'identità e i dati bancari richiesti da Stripe.\n\nIl link **scade pochi minuti dopo la creazione** e può essere utilizzato solo una volta, quindi crealo nel momento in cui l'utente è pronto per essere reindirizzato anziché memorizzarlo. `refresh_url` indica dove Stripe invia l'utente se è scaduto e `return_url` indica dove arriva quando ha finito."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Account connesso"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "Crea un URL monouso che consente al titolare di un account collegato di accedere alla propria dashboard Express, dove può visualizzare i bonifici e aggiornare i propri dati.\n\nFunziona solo per gli account Express. Il link ha una durata breve, quindi generarlo quando l'utente fa clic anziché in anticipo."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Account connesso"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.ZXhwYW5k.display_name": {
@@ -2608,7 +2608,7 @@
           "message": "Elenca i conti bancari e le carte di debito su cui vengono effettuati i pagamenti a un account collegato.\n\nImposta `object` su `bank_account` o `card` per visualizzare solo un tipo."
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Account connesso"
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.b2JqZWN0.display_name": {
@@ -2692,7 +2692,7 @@
           "message": "Collega un conto bancario o una carta di debito a un account collegato come destinazione dei pagamenti.\n\nFornisci un token creato dalle librerie client di Stripe anziché i numeri non elaborati del conto o della carta, in modo che i dettagli non transitino mai attraverso i tuoi sistemi. Imposta `default_for_currency` per renderla la destinazione dei pagamenti nella sua valuta."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Account connesso"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.ZXh0ZXJuYWxfYWNjb3VudA.display_name": {
@@ -2840,7 +2840,7 @@
           "message": "Elenca le persone registrate da Stripe per l'entità legale di un account connesso: amministratori, titolari, dirigenti e rappresentante.\n\nLe normative richiedono che queste persone siano identificate prima di poter inviare un payout a un account, pertanto queste sono le informazioni che un flusso di onboarding legge per verificare chi manca ancora."
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Account connesso"
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.cmVsYXRpb25zaGlw.display_name": {
@@ -2940,7 +2940,7 @@
           "message": "Aggiunge una persona all'entità legale di un account connesso e ne registra il relativo `relationship`: amministratore, titolare, dirigente o rappresentante.\n\nI dati richiesti da Stripe dipendono dal paese e dalla relazione della persona; il campo `requirements` dell'account indica ciò che è ancora in sospeso."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Account connesso"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.Zmlyc3RfbmFtZQ.display_name": {
@@ -6876,7 +6876,7 @@
           "message": "Tutte le fatture verranno emesse utilizzando le impostazioni specificate."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "Codici fiscali account"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.Y3VzdG9tX2ZpZWxkcw.display_name": {
@@ -7824,7 +7824,7 @@
           "message": "Insieme di [coppie chiave-valore](https://docs.stripe.com/api/metadata) che puoi associare a un oggetto. Può essere utile per memorizzare informazioni aggiuntive sull'oggetto in un formato strutturato. Le singole chiavi possono essere eliminate inviando loro un valore vuoto. Tutte le chiavi possono essere eliminate inviando un valore vuoto a `metadata`."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "Codici fiscali account"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {
@@ -8820,7 +8820,7 @@
           "message": "Insieme di [coppie chiave-valore](https://docs.stripe.com/api/metadata) che puoi associare a un oggetto. Può essere utile per memorizzare informazioni aggiuntive sull'oggetto in un formato strutturato. Le singole chiavi possono essere eliminate inviando loro un valore vuoto. Tutte le chiavi possono essere eliminate inviando un valore vuoto a `metadata`."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "Codici fiscali account"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {

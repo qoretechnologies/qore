@@ -53,7 +53,7 @@ public class HuggingFaceDatasetDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "lastModified": {
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "Last modification timestamp",
                 "desc": "Timestamp of the last modification",
                 "type": AbstractDataProviderTypeMap."*date",
@@ -83,7 +83,7 @@ public class HuggingFaceDatasetDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "paperswithcode_id": {
-                "display_name": "Papers With Code ID",
+                "display_name": "Papers with code ID",
                 "short_desc": "Papers With Code identifier",
                 "desc": "The Papers With Code identifier for this dataset",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -108,13 +108,13 @@ public class HuggingFaceDatasetDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."auto",
             },
             "trendingScore": {
-                "display_name": "Trending Score",
+                "display_name": "Trending score",
                 "short_desc": "Trending score",
                 "desc": "The trending score of the dataset on Hugging Face Hub",
                 "type": AbstractDataProviderTypeMap."*float",
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Timestamp when the dataset was created",
                 "type": AbstractDataProviderTypeMap."*date",

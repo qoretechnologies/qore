@@ -45,14 +45,14 @@ public class KeapEmailDataType inherits HashDataType {
             },
             "sent_to_address": {
                 "type": StringOrNothingType,
-                "display_name": "Sent To",
+                "display_name": "Sent to",
                 "short_desc": "The recipient email address",
                 "desc": "The email address the email was sent to",
                 "example_value": "customer@example.com",
             },
             "sent_from_address": {
                 "type": StringOrNothingType,
-                "display_name": "Sent From",
+                "display_name": "Sent from",
                 "short_desc": "The sender email address",
                 "desc": "The email address the email was sent from",
                 "example_value": "support@company.com",
@@ -77,7 +77,7 @@ public class KeapEmailDataType inherits HashDataType {
             },
             "html_content": {
                 "type": StringOrNothingType,
-                "display_name": "HTML Content",
+                "display_name": "HTML content",
                 "short_desc": "The email HTML content",
                 "desc": "The HTML body content of the email",
             },
@@ -89,7 +89,7 @@ public class KeapEmailDataType inherits HashDataType {
             },
             "clicked_date": {
                 "type": DateOrNothingType,
-                "display_name": "Clicked Date",
+                "display_name": "Clicked date",
                 "short_desc": "When a link was clicked",
                 "desc": "The timestamp when a link in the email was first clicked",
             },

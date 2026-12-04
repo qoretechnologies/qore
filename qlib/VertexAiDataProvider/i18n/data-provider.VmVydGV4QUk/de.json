@@ -376,7 +376,7 @@
           "message": "Gemini-Konversationsverlauf; jeder Eintrag ist ein Hash mit `role` (`user` / `model`) und `parts` (Liste von `{text: \"...\"}`-, `{inlineData: {mimeType, data}}`- oder `{functionCall: ...}`- / `{functionResponse: ...}`-Teilen)"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
+          "source": "System instruction",
           "message": "Systemanweisung"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Optionaler Systemanweisungsblock: `{parts: ({text: \"...\"},)}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.display_name": {
-          "source": "Generation Config",
+          "source": "Generation config",
           "message": "Generierungskonfiguration"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Function-Calling-Tools: Liste von `{functionDeclarations: ({name, description, parameters},)}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbENvbmZpZw.display_name": {
-          "source": "Tool Config",
+          "source": "Tool config",
           "message": "Tool-Konfiguration"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbENvbmZpZw.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Tool-Auswahlrichtlinie: `{functionCallingConfig: {mode: \"AUTO\"|\"ANY\"|\"NONE\"}}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.display_name": {
-          "source": "Safety Settings",
+          "source": "Safety settings",
           "message": "Sicherheitseinstellungen"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Sicherheitsfilter-Schwellenwerte pro Kategorie; Liste von `{category: HARM_CATEGORY_*, threshold: BLOCK_*}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y2FjaGVkQ29udGVudA.display_name": {
-          "source": "Cached Content",
+          "source": "Cached content",
           "message": "Zwischengespeicherter Inhalt"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y2FjaGVkQ29udGVudA.short_desc": {

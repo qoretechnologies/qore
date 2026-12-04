@@ -50,7 +50,7 @@ public class GoHighLevelContactDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Full Name",
+                "display_name": "Full name",
                 "short_desc": "The contact's full name",
                 "desc": "The contact's full name",
             },
@@ -134,7 +134,7 @@ public class GoHighLevelContactDataType inherits HashDataType {
             },
             "dateAdded": {
                 "type": DateOrNothingType,
-                "display_name": "Date Added",
+                "display_name": "Date added",
                 "short_desc": "Timestamp when the contact was created",
                 "desc": "Timestamp when the contact was created",
             },
@@ -146,7 +146,7 @@ public class GoHighLevelContactDataType inherits HashDataType {
             },
             "dnd": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Do Not Disturb",
+                "display_name": "Do not disturb",
                 "short_desc": "Whether the contact has do-not-disturb enabled",
                 "desc": "Whether the contact has do-not-disturb enabled",
             },

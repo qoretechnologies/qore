@@ -28,7 +28,7 @@
           "message": "構造化された `where_cond` 式または `dpql_where` 文字列のいずれかを使用してパイプラインレコードをフィルタリングします。一致するレコードは通過し、一致しないレコードは除外されます"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.display_name": {
-          "source": "Filter Expression",
+          "source": "Filter expression",
           "message": "フィルター式"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "レコードをフィルタリングするためのブール式。一致するレコードは通過し、一致しないレコードは除外されます"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.display_name": {
-          "source": "DPQL Filter",
+          "source": "DPQL filter",
           "message": "DPQLフィルター"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "各レコードから特定のフィールドを選択し、任意で名前を変更します。選択されたフィールドのみが出力に表示されます。\n\nフィールドをそのまま維持するには `name` を、名前を変更するには `new_name=old_name` を使用してください"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Field List",
+          "source": "Field list",
           "message": "フィールドリスト"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -112,7 +112,7 @@
           "message": "パイプラインを通過する各レコードから1つ以上のフィールドを削除します。削除リストに含まれていないフィールドは変更されずに通過します"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Fields to Remove",
+          "source": "Fields to remove",
           "message": "削除するフィールド"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -148,7 +148,7 @@
           "message": "検索と置換操作を適用するレコードフィールドの名前。フィールドには文字列値が含まれている必要があります。ネストされたフィールドのドット記法（例: `address.street`）をサポートします"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.display_name": {
-          "source": "Search Pattern",
+          "source": "Search pattern",
           "message": "検索パターン"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.short_desc": {
@@ -160,7 +160,7 @@
           "message": "フィールド値内で検索する文字列または正規表現パターン。正規表現モードが有効な場合、完全なQore正規表現構文をサポートします"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.display_name": {
-          "source": "Replacement String",
+          "source": "Replacement string",
           "message": "置換文字列"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "一致した箇所を置換する文字列"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.display_name": {
-          "source": "Use Regex",
+          "source": "Use regex",
           "message": "正規表現を使用"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.short_desc": {
@@ -184,7 +184,7 @@
           "message": "`True` の場合、検索パターンは正規表現として扱われます。`False` の場合、リテラル文字列として扱われます"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.display_name": {
-          "source": "Regex Options",
+          "source": "Regex options",
           "message": "正規表現オプション"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.short_desc": {
@@ -196,7 +196,7 @@
           "message": "正規表現マッチング実行時に適用する正規表現オプション名のリスト（例: `RE_Global`、`RE_Caseless`）"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.display_name": {
-          "source": "Dot Matches Newline?",
+          "source": "Dot matches newline?",
           "message": "ドットを改行に一致？"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "ドット `.` 文字が改行にも一致します"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.display_name": {
-          "source": "Extended Regex?",
+          "source": "Extended regex?",
           "message": "拡張正規表現？"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.short_desc": {
@@ -232,7 +232,7 @@
           "message": "文字の一致で完全なUnicode文字セットを対象にする"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.display_name": {
-          "source": "Ignore Case?",
+          "source": "Ignore case?",
           "message": "大文字と小文字を無視？"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "パイプラインを通過するレコード数を制限します。最初のN件のレコードが通過し、それ以降のすべてのレコードは破棄されます"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "レコード制限"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.short_desc": {
@@ -304,7 +304,7 @@
           "message": "設定された各数値フィールドについて、レコードのスライディングウィンドウ全体の実行統計を計算します。各ウィンドウがいっぱいになると、フィールドごとに1つの分析イベントを発行します。\n\n計算される統計:\n- `count`、`sum`、`avg`（平均）\n- `min_val`、`max_val`\n- `stddev`（標準偏差）、`variance`"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.short_desc": {
@@ -340,7 +340,7 @@
           "message": "設定された数値フィールドごとに単純移動平均（`SMA`）および指数移動平均（`EMA`）を計算します。入力レコードごとに現在の `SMA` および `EMA` 値を含む分析イベントを1つ発行します"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.short_desc": {
@@ -364,7 +364,7 @@
           "message": "各分析ウィンドウに蓄積するレコード数。ウィンドウ単位のプロセッサでは、ウィンドウが満杯になるとイベントが送出されます。レコード単位のプロセッサでは、スライディングウィンドウのサイズを制御します。\n\n**サイズ設定の目安**: 迅速な応答が重要なリアルタイムアラートには `20`～`50`、一般的な傾向・統計分析には `100`～`500`、安定した長期統計が必要な高頻度データには `1000` 以上を使用します。検出対象のパターンについて、少なくとも1周期全体を含められるウィンドウサイズが必要です。"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.display_name": {
-          "source": "EMA Smoothing Factor",
+          "source": "EMA smoothing factor",
           "message": "EMA平滑化係数"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.short_desc": {
@@ -388,7 +388,7 @@
           "message": "設定された各数値フィールドについて、レコードのウィンドウ全体の線形回帰トレンド分析（`slope`、`intercept`、`r_squared`、`direction`）を計算します。各ウィンドウがいっぱいになると、トレンドの方向（`rising`、`falling`、または `flat`）を含む分析イベントをフィールドごとに1つ発行します"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.short_desc": {
@@ -412,7 +412,7 @@
           "message": "各分析ウィンドウに蓄積するレコード数。ウィンドウ単位のプロセッサでは、ウィンドウが満杯になるとイベントが送出されます。レコード単位のプロセッサでは、スライディングウィンドウのサイズを制御します。\n\n**サイズ設定の目安**: 迅速な応答が重要なリアルタイムアラートには `20`～`50`、一般的な傾向・統計分析には `100`～`500`、安定した長期統計が必要な高頻度データには `1000` 以上を使用します。検出対象のパターンについて、少なくとも1周期全体を含められるウィンドウサイズが必要です。"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.display_name": {
-          "source": "Direction Threshold",
+          "source": "Direction threshold",
           "message": "方向のしきい値"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "スライディングウィンドウに対するZスコア分析を使用して、設定された各数値フィールドの異常値を検出します。入力レコードごとに、値が設定された `threshold` を超えているかどうかを示す分析イベントを1つ出力します"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.short_desc": {
@@ -460,7 +460,7 @@
           "message": "各分析ウィンドウに蓄積するレコード数。ウィンドウ単位のプロセッサでは、ウィンドウが満杯になるとイベントが送出されます。レコード単位のプロセッサでは、スライディングウィンドウのサイズを制御します。\n\n**サイズ設定の目安**: 迅速な応答が重要なリアルタイムアラートには `20`～`50`、一般的な傾向・統計分析には `100`～`500`、安定した長期統計が必要な高頻度データには `1000` 以上を使用します。検出対象のパターンについて、少なくとも1周期全体を含められるウィンドウサイズが必要です。"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.display_name": {
-          "source": "Anomaly Threshold",
+          "source": "Anomaly threshold",
           "message": "異常しきい値"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.short_desc": {
@@ -484,7 +484,7 @@
           "message": "パーセンタイル（中央値、四分位数、カスタム値）、四分位範囲（`iqr`）、歪度（データが左右どちらに偏っているか）、尖度（値が密集しているか分散しているか）を計算して、各ウィンドウ内の数値の分布を分析します。\n\nたとえば、取引金額について、50%が100ドル未満、90%が500ドル未満、25パーセンタイルと75パーセンタイルの差が200ドルであることを示すことができます。"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.short_desc": {
@@ -508,7 +508,7 @@
           "message": "各分析ウィンドウに蓄積するレコード数。ウィンドウ単位のプロセッサでは、ウィンドウが満杯になるとイベントが送出されます。レコード単位のプロセッサでは、スライディングウィンドウのサイズを制御します。\n\n**サイズ設定の目安**: 迅速な応答が重要なリアルタイムアラートには `20`～`50`、一般的な傾向・統計分析には `100`～`500`、安定した長期統計が必要な高頻度データには `1000` 以上を使用します。検出対象のパターンについて、少なくとも1周期全体を含められるウィンドウサイズが必要です。"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.display_name": {
-          "source": "Percentile Values",
+          "source": "Percentile values",
           "message": "パーセンタイル値"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.short_desc": {
@@ -532,7 +532,7 @@
           "message": "設定されたすべての数値フィールドのペア間でピアソンの積率相関係数を計算し、それらがどれほど強く連動しているかを測定します。値の範囲は `-1.0`（完全な負の相関）から `1.0`（完全な正の相関）で、`0.0` は線形関係がないことを意味します。\n\nたとえば、気温とアイスクリームの売上には強い相関があり（`0.92`）、湿度と売上には弱い相関がある（`-0.15`）ことなどを確認できます。"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "2つのフィールド間のタイムラグを考慮した相互相関を計算し、一方のフィールドの変化が一定の遅延後に他方のフィールドの変化を予測するかどうかを検出します。\n\nたとえば、マーケティング費用の急増が3期後の収益増加と相関していることなどを確認できます（`lag = 3`、`correlation = 0.85`）。"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.display_name": {
-          "source": "First Field",
+          "source": "First field",
           "message": "第1フィールド"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.short_desc": {
@@ -580,7 +580,7 @@
           "message": "相互相関分析に使用する最初の数値フィールド。ネストされたフィールドのドット記法をサポートします（例: `sensor.temperature`）"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.display_name": {
-          "source": "Second Field",
+          "source": "Second field",
           "message": "第2フィールド"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.short_desc": {
@@ -604,7 +604,7 @@
           "message": "相互相関を計算する前に累積するレコード数。\n\n**サイズ設定のガイダンス**: 基本的なラグ検出には少なくとも `50`、信頼性の高い結果を得るには `200` 以上を使用してください。ウィンドウは検出対象として想定される最大ラグの少なくとも4倍である必要があります"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.display_name": {
-          "source": "Maximum Lag",
+          "source": "Maximum lag",
           "message": "最大ラグ"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.short_desc": {
@@ -628,7 +628,7 @@
           "message": "値の範囲をビンに分割し、各ビンに含まれる値の数を数えて度数分布を作成します。`uniform`（等幅）と `quantile`（等頻度）のビン分割をサポートします。\n\nたとえば応答時間について、リクエストの 80% が 0～100ms、15% が 100～200ms で完了し、5% が 200ms を超えることを示せます。"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.short_desc": {
@@ -652,7 +652,7 @@
           "message": "各分析ウィンドウに蓄積するレコード数。ウィンドウ単位のプロセッサでは、ウィンドウが満杯になるとイベントが送出されます。レコード単位のプロセッサでは、スライディングウィンドウのサイズを制御します。\n\n**サイズ設定の目安**: 迅速な応答が重要なリアルタイムアラートには `20`～`50`、一般的な傾向・統計分析には `100`～`500`、安定した長期統計が必要な高頻度データには `1000` 以上を使用します。検出対象のパターンについて、少なくとも1周期全体を含められるウィンドウサイズが必要です。"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.display_name": {
-          "source": "Number of Bins",
+          "source": "Number of bins",
           "message": "ビン数"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.short_desc": {
@@ -664,7 +664,7 @@
           "message": "値の範囲を分割するビンの数。ビンを増やすと詳細になりますが、意味のある結果を得るにはより多くのデータが必要です。デフォルト: `10`"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.display_name": {
-          "source": "Binning Method",
+          "source": "Binning method",
           "message": "ビン分割方法"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.short_desc": {
@@ -696,7 +696,7 @@
           "message": "スライディングウィンドウの履歴を基準にして、各レコードの `rate_of_change`（1階微分）、`acceleration`（2階微分）、`percent_change` を計算します。\n\nたとえば、収益が期間あたり1,000ドルで成長しており、さらに加速している（成長率自体が増加している）ことを示すことができます。"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.short_desc": {
@@ -720,7 +720,7 @@
           "message": "各分析ウィンドウに蓄積するレコード数。ウィンドウ単位のプロセッサでは、ウィンドウが満杯になるとイベントが送出されます。レコード単位のプロセッサでは、スライディングウィンドウのサイズを制御します。\n\n**サイズ設定の目安**: 迅速な応答が重要なリアルタイムアラートには `20`～`50`、一般的な傾向・統計分析には `100`～`500`、安定した長期統計が必要な高頻度データには `1000` 以上を使用します。検出対象のパターンについて、少なくとも1周期全体を含められるウィンドウサイズが必要です。"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.display_name": {
-          "source": "Apply Smoothing",
+          "source": "Apply smoothing",
           "message": "平滑化を適用"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.short_desc": {
@@ -744,7 +744,7 @@
           "message": "指数加重移動平均（EWMA）管理図を使用してプロセスを監視し、値が通常の動作範囲外にドリフトした時期を検出します。EWMAは持続的な変化を検出しながらノイズを平滑化します。各レコードは `normal`、`upper_violation`、または `lower_violation` として分類されます。\n\nたとえば、サーバーの平均応答時間が通常の範囲を超えて徐々に増加していることを検出できます。"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.short_desc": {
@@ -768,7 +768,7 @@
           "message": "各分析ウィンドウに蓄積するレコード数。ウィンドウ単位のプロセッサでは、ウィンドウが満杯になるとイベントが送出されます。レコード単位のプロセッサでは、スライディングウィンドウのサイズを制御します。\n\n**サイズ設定の目安**: 迅速な応答が重要なリアルタイムアラートには `20`～`50`、一般的な傾向・統計分析には `100`～`500`、安定した長期統計が必要な高頻度データには `1000` 以上を使用します。検出対象のパターンについて、少なくとも1周期全体を含められるウィンドウサイズが必要です。"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.display_name": {
-          "source": "Smoothing Factor",
+          "source": "Smoothing factor",
           "message": "平滑化係数"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.short_desc": {
@@ -780,7 +780,7 @@
           "message": "EWMAが変化に反応する速さ。値が大きいほど（`1.0` に近いほど）反応が速くなりますがノイズの影響を受けやすくなり、値が小さいほど滑らかなトレンドが生成されます。\n\n**代表値**: `0.1`（低速で滑らか — 小さく持続的な変化の検出に最適）、`0.2`（標準）、`0.4`（高感度 — 生信号に近い）。`0`（含まない）から `1`（含む）の間である必要があります。デフォルト: `0.2`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.display_name": {
-          "source": "Control Limit Width",
+          "source": "Control limit width",
           "message": "管理限界幅"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.short_desc": {
@@ -792,7 +792,7 @@
           "message": "標準偏差の倍数としての管理限界の幅。値が大きいほど誤検知は少なくなりますが、実際の変化の検出は遅くなります。\n\n**代表値**: `2.0`（高感度 — 小さな変化を迅速に検出）、`3.0`（標準 — 感度と誤検知のバランスが良好）。デフォルト: `3.0`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.display_name": {
-          "source": "Target Value",
+          "source": "Target value",
           "message": "目標値"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.short_desc": {
@@ -816,7 +816,7 @@
           "message": "自己相関分析を使用してデータ内の繰り返される周期的なパターンを検出します。ユーザーが事前に指定することなく、支配的な周期を自動的に特定します。\n\nたとえば、売上データに相関 `0.85` の週間パターン（`period = 7`）があることや、温度センサーが日次（`period = 24`）と年次の両方のパターンを示していることを発見できます。"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.short_desc": {
@@ -840,7 +840,7 @@
           "message": "各分析ウィンドウに蓄積するレコード数。ウィンドウ単位のプロセッサでは、ウィンドウが満杯になるとイベントが送出されます。レコード単位のプロセッサでは、スライディングウィンドウのサイズを制御します。\n\n**サイズ設定の目安**: 迅速な応答が重要なリアルタイムアラートには `20`～`50`、一般的な傾向・統計分析には `100`～`500`、安定した長期統計が必要な高頻度データには `1000` 以上を使用します。検出対象のパターンについて、少なくとも1周期全体を含められるウィンドウサイズが必要です。"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.display_name": {
-          "source": "Maximum Period",
+          "source": "Maximum period",
           "message": "最大周期"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.short_desc": {
@@ -852,7 +852,7 @@
           "message": "検索対象の最大周期（レコード数）。`0` に設定すると自動的に `window_size / 3` が使用されます。ウィンドウサイズは予想される最大周期の3倍以上である必要があります。デフォルト: `0`（自動）"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.display_name": {
-          "source": "Minimum Correlation",
+          "source": "Minimum correlation",
           "message": "最小相関"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.short_desc": {
@@ -876,7 +876,7 @@
           "message": "1つ以上のフィールド値でレコードをグループ化し、グループごとに集計関数を計算します。フラッシュ時に、グループフィールド値と計算された集計値を含む出力レコードをグループごとに1つ出力します。\n\nサポートされている集計関数: `count()`、`sum(field)`、`avg(field)`、`min(field)`、`max(field)`、`first(field)`、`last(field)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
-          "source": "Aggregate Expressions",
+          "source": "Aggregate expressions",
           "message": "集計式"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.short_desc": {
@@ -888,7 +888,7 @@
           "message": "`name=op(field)` または `op(field)` の形式のカンマ区切り集計式。\n\nサポートされている演算: `count()`、`sum(field)`、`avg(field)`、`min(field)`、`max(field)`、`first(field)`、`last(field)`。\n\n出力フィールド名のデフォルトは `op_field`（`count()` の場合は `count`）です。例: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
-          "source": "Group By Fields",
+          "source": "Group by fields",
           "message": "グループ化フィールド"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.short_desc": {
