@@ -8,7 +8,7 @@
           "message": "Una conexión con Google Vertex AI para acceso a modelos generativos mediante puntos finales REST regionales. La autenticación se realiza mediante Credenciales Predeterminadas de Aplicación o un archivo de clave JSON de cuenta de servicio explícita."
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Google Vertex AI Connection",
+          "source": "Google Vertex AI connection",
           "message": "Conexión de Google Vertex AI"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {

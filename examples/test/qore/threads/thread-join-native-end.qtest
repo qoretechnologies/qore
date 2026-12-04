@@ -1,0 +1,86 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - native thread-local destructors and native thread joins after a thread releases its TID
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ThreadJoinNativeEndTest
+
+#! thread_join() returns when a thread has released its TID, before the native end of the thread (#5578)
+/** After a background thread has released its TID, its native thread-local destructors run when its thread function
+    returns, and the library joins the native thread; the process's background thread count (which the normal end of
+    the process waits for) counts the thread until then.  A debug build of the library holds one thread in a
+    thread-local destructor (dbg_hold_next_thread_tls_exit()): thread_join() reports that thread as terminated, it is
+    neither listed nor counted by num_threads(), and the library still counts it until it is released.
+
+    The waits are condition waits whose timeouts only bound a failure.
+*/
+class ThreadJoinNativeEndTest inherits QUnit::Test {
+    constructor() : Test("thread_join() and the native end of a thread", "1.0") {
+        addTestCase("thread_join() of a thread held at its native end", \testJoinBeforeNativeEnd());
+        addTestCase("a waiting thread_join() returns before the native end of the thread", \testWaitingJoin());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold of a thread's native end exists in debug builds of the library only");
+        }
+        # the threads of earlier test cases have ended natively
+        assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 30000), "no background thread is counted");
+    }
+
+    #! the thread has released its TID and is held at its native end when thread_join() is called
+    testJoinBeforeNativeEnd() {
+        int base = num_threads();
+        # the release runs last: a hold that is still armed is disarmed first, as arming sets the release flag back
+        on_exit call_function("dbg_release_thread_finish_hold");
+        on_exit call_function("dbg_hold_next_thread_tls_exit", 0);
+        # the next thread that ends is held in a thread-local destructor, after its thread function has returned
+        call_function("dbg_hold_next_thread_tls_exit", 60000);
+        int tid = background sub () {}();
+        assertTrue(call_function("dbg_wait_thread_finish_held", 30000), "the thread is held at its native end");
+
+        # a negative limit only checks; a join that waited for the native end would time out or wait for the hold
+        assertTrue(thread_join(tid, -1), "the held thread has terminated for thread_join()");
+        assertTrue(thread_join(tid, 30s), "thread_join() with a limit returns for the held thread");
+        assertTrue(thread_join(tid), "thread_join() without a limit returns for the held thread");
+        assertEq(0, (select thread_list(), $1 == tid).size(), "the held thread is not listed");
+        assertEq(base, num_threads(), "the held thread is not counted by num_threads()");
+        checkHeldCounted();
+    }
+
+    #! thread_join() is waiting when the thread ends; it returns with the thread held at its native end
+    testWaitingJoin() {
+        int base = num_threads();
+        on_exit call_function("dbg_release_thread_finish_hold");
+        on_exit call_function("dbg_hold_next_thread_tls_exit", 0);
+        call_function("dbg_hold_next_thread_tls_exit", 60000);
+        int joiner = gettid();
+        bool saw_wait;
+        # the thread ends once the main thread waits in thread_join(); a joiner that waits holds its lock until the
+        # condition wait releases it, and the thread's release takes that lock to wake it, so no wakeup is lost
+        int tid = background sub () {
+            saw_wait = call_function("dbg_wait_for_cancellable_wait", joiner, 30000);
+        }();
+        assertTrue(thread_join(tid, 30s), "the waiting thread_join() returns before the native end of the thread");
+        assertTrue(saw_wait, "thread_join() was waiting when the thread ended");
+        assertTrue(call_function("dbg_wait_thread_finish_held", 30000), "the thread is held at its native end");
+        assertEq(base, num_threads(), "the held thread is not counted by num_threads()");
+        checkHeldCounted();
+    }
+
+    #! the held thread is still counted by the library; once released, the count falls when it has ended natively
+    private checkHeldCounted() {
+        # the thread is held, so the count cannot fall to 0 within the wait: the wait only bounds the check
+        assertFalse(call_function("dbg_wait_thread_counter_at_most", 0, 1),
+            "the library counts the held thread until its native end");
+        call_function("dbg_release_thread_finish_hold");
+        assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 30000),
+            "the count is released once the thread has ended natively");
+    }
+}

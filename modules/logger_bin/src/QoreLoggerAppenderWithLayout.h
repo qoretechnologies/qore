@@ -72,9 +72,9 @@ protected:
     std::atomic<bool> host_info{false};
 
     using QoreLoggerAppender::derefIntern;
-    DLLLOCAL virtual void derefIntern(ExceptionSink* xsink);
+    DLLLOCAL virtual void derefIntern(ExceptionSink* xsink) override;
 
-    DLLLOCAL virtual void takeRefsLocked() {
+    DLLLOCAL virtual void takeRefsLocked() override {
         if (layout) {
             layout->ref();
         }

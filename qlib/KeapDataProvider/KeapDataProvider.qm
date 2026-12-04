@@ -98,7 +98,7 @@ module KeapDataProvider {
                     "example_value": "john@example.com",
                 },
                 "given_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Contact first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -106,7 +106,7 @@ module KeapDataProvider {
                     "example_value": "John",
                 },
                 "family_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Contact last name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -127,7 +127,7 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "job_title": <ActionOptionInfo>{
-                    "display_name": "Job Title",
+                    "display_name": "Job title",
                     "short_desc": "Contact job title",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -191,7 +191,7 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "time_zone": <ActionOptionInfo>{
-                    "display_name": "Time Zone",
+                    "display_name": "Time zone",
                     "short_desc": "Contact time zone",
                     "type": AbstractDataProviderTypeMap."*string",
                     "example_value": "US/Eastern",
@@ -226,13 +226,13 @@ module KeapDataProvider {
                     "desc": "The contact's email address",
                 },
                 "given_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Contact first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                 },
                 "family_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Contact last name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -249,7 +249,7 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "job_title": <ActionOptionInfo>{
-                    "display_name": "Job Title",
+                    "display_name": "Job title",
                     "short_desc": "Contact job title",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -291,7 +291,7 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "time_zone": <ActionOptionInfo>{
-                    "display_name": "Time Zone",
+                    "display_name": "Time zone",
                     "short_desc": "Contact time zone",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -376,18 +376,18 @@ module KeapDataProvider {
                     "preselected": True,
                 },
                 "given_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Filter by first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                 },
                 "family_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Filter by last name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "order_by": <ActionOptionInfo>{
-                    "display_name": "Order By",
+                    "display_name": "Order by",
                     "short_desc": "Sort field",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -443,7 +443,7 @@ module KeapDataProvider {
             "output_type": new KeapCompanyDataType(),
             "options": {
                 "company_name": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Name of the company",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -491,7 +491,7 @@ module KeapDataProvider {
                     "ref_data": "companies",
                 },
                 "company_name": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Name of the company",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -556,13 +556,13 @@ module KeapDataProvider {
                     "ref_data": "companies",
                 },
                 "company_name": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Filter by company name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                 },
                 "order_by": <ActionOptionInfo>{
-                    "display_name": "Order By",
+                    "display_name": "Order by",
                     "short_desc": "Sort field",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -773,7 +773,7 @@ module KeapDataProvider {
                     "ref_data": "stages",
                 },
                 "order_by": <ActionOptionInfo>{
-                    "display_name": "Order By",
+                    "display_name": "Order by",
                     "short_desc": "Sort field",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -845,7 +845,7 @@ module KeapDataProvider {
                     "example_value": "New Order",
                 },
                 "order_items": <ActionOptionInfo>{
-                    "display_name": "Order Items",
+                    "display_name": "Order items",
                     "short_desc": "Items in the order",
                     "type": AbstractDataProviderTypeMap."list",
                     "required": True,
@@ -895,7 +895,7 @@ module KeapDataProvider {
                     "preselected": True,
                 },
                 "order_by": <ActionOptionInfo>{
-                    "display_name": "Order By",
+                    "display_name": "Order by",
                     "short_desc": "Sort field",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1451,7 +1451,7 @@ module KeapDataProvider {
                     "ref_data": "users",
                 },
                 "order_by": <ActionOptionInfo>{
-                    "display_name": "Order By",
+                    "display_name": "Order by",
                     "short_desc": "Sort field",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1532,7 +1532,7 @@ module KeapDataProvider {
             "output_type": new KeapFileDataType(),
             "options": {
                 "file_name": <ActionOptionInfo>{
-                    "display_name": "File Name",
+                    "display_name": "File name",
                     "short_desc": "Name of the file",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1709,7 +1709,7 @@ module KeapDataProvider {
             "action_code": DPAT_FIND,
             "options": {
                 "order_by": <ActionOptionInfo>{
-                    "display_name": "Order By",
+                    "display_name": "Order by",
                     "short_desc": "Sort field",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -1744,7 +1744,7 @@ module KeapDataProvider {
             "action_code": DPAT_FIND,
             "options": {
                 "order_by": <ActionOptionInfo>{
-                    "display_name": "Order By",
+                    "display_name": "Order by",
                     "short_desc": "Sort field",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,

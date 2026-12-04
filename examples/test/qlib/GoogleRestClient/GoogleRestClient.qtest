@@ -63,6 +63,14 @@ public class Main inherits QUnit::Test {
     }
 
     connectionTest() {
+        assertEq("Google REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("grests").display_name);
+        assertEq("Google Drive REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("gdrive").display_name);
+        assertEq("Google Calendar REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("gcal").display_name);
+        assertEq("Gmail REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("gmail").display_name);
         checkModule();
         hash<auto> fake_opts = {
             "oauth2_client_id": "x",

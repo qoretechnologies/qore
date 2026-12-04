@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST ClickFunnels do zarządzania kontaktami, zamówieniami, produktami, funelami, kursami, formularzami i realizacją zleceń\n\n**Uwierzytelnianie** odbywa się przez OAuth2 z aplikacją platformy ClickFunnels, który ustawia URL API na autoryzowany przez Ciebie obszar roboczy, lub, jako rozwiązanie zapasowe, przez **token API** z subdomeną Twojego zespołu."
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "ClickFunnels REST Connection",
+          "source": "ClickFunnels REST connection",
           "message": "Połączenie REST ClickFunnels"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

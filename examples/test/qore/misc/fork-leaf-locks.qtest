@@ -59,12 +59,12 @@ class ForkLeafLocksTest inherits QUnit::Test {
         const OtherLeafLocks = (
             "aot_deferred_types", "aot_method_dispatch_reclaim", "aot_pending_constants", "aot_regex_cache",
             "app_registry", "async_io_logger", "breakpoints", "builtin_locations", "cipher_cache", "class_ids",
-            "complex_types", "constant_value_locks", "dbg_detached_async_io_sockets", "dbi_objects", "encodings",
-            "external_thread_reaper", "external_types", "jit_bg_queue", "jit_cache", "left_programs", "module_options",
-            "node_watches", "opaque_target_shards", "parse_options_values", "program_cleanup", "program_registry",
-            "program_thread_containers", "quic_test_settings", "quic_ticket_cache", "sandbox_binary_charges",
-            "scan_wait_notify", "scan_waits", "thread_local_vars", "tpd_live_count", "u_tld_seq",
-            "utc_offset_zones", "watchdog"
+            "complex_types", "constant_value_locks", "dbg_detached_async_io_sockets", "dbg_fast_release_hold",
+            "dbi_objects", "encodings", "external_thread_reaper", "external_types", "hazard_wait", "jit_bg_queue",
+            "jit_cache", "left_programs", "module_options", "node_watches", "opaque_target_shards",
+            "parse_options_values", "program_cleanup", "program_registry", "program_thread_containers",
+            "quic_test_settings", "quic_ticket_cache", "sandbox_binary_charges", "scan_done_wait", "scan_wait_notify",
+            "scan_waits", "thread_local_vars", "tpd_live_count", "u_tld_seq", "utc_offset_zones", "watchdog"
         );
 
         #! the source of the generic declaration whose caches the child uses

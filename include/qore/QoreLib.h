@@ -33,6 +33,11 @@
 
 #define _QORE_QORELIB_H
 
+#include <qore/AbstractQoreNode.h>
+#include <qore/QoreValue.h>
+
+class QoreString;
+
 #include <string>
 
 #include <qore/common.h>
@@ -175,6 +180,50 @@ typedef std::vector<int> sig_vec_t;
 #define QCF_OWN_PROGRAM_STATE      (1 << 12) //!< code changes or reads only the state that the Program running it keeps for the current thread, so module code running in its own Program checks its functional domain without the restrictions it inherits from its caller
 #define QCF_CURRENT_THREAD_ONLY    (1 << 13) //!< code affects or reads only the calling thread (it waits, yields, or reads the thread's own state), so module code running in its own Program checks its functional domain without the restrictions it inherits from its caller
 #define QCF_MODULE_OWNED           (1 << 14) //!< code runs code passed to it asynchronously or with thread cancellation deferred, or acts on timers; module code running in its own Program for a caller with restrictions checks its functional domain without them, and the variant accepts only code of a Program that allows what the caller may not, and timers created for the same application
+#define QCF_NO_PARTIAL_ARGS        (1 << 15) //!< a call that gives some but not all of the variant's parameters without a default value does not match the variant (see below)
+
+//! QCF_NO_PARTIAL_ARGS is available
+/** @par QCF_NO_PARTIAL_ARGS
+    A builtin variant with this flag is not a candidate for a call that gives some, but not all, of the parameters of
+    the variant that have no default value: a parameter after the last argument is otherwise given no value, so a
+    call with fewer arguments can match a variant whose missing parameters accept no value, and win over a variant
+    with as many parameters as the call has arguments.  A call with no arguments still matches the variant (each
+    parameter is given no value), as does one that gives all of them; an argument given explicitly as @ref NOTHING
+    counts as given (but a call whose only argument is the literal @ref NOTHING is parsed as a call without
+    arguments).  The flag is checked by the parse-time and run-time variant searches, which never choose the
+    variant for such a call, and when a variant chosen explicitly by the caller (reflection, the explicit-variant calls of
+    the C++ API) is called.  An AOT module compiled before a variant had the flag keeps the variants its calls were
+    bound to; it is to be compiled again.  Modules that map methods of another language, whose
+    parameters accept no value to pass a null, set it so that a call with fewer arguments is not taken as a call of an
+    overload with more parameters (qore#7990)
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_QCF_NO_PARTIAL_ARGS 1
+
+#define QCF_CONDITIONAL_ACCESS     (1 << 16) //!< the module of the builtin method variant decides when it is called whether it can be called (see below)
+
+//! QCF_CONDITIONAL_ACCESS is available
+/** @par QCF_CONDITIONAL_ACCESS
+    A builtin method or constructor variant with this flag, of a class whose module registered a check with
+    QoreClass::setVariantCallableCheck(), is not selected by the run-time variant search while the check says that it
+    cannot be called: the search takes the next-best variant that matches the call instead.  If no other variant
+    matches, the best of the variants skipped this way is called, so that its module raises its own error.  The check
+    runs for each run-time search, so a variant that becomes callable (a module that opens access to it at run time)
+    is selected again by the same call site.  The parse-time searches do not commit a call to a variant with the flag:
+    the call is resolved at run time.  A call that no variant matches, of a method with a variant with the flag (in
+    its class or a parent class), is searched twice before its error is raised.  The flag is not part of the class
+    signature, and AOT files do not store it; an AOT module compiled before a variant had the flag keeps the variants
+    its calls were bound to, and is to be compiled again.
+    Only the external builtin variants of a class (QoreClass::addMethod(), addConstMethod(), addStaticMethod() and
+    addConstructor() with a \c ptr argument) are checked; a variant with the flag of a class without a check is always
+    callable.  Modules that map members of another language whose access depends on the run-time state of the other
+    language set it, so that a member that cannot be called does not take a call that another member can take
+    (qore#8285)
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_QCF_CONDITIONAL_ACCESS 1
 
 // composite flags
 
@@ -903,6 +952,8 @@ DLLEXPORT void parse_set_time_zone(const char* zone);
 DLLEXPORT int qore_usleep(int64 usecs);
 
 //! this function will cause garbage collection to be disabled
+/** @note call it before qore_init(): Qore::Option::HAVE_DETERMINISTIC_GC is set when the library is initialized
+*/
 DLLEXPORT void qore_disable_gc();
 
 //! returns true if garbage collection is enabled, false if not
@@ -1131,9 +1182,20 @@ DLLEXPORT int q_set_thread_var_value(int frame, const char* name, const QoreValu
     whose bytes you need at the same time.
 */
 //! returns the pointer and size for string or binary data (return 0); no change for other data (return -1)
+/** @warning the bytes of a short string held inline in \a data (a string of up to 6 bytes stored in the value itself,
+    with no string object) are copied into a single thread-local buffer, which the next call of this function in the
+    same thread overwrites: \a ptr may be used only until then.  A caller that needs the bytes of more than one value
+    at a time (for example two arguments of a function, or the frames of a message that are all read before they are
+    used) must use q_get_data(const QoreValue&, const char*&, size_t&, std::string&) with storage of its own for each
+    value (qore#8219)
+*/
 DLLEXPORT int q_get_data(const QoreValue& data, const char*& ptr, size_t& len);
 
-//! returns the pointer and size for string or binary data; string_storage backs inline short-string data
+//! returns the pointer and size for string or binary data (return 0); no change for other data (return -1)
+/** The bytes of a short string held inline in \a data are copied into \a string_storage, which then backs \a ptr;
+    \a ptr stays valid as long as \a data and \a string_storage are alive and unchanged.  Use a separate storage
+    string for each value whose bytes are used at the same time (qore#8219)
+*/
 DLLEXPORT int q_get_data(const QoreValue& data, const char*& ptr, size_t& len, std::string& string_storage);
 
 //! returns a list<string> of parse option strings for the given bitfield; a Qore-language exception is raised for invalid values

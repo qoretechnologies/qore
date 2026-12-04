@@ -187,7 +187,7 @@ public class LinkedInPostMediaDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "alt_text": {
-                "display_name": "Alt Text",
+                "display_name": "Alt text",
                 "short_desc": "The alternative text for screen readers",
                 "desc": "The alternative text for screen readers",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -210,7 +210,7 @@ public class LinkedInPostMultiImageEntryDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "alt_text": {
-                "display_name": "Alt Text",
+                "display_name": "Alt text",
                 "short_desc": "The alternative text for screen readers",
                 "desc": "The alternative text for screen readers",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -456,13 +456,13 @@ public class LinkedInUserInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "given_name": {
-                "display_name": "Given Name",
+                "display_name": "Given name",
                 "short_desc": "The member's given name",
                 "desc": "The member's given name",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "family_name": {
-                "display_name": "Family Name",
+                "display_name": "Family name",
                 "short_desc": "The member's family name",
                 "desc": "The member's family name",
                 "type": AbstractDataProviderTypeMap."*string",

@@ -46,6 +46,36 @@
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreLastAttemptPollOperation.h"
 
+//! The release of a socket poll operation's claim on its socket (qore#8298)
+/** Internal: SocketPollSocketOperationBase names it as a friend, so that the public header declares no method that
+    the library keeps hidden.  The flag of the socket and the operation's ownership bit (\c set_non_block) change in
+    one transition under the socket's lock: an operation that has released its claim never clears that of a later
+    operation on the socket.
+*/
+class qore_socket_poll_claim {
+public:
+    //! releases the claim once; the caller holds the socket's lock
+    DLLLOCAL static void releaseLocked(SocketPollSocketOperationBase* b) {
+        assert(b->sock);
+        my_socket_priv* priv = my_socket_priv::getPriv(*b->sock);
+        assert(priv->m.trylock());
+        if (b->set_non_block) {
+            priv->clearNonBlock(b->non_block_direction);
+            b->set_non_block = false;
+        }
+    }
+
+    //! releaseLocked() with the socket's lock taken here; nothing for a Qore-language operation, which has no socket
+    //! of its own
+    DLLLOCAL static void release(SocketPollSocketOperationBase* b) {
+        if (!b->sock) {
+            return;
+        }
+        AutoLocker al(my_socket_priv::getPriv(*b->sock)->m);
+        releaseLocked(b);
+    }
+};
+
 class QoreEventNotifier;
 
 #include <atomic>
@@ -107,10 +137,8 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock();
-            }
             poll_state.reset();
+            qore_socket_poll_claim::release(this);
             sock->deref(xsink);
             delete this;
         }
@@ -145,9 +173,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -195,9 +221,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -353,9 +377,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -484,6 +506,22 @@ constexpr int SPS_ACCEPTING = 1;
 constexpr int SPS_ACCEPTING_SSL = 2;
 constexpr int SPS_ACCEPTED = 3;
 
+//! the refusals of the begin of a step (beginStep() of a socket poll operation; 0: the step is admitted; qore#8311)
+enum : int {
+    //! the operation has ended, or an abort is pending or runs: it is never continued again
+    QORE_POLL_BEGIN_ENDED = -1,
+    //! another caller runs a step of the operation
+    QORE_POLL_BEGIN_BUSY = -2,
+};
+
+//! the outcome bits of the end of a step (endStep() of a socket poll operation; qore#8311)
+enum : int {
+    //! the operation was marked ended while the step ran
+    QORE_POLL_STEP_ENDED = 1,
+    //! an abort waits for the step: the step's end makes it
+    QORE_POLL_STEP_ABORT = 2,
+};
+
 class SocketAcceptPollSocketOperationBase : public SocketPollOperationBase, public SocketPollOperationMembers {
 public:
     DLLLOCAL SocketAcceptPollSocketOperationBase(QoreObject* self) : SocketPollOperationBase(self) {
@@ -497,12 +535,173 @@ public:
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
         // NOTE: we do not close the socket here in any case
+        if (!sock) {
+            return;
+        }
+        // the flag and the ownership bit in one transition under the lock (qore#8298)
+        AutoLocker al(sock->priv->m);
         if (set_non_block_accept) {
-            set_non_block_accept = false;
-            AutoLocker al(sock->priv->m);
-            sock->priv->clearNonBlockAccept();
+            releaseAcceptClaimLocked();
             state = SPS_NONE;
         }
+    }
+
+    //! Releases the operation's claim on the listening socket once; the caller holds the socket's lock
+    /** The socket's accept flag and the operation's ownership bit change in one transition, so that an operation that
+        has released its claim never clears that of a later operation on the socket (qore#8298)
+    */
+    DLLLOCAL void releaseAcceptClaimLocked() {
+        if (set_non_block_accept) {
+            sock->priv->clearNonBlockAccept();
+            set_non_block_accept = false;
+        }
+    }
+
+    //! releases the claim if the operation has ended (an error, or its goal reached), deciding under the socket's lock;
+    //! marks an operation that ended with an error (see qore_socket_poll_op_release_claim_if_ended(); qore#8298)
+    DLLLOCAL void releaseClaimIfEnded(bool error) {
+        if (!sock) {
+            return;
+        }
+        AutoLocker al(sock->priv->m);
+        // a step that runs in another thread decides for itself, and a pending abort disposes of the claim
+        if (step_active || abort_pending || (!error && !goalReached())) {
+            return;
+        }
+        releaseAcceptClaimLocked();
+        if (error) {
+            ended_with_error = true;
+        }
+    }
+
+    //! begins a step under the socket's lock (see qore_socket_poll_socket_operation_base_ops::beginStepImpl();
+    //! qore#8298)
+    DLLLOCAL int beginStep(ExceptionSink* xsink) {
+        if (!sock) {
+            return 0;
+        }
+        AutoLocker al(sock->priv->m);
+        if (ended_with_error || abort_pending) {
+            raiseEnded(xsink);
+            return QORE_POLL_BEGIN_ENDED;
+        }
+        if (step_active) {
+            raiseStepActive(xsink);
+            return QORE_POLL_BEGIN_BUSY;
+        }
+        step_active = true;
+        return 0;
+    }
+
+    //! checks under the socket's lock whether the accept operation was marked ended after step admission (qore#8311)
+    DLLLOCAL int checkEnded(ExceptionSink* xsink) {
+        if (!sock) {
+            return 0;
+        }
+        AutoLocker al(sock->priv->m);
+        if (ended_with_error || abort_pending) {
+            raiseEnded(xsink);
+            return -1;
+        }
+        return 0;
+    }
+
+    //! ends a step under the socket's lock: an accept releases its claim when its step ends it or when
+    //! endWithError() marked it ended while the step was active, unless an abort waits for the step, which releases
+    //! it; returns the QORE_POLL_STEP_* outcome bits (qore#8298, qore#8311)
+    DLLLOCAL int endStep(bool error) {
+        if (!sock) {
+            return 0;
+        }
+        AutoLocker al(sock->priv->m);
+        step_active = false;
+        int outcome = 0;
+        if (error) {
+            ended_with_error = true;
+            if (!abort_pending) {
+                releaseAcceptClaimLocked();
+            }
+        } else if (ended_with_error) {
+            if (!abort_pending) {
+                releaseAcceptClaimLocked();
+            }
+            outcome |= QORE_POLL_STEP_ENDED;
+        } else if (!abort_pending && goalReached()) {
+            releaseAcceptClaimLocked();
+        }
+        if (abort_pending) {
+            outcome |= QORE_POLL_STEP_ABORT;
+        }
+        return outcome;
+    }
+
+    //! takes an abort for the shared abort entry: returns a QORE_POLL_ABORT_* outcome (see
+    //! qore_socket_poll_socket_operation_base_ops::requestAbortImpl(); qore#8311)
+    DLLLOCAL int requestAbort() {
+        if (!sock) {
+            return QORE_POLL_ABORT_NOW;
+        }
+        AutoLocker al(sock->priv->m);
+        if (abort_pending) {
+            return QORE_POLL_ABORT_COALESCED;
+        }
+        abort_pending = true;
+        return step_active ? QORE_POLL_ABORT_DEFERRED : QORE_POLL_ABORT_NOW;
+    }
+
+    //! ends an abort that requestAbort() took: the operation has ended (qore#8311)
+    DLLLOCAL void finishAbort() {
+        if (!sock) {
+            return;
+        }
+        AutoLocker al(sock->priv->m);
+        // the claim that the abort did not release is released now
+        releaseAcceptClaimLocked();
+        abort_pending = false;
+        ended_with_error = true;
+    }
+
+    //! ends the operation with an error without using the socket's descriptor; defers claim release to endStep()
+    //! if a step is currently active (qore#8298, qore#8311)
+    DLLLOCAL void endWithError() {
+        if (!sock) {
+            return;
+        }
+        AutoLocker al(sock->priv->m);
+        ended_with_error = true;
+        // an active step's end releases the claim, and a pending abort disposes of it
+        if (!step_active && !abort_pending) {
+            releaseAcceptClaimLocked();
+        }
+    }
+
+    //! releaseAcceptClaimLocked() with the socket's lock taken here
+    DLLLOCAL void releaseAcceptClaim() {
+        if (sock) {
+            AutoLocker al(sock->priv->m);
+            releaseAcceptClaimLocked();
+        }
+    }
+
+    //! true once the operation has ended with an error, whose step released its claim (see
+    //! qore_socket_poll_op_release_claim_if_ended()); with the socket's lock held (qore#8298)
+    bool ended_with_error = false;
+    //! true while a step of the operation runs (qore_socket_poll_op_continue()); with the socket's lock held
+    //! (qore#8298)
+    bool step_active = false;
+    //! true from an abort that qore_socket_poll_op_abort() took until it has ended (qore#8311)
+    bool abort_pending = false;
+
+    //! raises SOCKET-POLL-OPERATION-ENDED (qore#8298)
+    DLLLOCAL static void raiseEnded(ExceptionSink* xsink) {
+        xsink->raiseException("SOCKET-POLL-OPERATION-ENDED", "the socket poll operation has ended (with an error or "
+            "by an abort) and cannot be continued; start a new operation");
+    }
+
+    //! raises SOCKET-POLL-OPERATION-ERROR for a step made while another thread runs one (qore#8298)
+    DLLLOCAL static void raiseStepActive(ExceptionSink* xsink) {
+        xsink->raiseException("SOCKET-POLL-OPERATION-ERROR", "the socket poll operation is being continued in "
+            "another thread");
     }
 
     //! Releases the operation's claim on the listening socket when the controller completes the operation
@@ -513,11 +712,11 @@ public:
         claim can be released here whatever the order.
     */
     DLLLOCAL virtual bool handleCompletion(bool canceled, const QoreHashNode* ex_hash, ExceptionSink* xsink) override {
+        // a step that another caller runs now decides for itself when it ends (qore#8298)
         if (sock) {
             AutoLocker al(sock->priv->m);
-            if (set_non_block_accept) {
-                sock->priv->clearNonBlockAccept();
-                set_non_block_accept = false;
+            if (!step_active && !abort_pending) {
+                releaseAcceptClaimLocked();
             }
         }
         return false;
@@ -545,10 +744,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block_accept) {
-                AutoLocker al(sock->priv->m);
-                sock->priv->clearNonBlockAccept();
-            }
+            releaseAcceptClaim();
             // If an accept completed but the caller never collected the
             // socket via getOutput() (e.g. the controller was cancelled before
             // the FtpPortAcceptPollOperationPriv could extract the accepted
@@ -752,9 +948,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -851,9 +1045,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -921,9 +1113,8 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock();
-            }
+            endRateWaitOnRelease();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             if (input_stream && !need_reassign) {
                 input_stream->unassignThread(xsink);
@@ -942,6 +1133,14 @@ public:
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override;
+
+    //! True once after the response made progress while the connection's bounds are set: the controller's timeout
+    //! then bounds the time without progress, and the connection's minimum rate the progress (qore#7280)
+    DLLLOCAL virtual bool renewsTimeout() override {
+        bool rv = timeout_renewal;
+        timeout_renewal = false;
+        return rv;
+    }
 
     DLLLOCAL virtual const char* getStateImpl() const override {
         switch (ss_state) {
@@ -965,15 +1164,13 @@ public:
             input_stream_obj = nullptr;
         }
         current_chunk = nullptr;
+        endRateWaitOnRelease();
         // Notify the peer and clean up the stream through the socket's
         // async-aware reset path.
         ExceptionSink rst_xsink;
         sock->resetHttp2StreamAsync(stream_id, &rst_xsink);
         rst_xsink.clear();
-        if (set_non_block) {
-            sock->clearNonBlock();
-            set_non_block = false;
-        }
+        qore_socket_poll_claim::release(this);
         SocketPollSocketOperationBase::abort(xsink);
     }
 
@@ -1000,6 +1197,29 @@ private:
     bool need_reassign = true;
     int stream_fd = -1;
     SimpleRefHolder<BinaryNode> current_chunk;
+    //! true while the operation is registered with the session as a send that waits for the client (qore#7280)
+    bool rate_waiting = false;
+    //! set when the response made progress, for renewsTimeout()
+    bool timeout_renewal = false;
+    //! the progress of the response at the last check: the bytes of the stream that nghttp2 has taken within the
+    //! client's credit, and the bytes read from the InputStream
+    uint64_t last_progress = 0;
+
+    //! Applies the connection's bounds to a poll for the client: returns @p rv, or nullptr after ending the response
+    //! for the connection's minimum rate (qore#7280)
+    DLLLOCAL QoreHashNode* waitForClient(QoreHashNode* rv, Http2Session& session, ExceptionSink* xsink);
+    //! Ends the operation's wait for the client; returns true if the connection was found below its minimum rate
+    //! while the operation waited
+    DLLLOCAL bool endClientWait(Http2Session& session);
+    //! Ends the connection's other bodies that a verdict of this operation ended and whose end is not buffered yet,
+    //! and sends their RST_STREAM frames; raises no error (qore#7280)
+    DLLLOCAL void endRateEndedBodies(Http2Session& session);
+    //! Resets the stream and raises STREAM-SEND-TIMEOUT for the connection's minimum rate
+    DLLLOCAL void endForRate(Http2Session& session, ExceptionSink* xsink);
+    //! Ends the operation's wait for the client without a verdict when it is aborted or released
+    DLLLOCAL void endRateWaitOnRelease();
+    //! Records the response's progress for renewsTimeout() while the connection's bounds are set
+    DLLLOCAL void checkProgress(Http2Session& session);
 
     DLLLOCAL virtual bool abortNeedsClose() const override { return true; }
 };
@@ -1026,9 +1246,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -1084,9 +1302,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -1205,9 +1421,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock(NB_SEND);
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             if (input_stream && !need_reassign) {
                 input_stream->unassignThread(xsink);
@@ -1301,9 +1515,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock(NB_SEND);
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             if (input_stream && !need_reassign) {
                 input_stream->unassignThread(xsink);
@@ -1399,9 +1611,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock(NB_RECV);
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             if (output_stream && !need_reassign) {
                 output_stream->unassignThread(xsink);
@@ -1572,9 +1782,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             if (input_stream && !need_reassign) {
                 input_stream->unassignThread(xsink);
@@ -1685,9 +1893,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -1852,9 +2058,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                sock->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -1995,10 +2199,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                AutoLocker al(sock->priv->m);
-                sock->priv->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             // the attempts' sessions refer to the socket, which can be released below; the peers are told
             releaseAttempts();
@@ -2094,10 +2295,7 @@ public:
                 sock->priv->socket->priv->removeQuicSession(quic_session->getSessionId());
                 resetSession();
             }
-            if (set_non_block) {
-                sock->priv->clearNonBlock();
-                set_non_block = false;
-            }
+            qore_socket_poll_claim::releaseLocked(this);
         }
         // Close the dedicated client UDP socket to prevent fd leak.
         // Must be called outside the socket lock — closeIo() acquires it.
@@ -2403,10 +2601,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                AutoLocker al(sock->priv->m);
-                sock->priv->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -2481,10 +2676,7 @@ public:
         }
         sessions_.clear();
         cached_stream_.reset();
-        if (set_non_block) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
-        }
+        qore_socket_poll_claim::releaseLocked(this);
     }
 
     //! Maximum concurrent QUIC sessions per server socket.
@@ -2666,10 +2858,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (set_non_block) {
-                AutoLocker al(sock->priv->m);
-                sock->priv->clearNonBlock();
-            }
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -2689,10 +2878,7 @@ public:
         AutoLocker al(sock->priv->m);
         // Release session reference to allow cleanup if the socket is closed
         quic_session.reset();
-        if (set_non_block) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
-        }
+        qore_socket_poll_claim::releaseLocked(this);
     }
 
 private:
@@ -2794,6 +2980,7 @@ public:
                 input_stream_obj->deref(xsink);
                 input_stream_obj = nullptr;
             }
+            endRateWaitOnRelease();
             // If destroyed without abort() (e.g. owner cancellation), clean up
             // the stream and clear non-block tracking
             if (quic_session && ss_state != QCS_SS::DONE) {
@@ -2801,13 +2988,9 @@ public:
                 qore_socket_object_private(sock).cancelQuicStreamAsync(session_id, stream_id, &cancel_xsink);
                 cancel_xsink.clear();
             }
-            if (quic_session || set_non_block) {
-                quic_session.reset();
-                if (set_non_block) {
-                    AutoLocker al(sock->priv->m);
-                    sock->priv->clearNonBlock();
-                }
-            }
+            quic_session.reset();
+            // set_non_block is tested under the socket's lock (qore#8298)
+            qore_socket_poll_claim::release(this);
             sock->deref(xsink);
             delete this;
         }
@@ -2820,6 +3003,14 @@ public:
     DLLLOCAL virtual const char* getStateImpl() const override;
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override;
 
+    //! True once after the response made progress while the connection's bounds are set: the controller's timeout
+    //! then bounds the time without progress, and the connection's minimum rate the progress (qore#7280)
+    DLLLOCAL virtual bool renewsTimeout() override {
+        bool rv = timeout_renewal;
+        timeout_renewal = false;
+        return rv;
+    }
+
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
         // Release InputStream thread affinity and references
         if (input_stream && !need_reassign) {
@@ -2831,6 +3022,7 @@ public:
             input_stream_obj = nullptr;
         }
         current_chunk = nullptr;
+        endRateWaitOnRelease();
         // Cancel the stream through the socket's async-aware cancellation path.
         if (quic_session) {
             ExceptionSink cancel_xsink;
@@ -2840,10 +3032,7 @@ public:
         }
         {
             AutoLocker al(sock->priv->m);
-            if (set_non_block) {
-                sock->priv->clearNonBlock();
-                set_non_block = false;
-            }
+            qore_socket_poll_claim::releaseLocked(this);
         }
     }
 
@@ -2866,6 +3055,29 @@ private:
     bool need_reassign = true;
     int stream_fd = -1;
     SimpleRefHolder<BinaryNode> current_chunk;
+    //! the bytes read from the InputStream
+    uint64_t bytes_read = 0;
+    //! true while the operation is registered with the session as a send that waits for the client (qore#7280)
+    bool rate_waiting = false;
+    //! set when the response made progress, for renewsTimeout()
+    bool timeout_renewal = false;
+    //! the progress of the response at the last check: the bytes of the stream that the client has acknowledged and
+    //! the bytes read from the InputStream
+    uint64_t last_progress = 0;
+
+    //! Applies the connection's bounds to a poll for the client: returns @p rv, or nullptr after ending the response
+    //! for the connection's minimum rate (qore#7280); called with the socket's lock held, on the I/O thread
+    DLLLOCAL QoreHashNode* waitForClient(QoreHashNode* rv, ExceptionSink* xsink);
+    //! Ends the operation's wait for the client; returns true if the connection was found below its minimum rate
+    //! while the operation waited; called on the I/O thread
+    DLLLOCAL bool endClientWait();
+    //! Cancels the stream and raises STREAM-SEND-TIMEOUT for the connection's minimum rate; called with the socket's
+    //! lock held
+    DLLLOCAL void endForRate(ExceptionSink* xsink);
+    //! Ends the operation's wait for the client without a verdict when it is aborted or released
+    DLLLOCAL void endRateWaitOnRelease();
+    //! Records the response's progress for renewsTimeout() while the connection's bounds are set
+    DLLLOCAL void checkProgress();
 
     //! Stored remote peer address for sendto()
     struct sockaddr_storage peer_addr_{};

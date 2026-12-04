@@ -9,11 +9,11 @@ public class StabilityAiArtifactType inherits HashDataType {
         const Fields = {
             "data": {"display_name": "Media Bytes", "desc": "Decoded image, audio, or GLB bytes.",
                 "type": AbstractDataProviderTypeMap."binary", "required": True},
-            "content_type": {"display_name": "Content Type", "desc": "Verified MIME type of the media bytes.",
+            "content_type": {"display_name": "Content type", "desc": "Verified MIME type of the media bytes.",
                 "type": AbstractDataProviderTypeMap."string", "required": True},
             "seed": {"display_name": "Seed", "desc": "Seed reported by the service, including zero.",
                 "type": AbstractDataProviderTypeMap."*int"},
-            "finish_reason": {"display_name": "Finish Reason", "desc": "Service completion or safety result.",
+            "finish_reason": {"display_name": "Finish reason", "desc": "Service completion or safety result.",
                 "type": AbstractDataProviderTypeMap."*string"},
         };
     }
@@ -37,7 +37,7 @@ public class StabilityAiMediaType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string"},
             "artifacts": {"display_name": "Artifacts", "desc": "Completed media artifacts in service order.",
                 "type": StabilityAiArtifacts},
-            "retry_after": {"display_name": "Retry After", "desc": "Minimum polling delay in seconds, when provided.",
+            "retry_after": {"display_name": "Retry after", "desc": "Minimum polling delay in seconds, when provided.",
                 "type": AbstractDataProviderTypeMap."*int"},
         };
     }

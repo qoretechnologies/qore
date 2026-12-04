@@ -8,7 +8,7 @@
           "message": "Připojení k [Unstructured.io](https://unstructured.io), které převádí dokumenty na data, která může využít aplikace AI.\n\nJedno připojení slouží pro obě Unstructuredovy API se stejným klíčem:\n- **Partition API**, který rozděluje PDF, soubory Office, HTML, obrázky a e-maily na typovanou stromovou strukturu prvků\n- **Platform API**, která spravuje zdrojové a cílové připojení, pracovní postupy, které je spojují, a úlohy, které je spouštějí\n\nFunguje s hostovanými i samoobslužnými nasazeními Unstructured – stejný modul, jiná adresa URL. Klíč je vydán pro jedno nasazení a zamítnut pro ostatní; když konfigurované nasazení klíč zamítne, připojení vyzkouší ostatní známá nasazení při dalším pingování a přesune se na to, které klíč přijme.\n\nAutentizace: hlavička `unstructured-api-key`, kterou ping ověřuje."
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unstructured.io Connection",
+          "source": "Unstructured.io connection",
           "message": "Připojení Unstructured.io"
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

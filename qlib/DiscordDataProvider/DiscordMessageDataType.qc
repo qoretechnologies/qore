@@ -144,7 +144,7 @@ public class DiscordMessageDataType inherits HashDataType {
                     "application",
             },
             "message_reference": {
-                "display_name": "Message Reference",
+                "display_name": "Message reference",
                 # message reference object
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Data showing the source of a crosspost, channel follow add, pin, or reply message",

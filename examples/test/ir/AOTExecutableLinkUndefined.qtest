@@ -1,0 +1,187 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the linker and the executables in child processes
+# test-platform: macos - the platform linker's checks of undefined symbols when qcc links an executable
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTExecutableLinkUndefinedTest
+
+#! An executable that qcc links does not check the undefined symbols of the shared libraries it needs, only its own
+/** The link of an executable checks no undefined symbol of a shared library (on Linux qcc passes
+    \c --allow-shlib-undefined, as the GNU linkers check them by default; the Mach-O linker does not check them), so
+    it does not load libqore's dependencies to check libqore's symbols; an undefined symbol of the executable's own
+    objects still fails the link.  The test adds its own objects and shared library to the link with a copy of the
+    build's aot-link.conf (QORE_AOT_LINK_CONF): \c dynamic_libs is appended to the command that links an executable.
+*/
+class AOTExecutableLinkUndefinedTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+
+        #! a shared library function that calls a function that no library defines
+        const DepSource = "extern int qore_test_missing_in_dep(void);\n"
+            "int qore_test_dep_function(void) { return qore_test_missing_in_dep(); }\n";
+        #! an object that needs the shared library
+        const UserSource = "extern int qore_test_dep_function(void);\n"
+            "int qore_test_user(void) { return qore_test_dep_function(); }\n";
+        #! an object with an undefined symbol of its own
+        const UndefinedSource = "extern int qore_test_undefined_symbol(void);\n"
+            "int qore_test_undefined_user(void) { return qore_test_undefined_symbol(); }\n";
+        const Script = "%modern\nprintf(\"linked: ok\\n\");\n";
+    }
+
+    constructor() : QUnit::Test("AOT executable link with undefined symbols", "1.0", \ARGV) {
+        addTestCase("a needed shared library's undefined symbol does not fail the link", \checkSharedUndefined());
+        addTestCase("an undefined symbol of the executable's own object fails the link", \checkOwnUndefined());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command and returns its output on stdout followed by that on stderr, apart from the warnings of the
+    #! module loader and the native compilation trace (ExecModeHarness::run_command()), with its exit status
+    private string run(string cmd, *reference<int> status) {
+        # macOS system shells strip inherited DYLD_* variables: give the library directory explicitly
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("LD_LIBRARY_PATH=" + quote(libdir)
+            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " " + cmd, NOTHING, "QORE_JIT_TIMING=1");
+        status = r.rc;
+        return r.out;
+    }
+
+    private static write(string path, string value) {
+        File file();
+        file.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        on_exit file.close();
+        file.write(value);
+    }
+
+    #! returns the lines of the build's link configuration, or skips the test if the build has none
+    private list<string> linkConf() {
+        foreach string path in ((libdir + "/aot-link.conf", libdir + "/qore/aot-link.conf")) {
+            if (is_file(path)) {
+                return File::readTextFile(path).split("\n");
+            }
+        }
+        testSkip("the build has no aot-link.conf");
+    }
+
+    #! returns the C++ compiler of the link configuration
+    private string linkCompiler(list<string> conf) {
+        foreach string line in (conf) {
+            if (line.startsWith("cxx=")) {
+                return line.substr(4);
+            }
+        }
+        return "c++";
+    }
+
+    #! returns the linker flags of the link configuration (the SDK of a macOS build, for example)
+    private string linkFlags(list<string> conf) {
+        foreach string line in (conf) {
+            if (line.startsWith("dynamic_libs=")) {
+                return line.substr(13);
+            }
+        }
+        return "";
+    }
+
+    #! writes a copy of the link configuration with the given words appended to dynamic_libs; returns its path
+    private string writeConf(TmpDir dir, list<string> conf, string extra) {
+        list<string> lines = ();
+        bool found;
+        foreach string line in (conf) {
+            if (line.startsWith("dynamic_libs=")) {
+                line += " " + extra;
+                found = True;
+            }
+            push lines, line;
+        }
+        if (!found) {
+            push lines, "dynamic_libs=" + extra;
+        }
+        string path = dir.path + "/aot-link.conf";
+        write(path, lines.join("\n") + "\n");
+        return path;
+    }
+
+    #! compiles a C source to an object with the link configuration's compiler
+    private string compile(string cxx, TmpDir dir, string name, string source) {
+        string src = dir.path + "/" + name + ".c";
+        write(src, source);
+        string obj = dir.path + "/" + name + ".o";
+        int status;
+        string out = run(quote(cxx) + " -x c -c -fPIC " + quote(src) + " -o " + quote(obj), \status);
+        assertEq(0, status, out);
+        return obj;
+    }
+
+    #! links the script with qcc and the given link configuration
+    private string link(TmpDir dir, *string conf, string exe, *reference<int> status) {
+        string script = dir.path + "/script.qr";
+        write(script, Script);
+        return run((conf ? "QORE_AOT_LINK_CONF=" + quote(conf) + " " : "") + quote(qcc) + " -O0 -o " + quote(exe)
+            + " " + quote(script), \status);
+    }
+
+    checkSharedUndefined() {
+        if (PlatformOS == "Windows") {
+            testSkip("the test builds an ELF or Mach-O shared library");
+        }
+        list<string> conf = linkConf();
+        string cxx = linkCompiler(conf);
+        TmpDir dir("qore-aot-link-undefined-");
+        # the control: the build's own configuration links an executable that runs
+        int status;
+        string control = dir.path + "/control";
+        string out = link(dir, NOTHING, control, \status);
+        assertEq(0, status, out);
+        assertEq("linked: ok\n", run(quote(control), \status));
+        assertEq(0, status);
+
+        string dep_src = dir.path + "/dep.c";
+        write(dep_src, DepSource);
+        bool macos = PlatformOS == "Darwin";
+        string lib = dir.path + "/libqoretestdep" + (macos ? ".dylib" : ".so");
+        # the library leaves its symbol undefined: Mach-O allows it only with dynamic_lookup
+        out = run(quote(cxx) + " -x c -fPIC " + (macos ? "-dynamiclib -undefined dynamic_lookup" : "-shared") + " "
+            + quote(dep_src) + " -o " + quote(lib) + " " + linkFlags(conf), \status);
+        assertEq(0, status, out);
+        string user = compile(cxx, dir, "user", UserSource);
+
+        string exe = dir.path + "/shared-undefined";
+        out = link(dir, writeConf(dir, conf, quote(user) + " -L" + quote(dir.path) + " -lqoretestdep"), exe, \status);
+        # the executable is not run: its library's symbol is undefined, so it cannot be loaded
+        assertEq(0, status, "the executable links: " + out);
+        assertTrue(is_file(exe), "the executable exists");
+    }
+
+    checkOwnUndefined() {
+        if (PlatformOS == "Windows") {
+            testSkip("the test adds its own object to an ELF or Mach-O link");
+        }
+        list<string> conf = linkConf();
+        string cxx = linkCompiler(conf);
+        TmpDir dir("qore-aot-link-undefined-");
+        string undefined = compile(cxx, dir, "undefined", UndefinedSource);
+
+        string exe = dir.path + "/own-undefined";
+        int status;
+        string out = link(dir, writeConf(dir, conf, quote(undefined)), exe, \status);
+        assertNeq(0, status, "the link fails: " + out);
+        assertRegex("qore_test_undefined_symbol", out, "the linker reports the executable's undefined symbol");
+        assertFalse(is_file(exe), "no executable");
+    }
+}

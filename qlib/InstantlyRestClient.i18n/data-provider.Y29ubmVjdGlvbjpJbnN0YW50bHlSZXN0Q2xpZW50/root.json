@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Instantly REST Connection",
-          "message": "Instantly REST Connection"
+          "source": "Instantly REST connection",
+          "message": "Instantly REST connection"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Instantly REST API",

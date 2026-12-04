@@ -28,7 +28,7 @@
           "message": "Зчитати дані повідомлення HL7 v2 із файлу та повернути один типізований запис для кожного сегмента."
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Шлях до файлу"
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Записати дані повідомлення HL7 v2 у файл із розібраних сегментів або простих записів сегментів. Відповідь містить вихідний `path`, кількість серіалізованих символів і кількість сегментів."
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Шлях до файлу"
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.short_desc": {

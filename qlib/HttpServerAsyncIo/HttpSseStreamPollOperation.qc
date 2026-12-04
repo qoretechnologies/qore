@@ -140,8 +140,10 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         @param msg raw bytes to send (must already be SSE-framed, e.g. \c ":hb\\n\\n")
     */
     setHeartbeat(int interval_ms, string msg = DefaultSseHeartbeatMsg) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         lockState("setHeartbeat");
-        on_exit m.unlock();
+        on_exit m_pin.unlock();
         heartbeat_ms = interval_ms;
         heartbeat_msg = msg;
     }
@@ -154,8 +156,10 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         @param cb the wake callback
     */
     setWakeCallback(*code<nothing()> cb) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         lockState("setWakeCallback");
-        on_exit m.unlock();
+        on_exit m_pin.unlock();
         wake_callback = cb;
     }
 
@@ -167,15 +171,19 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         \c SSE-CLIENT-OVERFLOW is raised.
     */
     setCloseCallback(*code<nothing()> cb) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         lockState("setCloseCallback");
-        on_exit m.unlock();
+        on_exit m_pin.unlock();
         close_callback = cb;
     }
 
     #! Returns the callback invoked when the stream is disconnected
     *code<nothing()> getCloseCallback() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         lockState("getCloseCallback");
-        on_exit m.unlock();
+        on_exit m_pin.unlock();
         return close_callback;
     }
 
@@ -185,8 +193,10 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         bound takes it itself, before it ends, and runs it on the thread that queued the data.
     */
     *code<nothing()> takeCloseCallback() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         lockState("takeCloseCallback");
-        on_exit m.unlock();
+        on_exit m_pin.unlock();
         return remove close_callback;
     }
 
@@ -197,8 +207,10 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
 
     #! Returns the current state
     string getState() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         lockState("getState");
-        on_exit m.unlock();
+        on_exit m_pin.unlock();
         return state;
     }
 
@@ -209,8 +221,10 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         before we drain the queued events.
     */
     bool goalReached() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         lockState("goalReached");
-        on_exit m.unlock();
+        on_exit m_pin.unlock();
         return state == STATE_DISCONNECTED || state == STATE_ERROR;
     }
 
@@ -218,6 +232,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
     /** @return poll info for the next poll() call, or NOTHING if complete
     */
     *hash<SocketPollInfo> continuePoll() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         AutoLock al(m);
 
         # @ref STATE_DRAINING is also live: the producer has signalled
@@ -313,6 +329,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         when pending_data was fully sent or the stream was disconnected
     */
     private *hash<SocketPollInfo> continueSend() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex qm_pin = qm;
         try {
             if (!send_op) {
                 send_op = sock.startPollSend(pending_data);
@@ -402,6 +420,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         @see @ref HttpServerAsyncIo::DefaultSseMaxBufferSize "DefaultSseMaxBufferSize"
     */
     setMaxBufferSize(int size) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex qm_pin = qm;
         if (size <= 0) {
             throw "SSE-OPTION-ERROR", sprintf("the SSE buffer bound must be > 0; got %d", size);
         }
@@ -414,18 +434,24 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         @ref HttpServerAsyncIo::DefaultSseMaxBufferSize "DefaultSseMaxBufferSize" if none was set
     */
     int getMaxBufferSize() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex qm_pin = qm;
         AutoLock al(qm);
         return max_buffer_size ?? DefaultSseMaxBufferSize;
     }
 
     #! Returns @ref True if a bound was set with @ref setMaxBufferSize()
     bool hasMaxBufferSize() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex qm_pin = qm;
         AutoLock al(qm);
         return exists max_buffer_size;
     }
 
     #! Returns the number of bytes queued for the client but not yet written to the socket
     int getQueuedBytes() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex qm_pin = qm;
         AutoLock al(qm);
         return queued_bytes;
     }
@@ -434,18 +460,25 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
     /** @param cb the callback, called with the message; exceptions that it raises are ignored
     */
     setWarningCallback(*code<nothing(string)> cb) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex qm_pin = qm;
         AutoLock al(qm);
         warning_callback = cb;
     }
 
     #! Returns @ref True if a warning callback was set with @ref setWarningCallback()
     bool hasWarningCallback() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex qm_pin = qm;
         AutoLock al(qm);
         return exists warning_callback;
     }
 
     #! Queues data unless it would take the queued data over the bound, in which case the client is dropped
     private queueIntern(string data) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        Mutex qm_pin = qm;
         int len = data.size();
         *code<nothing(string)> cb;
         int limit;
@@ -494,7 +527,7 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         try {
             # the callback is taken and the stream ended in one locked section (as abort() does)
             lockState("queueIntern");
-            on_exit m.unlock();
+            on_exit m_pin.unlock();
             end_cb = remove close_callback;
             state = STATE_DISCONNECTED;
             notifier.notify();
@@ -565,8 +598,10 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
 
     #! Returns the output of the operation
     auto getOutput() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         lockState("getOutput");
-        on_exit m.unlock();
+        on_exit m_pin.unlock();
         return {
             "sock": sock,
             "state": state,
@@ -578,15 +613,19 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
 
     #! Returns True if the client disconnected
     bool isDisconnected() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         lockState("isDisconnected");
-        on_exit m.unlock();
+        on_exit m_pin.unlock();
         return state == STATE_DISCONNECTED;
     }
 
     #! Returns the number of queued events
     int getQueueSize() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         lockState("getQueueSize");
-        on_exit m.unlock();
+        on_exit m_pin.unlock();
         return event_channel.size();
     }
 
@@ -621,8 +660,10 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         @since %Qore 3.0
     */
     close() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         lockState("close");
-        on_exit m.unlock();
+        on_exit m_pin.unlock();
         if (state == STATE_STREAMING) {
             state = STATE_DRAINING;
             notifier.notify();
@@ -631,9 +672,11 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
 
     #! Aborts the operation and closes the connection
     abort() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         {
             lockState("abort");
-            on_exit m.unlock();
+            on_exit m_pin.unlock();
             state = STATE_DISCONNECTED;
             notifier.notify();
         }
@@ -644,6 +687,7 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         }
     }
 
+    #! Takes the state lock; the caller pins it and releases it through its pin (see @ref httpasyncio_lock_pin)
     private lockState(string caller) {
         if (m.lock(StateLockTimeoutMs)) {
             throw "SSE-STREAM-LOCK-TIMEOUT", sprintf(

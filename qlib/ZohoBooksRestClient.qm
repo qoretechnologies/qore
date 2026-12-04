@@ -378,7 +378,7 @@ public class ZohoBooksRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ZohoBooksRestClient",
             "ZohoBooksRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Zoho Books REST Connection",
+            "display_name": "Zoho Books REST connection",
             "short_desc": "A connection to the Zoho Books REST API",
             "desc": "A connection to the Zoho Books REST API for accounting and invoicing",
             "cls": Class::forName("ZohoBooksRestConnection"),

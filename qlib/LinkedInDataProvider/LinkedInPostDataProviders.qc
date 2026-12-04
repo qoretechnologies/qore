@@ -256,7 +256,7 @@ public class LinkedInCreateImagePostRequestDataType inherits HashDataType {
                 "required": True,
             },
             "alt_text": {
-                "display_name": "Alt Text",
+                "display_name": "Alt text",
                 "short_desc": "The alternative text describing the image",
                 "desc": "The alternative text describing the image, used by screen readers; up to "
                     "4,086 characters, and best kept under 120",

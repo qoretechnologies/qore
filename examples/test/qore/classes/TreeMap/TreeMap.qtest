@@ -193,7 +193,7 @@ public class TreeMapTest inherits QUnit::Test {
 
     testDgc() {
         if (!HAVE_DETERMINISTIC_GC) {
-            testSkip("HAVE_DETERMINISTIC_GC is not defined");
+            testSkip("garbage collection is disabled");
         }
 
         # Test 1: Self-reference via TreeMap - object stores itself

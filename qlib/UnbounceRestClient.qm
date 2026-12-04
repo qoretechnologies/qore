@@ -244,7 +244,7 @@ public class UnbounceRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("UnbounceRestClient",
             "UnbounceRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Unbounce REST Connection",
+            "display_name": "Unbounce REST connection",
             "short_desc": "A connection to the Unbounce REST API",
             "desc": "A connection to the Unbounce REST API for landing pages, popups, sticky bars, "
                 "leads, form submissions, and A/B testing",

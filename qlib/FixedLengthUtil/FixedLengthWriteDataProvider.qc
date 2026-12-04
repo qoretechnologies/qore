@@ -60,7 +60,7 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
                 "required": True,
             },
             "date_format": <DataProviderOptionInfo>{
-                "display_name": "Date Format",
+                "display_name": "Date format",
                 "short_desc": "The default mask for date value output formatting",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The default mask for `date` value output formatting; see "

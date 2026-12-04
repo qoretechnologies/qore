@@ -8,7 +8,7 @@
           "message": "連接到 [Weaviate](https://weaviate.io) — 一個開源向量資料庫，支援混合搜尋（向量 + 關鍵字）、多租戶以及多種向量轉換模組。\n\n驗證方式：可選的 Bearer 權杖（Weaviate Cloud Services / WCD）或匿名（本機部署）。\n\n此連接使用 `weaviate://` 通訊協定進行純 HTTP，以及 `weaviates://` 用於 TLS 後端的伺服器。"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Weaviate Vector DB Connection",
+          "source": "Weaviate vector DB connection",
           "message": "Weaviate 向量資料庫連接"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

@@ -2077,6 +2077,7 @@ db.refreshMaterializedView("mv_sales_by_region", {"concurrent": True});
     */
     static AbstractDatabase getDatabase(string dsstr, *hash<auto> opts) [dom=DATABASE] {
         check_caller_database();
+        check_caller_raw_datasource();
         Datasource nds(dsstr);
         return AbstractDatabase::getDatabase(nds, opts);
     }
@@ -2093,6 +2094,7 @@ db.refreshMaterializedView("mv_sales_by_region", {"concurrent": True});
     */
     static AbstractDatabase getDatabase(hash<auto> dsh, *hash<auto> opts) [dom=DATABASE] {
         check_caller_database();
+        check_caller_raw_datasource();
         Datasource nds(dsh);
         return AbstractDatabase::getDatabase(nds, opts);
     }

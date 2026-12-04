@@ -81,6 +81,8 @@ class GroqActionsTest inherits QUnit::Test {
     }
 
     private catalogTest() {
+        assertEq("Response format", DataProviderActionCatalog::getAppActionEx("Groq", "transcribe-audio")
+            .options{"response_format"}.short_desc);
         GroqActionMock mock();
         GroqDataProvider root(mock);
         list<hash<DataProviderActionInfo>> actions = select DataProviderActionCatalog::getActions("Groq"),

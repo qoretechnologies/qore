@@ -31,7 +31,7 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
         #! Constructor options for Unbounce data providers
         const BaseConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The RestClientIo object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {
@@ -40,7 +40,7 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
                 "desc": "The RestClientIo object to use for API calls",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options for creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,

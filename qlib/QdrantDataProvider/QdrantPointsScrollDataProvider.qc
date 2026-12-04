@@ -157,7 +157,7 @@ public class QdrantPointsScrollRequestDataType inherits DataProvider::HashDataTy
             },
             "order_by": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "Order by payload key",
                 "desc": "Order the scroll results by a payload key; can be a string key name or an object with "
                     "key and direction",
@@ -185,7 +185,7 @@ public class QdrantPointsScrollResponseDataType inherits DataProvider::HashDataT
             },
             "next_page_offset": {
                 "type": AutoType,
-                "display_name": "Next Page Offset",
+                "display_name": "Next page offset",
                 "short_desc": "Offset for the next page",
                 "desc": "The offset to use for the next scroll request; can be an integer or a UUID string; "
                     "if not present, all points have been returned",

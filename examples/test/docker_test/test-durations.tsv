@@ -2451,6 +2451,13 @@ examples/test/qore/classes/SandboxManager/sandbox-restricts.qtest	0.0	0.0	0.0	0.
 examples/test/qore/classes/SandboxManager/sandbox-root-clear.qtest	0.0	0.0	0.0	0.0	0.0	-	-	1.0	-	0.0	0.0
 examples/test/qore/classes/SandboxManager/system-thread-call.qtest	1.0	0.0	1.0	1.0	0.0	-	-	0.0	-	0.0	0.0
 examples/test/qore/classes/SandboxManager/untrusted-changes.qtest	0.0	0.0	1.0	0.0	1.0	-	-	0.0	-	1.0	0.0
+examples/test/qore/classes/SandboxTrustedPrivateAccess-1.qtest	16.0	16.0	-	-	-	10.0	-	-	-	16.0	16.0
+examples/test/qore/classes/SandboxTrustedPrivateAccess-2.qtest	50.0	50.0	-	-	-	25.0	-	-	-	50.0	50.0
+examples/test/qore/classes/SandboxTrustedPrivateAccess-3.qtest	45.0	45.0	-	-	-	22.0	-	-	-	45.0	45.0
+examples/test/qore/classes/SandboxTrustedPrivateAccess-4.qtest	44.0	44.0	-	-	-	22.0	-	-	-	44.0	44.0
+examples/test/qore/classes/SandboxTrustedPrivateAccess-5.qtest	34.0	34.0	-	-	-	17.0	-	-	-	34.0	34.0
+examples/test/qore/classes/SandboxTrustedPrivateAccess-6.qtest	45.0	45.0	-	-	-	22.0	-	-	-	45.0	45.0
+examples/test/qore/classes/SandboxTrustedPrivateAccess-7.qtest	60.0	60.0	-	-	-	30.0	-	-	-	60.0	60.0
 examples/test/qore/classes/SelfCallOverride/SelfCallOverride.qtest	1.0	1.0	1.0	1.0	2.0	-	-	1.0	-	1.0	1.0
 examples/test/qore/classes/SendRateMonitor/SendRateMonitor.qtest	0.0	0.0	0.0	0.0	0.0	-	-	1.0	-	0.0	0.0
 examples/test/qore/classes/Serializable/DeadWeakReference.qtest	0.0	0.0	0.0	0.0	0.0	-	-	0.0	-	0.0	0.0
@@ -2628,7 +2635,6 @@ examples/test/qore/classes/private-member-code-call.qtest	2.0	2.0	-	-	-	1.0	-	-	
 examples/test/qore/classes/pseudo-method-receiver-type/pseudo-method-receiver-type.qtest	1.0	2.0	-	-	-	1.0	-	-	-	2.0	1.0
 examples/test/qore/classes/qmod-subclass-parse/qmod-subclass-parse.qtest	2.0	1.0	-	-	-	1.0	-	-	-	3.0	2.0
 examples/test/qore/classes/reflection-private-internal/reflection-private-internal.qtest	1.0	2.0	-	-	-	1.0	-	-	-	2.0	1.0
-examples/test/qore/classes/sandbox-trusted-private-access.qtest	29.0	30.0	-	-	-	20.0	-	-	-	48.0	28.0
 examples/test/qore/classes/scoped-member-any-class/scoped-member-any-class.qtest	0.0	0.0	0.0	1.0	0.0	-	-	0.0	-	0.0	1.0
 examples/test/qore/classes/self-call-deleted/self-call-deleted.qtest	5.0	4.0	-	-	-	2.0	-	-	-	10.0	4.0
 examples/test/qore/classes/self-call-dispatch/self-call-dispatch.qtest	9.0	6.0	-	-	-	4.0	-	-	-	11.0	6.0
@@ -2655,7 +2661,11 @@ examples/test/qore/closures/recursive-captured-scopes.qtest	3.0	2.0	-	-	-	-	-	-	
 examples/test/qore/closures/typed-callable-signature.qtest	4.0	4.0	-	-	-	3.0	-	-	-	5.0	4.0
 examples/test/qore/dbi/describe-keeps-bound-values.qtest	0.0	0.0	-	1.0	1.0	-	-	0.0	-	0.0	0.0
 examples/test/qore/debug/DebugProgramControlSession.qtest	1.0	1.0	-	2.0	2.0	-	-	2.0	17.0	1.0	1.0
-examples/test/qore/debug/QdbgScript.qtest	20.0	98.0	-	21.0	20.0	-	-	17.0	275.0	24.0	83.0
+examples/test/qore/debug/QdbgScript-1.qtest	3.3	16.3	-	3.5	3.3	-	-	2.8	45.8	4.0	13.8
+examples/test/qore/debug/QdbgScript-2.qtest	3.3	16.3	-	3.5	3.3	-	-	2.8	45.8	4.0	13.8
+examples/test/qore/debug/QdbgScript-3.qtest	3.9	19.1	-	4.1	3.9	-	-	3.3	53.5	4.7	16.1
+examples/test/qore/debug/QdbgScript-4.qtest	6.7	32.7	-	7.0	6.7	-	-	5.7	91.7	8.0	27.7
+examples/test/qore/debug/QdbgScript-5.qtest	2.8	13.6	-	2.9	2.8	-	-	2.4	38.2	3.3	11.5
 examples/test/qore/debug/aot-toplevel-debug-ir-local-slots/aot-toplevel-debug-ir-local-slots.qtest	2.0	3.0	-	-	-	1.0	-	-	5.0	3.0	1.0
 examples/test/qore/debug/aot-toplevel-debug-ir/aot-toplevel-debug-ir.qtest	2.0	1.0	-	-	-	0.0	-	-	4.0	2.0	1.0
 examples/test/qore/debug/debugger-attach-throw-handlers/debugger-attach-throw-handlers.qtest	3.0	2.0	-	-	-	1.0	-	-	7.0	3.0	2.0

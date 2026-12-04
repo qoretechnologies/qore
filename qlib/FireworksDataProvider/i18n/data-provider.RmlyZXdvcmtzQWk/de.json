@@ -28,7 +28,7 @@
           "message": "Führen Sie einen benutzerdefinierten HTTP- / REST-API-Aufruf an **Fireworks AI** unter Verwendung der Authentifizierung der konfigurierten Verbindung aus.\n\nGeben Sie die HTTP-Methode, den URI-Pfad (relativ zur API-Basis-URL der Verbindung), optionale Abfrageparameter, Header und den Anfragetext an. Die Antwort wird als Hash zurückgegeben, der den Statuscode, die Antwort-Header und den Antworttext enthält.\n\nVerwenden Sie diese Aktion für Endpunkte, die in dieser App noch nicht als erstklassige Aktionen bereitgestellt werden."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTP-Methode"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "URI-Pfad"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Der URI-Pfad relativ zur API-Basis-URL der Verbindung. Kann `{name}`-Platzhalter enthalten, die aus `path_vars` ersetzt werden. Beispiel: `/users/{id}/comments`."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "Body-Typ"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "Wie der Body serialisiert wird und welcher Content-Type gesendet wird"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "Wählt den Body-Serialisierungsmodus und den entsprechenden Header `Content-Type` aus. Das Ändern dieses Feldes passt den Editor `body` an – die Auswahl von JSON zeigt einen JSON-Editor an, die Auswahl von Multipart Form zeigt eine Dateiauswahl an usw."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "Serialisieren Sie einen Hash von Formularfeldern als `application/x-www-form-urlencoded`. Der Body muss ein Hash sein, dessen Werte Skalare sind (Strings/Zahlen/Booleans)."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Multipart-Formular"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Senden Sie den Body als YAML. Wenn der Body ein Hash ist, wird er zu YAML serialisiert; wenn er ein String ist, wird er wörtlich gesendet. Setzt `Content-Type: application/x-yaml`."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Klartext"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Senden Sie den Body als Klartext. Der Body muss ein String sein. Setzt `Content-Type: text/plain`."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "Rohbinärdaten"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Der Anfragen-Body. Der effektive Typ hängt von `body_type` ab: JSON/form/YAML erwarten einen Hash, XML/Text erwarten einen String, Multipart erwartet eine Dateistruktur, Binary erwartet Rohbytes."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "Pfadvariablen"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Hash von Werten, die in `{name}`-Platzhalter im URI-Pfad eingesetzt werden. Beispiel: Bei `path = /users/{id}` und `path_vars = {id: 123}` sendet das Framework `/users/123`. Werte werden URL-codiert."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "Abfrageargumente"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Hash von Abfragezeichenfolgen-Parametern, die an den URI-Pfad angehängt werden sollen. Werte werden URL-codiert; Listenwerte werden mit `,` zusammengefügt."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Benutzerdefinierte Header"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Hash benutzerdefinierter Header, die der Anfrage hinzugefügt werden. Diese überschreiben alle von `body_type` festgelegten Standard-Header (z. B. überschreibt die Angabe von `Content-Type` hier den Standard für den Body-Typ)."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "Erwartete Statuscodes"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Optionale Liste von HTTP-Statuscodes, die als Erfolg behandelt werden. Wenn festgelegt und der Antwortstatus nicht in dieser Liste enthalten ist, löst die Aktion `REST-STATUS-ERROR` aus. Wenn nicht festgelegt, gilt das Standardverhalten des REST-Clients (typischerweise: 2xx ist Erfolg, Nicht-2xx löst eine Exception aus)."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "Fehler als Daten zurückgeben"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Wenn `True`, werden Nicht-2xx-HTTP-Antworten als normaler Antwort-Hash (mit dem tatsächlichen Statuscode) zurückgegeben, anstatt `REST-RESPONSE-ERROR` auszulösen. Nützlich für die Behandlung von 4xx/5xx als Daten – z. B. zum Überprüfen, ob eine Ressource existiert. Überschreibt die Einstellung `error_passthru` der Verbindung nur für diesen Aufruf."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "Debug-Informationen einschließen"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -352,7 +352,7 @@
           "message": "Konten auflisten. Wählen Sie das Konto für nachfolgende Fireworks‑Operationen. Verwenden Sie `pageToken` mit dem zurückgegebenen `nextPageToken`, um weitere Seiten abzurufen."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVNpemU.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Die maximale Anzahl von Konten, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVRva2Vu.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.b3JkZXJCeQ.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cmVhZE1hc2s.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQ.option.cmVhZE1hc2s.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Startzeit"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.c3RhcnRUaW1l.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Dieser Wert wird als ISO‑8601‑Zeitstempel in UTC gesendet."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Endzeit"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.ZW5kVGltZQ.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Dieser Wert wird als ISO‑8601‑Zeitstempel in UTC gesendet."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.display_name": {
-          "source": "Usage Type",
+          "source": "Usage type",
           "message": "Nutzungstyp"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.short_desc": {
@@ -516,7 +516,7 @@
           "message": "Serverlos"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOkRFRElDQVRFRF9ERVBMT1lNRU5U.display_name": {
-          "source": "Dedicated Deployment",
+          "source": "Dedicated deployment",
           "message": "Dedizierte Bereitstellung"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOlRSQUlOSU5H.display_name": {
@@ -548,7 +548,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Startzeit"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRUaW1l.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Startzeit der abzurufenden Audit‑Logs.\nFalls nicht angegeben, ist der Standard 30 Tage vor jetzt.\n\nDieser Wert wird als ISO‑8601‑Zeitstempel in UTC gesendet."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Endzeit"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kVGltZQ.short_desc": {
@@ -584,7 +584,7 @@
           "message": "Optional.\nAudit‑Logs nach der Benutzer‑E‑Mail filtern, die dem Konto zugeordnet ist."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVNpemU.short_desc": {
@@ -596,7 +596,7 @@
           "message": "Die maximale Anzahl von Audit‑Logs, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 10."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVRva2Vu.short_desc": {
@@ -620,7 +620,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.b3JkZXJCeQ.short_desc": {
@@ -632,7 +632,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cmVhZE1hc2s.short_desc": {
@@ -668,7 +668,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVNpemU.short_desc": {
@@ -680,7 +680,7 @@
           "message": "Die maximale Anzahl von Batch‑Inference‑Jobs, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVRva2Vu.short_desc": {
@@ -704,7 +704,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.b3JkZXJCeQ.short_desc": {
@@ -716,7 +716,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cmVhZE1hc2s.short_desc": {
@@ -936,11 +936,11 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
+          "source": "FP4 blockscaled MM",
           "message": "FP4 Blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
+          "source": "FP4 MX MOE",
           "message": "FP4 Mx MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.Y29udGludWVkRnJvbUpvYk5hbWU.display_name": {
@@ -1164,7 +1164,7 @@
           "message": "Das vom Kunden angeforderte Echtzeit-Ausführungsfenster für den Job: wie lange er\nlaufen darf, bevor er abläuft. Dies ist die einzige öffentliche Eingabe, die die\nLebensdauer des Jobs steuert. Der Server begrenzt sie auf [12 h, 72 h]; ist sie nicht gesetzt, beträgt der Standardwert\n24 h. Die resultierende konkrete Frist wird als expire_time\n(= create_time + das begrenzte Fenster) angezeigt und der Job wird abgelaufen, sobald diese\nFrist überschritten ist. Eine relative Dauer wird verwendet statt eines absoluten\nZeitstempels, weil der Client zum Zeitpunkt der Einreichung die create_time nicht kennt.\nKunden‑sichtbare Eingabe."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hJbmZlcmVuY2VKb2JJZA.display_name": {
-          "source": "Batch Inference Job ID",
+          "source": "Batch inference job ID",
           "message": "Batch‑Inference‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hJbmZlcmVuY2VKb2JJZA.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.display_name": {
-          "source": "Batch Inference Job ID",
+          "source": "Batch inference job ID",
           "message": "Batch‑Inference‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.cmVhZE1hc2s.short_desc": {
@@ -1248,7 +1248,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.display_name": {
-          "source": "Batch Inference Job ID",
+          "source": "Batch inference job ID",
           "message": "Batch‑Inference‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.short_desc": {
@@ -1284,7 +1284,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Startzeit"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.c3RhcnRUaW1l.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "Startzeit des Abrechnungszeitraums.\nHinweis: Kosten werden täglich aggregiert. Nur der Datumsanteil (JJJJ‑MM‑TT) wird verwendet; der Zeitanteil wird ignoriert. Zum Beispiel werden 2025-10-05T07:18:29Z und\n2025-10-05T23:59:59Z wie 2025-10-05T00:00:00Z behandelt.\n\nDieser Wert wird als ISO‑8601‑Zeitstempel in UTC gesendet."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Endzeit"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.ZW5kVGltZQ.short_desc": {
@@ -1496,7 +1496,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc2V0dGluZ3M.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc2V0dGluZ3M.option.cmVhZE1hc2s.short_desc": {
@@ -1532,7 +1532,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Startzeit"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.c3RhcnRUaW1l.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "Kosten werden inklusive `start_time` angegeben.\nstart_time muss vor end_time liegen.\n\nDieser Wert wird als ISO‑8601‑Zeitstempel in UTC gesendet."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Endzeit"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.ZW5kVGltZQ.short_desc": {
@@ -1556,7 +1556,7 @@
           "message": "Kosten werden ohne `end_time` angegeben.\nend_time darf nicht mehr als 31 Tage nach start_time liegen.\n\nDieser Wert wird als ISO‑8601‑Zeitstempel in UTC gesendet."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.display_name": {
-          "source": "Usage Type",
+          "source": "Usage type",
           "message": "Nutzungstyp"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Serverlos"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOkRFRElDQVRFRF9ERVBMT1lNRU5U.display_name": {
-          "source": "Dedicated Deployment",
+          "source": "Dedicated deployment",
           "message": "Dedizierte Bereitstellung"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOlRSQUlOSU5H.display_name": {
@@ -1596,7 +1596,7 @@
           "message": "IANA‑Zeitzonen‑Kennung für tägliche Aggregation (z. B. \"America/Los_Angeles\", \"Europe/London\").\nWenn angegeben, werden die zurückgegebenen Daten basierend auf dieser Zeitzone in tägliche Buckets aggregiert.\nFalls nicht angegeben oder leer, wird standardmäßig \"UTC\" verwendet.\nSiehe: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.Z3JvdXBCeQ.display_name": {
-          "source": "Group By",
+          "source": "Group by",
           "message": "Gruppieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.Z3JvdXBCeQ.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVNpemU.short_desc": {
@@ -1656,7 +1656,7 @@
           "message": "Die maximale Anzahl von Datensätzen, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVRva2Vu.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.b3JkZXJCeQ.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cmVhZE1hc2s.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Vervollständigung"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YXNldA.field.Zm9ybWF0.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
+          "source": "Reinforcement learning",
           "message": "Verstärkendes Lernen"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YXNldA.field.c291cmNlSm9iTmFtZQ.display_name": {
@@ -1820,7 +1820,7 @@
           "message": "Vervollständigung"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
+          "source": "Reinforcement learning",
           "message": "Verstärkendes Lernen"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.c291cmNlRGF0YXNldElk.display_name": {
@@ -1880,7 +1880,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQ.option.cmVhZE1hc2s.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Vervollständigung"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
+          "source": "Reinforcement learning",
           "message": "Verstärkendes Lernen"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.field.c291cmNlRGF0YXNldElk.display_name": {
@@ -2012,7 +2012,7 @@
           "message": "Vervollständigung"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.Zm9ybWF0.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
+          "source": "Reinforcement learning",
           "message": "Verstärkendes Lernen"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.c291cmNlSm9iTmFtZQ.display_name": {
@@ -2100,7 +2100,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.cmVhZE1hc2s.short_desc": {
@@ -2112,7 +2112,7 @@
           "message": "Die Felder, die in der Antwort zurückgegeben werden sollen. Wenn leer oder \"*\", werden alle Felder zurückgegeben."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.ZG93bmxvYWRMaW5lYWdl.display_name": {
-          "source": "Download Lineage",
+          "source": "Download lineage",
           "message": "Abstammung herunterladen"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.ZG93bmxvYWRMaW5lYWdl.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVNpemU.short_desc": {
@@ -2308,7 +2308,7 @@
           "message": "Die maximale Anzahl von bereitgestellten Modellen, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVRva2Vu.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.b3JkZXJCeQ.short_desc": {
@@ -2344,7 +2344,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cmVhZE1hc2s.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "Falls true, ist das bereitgestellte Modell öffentlich erreichbar."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveWVkLW1vZGVs.option.cmVwbGFjZU1lcmdlZEFkZG9u.display_name": {
-          "source": "Replace Merged Addon",
+          "source": "Replace merged addon",
           "message": "Zusammengefügtes Add‑On ersetzen"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveWVkLW1vZGVs.option.cmVwbGFjZU1lcmdlZEFkZG9u.short_desc": {
@@ -2476,7 +2476,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.display_name": {
-          "source": "Deployed Model ID",
+          "source": "Deployed model ID",
           "message": "Bereitgestellte Modell‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.short_desc": {
@@ -2488,7 +2488,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.cmVhZE1hc2s.short_desc": {
@@ -2524,7 +2524,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.display_name": {
-          "source": "Deployed Model ID",
+          "source": "Deployed model ID",
           "message": "Bereitgestellte Modell‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.display_name": {
-          "source": "Deployed Model ID",
+          "source": "Deployed model ID",
           "message": "Bereitgestellte Modell‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.short_desc": {
@@ -2656,7 +2656,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVNpemU.short_desc": {
@@ -2668,7 +2668,7 @@
           "message": "Die maximale Anzahl von Deployments, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVRva2Vu.short_desc": {
@@ -2692,7 +2692,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.b3JkZXJCeQ.short_desc": {
@@ -2704,7 +2704,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cmVhZE1hc2s.short_desc": {
@@ -2716,7 +2716,7 @@
           "message": "Die Felder, die in der Antwort zurückgegeben werden sollen. Wenn leer oder \"*\", werden alle Felder zurückgegeben."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.dGFyZ2V0TW9kZWw.display_name": {
-          "source": "Target Model",
+          "source": "Target model",
           "message": "Zielmodell"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.dGFyZ2V0TW9kZWw.short_desc": {
@@ -2752,7 +2752,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.ZGVwbG95bWVudF9zaGFwZV9pZA.display_name": {
-          "source": "Deployment Shape ID",
+          "source": "Deployment shape ID",
           "message": "Form-ID der Bereitstellung"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.ZGVwbG95bWVudF9zaGFwZV9pZA.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.cmVhZE1hc2s.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "Die Felder, die in der Antwort zurückgegeben werden sollen. Wenn leer oder \"*\", werden alle Felder zurückgegeben."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Shape Validation",
+          "source": "Skip shape validation",
           "message": "Form‑Validierung überspringen"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.ZGVwbG95bWVudF9zaGFwZV9pZA.display_name": {
-          "source": "Deployment Shape ID",
+          "source": "Deployment shape ID",
           "message": "Form-ID der Bereitstellung"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.ZGVwbG95bWVudF9zaGFwZV9pZA.short_desc": {
@@ -2824,7 +2824,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVNpemU.short_desc": {
@@ -2836,7 +2836,7 @@
           "message": "Die maximale Anzahl von Deployment‑Shape‑Versionen, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVRva2Vu.short_desc": {
@@ -2860,7 +2860,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.b3JkZXJCeQ.short_desc": {
@@ -2872,7 +2872,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cmVhZE1hc2s.short_desc": {
@@ -2908,7 +2908,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.ZGVwbG95bWVudF9zaGFwZV9pZA.display_name": {
-          "source": "Deployment Shape ID",
+          "source": "Deployment shape ID",
           "message": "Form-ID der Bereitstellung"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.ZGVwbG95bWVudF9zaGFwZV9pZA.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.cmVhZE1hc2s.short_desc": {
@@ -2968,7 +2968,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVNpemU.short_desc": {
@@ -2980,7 +2980,7 @@
           "message": "Die maximale Anzahl von Deployments, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVRva2Vu.short_desc": {
@@ -3004,7 +3004,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.b3JkZXJCeQ.short_desc": {
@@ -3016,7 +3016,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
+          "source": "Show deleted",
           "message": "Gelöschte anzeigen"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.c2hvd0RlbGV0ZWQ.short_desc": {
@@ -3028,7 +3028,7 @@
           "message": "Falls gesetzt, werden GELÖSCHTE Deployments einbezogen."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cmVhZE1hc2s.short_desc": {
@@ -3336,11 +3336,11 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
+          "source": "FP4 blockscaled MM",
           "message": "FP4 Blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
+          "source": "FP4 MX MOE",
           "message": "FP4 Mx MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bWF4Q29uY3VycmVuY3lQZXJSZXBsaWNh.display_name": {
@@ -3732,7 +3732,7 @@
           "message": "Nebius"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.aG90TG9hZEJ1Y2tldFR5cGU.allowed-value.c3RyaW5nOkZXX0hPU1RFRA.display_name": {
-          "source": "Fireworks Hosted",
+          "source": "Fireworks hosted",
           "message": "Von Fireworks gehostet"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZW5hYmxlSG90UmVsb2FkTGF0ZXN0QWRkb24.display_name": {
@@ -3832,7 +3832,7 @@
           "message": "Wenn true, wird dieses Deployment als preemptible ausgeführt."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZUF1dG9EZXBsb3k.display_name": {
-          "source": "Disable Auto Deploy",
+          "source": "Disable auto deploy",
           "message": "Automatisches Bereitstellen deaktivieren"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZUF1dG9EZXBsb3k.short_desc": {
@@ -3844,7 +3844,7 @@
           "message": "Standardmäßig wird eine Bereitstellung, die mit einem derzeit nicht bereitgestellten Basis‑Modell erstellt wurde,\nzu dieser Bereitstellung bereitgestellt. Wenn true, ist diese Auto‑Deploy‑Funktion deaktiviert."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZVNwZWN1bGF0aXZlRGVjb2Rpbmc.display_name": {
-          "source": "Disable Speculative Decoding",
+          "source": "Disable speculative decoding",
           "message": "Spekulatives Decoding deaktivieren"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZVNwZWN1bGF0aXZlRGVjb2Rpbmc.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "Die ID der Bereitstellung. Wenn nicht angegeben, wird eine zufällige ID generiert."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dmFsaWRhdGVPbmx5.display_name": {
-          "source": "Validate Only",
+          "source": "Validate only",
           "message": "Nur validieren"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dmFsaWRhdGVPbmx5.short_desc": {
@@ -3880,7 +3880,7 @@
           "message": "Falls true, wird das Deployment nicht erstellt, sondern das zu erstellende Deployment\nzurückgegeben, das erstellt worden wäre."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Shape Validation",
+          "source": "Skip shape validation",
           "message": "Form‑Validierung überspringen"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "Standardmäßig stellt eine Bereitstellung sicher, dass die angegebene Bereitstellungsform validiert wird.\nWenn true, wird die Validierung der Bereitstellungsform nicht verlangt."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcEltYWdlVGFnVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Image Tag Validation",
+          "source": "Skip image tag validation",
           "message": "Bild‑Tag‑Validierung überspringen"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcEltYWdlVGFnVmFsaWRhdGlvbg.short_desc": {
@@ -3940,7 +3940,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQ.option.cmVhZE1hc2s.short_desc": {
@@ -4260,11 +4260,11 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
+          "source": "FP4 blockscaled MM",
           "message": "FP4 Blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
+          "source": "FP4 MX MOE",
           "message": "FP4 Mx MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4Q29uY3VycmVuY3lQZXJSZXBsaWNh.display_name": {
@@ -4656,7 +4656,7 @@
           "message": "Nebius"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.aG90TG9hZEJ1Y2tldFR5cGU.allowed-value.c3RyaW5nOkZXX0hPU1RFRA.display_name": {
-          "source": "Fireworks Hosted",
+          "source": "Fireworks hosted",
           "message": "Von Fireworks gehostet"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZW5hYmxlSG90UmVsb2FkTGF0ZXN0QWRkb24.display_name": {
@@ -4756,7 +4756,7 @@
           "message": "Wenn true, wird dieses Deployment als preemptible ausgeführt."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Shape Validation",
+          "source": "Skip shape validation",
           "message": "Form‑Validierung überspringen"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.short_desc": {
@@ -4816,7 +4816,7 @@
           "message": "Falls true, wird eine harte Löschung durchgeführt."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveW1lbnQ.option.aWdub3JlQ2hlY2tz.display_name": {
-          "source": "Ignore Checks",
+          "source": "Ignore checks",
           "message": "Prüfungen ignorieren"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveW1lbnQ.option.aWdub3JlQ2hlY2tz.short_desc": {
@@ -4936,7 +4936,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVNpemU.short_desc": {
@@ -4948,7 +4948,7 @@
           "message": "Die maximale Anzahl von Deployment‑Shards, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVRva2Vu.short_desc": {
@@ -4972,7 +4972,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.b3JkZXJCeQ.short_desc": {
@@ -4984,7 +4984,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cmVhZE1hc2s.short_desc": {
@@ -5068,7 +5068,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.dGltZVJhbmdl.display_name": {
-          "source": "Time Range",
+          "source": "Time range",
           "message": "Zeitraum"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.dGltZVJhbmdl.short_desc": {
@@ -5080,7 +5080,7 @@
           "message": "Der Zeitbereich, für den Metriken abgerufen werden sollen (z. B. \"1m\", \"10m\", \"2h\"). Standard ist 10m."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.cmVhZE1hc2s.short_desc": {
@@ -5200,7 +5200,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVNpemU.short_desc": {
@@ -5212,7 +5212,7 @@
           "message": "Die maximale Anzahl von DPO‑Jobs, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVRva2Vu.short_desc": {
@@ -5236,7 +5236,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.b3JkZXJCeQ.short_desc": {
@@ -5248,7 +5248,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cmVhZE1hc2s.short_desc": {
@@ -5260,7 +5260,7 @@
           "message": "Die Felder, die in der Antwort zurückgegeben werden sollen. Wenn leer oder \"*\", werden alle Felder zurückgegeben."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.aW5jbHVkZUFyY2hpdmVk.display_name": {
-          "source": "Include Archived",
+          "source": "Include archived",
           "message": "Archivierte einschließen"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.aW5jbHVkZUFyY2hpdmVk.short_desc": {
@@ -5836,7 +5836,7 @@
           "message": "Orpo"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.bG9zc0NvbmZpZw.field.bWV0aG9k.allowed-value.c3RyaW5nOkdTUE9fVE9LRU4.display_name": {
-          "source": "Gspo Token",
+          "source": "GSPO token",
           "message": "Gspo-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.bG9zc0NvbmZpZw.field.b3Jwbw.display_name": {
@@ -5956,7 +5956,7 @@
           "message": "Ob die Reservierungskapazität des Kontos versucht werden soll, bevor auf geteilte Trainer‑Kapazität zurückgegriffen wird."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZHBvSm9iSWQ.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "DPO‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZHBvSm9iSWQ.short_desc": {
@@ -5992,7 +5992,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "DPO‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6004,7 +6004,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.cmVhZE1hc2s.short_desc": {
@@ -6040,7 +6040,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "DPO‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6076,7 +6076,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "DPO‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6112,7 +6112,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2ItbWV0cmljcy1maWxlLWVuZHBvaW50.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "DPO‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2ItbWV0cmljcy1maWxlLWVuZHBvaW50.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6148,7 +6148,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "DPO‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6184,11 +6184,11 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cGFnZVRva2Vu.short_desc": {
@@ -6212,7 +6212,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.b3JkZXJCeQ.short_desc": {
@@ -6224,7 +6224,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cmVhZE1hc2s.short_desc": {
@@ -6364,7 +6364,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.display_name": {
-          "source": "Evaluation Job ID",
+          "source": "Evaluation job ID",
           "message": "Auswertungsjob-ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.short_desc": {
@@ -6376,7 +6376,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.cmVhZE1hc2s.short_desc": {
@@ -6412,7 +6412,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.display_name": {
-          "source": "Evaluation Job ID",
+          "source": "Evaluation job ID",
           "message": "Auswertungsjob-ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.short_desc": {
@@ -6448,7 +6448,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9iLWV4ZWN1dGlvbi1sb2ctZW5kcG9pbnQ.option.ZXZhbHVhdGlvbl9qb2JfaWQ.display_name": {
-          "source": "Evaluation Job ID",
+          "source": "Evaluation job ID",
           "message": "Auswertungsjob-ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9iLWV4ZWN1dGlvbi1sb2ctZW5kcG9pbnQ.option.ZXZhbHVhdGlvbl9qb2JfaWQ.short_desc": {
@@ -6484,11 +6484,11 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cGFnZVRva2Vu.short_desc": {
@@ -6512,7 +6512,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.b3JkZXJCeQ.short_desc": {
@@ -6524,7 +6524,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cmVhZE1hc2s.short_desc": {
@@ -6576,11 +6576,11 @@
           "message": "Unbestimmt"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0OmdhdGV3YXlBc3NlcnRpb24jZGI2ZTdlOTQzYzRiYTI3NzNjOGQ5MzdmMjM0ZTA0ZGQ2ZTIxNWQ2YjdmY2ZkNGMxN2NjYjNiMThmNTE0MWZkOQ.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0xMTQ.display_name": {
-          "source": "Assertion Type Llm",
+          "source": "Assertion type LLM",
           "message": "Assertion-Typ Llm"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0OmdhdGV3YXlBc3NlcnRpb24jZGI2ZTdlOTQzYzRiYTI3NzNjOGQ5MzdmMjM0ZTA0ZGQ2ZTIxNWQ2YjdmY2ZkNGMxN2NjYjNiMThmNTE0MWZkOQ.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0NPREU.display_name": {
-          "source": "Assertion Type Code",
+          "source": "Assertion type code",
           "message": "Assertion-Typ-Code"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0OmdhdGV3YXlBc3NlcnRpb24jZGI2ZTdlOTQzYzRiYTI3NzNjOGQ5MzdmMjM0ZTA0ZGQ2ZTIxNWQ2YjdmY2ZkNGMxN2NjYjNiMThmNTE0MWZkOQ.field.Y29kZUFzc2VydGlvbg.display_name": {
@@ -6716,7 +6716,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24.option.cmVhZE1hc2s.short_desc": {
@@ -6844,11 +6844,11 @@
           "message": "Unbestimmt"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtYXNzZXJ0aW9ucw.option.YXNzZXJ0aW9ucw.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0xMTQ.display_name": {
-          "source": "Assertion Type Llm",
+          "source": "Assertion type LLM",
           "message": "Assertion-Typ Llm"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtYXNzZXJ0aW9ucw.option.YXNzZXJ0aW9ucw.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0NPREU.display_name": {
-          "source": "Assertion Type Code",
+          "source": "Assertion type code",
           "message": "Assertion-Typ-Code"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtYXNzZXJ0aW9ucw.option.YXNzZXJ0aW9ucw.field.Y29kZUFzc2VydGlvbg.display_name": {
@@ -6956,11 +6956,11 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cGFnZVRva2Vu.short_desc": {
@@ -6984,7 +6984,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.b3JkZXJCeQ.short_desc": {
@@ -6996,7 +6996,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cmVhZE1hc2s.short_desc": {
@@ -7044,7 +7044,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvcg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvcg.option.cmVhZE1hc2s.short_desc": {
@@ -7140,7 +7140,7 @@
           "message": "Unbestimmt"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.Y3JpdGVyaWE.field.dHlwZQ.allowed-value.c3RyaW5nOkNPREVfU05JUFBFVFM.display_name": {
-          "source": "Code Snippets",
+          "source": "Code snippets",
           "message": "Code-Snippets"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.cmVxdWlyZW1lbnRz.display_name": {
@@ -7180,15 +7180,15 @@
           "message": "Unbestimmt"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.c291cmNl.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
-          "source": "Type Upload",
+          "source": "Type upload",
           "message": "Typ Hochladen"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.c291cmNl.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
-          "source": "Type Github",
+          "source": "Type GitHub",
           "message": "Typ Github"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.c291cmNl.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
-          "source": "Type Temporary",
+          "source": "Type temporary",
           "message": "Typ Temporär"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.ZGVmYXVsdERhdGFzZXQ.display_name": {
@@ -7196,7 +7196,7 @@
           "message": "Standard‑Datensatz"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.cHJlcGFyZUNvZGVVcGxvYWQ.display_name": {
-          "source": "Prepare Code Upload",
+          "source": "Prepare code upload",
           "message": "Code‑Upload vorbereiten"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.cHJlcGFyZUNvZGVVcGxvYWQ.short_desc": {
@@ -7280,11 +7280,11 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cGFnZVRva2Vu.short_desc": {
@@ -7308,7 +7308,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.b3JkZXJCeQ.short_desc": {
@@ -7320,7 +7320,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cmVhZE1hc2s.short_desc": {
@@ -7380,7 +7380,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci12ZXJzaW9u.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci12ZXJzaW9u.option.cmVhZE1hc2s.short_desc": {
@@ -7584,7 +7584,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1idWlsZC1sb2ctZW5kcG9pbnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1idWlsZC1sb2ctZW5kcG9pbnQ.option.cmVhZE1hc2s.short_desc": {
@@ -7632,7 +7632,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1zb3VyY2UtY29kZS1lbmRwb2ludA.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1zb3VyY2UtY29kZS1lbmRwb2ludA.option.cmVhZE1hc2s.short_desc": {
@@ -7796,7 +7796,7 @@
           "message": "Unbestimmt"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOmdhdGV3YXlDcml0ZXJpb24jMmJjYjNjMzNiZTc2NDhhYTczZDg4ZWU5MjY2YWI3ZmQ2NzY0ZTJiYzg1N2E0MjZlMzc1ZjNkNDM3ZGFkNmI0Nw.field.dHlwZQ.allowed-value.c3RyaW5nOkNPREVfU05JUFBFVFM.display_name": {
-          "source": "Code Snippets",
+          "source": "Code snippets",
           "message": "Code-Snippets"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJldmlldy1ldmFsdWF0b3I.option.ZXZhbHVhdG9y.field.ZGVmYXVsdERhdGFzZXQ.display_name": {
@@ -7844,15 +7844,15 @@
           "message": "Unbestimmt"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
-          "source": "Type Upload",
+          "source": "Type upload",
           "message": "Typ Hochladen"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
-          "source": "Type Github",
+          "source": "Type GitHub",
           "message": "Typ Github"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
-          "source": "Type Temporary",
+          "source": "Type temporary",
           "message": "Typ Temporär"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJldmlldy1ldmFsdWF0b3I.option.c2FtcGxlRGF0YQ.display_name": {
@@ -7936,7 +7936,7 @@
           "message": "Unbestimmt"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6Z2F0ZXdheUNyaXRlcmlvbiMyYmNiM2MzM2JlNzY0OGFhNzNkODhlZTkyNjZhYjdmZDY3NjRlMmJjODU3YTQyNmUzNzVmM2Q0MzdkYWQ2YjQ3.field.dHlwZQ.allowed-value.c3RyaW5nOkNPREVfU05JUFBFVFM.display_name": {
-          "source": "Code Snippets",
+          "source": "Code snippets",
           "message": "Code-Snippets"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWV2YWx1YXRvcg.option.ZXZhbHVhdG9y.field.ZGVmYXVsdERhdGFzZXQ.display_name": {
@@ -7984,15 +7984,15 @@
           "message": "Unbestimmt"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
-          "source": "Type Upload",
+          "source": "Type upload",
           "message": "Typ Hochladen"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
-          "source": "Type Github",
+          "source": "Type GitHub",
           "message": "Typ Github"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
-          "source": "Type Temporary",
+          "source": "Type temporary",
           "message": "Typ Temporär"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWV2YWx1YXRvcg.option.ZXZhbHVhdG9ySWQ.display_name": {
@@ -8024,7 +8024,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVNpemU.short_desc": {
@@ -8036,7 +8036,7 @@
           "message": "Die maximale Anzahl von Modellen, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVRva2Vu.short_desc": {
@@ -8060,7 +8060,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.b3JkZXJCeQ.short_desc": {
@@ -8072,7 +8072,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cmVhZE1hc2s.short_desc": {
@@ -8128,7 +8128,7 @@
           "message": "Nativ"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnM6KmdhdGV3YXlCYXNlTW9kZWxEZXRhaWxzIzg1OTU5Zjk3ODZhOTBjN2VhNDM4OWEzYjUxN2JhMzQ4ZjczZjI0MjNjMGZiMzA2NzUxYTk4MmI4NTdkZDhkNjQ.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOkhVR0dJTkdGQUNF.display_name": {
-          "source": "Huggingface",
+          "source": "Hugging Face",
           "message": "Huggingface"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnM6KmdhdGV3YXlCYXNlTW9kZWxEZXRhaWxzIzg1OTU5Zjk3ODZhOTBjN2VhNDM4OWEzYjUxN2JhMzQ4ZjczZjI0MjNjMGZiMzA2NzUxYTk4MmI4NTdkZDhkNjQ.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOlVOSU5JVElBTElaRUQ.display_name": {
@@ -8420,43 +8420,43 @@
           "message": "Unbestimmt"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkhGX0JBU0VfTU9ERUw.display_name": {
-          "source": "Hugging Face Base Model",
+          "source": "Hugging Face base model",
           "message": "Hugging Face‑Basis‑Modell"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkhGX1BFRlRfQURET04.display_name": {
-          "source": "Hugging Face PEFT Add-on",
+          "source": "Hugging Face PEFT add-on",
           "message": "Hugging Face‑PEFT‑Add‑on"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkhGX1RFRlRfQURET04.display_name": {
-          "source": "Hugging Face TEFT Add-on",
+          "source": "Hugging Face TEFT add-on",
           "message": "Hugging Face‑TEFT‑Add‑on"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQkFTRV9NT0RFTA.display_name": {
-          "source": "Flumina Base Model",
+          "source": "Flumina base model",
           "message": "Flumina Basismodell"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQURET04.display_name": {
-          "source": "Flumina Add-on",
+          "source": "Flumina add-on",
           "message": "Flumina-Erweiterung"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkRSQUZUX0FERE9O.display_name": {
-          "source": "Draft Add-on",
+          "source": "Draft add-on",
           "message": "Entwurf Add‑on"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkxJVkVfTUVSR0U.display_name": {
-          "source": "Live Merge",
+          "source": "Live merge",
           "message": "Live-Merge"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkNVU1RPTV9NT0RFTA.display_name": {
-          "source": "Custom Model",
+          "source": "Custom model",
           "message": "Benutzerdefiniertes Modell"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkVNQkVERElOR19NT0RFTA.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Einbettungsmodell"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOlNOQVBTSE9UX01PREVM.display_name": {
-          "source": "Snapshot Model",
+          "source": "Snapshot model",
           "message": "Modell‑Snapshot"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.cGVmdERldGFpbHM.display_name": {
@@ -8504,11 +8504,11 @@
           "message": "Snapshot‑Typ"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOkZVTExfU05BUFNIT1Q.display_name": {
-          "source": "Full Snapshot",
+          "source": "Full snapshot",
           "message": "Vollständiger Schnappschuss"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOklOQ1JFTUVOVEFMX1NOQVBTSE9U.display_name": {
-          "source": "Incremental Snapshot",
+          "source": "Incremental snapshot",
           "message": "Inkrementeller Schnappschuss"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c3VwcG9ydHNJbWFnZUlucHV0.display_name": {
@@ -8648,7 +8648,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVs.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVs.option.cmVhZE1hc2s.short_desc": {
@@ -8736,43 +8736,43 @@
           "message": "Unbestimmt"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkhGX0JBU0VfTU9ERUw.display_name": {
-          "source": "Hugging Face Base Model",
+          "source": "Hugging Face base model",
           "message": "Hugging Face‑Basis‑Modell"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkhGX1BFRlRfQURET04.display_name": {
-          "source": "Hugging Face PEFT Add-on",
+          "source": "Hugging Face PEFT add-on",
           "message": "Hugging Face‑PEFT‑Add‑on"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkhGX1RFRlRfQURET04.display_name": {
-          "source": "Hugging Face TEFT Add-on",
+          "source": "Hugging Face TEFT add-on",
           "message": "Hugging Face‑TEFT‑Add‑on"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQkFTRV9NT0RFTA.display_name": {
-          "source": "Flumina Base Model",
+          "source": "Flumina base model",
           "message": "Flumina Basismodell"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQURET04.display_name": {
-          "source": "Flumina Add-on",
+          "source": "Flumina add-on",
           "message": "Flumina-Erweiterung"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkRSQUZUX0FERE9O.display_name": {
-          "source": "Draft Add-on",
+          "source": "Draft add-on",
           "message": "Entwurf Add‑on"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkxJVkVfTUVSR0U.display_name": {
-          "source": "Live Merge",
+          "source": "Live merge",
           "message": "Live-Merge"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkNVU1RPTV9NT0RFTA.display_name": {
-          "source": "Custom Model",
+          "source": "Custom model",
           "message": "Benutzerdefiniertes Modell"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkVNQkVERElOR19NT0RFTA.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Einbettungsmodell"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOlNOQVBTSE9UX01PREVM.display_name": {
-          "source": "Snapshot Model",
+          "source": "Snapshot model",
           "message": "Modell‑Snapshot"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.Z2l0aHViVXJs.display_name": {
@@ -8816,7 +8816,7 @@
           "message": "Nativ"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.YmFzZU1vZGVsRGV0YWlscw.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOkhVR0dJTkdGQUNF.display_name": {
-          "source": "Huggingface",
+          "source": "Hugging Face",
           "message": "Huggingface"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.YmFzZU1vZGVsRGV0YWlscw.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOlVOSU5JVElBTElaRUQ.display_name": {
@@ -9152,11 +9152,11 @@
           "message": "Snapshot‑Typ"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOkZVTExfU05BUFNIT1Q.display_name": {
-          "source": "Full Snapshot",
+          "source": "Full snapshot",
           "message": "Vollständiger Schnappschuss"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOklOQ1JFTUVOVEFMX1NOQVBTSE9U.display_name": {
-          "source": "Incremental Snapshot",
+          "source": "Incremental snapshot",
           "message": "Inkrementeller Schnappschuss"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.dXNlVHJhaW5pbmdWMg.display_name": {
@@ -9320,7 +9320,7 @@
           "message": "Standard"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVwbG95LW1vZGVsLXZlcnNpb24.option.cm9sbG91dFN0cmF0ZWd5.allowed-value.c3RyaW5nOlJPTExPVVRfU1RSQVRFR1lfSE9UX1JFTE9BRA.display_name": {
-          "source": "Hot Reload",
+          "source": "Hot reload",
           "message": "Hot‑Reload"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLXZlcnNpb24tY291bnQ.display_name": {
@@ -9396,7 +9396,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLWRvd25sb2FkLWVuZHBvaW50.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLWRvd25sb2FkLWVuZHBvaW50.option.cmVhZE1hc2s.short_desc": {
@@ -9724,11 +9724,11 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJlcGFyZS1tb2RlbA.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
+          "source": "FP4 blockscaled MM",
           "message": "FP4 Blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJlcGFyZS1tb2RlbA.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
+          "source": "FP4 MX MOE",
           "message": "FP4 Mx MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJlcGFyZS1tb2RlbA.option.cmVhZE1hc2s.display_name": {
@@ -9796,7 +9796,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.c2tpcEhmQ29uZmlnVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Hf Config Validation",
+          "source": "Skip HF config validation",
           "message": "Hf‑Konfigurationsvalidierung überspringen"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.c2tpcEhmQ29uZmlnVmFsaWRhdGlvbg.short_desc": {
@@ -9808,7 +9808,7 @@
           "message": "Falls true, Hugging‑Face‑Config‑Validierung überspringen."
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.dHJ1c3RSZW1vdGVDb2Rl.display_name": {
-          "source": "Trust Remote Code",
+          "source": "Trust remote code",
           "message": "Remote‑Code vertrauen"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.dHJ1c3RSZW1vdGVDb2Rl.short_desc": {
@@ -9820,7 +9820,7 @@
           "message": "Falls true, wird Remote‑Code beim Validieren der Hugging‑Face‑Config vertraut."
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.Y29uZmlnT25seQ.display_name": {
-          "source": "Config Only",
+          "source": "Config only",
           "message": "Nur Konfiguration"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.Y29uZmlnT25seQ.short_desc": {
@@ -9856,7 +9856,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVNpemU.short_desc": {
@@ -9868,7 +9868,7 @@
           "message": "Maximale Anzahl zurückzugebender Preispläne"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVRva2Vu.short_desc": {
@@ -9892,7 +9892,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.b3JkZXJCeQ.short_desc": {
@@ -9904,7 +9904,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cmVhZE1hc2s.short_desc": {
@@ -9940,7 +9940,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cHJpY2luZ19wbGFuX2lk.display_name": {
-          "source": "Pricing Plan ID",
+          "source": "Pricing plan ID",
           "message": "Preisplan‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cHJpY2luZ19wbGFuX2lk.short_desc": {
@@ -9952,7 +9952,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cmVhZE1hc2s.short_desc": {
@@ -9988,7 +9988,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVNpemU.short_desc": {
@@ -10000,7 +10000,7 @@
           "message": "Die maximale Anzahl von Quoten, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVRva2Vu.short_desc": {
@@ -10024,7 +10024,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.b3JkZXJCeQ.short_desc": {
@@ -10036,7 +10036,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cmVhZE1hc2s.short_desc": {
@@ -10084,7 +10084,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXF1b3Rh.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXF1b3Rh.option.cmVhZE1hc2s.short_desc": {
@@ -10120,7 +10120,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.short_desc": {
@@ -10132,7 +10132,7 @@
           "message": "Die maximale Anzahl von Fine‑Tuning‑Jobs, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.short_desc": {
@@ -10156,7 +10156,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.short_desc": {
@@ -10168,7 +10168,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.short_desc": {
@@ -10936,7 +10936,7 @@
           "message": "Orpo"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.bWV0aG9k.allowed-value.c3RyaW5nOkdTUE9fVE9LRU4.display_name": {
-          "source": "Gspo Token",
+          "source": "GSPO token",
           "message": "Gspo-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.b3Jwbw.display_name": {
@@ -11020,7 +11020,7 @@
           "message": "Ob die Reservierungskapazität des Kontos versucht werden soll, bevor auf geteilte Trainer‑Kapazität zurückgegriffen wird."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudEZpbmVUdW5pbmdKb2JJZA.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Reinforcement‑Fine‑Tuning‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudEZpbmVUdW5pbmdKb2JJZA.short_desc": {
@@ -11056,7 +11056,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Reinforcement‑Fine‑Tuning‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -11068,7 +11068,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.short_desc": {
@@ -11104,7 +11104,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Reinforcement‑Fine‑Tuning‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -11848,7 +11848,7 @@
           "message": "Orpo"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.bWV0aG9k.allowed-value.c3RyaW5nOkdTUE9fVE9LRU4.display_name": {
-          "source": "Gspo Token",
+          "source": "GSPO token",
           "message": "Gspo-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.b3Jwbw.display_name": {
@@ -11944,7 +11944,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Reinforcement‑Fine‑Tuning‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -11980,7 +11980,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Reinforcement‑Fine‑Tuning‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -12016,7 +12016,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9iLW1ldHJpY3MtZmlsZS1lbmRwb2ludA.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Reinforcement‑Fine‑Tuning‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9iLW1ldHJpY3MtZmlsZS1lbmRwb2ludA.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -12052,7 +12052,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Reinforcement‑Fine‑Tuning‑Job‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -12088,7 +12088,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVNpemU.short_desc": {
@@ -12100,7 +12100,7 @@
           "message": "Die maximale Anzahl von Routern, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVRva2Vu.short_desc": {
@@ -12124,7 +12124,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.b3JkZXJCeQ.short_desc": {
@@ -12136,7 +12136,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cmVhZE1hc2s.short_desc": {
@@ -12284,7 +12284,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJvdXRlcg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJvdXRlcg.option.cmVhZE1hc2s.short_desc": {
@@ -12456,7 +12456,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVNpemU.short_desc": {
@@ -12468,7 +12468,7 @@
           "message": "Die maximale Anzahl von Modellen, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt. Falls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVRva2Vu.short_desc": {
@@ -12492,7 +12492,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.b3JkZXJCeQ.short_desc": {
@@ -12504,7 +12504,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cmVhZE1hc2s.short_desc": {
@@ -12648,7 +12648,7 @@
           "message": "Schrittgröße für jeden Punkt (Spitze oder durchschnittlicher TPM innerhalb jedes Fensters). Standardmäßig 4 Stunden."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtc2VydmVybGVzcy10b2tlbi11c2FnZQ.option.aW5jbHVkZVBlYWtUb2tlbnNQZXJNaW51dGVCeUJhc2VNb2RlbA.display_name": {
-          "source": "Include Peak Tokens Per Minute By Base Model",
+          "source": "Include peak tokens per minute by base model",
           "message": "Spitzen-Token pro Minute nach Basismodell einbeziehen"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtc2VydmVybGVzcy10b2tlbi11c2FnZQ.option.aW5jbHVkZVBlYWtUb2tlbnNQZXJNaW51dGVCeUJhc2VNb2RlbA.short_desc": {
@@ -12660,7 +12660,7 @@
           "message": "Ob jeder Abschnitt in der Antwort enthalten sein soll. Mindestens einer muss true sein; andernfalls schlägt die Anfrage mit INVALID_ARGUMENT fehl."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtc2VydmVybGVzcy10b2tlbi11c2FnZQ.option.aW5jbHVkZUF2ZXJhZ2VUb2tlbnNQZXJNaW51dGVCeUJhc2VNb2RlbA.display_name": {
-          "source": "Include Average Tokens Per Minute By Base Model",
+          "source": "Include average tokens per minute by base model",
           "message": "Durchschnittliche Token pro Minute nach Basismodell einbeziehen"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.display_name": {
@@ -12688,7 +12688,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.short_desc": {
@@ -12700,7 +12700,7 @@
           "message": "Die maximale Anzahl von Fine‑Tuning‑Jobs, die zurückgegeben werden soll. Die maximale page_size beträgt 200,\nWerte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.short_desc": {
@@ -12724,7 +12724,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.short_desc": {
@@ -12736,7 +12736,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.short_desc": {
@@ -13284,7 +13284,7 @@
           "message": "Pilot"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZEZpbmVUdW5pbmdKb2JJZA.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "Supervised Fine Tuning Job-ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZEZpbmVUdW5pbmdKb2JJZA.short_desc": {
@@ -13320,7 +13320,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "Supervised Fine Tuning Job-ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -13332,7 +13332,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.short_desc": {
@@ -13368,7 +13368,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "Supervised Fine Tuning Job-ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -13404,7 +13404,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "Supervised Fine Tuning Job-ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -13440,7 +13440,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "Supervised Fine Tuning Job-ID"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -14012,7 +14012,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVNpemU.short_desc": {
@@ -14024,7 +14024,7 @@
           "message": "Die maximale Anzahl von Ressourcen, die zurückgegeben werden soll. Maximaler page_size ist 200; Werte über 200 werden auf 200 gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVRva2Vu.short_desc": {
@@ -14048,7 +14048,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.b3JkZXJCeQ.short_desc": {
@@ -14060,7 +14060,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cmVhZE1hc2s.short_desc": {
@@ -14096,7 +14096,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.dHJhaW5pbmdfc2hhcGVfaWQ.display_name": {
-          "source": "Training Shape ID",
+          "source": "Training shape ID",
           "message": "Training‑Shape‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.dHJhaW5pbmdfc2hhcGVfaWQ.short_desc": {
@@ -14108,7 +14108,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.cmVhZE1hc2s.short_desc": {
@@ -14144,7 +14144,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.dHJhaW5pbmdfc2hhcGVfaWQ.display_name": {
-          "source": "Training Shape ID",
+          "source": "Training shape ID",
           "message": "Training‑Shape‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.dHJhaW5pbmdfc2hhcGVfaWQ.short_desc": {
@@ -14156,7 +14156,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVNpemU.short_desc": {
@@ -14168,7 +14168,7 @@
           "message": "Die maximale Anzahl von Versionen, die zurückgegeben werden soll. Maximaler page_size ist 200; Werte über 200 werden gekürzt.\nFalls nicht angegeben, ist der Standardwert 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVRva2Vu.short_desc": {
@@ -14192,7 +14192,7 @@
           "message": "Filtern Sie die Ergebnisse mit der [Fireworks-Filtersyntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.b3JkZXJCeQ.short_desc": {
@@ -14204,7 +14204,7 @@
           "message": "Ergebnisse nach unterstützten Ressourcenfeldern sortieren, z.B. `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cmVhZE1hc2s.short_desc": {
@@ -14240,7 +14240,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.dHJhaW5pbmdfc2hhcGVfaWQ.display_name": {
-          "source": "Training Shape ID",
+          "source": "Training shape ID",
           "message": "Training‑Shape‑ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.dHJhaW5pbmdfc2hhcGVfaWQ.short_desc": {
@@ -14264,7 +14264,7 @@
           "message": "Wählen Sie eine Ressource aus oder geben Sie deren ID oder vollständigen Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Lese‑Maske"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.cmVhZE1hc2s.short_desc": {
@@ -14424,7 +14424,7 @@
           "message": "Wählen Sie ein Konto aus oder geben Sie dessen ID oder vollständigen `accounts/<id>` Ressourcennamen ein.\n\nDieser Wert ist Akzeptieren Sie eine Ressourcen-ID oder einen vollständigen Ressourcennamen und senden Sie das letzte ID‑Segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVNpemU.short_desc": {
@@ -14436,7 +14436,7 @@
           "message": "Maximale Anzahl zurückzugebender Benutzer. Wird bei Nichtangabe auf einen Standardwert und bei zu groß auf ein Maximum gesetzt."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVRva2Vu.short_desc": {
@@ -14500,7 +14500,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBsb2FkLWRhdGFzZXQtZmlsZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBsb2FkLWRhdGFzZXQtZmlsZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
@@ -17756,7 +17756,7 @@
           "message": "Fireworks-Einbettungsmodellkennung, z. B. `accounts/fireworks/models/qwen3-embedding-8b`."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cHJvbXB0X3RlbXBsYXRl.display_name": {
-          "source": "Prompt Template",
+          "source": "Prompt template",
           "message": "Prompt‑Vorlage"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cHJvbXB0X3RlbXBsYXRl.short_desc": {
@@ -17780,7 +17780,7 @@
           "message": "Anzahl der Ausgabedimensionen für Modelle mit variabler Einbettungsgröße."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2xvZ2l0cw.display_name": {
-          "source": "Return Logits",
+          "source": "Return logits",
           "message": "Logits zurückgeben"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2xvZ2l0cw.short_desc": {
@@ -17804,7 +17804,7 @@
           "message": "Einbettungsvektoren normalisieren oder Softmax anwenden, wenn `return_logits` gesetzt ist."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
-          "source": "Encoding Format",
+          "source": "Encoding format",
           "message": "Kodierungsformat"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.short_desc": {
@@ -17884,7 +17884,7 @@
           "message": "Maximale Anzahl zurückzugebender gerankter Dokumente."
         },
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
+          "source": "Return documents",
           "message": "Dokumente zurückgeben"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {

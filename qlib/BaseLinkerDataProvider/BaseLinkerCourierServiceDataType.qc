@@ -17,7 +17,7 @@ public class BaseLinkerCourierServiceDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "service_name": {
-                "display_name": "Service Name",
+                "display_name": "Service name",
                 "short_desc": "Courier service display name",
                 "type": SoftStringOrNothingType,
             },

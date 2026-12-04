@@ -8,7 +8,7 @@
           "message": "[Milvus](https://milvus.io) または [Zilliz Cloud](https://zilliz.com)（マネージド Milvus）の REST v2 API を通じたベクトルデータベース接続。\n\n認証：Bearer トークン（Milvus / Zilliz トークン）。\n\n接続は、プレーン HTTP には `milvus://` URL スキーム、TLS 背後のサーバーには `milvuss://` を使用します。"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Milvus Vector DB Connection",
+          "source": "Milvus vector DB connection",
           "message": "Milvus ベクター DB 接続"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

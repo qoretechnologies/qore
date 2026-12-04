@@ -354,6 +354,9 @@ class FhirRestDataProviderTest inherits QUnit::Test {
     }
 
     factoryAndActionCatalogTest() {
+        assertEq("Content type",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("FHIR", "patch-bundle")
+                .options{"content_type"}.display_name);
         FhirRestDataProvider::FhirRestDataProviderFactory factory();
         hash<auto> info = factory.getInfo();
         assertEq(FhirRestDataProvider::FactoryName, info.name);

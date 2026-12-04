@@ -28,12 +28,18 @@ int sub calls() {
 
 #! recurses to depth \a d, then calls g1() and g2(), directly or with \a indirect through calls()
 /** Each level uses entries of the local variable stack (its frame boundary and its parameters, in the AST
-    interpreter) and one of the closure variable stack (its frame boundary); the entries that a recursion reaches
-    beyond the recursions of smaller depths are those of the calls of g1(), g2() and g(): their frame boundaries on
-    both stacks and their parameters.  The frame boundary of calls() moves them by one entry, so that the entry that
-    fails is a frame boundary in one of the two recursions of a depth, whatever the size of the levels
+    interpreter; its parameters on the runtime stack in the IR interpreter, as probe() uses argv) and one of the
+    closure variable stack (its frame boundary); the entries that a recursion reaches beyond the recursions of
+    smaller depths are those of the calls of g1(), g2() and g(): their frame boundaries on both stacks and their
+    parameters.  The frame boundary of calls() moves them by one entry, so that the entry that fails is a frame
+    boundary in one of the two recursions of a depth, whatever the size of the levels
 */
 int sub probe(int d, bool indirect) {
+    # probe() uses argv so that the IR interpreter binds its parameters on its runtime stack instead of directly
+    # (qore#8300): the entries that fail include them
+    if (argv) {
+        throw "ERROR", sprintf("unexpected arguments: %y", argv);
+    }
     if (d) {
         return probe(d - 1, indirect) + 1;
     }

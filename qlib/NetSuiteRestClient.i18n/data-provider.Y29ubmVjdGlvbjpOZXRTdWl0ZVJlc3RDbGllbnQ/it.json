@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST Oracle NetSuite"
         },
         "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Oracle NetSuite REST Connection",
+          "source": "Oracle NetSuite REST connection",
           "message": "Connessione REST Oracle NetSuite"
         },
         "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.YWNjb3VudF9pZA.desc": {

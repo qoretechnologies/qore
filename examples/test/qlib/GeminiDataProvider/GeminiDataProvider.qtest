@@ -135,6 +135,8 @@ class GeminiDataProviderTest inherits QUnit::Test {
     }
 
     dataTypesTest() {
+        assertEq("Event type",
+            GeminiStreamEventDataTypeInst.getFields(){"type"}.getDisplayName());
         # Test all shared data types can be instantiated
         GeminiDataProvider::GeminiContentPartDataType content_part();
         assertEq(True, content_part.getFields().hasKey("text"));
@@ -505,6 +507,8 @@ class GeminiDataProviderTest inherits QUnit::Test {
     }
 
     connectionSchemeTest() {
+        assertEq("Google Gemini REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("gemini").display_name);
         hash<auto> scheme = ConnectionSchemeCache::getScheme("gemini");
         assertEq(True, scheme.hasKey("display_name"));
         assertEq("apikey", scheme.required_options);

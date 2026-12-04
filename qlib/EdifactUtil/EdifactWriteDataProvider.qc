@@ -33,7 +33,7 @@ public namespace EdifactUtil {
             #! Constructor options
             const ConstructorOptions = {
                 "path": <DataProviderOptionInfo>{
-                    "display_name": "File Path",
+                    "display_name": "File path",
                     "short_desc": "The path to the EDIFACT output file",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "The absolute or relative path to write the EDIFACT file. Supports standard "

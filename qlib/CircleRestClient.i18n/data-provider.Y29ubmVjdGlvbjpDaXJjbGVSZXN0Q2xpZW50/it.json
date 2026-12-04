@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Circle per la gestione della community, inclusi post, commenti, membri, spazi, eventi e messaggi"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Circle REST Connection",
+          "source": "Circle REST connection",
           "message": "Connessione REST di Circle"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

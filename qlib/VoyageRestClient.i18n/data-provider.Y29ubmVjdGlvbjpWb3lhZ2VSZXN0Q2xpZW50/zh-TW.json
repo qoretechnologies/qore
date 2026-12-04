@@ -8,7 +8,7 @@
           "message": "連接到 Voyage AI REST API 以進行文字嵌入與重排序。\n\n需要從 [Voyage AI 控制台](https://dash.voyageai.com/) 設定 API 金鑰（設定為 `apikey`）。此連線使用 `voyage://` 協定。\n\n當此連線用於嵌入與重排序時，所使用的模型分別由 `embedding-model` 與 `rerank-model` 選項獨立設定"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
+          "source": "Voyage AI REST connection",
           "message": "Voyage AI REST 連線"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {

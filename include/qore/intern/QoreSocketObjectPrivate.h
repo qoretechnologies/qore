@@ -349,6 +349,12 @@ public:
     */
     DLLLOCAL void releaseHttp2Stream(int32_t stream_id);
 
+    //! Returns a description of the state of a stream of the HTTP/2 session of the socket (qore#7826)
+    /** See Http2Session::describeStream(); empty if the socket has no HTTP/2 session.  Not for an I/O thread that
+        holds the lock of the socket.
+    */
+    DLLLOCAL std::string describeHttp2Stream(int32_t stream_id);
+
     //! Marks an HTTP/2 server stream whose request body is delivered to a Queue that the handler registers
     /** See Http2Session::setStreamBodyConsumer(); a no-op if the socket has no HTTP/2 session.  Not for an I/O thread
         that holds the lock of the socket.
@@ -547,9 +553,10 @@ public:
 
     //! Has the stream credit of an HTTP/2 client stream's response data granted as the action's consumer takes it
     /** Installs a consume hook (see HttpStreamConsumeHook) on @p action if it is a streaming action that delivers
-        the data to a consumer (ChannelAction) or discards it (StreamingHeadersPromiseNotifierAction,
-        FrameStateAction), and then defers the stream's credit (issue #5820); with any other action, the stream's
-        credit is granted as the data is received.  Called before the action is registered for the stream.
+        the data to a consumer (ChannelAction, which hands the hook to a WebSocket frame state installed on it later)
+        or discards it (StreamingHeadersPromiseNotifierAction), and then defers the stream's credit (issue #5820);
+        with any other action, the stream's credit is granted as the data is received.  Called before the action is
+        registered for the stream.
 
         @since %Qore 3.0
     */

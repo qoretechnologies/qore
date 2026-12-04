@@ -45,14 +45,14 @@ public class WaveCustomerDataType inherits HashDataType {
             },
             "firstName": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The customer first name",
                 "desc": "The first name of the customer contact",
                 "example_value": "John",
             },
             "lastName": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The customer last name",
                 "desc": "The last name of the customer contact",
                 "example_value": "Doe",
@@ -101,7 +101,7 @@ public class WaveCustomerDataType inherits HashDataType {
             },
             "internalNotes": {
                 "type": StringOrNothingType,
-                "display_name": "Internal Notes",
+                "display_name": "Internal notes",
                 "short_desc": "Internal notes about the customer",
                 "desc": "Internal notes about the customer (not visible to the customer)",
                 "example_value": "Preferred payment: wire transfer",
@@ -126,13 +126,13 @@ public class WaveCustomerDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the customer was created",
                 "desc": "The date and time when the customer was created",
             },
             "modifiedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Modified At",
+                "display_name": "Modified at",
                 "short_desc": "When the customer was last modified",
                 "desc": "The date and time when the customer was last modified",
             },
@@ -167,14 +167,14 @@ public class WaveCustomerCreateDataType inherits HashDataType {
             },
             "firstName": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The customer first name",
                 "desc": "The first name of the customer contact",
                 "example_value": "John",
             },
             "lastName": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The customer last name",
                 "desc": "The last name of the customer contact",
                 "example_value": "Doe",
@@ -223,7 +223,7 @@ public class WaveCustomerCreateDataType inherits HashDataType {
             },
             "internalNotes": {
                 "type": StringOrNothingType,
-                "display_name": "Internal Notes",
+                "display_name": "Internal notes",
                 "short_desc": "Internal notes about the customer",
                 "desc": "Internal notes about the customer (not visible to the customer)",
                 "example_value": "Preferred payment: wire transfer",
@@ -265,14 +265,14 @@ public class WaveCustomerUpdateDataType inherits HashDataType {
             },
             "firstName": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The customer first name",
                 "desc": "The new first name of the customer contact",
                 "example_value": "John",
             },
             "lastName": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The customer last name",
                 "desc": "The new last name of the customer contact",
                 "example_value": "Doe",
@@ -321,7 +321,7 @@ public class WaveCustomerUpdateDataType inherits HashDataType {
             },
             "internalNotes": {
                 "type": StringOrNothingType,
-                "display_name": "Internal Notes",
+                "display_name": "Internal notes",
                 "short_desc": "Internal notes about the customer",
                 "desc": "The new internal notes about the customer",
                 "example_value": "Preferred payment: wire transfer",

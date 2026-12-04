@@ -231,7 +231,7 @@ public class Cin7CoreRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("Cin7CoreRestClient",
             "Cin7CoreRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Cin7Core REST Connection",
+            "display_name": "Cin7Core REST connection",
             "short_desc": "A connection to the Cin7Core (DEAR Inventory) API",
             "desc": "A connection to the Cin7Core REST API for inventory management, sales, and order processing.\n\n"
                 "Cin7Core (formerly DEAR Inventory) is a comprehensive inventory management and ERP platform "

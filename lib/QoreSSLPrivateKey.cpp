@@ -3,7 +3,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -31,11 +31,10 @@
 #include <qore/Qore.h>
 #include <qore/QoreSSLPrivateKey.h>
 #include "qore/intern/QoreSSLIntern.h"
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 
 #include <cerrno>
 #include <string>
-
-#include <openssl/err.h>
 
 struct qore_sslpk_private {
     EVP_PKEY* pk = nullptr;
@@ -63,6 +62,7 @@ QoreSSLPrivateKey::QoreSSLPrivateKey(const char* fn, const char* pp, ExceptionSi
         xsink->raiseErrnoException("SSLPRIVATEKEY-CONSTRUCTOR-ERROR", errno, "'%s'", fn);
         return;
     }
+    QoreOpenSSLErrorScope err_scope;
     PEM_read_PrivateKey(fp, &priv->pk, 0, pp ? (void* )pp : (void* )"_none_");
     fclose(fp);
     if (!priv->pk) {
@@ -72,17 +72,19 @@ QoreSSLPrivateKey::QoreSSLPrivateKey(const char* fn, const char* pp, ExceptionSi
 }
 
 QoreSSLPrivateKey::QoreSSLPrivateKey(const BinaryNode* bin, ExceptionSink* xsink) : priv(new qore_sslpk_private(0)) {
-    OPENSSL_CONST unsigned char* p = (OPENSSL_CONST unsigned char* )bin->getPtr();
+    QoreOpenSSLErrorClearer err_clearer;
+    const unsigned char* p = (const unsigned char*)bin->getPtr();
     priv->pk = d2i_AutoPrivateKey(0, &p, (int)bin->size());
     if (!priv->pk) {
-        long e = ERR_get_error();
-        char buf[121];
-        ERR_error_string(e, buf);
+        unsigned long e = ERR_get_error();
+        char buf[256];
+        ERR_error_string_n(e, buf, sizeof(buf));
         xsink->raiseException("SSLPRIVATEKEY-CONSTRUCTOR-ERROR", "%s", buf);
     }
 }
 
 QoreSSLPrivateKey::QoreSSLPrivateKey(const QoreString* str, const char* pp, ExceptionSink* xsink) : priv(new qore_sslpk_private(0)) {
+    QoreOpenSSLErrorScope err_scope;
     QoreMemBIO mbio(str);
 
     PEM_read_bio_PrivateKey(mbio.getBIO(), &priv->pk, 0, pp ? (void* )pp : (void* )"_none_");
@@ -97,6 +99,7 @@ EVP_PKEY* QoreSSLPrivateKey::getData() const {
 }
 
 QoreStringNode* QoreSSLPrivateKey::getPEM(ExceptionSink* xsink) const {
+    QoreOpenSSLErrorScope err_scope;
     QoreMemBIO bio;
     if (!PEM_write_bio_PrivateKey(*bio, priv->pk, 0, 0, 0, 0, 0)) {
         xsink->raiseException("SSLPRIVATEKEY-ERROR", "could not create PEM string from private key data");
@@ -106,6 +109,7 @@ QoreStringNode* QoreSSLPrivateKey::getPEM(ExceptionSink* xsink) const {
 }
 
 BinaryNode* QoreSSLPrivateKey::getDER(ExceptionSink* xsink) const {
+    QoreOpenSSLErrorScope err_scope;
     QoreMemBIO bio;
     if (i2d_PrivateKey_bio(*bio, priv->pk) <= 0) {
         xsink->raiseException("SSLPRIVATEKEY-ERROR", "could not create DER binary from private key data");
@@ -116,12 +120,10 @@ BinaryNode* QoreSSLPrivateKey::getDER(ExceptionSink* xsink) const {
 
 const char* QoreSSLPrivateKey::getType() const {
     switch (EVP_PKEY_base_id(priv->pk)) {
-#ifndef OPENSSL_NO_RSA
         case EVP_PKEY_RSA:
             return "RSA";
         case EVP_PKEY_RSA2:
             return "RSA2";
-#endif
 #ifndef OPENSSL_NO_DSA
         case EVP_PKEY_DSA:
             return "DSA";

@@ -321,6 +321,8 @@ class A2aClientDataProviderTest inherits QUnit::Test {
     }
 
     typeVerificationTest() {
+        assertEq("Page size",
+            A2aTaskListRequestDataType.getFields(){"pageSize"}.getDisplayName());
         # Verify request data types exist and have correct structure
         assertTrue(exists A2aMessageSendRequestDataType, "Message send request type should exist");
         assertTrue(exists A2aTaskGetRequestDataType, "Task get request type should exist");

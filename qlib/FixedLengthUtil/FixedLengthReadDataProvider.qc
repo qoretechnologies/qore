@@ -68,7 +68,7 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
                 "required": True,
             },
             "date_format": <DataProviderOptionInfo>{
-                "display_name": "Date Format",
+                "display_name": "Date format",
                 "short_desc": "The default mask for date value input parsing",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The default date format for parsing `date` fields; see "
@@ -101,7 +101,7 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
                 "default_value": False,
             },
             "number_format": <DataProviderOptionInfo>{
-                "display_name": "Number Format",
+                "display_name": "Number format",
                 "short_desc": "The default number format for parsing int, float, and number fields",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The default format for `int`, `float`, and `number` fields as a string giving the thousands "

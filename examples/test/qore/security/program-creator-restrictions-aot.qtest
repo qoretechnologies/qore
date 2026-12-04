@@ -14,10 +14,10 @@
 
 #! The Programs of modules have the same restrictions as source and compiled with qcc (qore#7860)
 /** Code with restrictions loads a module by its path and a library module under a module parse option mask that
-    strips one of its restrictions: the Program of the library module has the restrictions of its loader with the
-    mask applied, and the Program of the module loaded by its path has all of the restrictions of its loader, locked,
-    which the mask does not strip, whether the modules are loaded from source or compiled with qcc -m, and their code is
-    refused the restrictions that they have.  A Program that a module creates when it is initialized takes the
+    strips one of its restrictions: the Program of the library module has its own options, not the restrictions of
+    its loader (qore#6874), and the Program of the module loaded by its path has all of the restrictions of its
+    loader, locked, which the mask does not strip, whether the modules are loaded from source or compiled with
+    qcc -m, and their code is refused the restrictions that they have.  A Program that a module creates when it is initialized takes the
     restrictions of the loader only for a module that is not library code, and every Program that a module creates
     for the restricted code takes them.  The checks are in program-creator-restrictions/mask/pcr-mask-worker.q, which
     is run in each execution mode, with the modules as source and compiled with qcc, and as a program compiled with
@@ -57,12 +57,13 @@ class ProgramCreatorRestrictionsAotTest inherits QUnit::Test {
         hash<auto> rv = {};
         foreach string m in (("PcrMasked", "PcrMaskedLib")) {
             rv{m + "-options"} = options{m};
-            # the restriction that the mask strips is not the library module's, the other one is; the module that is
-            # not library code has both: the mask strips no restriction of the code that loads it
+            # a library module has neither restriction: it is parsed with its own options whatever code loads it
+            # (qore#6874), so the mask has nothing to strip from it; the module that is not library code has both:
+            # the mask strips no restriction of the code that loads it
             bool lib = m == "PcrMaskedLib";
-            rv{m + "-restrictions"} = sprintf("no-external-info: %y, no-external-process: True", !lib);
+            rv{m + "-restrictions"} = sprintf("no-external-info: %y, no-external-process: %y", !lib, !lib);
             rv{m + "-runtime-external-info"} = lib ? "allowed" : "INVALID-FUNCTION-ACCESS";
-            rv{m + "-runtime-external-process"} = "INVALID-FUNCTION-ACCESS";
+            rv{m + "-runtime-external-process"} = lib ? "allowed" : "INVALID-FUNCTION-ACCESS";
             # the initialization of a module that is not library code is a call by the code that loads it; that of
             # library code is not
             rv{m + "-init"} = m == "PcrMasked" ? "PARSE-EXCEPTION" : "parsed";

@@ -35,7 +35,7 @@ public class JotformFullNameDataType inherits HashDataType {
         const Fields = {
             "first": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The person's first name",
                 "desc": "The first (given) name",
                 "example_value": "John",
@@ -49,7 +49,7 @@ public class JotformFullNameDataType inherits HashDataType {
             },
             "last": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The person's last name",
                 "desc": "The last (family) name",
                 "example_value": "Smith",
@@ -87,14 +87,14 @@ public class JotformAddressDataType inherits HashDataType {
         const Fields = {
             "addr_line1": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 1",
+                "display_name": "Address line 1",
                 "short_desc": "Street address line 1",
                 "desc": "The primary street address",
                 "example_value": "123 Main Street",
             },
             "addr_line2": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "Street address line 2",
                 "desc": "Additional address information (apt, suite, building, etc.)",
                 "example_value": "Suite 100",
@@ -115,7 +115,7 @@ public class JotformAddressDataType inherits HashDataType {
             },
             "postal": {
                 "type": StringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "ZIP or postal code",
                 "desc": "The ZIP or postal code",
                 "example_value": "10001",

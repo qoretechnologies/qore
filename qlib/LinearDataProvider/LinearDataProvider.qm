@@ -483,7 +483,7 @@ module LinearDataProvider {
                     ),
                 },
                 "startDate": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "The project start date",
                     "desc": "The planned start date of the project",
                     "type": AbstractDataProviderTypeMap."*date",

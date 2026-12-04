@@ -8,7 +8,7 @@
           "message": "連線至 SendCloud REST API 以進行物流自動化。\n\nSendCloud 是歐洲電商商家用來管理包裹、承運商、運送標籤、退貨與追蹤的物流平台。SendCloud 公開 API 使用 **HTTP Basic Auth** 進行驗證，其中使用者名稱為您的整合專案的 **public_key**，密碼則為對應的 **secret_key**。\n\n**重要：** SendCloud **不提供** 沙箱環境。撰寫整合測試時，請使用運送方式 ID `8`（*未貼郵票的信件*），以確保不會產生真實包裹或產生費用。\n\n除了 HTTP Basic Auth，連線也可以使用 **OAuth2**（用戶端憑證）驗證：將 OAuth2 用戶端 ID 與密鑰設為整合的公開金鑰與私密金鑰；系統會以 `api` 範圍要求存取權杖，並在到期時更新。"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SendCloud REST Connection",
+          "source": "SendCloud REST connection",
           "message": "SendCloud REST 連線"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

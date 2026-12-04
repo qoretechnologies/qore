@@ -31,7 +31,7 @@ public namespace Hl7v2Util {
 
             const ConstructorOptions = {
                 "path": <DataProviderOptionInfo>{
-                    "display_name": "File Path",
+                    "display_name": "File path",
                     "short_desc": "Path to the HL7 v2 message file",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Path to a file containing one HL7 v2 message.",
@@ -107,7 +107,7 @@ public namespace Hl7v2Util {
 
             const ConstructorOptions = {
                 "path": <DataProviderOptionInfo>{
-                    "display_name": "File Path",
+                    "display_name": "File path",
                     "short_desc": "Path to the HL7 v2 output file",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Path to write the serialized HL7 v2 message.",

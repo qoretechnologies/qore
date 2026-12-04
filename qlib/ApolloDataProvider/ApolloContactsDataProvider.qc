@@ -59,13 +59,13 @@ public class ApolloContactsDataProvider inherits ApolloDataProviderBase {
                 "desc": "Filter contacts by email address",
             },
             "first_name": <DataProviderOptionInfo>{
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Filter by first name",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter contacts by first name",
             },
             "last_name": <DataProviderOptionInfo>{
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Filter by last name",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter contacts by last name",

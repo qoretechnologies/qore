@@ -523,7 +523,7 @@ below):
 
 | Wait | Mechanism | Registered in |
 |---|---|---|
-| condition variable (`QoreCondition`) | broadcast the condition after holding its mutex | `ThreadEntry::waiting_on` / `waiting_mutex` |
+| condition variable (`QoreCondition`, or a `std::condition_variable` with its `std::mutex`) | broadcast the condition after holding its mutex | `ThreadEntry::waiting_on` / `waiting_broadcast` / `waiting_mutex` |
 | descriptor (`poll()`) | signal the thread's wakeup channel, which is polled with the caller's descriptors | `ThreadEntry::waiting_fd` |
 
 Converted waits:
@@ -539,6 +539,7 @@ Converted waits:
 | `channel_select()` (with and without a timeout) | `QoreCondition::waitWithInterrupt()` |
 | `Mutex`, `RWLock`, `Gate`, `AutoLock`, `AutoReadLock`, `AutoWriteLock`, `AutoGate`, `Condition::wait()` | `VLockCancellationPoint` |
 | `Queue`, `Counter`, `AutoSemaphore` | `QoreCondition::waitWithInterrupt()` (the redundant outer poll loops were removed) |
+| an HTTP client connection manager's wait for another thread's creation of the connection to the same origin | `qore_cond_wait_cancellable()` on its `std::condition_variable` (qore#8307) |
 | socket, TLS, HTTP/1, HTTP/2 and HTTP/3 synchronous operations | the caller waits for the async I/O controller's result on a `Queue` (`QoreCondition::waitWithInterrupt()`) |
 | process waits (`system()`, backquote child exit) | `QoreChildProcessWaiter` on a `QoreCondition` |
 
@@ -621,6 +622,17 @@ registers the condition **and its mutex** in the thread's `ThreadEntry` before i
 request and blocks, so any cancellation source (`cancel_thread()` or
 `SandboxManager::requestInterrupt()`) can wake the thread directly.  This replaced the per-waiter
 500ms polling loop and eliminates O(N) wakeup contention when N threads share one `QoreCondition`.
+
+The registration holds the condition as an opaque pointer with the function that broadcasts it
+(`ThreadEntry::waiting_broadcast`), and the mutex as a `pthread_mutex_t*`, which the canceller and
+the condition waker thread try, lock and unlock.  The library's waits on a `std::condition_variable`
+use the same registration through the internal overload
+`qore_cond_wait_cancellable(std::condition_variable&, std::unique_lock<std::mutex>&, deadline, ...)`:
+the mutex is the `std::mutex`'s `native_handle()` (a `pthread_mutex_t*` with a C++ library built for
+POSIX threads, which Qore uses throughout, also on MinGW; `thread.cpp` asserts it at compile time) and the broadcast is `notify_all()`, so the same
+protocol below applies unchanged.  A class of a public header whose members are a
+`std::condition_variable` and a `std::mutex` (`HttpClientConnectionManagerBase::create_cond_` and
+`create_lock_`) is thereby made a cancellation point without changing its layout (qore#8307).
 
 #### Race avoidance
 
@@ -874,6 +886,23 @@ uses of the same locks are not cancellation points.
 - `ManagedDatasource.cpp` — database operations
 - `StreamPipe.cpp` — stream pipe I/O
 - `BackquoteNode.cpp` — command execution
+- `QorePasswordHash.cpp` — before a password hash or KDF derivation (`password_hash()`, `password_verify()`,
+  `scrypt()`, `argon2id()`), labelled `"password hash derivation with <algorithm>"`, `"scrypt key derivation"` and
+  `"argon2id key derivation"`.  The derivation itself (OpenSSL's KDFs, the vendored bcrypt) has no progress callback
+  and is not interruptible; a request that arrives while it runs is seen at the next check point after it returns,
+  and the parameter caps bound its time (`design/password-hashing.md`).
+- `QoreHttpClientConnectionBase.cpp` — `HttpClientConnectionBase::waitForReadyOrError()`, the wait of a synchronous
+  HTTP client request for its connection to become ready (a new connection in
+  `HttpClientConnectionManagerBase::createConnection()`, or a pooled one that is still connecting): it waits with
+  `AbstractHttpPollConnectionPriv::waitForStateChange()`, whose `waitWithInterrupt()` a cancellation or interrupt
+  wakes; the inline `AbstractHttpPollConnectionPriv::waitForReady()` of the public header is not a cancellation
+  point (qore#8301)
+- `QoreHttpClientConnectionManagerBase.cpp` — the wait of an acquisition (synchronous, or asynchronous on a thread
+  that is not an I/O thread) for another thread's creation of the connection to the same origin
+  (`HttpClientConnectionManagerBase::create_cond_`, a `std::condition_variable`) waits with
+  `qore_cond_wait_cancellable()`, so a cancellation or interrupt ends it at once with nothing reserved (qore#8307);
+  it waits for up to the connect timeout, and without a limit for a negative connect timeout, as the connection
+  itself does
 
 #### Debugger callbacks
 
@@ -1415,7 +1444,10 @@ cancelling the coordinating caller itself.
 `waitForThread(tid, limit)` waits for a specific ID to leave the Program. Thread exits and parse-owner release
 broadcast under the Program lock; cancellation wakes the same condition through the standard condition-waker
 path. The wait checks its predicate with the lock held, has one monotonic deadline, and rejects self-waits.
-It observes Program activity, not final process-level TLS teardown; `thread_join()` provides the latter guarantee.
+It observes Program activity, not the later release of the thread's TID, which `thread_join()` waits for. Neither
+waits for the native end of the thread (its native TLS destructors and native join): only the process-wide
+`thread_counter`, which the normal end of the process waits for, covers it (see
+`design/thread-local-variable-handling.md`).
 An idle notification does not reserve the Program or permit concurrent parsing. REPL embedders recheck before
 submitting pending work and deliver the worker's completion to their UI event queue rather than polling.
 

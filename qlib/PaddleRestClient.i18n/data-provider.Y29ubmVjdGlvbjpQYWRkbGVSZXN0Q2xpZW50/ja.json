@@ -8,7 +8,7 @@
           "message": "[Paddle](https://www.paddle.com) REST APIへの接続。請求、サブスクリプション、支払いに使用。\n\nPaddleは**販売業者としての役割**を果たす：自社の代わりにソフトウェアを販売し、支払い処理、売上税、請求書発行を担当し、残高を支払う。統合はカタログ製品と価格、顧客、取引、サブスクリプション、レポートと連携する。\n\n**認証**はベアラートークンとして送信されるAPIキー。OAuth2フローは存在しない。キーはPaddleダッシュボードの**Paddle > 開発者ツール > 認証**で作成され、明示的な権限セットが付与されるため、統合が必要とするものに正確に限定できる。\n\n**ステージング環境と本番環境は別々の環境**であり、データとキーが分離されている。`instance_type` をキーに一致させるように設定する。\n\nPaddleはPaddle.com Market Ltd.の商標です。"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Paddle REST Connection",
+          "source": "Paddle REST connection",
           "message": "Paddle REST 接続"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.allowed_values.c3RyaW5nOmFwaQ.desc": {

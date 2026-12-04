@@ -1,0 +1,227 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the fixture of AOTContainerParamFastEntry.qtest (qore#8015): calls of functions whose parameter is a container or an
+# object, made from functions that are hot; one line per case: the case, "=", the result of the call, and the number
+# of calls that bound parameters on the local variable stack (dbg_aot_stack_bound_calls(), debug builds) in the rounds
+# after the first ones; each case declares its argument in the function that makes the call, where the static type of
+# the argument is narrower than the type of the parameter (hash<auto> h = {"a": 1} has the type hash<string, int>)
+
+%modern
+
+const Rounds = 50;
+
+class Base {
+    public {
+        int value = 1;
+    }
+}
+
+class Derived inherits Base {
+    constructor() {
+        value = 2;
+    }
+}
+
+# the parameters that the callee only reads
+int sub read_hash(hash<auto> h) {
+    return h.a;
+}
+
+int sub read_plain_hash(hash h) {
+    return h.a;
+}
+
+int sub read_list(list<auto> l) {
+    return l[0];
+}
+
+int sub read_plain_list(list l) {
+    return l[0];
+}
+
+int sub read_object(object o) {
+    return 1;
+}
+
+int sub read_base(Base b) {
+    return b.value;
+}
+
+# the parameters that the callee writes, copies or lets go of: the value must behave as it does through binding
+int sub write_hash(hash<auto> h) {
+    h.b = "string";
+    return h.size();
+}
+
+int sub copy_hash(hash<auto> h) {
+    hash<auto> c = h;
+    c.b = "string";
+    return c.size();
+}
+
+int sub write_list(list<auto> l) {
+    l[1] = "string";
+    return l.size();
+}
+
+# a closure that captures the parameter, a reference to it, and an on_exit block that writes it
+int sub capture(hash<auto> h) {
+    code c = int sub () { return h.a; };
+    return c();
+}
+
+# the parameter is reached only through a reference to it: the callee that takes the reference reads it
+int sub read_through_reference(reference<hash<auto>> r) {
+    return r.a;
+}
+
+int sub by_reference(hash<auto> h) {
+    return read_through_reference(\h);
+}
+
+int sub on_exit_use(hash<auto> h) {
+    on_exit {
+        h.a = 7;
+    }
+    return h.a;
+}
+
+# the parameters that the callee never reaches: any container of the kind is passed as it is
+int sub unused_hash(hash<auto> h) {
+    return 1;
+}
+
+int sub unused_list(list<auto> l) {
+    return 2;
+}
+
+int sub unused_plain_hash(hash h) {
+    return 3;
+}
+
+int sub unused_plain_list(list l) {
+    return 4;
+}
+
+# an unused parameter beside a parameter that the callee reads
+int sub unused_beside_read(hash<auto> h, int x) {
+    return x;
+}
+
+# a parameter that only a handler of the callee reaches
+int sub handler_only(hash<auto> h) {
+    on_exit {
+        h.a = 1;
+    }
+    return 5;
+}
+
+# the same, as methods of an object
+class Echo {
+    private {
+        auto value;
+    }
+
+    auto echo(hash<auto> value) {
+        hash<auto!> local = value;
+        self.value = local;
+        return self.value;
+    }
+
+    int read(hash<auto> value) {
+        return value.n;
+    }
+}
+
+# the parameter is copied into a no-narrow local, which then holds values of other types
+auto sub no_narrow_copy(hash<auto> value) {
+    hash<auto!> local = value;
+    return local;
+}
+
+# the cases: the call is made from the function of the case
+int sub c_unused_hash() { hash<auto> h = {"a": 1}; return unused_hash(h); }
+int sub c_unused_list() { list<auto> l = (1, 2); return unused_list(l); }
+int sub c_unused_plain_hash() { hash<auto> h = {"a": 1}; return unused_plain_hash(h); }
+int sub c_unused_plain_list() { list<auto> l = (1, 2); return unused_plain_list(l); }
+int sub c_unused_beside_read() { hash<auto> h = {"a": 1}; return unused_beside_read(h, 6); }
+int sub c_handler_only() { hash<auto> h = {"a": 1}; return handler_only(h); }
+int sub c_method_copy_literal() { Echo e(); auto r = e.echo({"n": 1}); r.s = "x"; return r.size(); }
+int sub c_method_copy_variable() { Echo e(); hash<auto> h = {"n": 1}; auto r = e.echo(h); r.s = "x"; return r.size(); }
+int sub c_method_read() { Echo e(); hash<auto> h = {"n": 1}; return e.read(h); }
+int sub c_no_narrow_copy_literal() { auto r = no_narrow_copy({"n": 1}); r.s = "x"; return r.size(); }
+int sub c_no_narrow_copy_variable() { hash<auto> h = {"n": 1}; auto r = no_narrow_copy(h); r.s = "x"; return r.size(); }
+int sub c_read_hash() { hash<auto> h = {"a": 1}; return read_hash(h); }
+int sub c_read_plain_hash() { hash<auto> h = {"a": 1}; return read_plain_hash(h); }
+int sub c_read_list() { list<auto> l = (1, 2); return read_list(l); }
+int sub c_read_plain_list() { list<auto> l = (1, 2); return read_plain_list(l); }
+int sub c_read_object() { Base b(); return read_object(b); }
+int sub c_read_base_subclass() { Derived d(); return read_base(d); }
+int sub c_write_hash() { hash<auto> h = {"a": 1}; return write_hash(h); }
+int sub c_copy_hash() { hash<auto> h = {"a": 1}; return copy_hash(h); }
+int sub c_write_list() { list<auto> l = (1, 2); return write_list(l); }
+int sub c_capture() { hash<auto> h = {"a": 1}; return capture(h); }
+int sub c_by_reference() { hash<auto> h = {"a": 1}; return by_reference(h); }
+int sub c_on_exit_use() { hash<auto> h = {"a": 1}; return on_exit_use(h); }
+
+# the first rounds compile the calls; the rounds after them are counted: no function with parameters is called by this
+# loop but the one of the case (a call of a function without parameters binds none)
+sub run(string name, code body) {
+    auto result;
+    for (int i = 0; i < 10; ++i) {
+        try {
+            result = body();
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+    }
+    # the counter is only in debug builds of the library: a parse-time guard on the build (HAVE_LIBRARY_DEBUGGING,
+    # which does not depend on the debugging that --enable-debug turns on at run time); a release build prints 0
+    int before = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    before = dbg_aot_stack_bound_calls();
+%endif
+    for (int i = 0; i < Rounds; ++i) {
+        try {
+            result = body();
+        } catch (hash<ExceptionInfo> ex) {
+            # the code of the exception: the messages of the interpreters differ
+            result = ex.err;
+        }
+    }
+    int bound = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    bound = dbg_aot_stack_bound_calls() - before;
+%endif
+    printf("%s=%y %d\n", name, result, bound);
+}
+
+sub main() {
+    run("unused_hash", \c_unused_hash());
+    run("unused_list", \c_unused_list());
+    run("unused_plain_hash", \c_unused_plain_hash());
+    run("unused_plain_list", \c_unused_plain_list());
+    run("unused_beside_read", \c_unused_beside_read());
+    run("handler_only", \c_handler_only());
+    run("read_hash", \c_read_hash());
+    run("read_plain_hash", \c_read_plain_hash());
+    run("read_list", \c_read_list());
+    run("read_plain_list", \c_read_plain_list());
+    run("read_object", \c_read_object());
+    run("read_base_subclass", \c_read_base_subclass());
+    run("write_hash", \c_write_hash());
+    run("copy_hash", \c_copy_hash());
+    run("write_list", \c_write_list());
+    run("capture", \c_capture());
+    run("by_reference", \c_by_reference());
+    run("on_exit_use", \c_on_exit_use());
+    run("no_narrow_copy_literal", \c_no_narrow_copy_literal());
+    run("no_narrow_copy_variable", \c_no_narrow_copy_variable());
+    run("method_copy_literal", \c_method_copy_literal());
+    run("method_copy_variable", \c_method_copy_variable());
+    run("method_read", \c_method_read());
+}
+
+main();

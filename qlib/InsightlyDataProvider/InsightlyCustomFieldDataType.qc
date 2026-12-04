@@ -32,20 +32,20 @@ public class InsightlyCustomFieldDataType inherits HashDataType {
         const Fields = {
             "FIELD_NAME": {
                 "type": SoftStringType,
-                "display_name": "Field Name",
+                "display_name": "Field name",
                 "required": True,
                 "short_desc": "The custom field name",
                 "desc": "The name of the custom field (e.g., `MyCustomField__c`)",
             },
             "CUSTOM_FIELD_ID": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Custom Field ID",
+                "display_name": "Custom field ID",
                 "short_desc": "The custom field identifier",
                 "desc": "The system-generated identifier for the custom field",
             },
             "FIELD_VALUE": {
                 "type": AbstractDataProviderType::get(AutoType),
-                "display_name": "Field Value",
+                "display_name": "Field value",
                 "short_desc": "The custom field value",
                 "desc": "The value of the custom field. Can be a string, number, boolean, or "
                     "date depending on the field configuration",

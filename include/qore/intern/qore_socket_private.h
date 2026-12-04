@@ -42,6 +42,7 @@
 #include "qore/QoreThreadLock.h"
 
 #include "qore/intern/SSLSocketHelper.h"
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 #include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/CompressionTransforms.h"
@@ -1468,6 +1469,43 @@ private:
 };
 #endif
 
+//! Holds a counted reference to a qore_socket_private and an in-flight SSLSocketHelper
+//! until the TLS handshake completes; clears (or closes, for layered TLS) the matching
+//! pending session on failure, abandonment, or constructor exception unwind (qore#8305).
+class PendingSslHandshake {
+public:
+    DLLLOCAL PendingSslHandshake(qore_socket_private* sock, bool close_on_clear = false);
+    DLLLOCAL ~PendingSslHandshake();
+
+    PendingSslHandshake(const PendingSslHandshake&) = delete;
+    PendingSslHandshake& operator=(const PendingSslHandshake&) = delete;
+
+    DLLLOCAL qore_socket_private* getSocket() const {
+        return sock;
+    }
+
+    DLLLOCAL SSLSocketHelper* getSsl() const {
+        return ssl;
+    }
+
+    //! Takes ownership of an already-counted SSLSocketHelper reference for the pending handshake
+    DLLLOCAL void arm(SSLSocketHelper* s) {
+        assert(!ssl);
+        ssl = s;
+    }
+
+    //! Clears (or closes, for layered TLS) the matching SSLSocketHelper on the socket and drops the ref
+    DLLLOCAL void clear();
+
+    //! Releases the handshake's own reference once the handshake has succeeded
+    DLLLOCAL void release();
+
+private:
+    qore_socket_private* sock;
+    SSLSocketHelper* ssl = nullptr;
+    bool close_on_clear;
+};
+
 class SocketConnectSslPollState : public AbstractPollState {
 public:
     /** @param use_alpn false for a connection to an HTTPS proxy, which must not negotiate the protocols meant for
@@ -1475,6 +1513,8 @@ public:
     */
     DLLLOCAL SocketConnectSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
             QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr, bool use_alpn = true);
+
+    DLLLOCAL virtual ~SocketConnectSslPollState();
 
     /** returns:
         - SOCK_POLLIN = wait for read and call this again
@@ -1485,7 +1525,7 @@ public:
     DLLLOCAL virtual int continuePoll(ExceptionSink* xsink);
 
 private:
-    qore_socket_private* sock;
+    PendingSslHandshake pending_ssl;
 
     // returns 0 = connected, 1 = try again, -1 = error
     DLLLOCAL int checkConnection(ExceptionSink* xsink);
@@ -1502,6 +1542,8 @@ public:
     DLLLOCAL SocketConnectLayeredSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
             QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr);
 
+    DLLLOCAL virtual ~SocketConnectLayeredSslPollState();
+
     /** returns:
         - SOCK_POLLIN = wait for read and call this again
         - SOCK_POLLOUT = wait for write and call this again
@@ -1511,7 +1553,7 @@ public:
     DLLLOCAL virtual int continuePoll(ExceptionSink* xsink);
 
 private:
-    qore_socket_private* sock;
+    PendingSslHandshake pending_ssl;
 };
 
 class SocketAcceptPollState : public AbstractPollState {
@@ -1542,6 +1584,8 @@ public:
     DLLLOCAL SocketAcceptSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
             QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr);
 
+    DLLLOCAL virtual ~SocketAcceptSslPollState();
+
     /** returns:
         - SOCK_POLLIN = wait for read and call this again
         - SOCK_POLLOUT = wait for write and call this again
@@ -1551,7 +1595,7 @@ public:
    DLLLOCAL virtual int continuePoll(ExceptionSink* xsink);
 
 private:
-    qore_socket_private* sock;
+    PendingSslHandshake pending_ssl;
 };
 
 class SocketShutdownSslPollState : public AbstractPollState {
@@ -2129,6 +2173,15 @@ struct qore_socket_private : public QoreReferenceCounter {
     /** The reference keeps the connection valid while another thread closes the socket.
     */
     DLLLOCAL SslRef getSsl();
+
+    //! Clears the socket's TLS state if it is still \a expected_ssl (used when a TLS handshake fails or is aborted
+    //! before completing, qore#8305)
+    DLLLOCAL void clearSsl(SSLSocketHelper* expected_ssl);
+
+    //! Closes the socket and clears its TLS state if it is still \a expected_ssl (used when a layered TLS-over-TLS
+    //! handshake fails or is aborted, since the underlying descriptor carries an outer TLS proxy session and cannot
+    //! carry raw application I/O, qore#8305)
+    DLLLOCAL void closeIfMatchingSsl(SSLSocketHelper* expected_ssl);
 
     //! A descriptor of the socket, shared by the socket with the I/O calls that use it
     /** When the socket is closed while an I/O call uses its descriptor, the descriptor is shut down, which makes the
@@ -4093,7 +4146,7 @@ public:
     }
 
     DLLLOCAL QoreHashNode* getEvent(int event, int source = QORE_SOURCE_SOCKET) const {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
         if (event_arg) {
             h->setKeyValue("arg", event_arg.refSelf(), nullptr);
         }
@@ -4102,7 +4155,7 @@ public:
         h->setKeyValue("source", source, nullptr);
         h->setKeyValue("id", (int64)this, nullptr);
 
-        return h;
+        return h.release();
     }
 
     DLLLOCAL void cleanupQueues(ExceptionSink* xsink) {
@@ -6457,6 +6510,7 @@ public:
         //printd(5, "qore_socket_private::setSslVerifyMode() this: %p mode: %d\n", this, mode);
         ssl_verify_mode = mode;
         if (SslRef s = getSsl()) {
+            QoreOpenSSLErrorScope err_scope;
             s->setVerifyMode(ssl_verify_mode, ssl_accept_all_certs, client_target);
         }
     }
@@ -6464,6 +6518,7 @@ public:
     DLLLOCAL void acceptAllCertificates(bool accept_all = true) {
         ssl_accept_all_certs = accept_all;
         if (SslRef s = getSsl()) {
+            QoreOpenSSLErrorScope err_scope;
             s->setVerifyMode(ssl_verify_mode, ssl_accept_all_certs, client_target);
         }
     }

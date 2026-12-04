@@ -8,7 +8,7 @@
           "message": "Conexión a un servidor memcached para almacenar en caché datos usando el protocolo binario memcached"
         },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.display_name": {
-          "source": "Memcached Connection",
+          "source": "Memcached connection",
           "message": "Conexión memcached"
         },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.Y29ubmVjdF90aW1lb3V0.desc": {

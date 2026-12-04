@@ -8,7 +8,7 @@
           "message": "[Google Gemini](https://ai.google.dev) REST API에 대한 연결로, 텍스트 생성, 임베딩 및 멀티모달 콘텐츠를 포함한 생성형 AI 서비스를 제공합니다.\n\n인증을 위해 API 키가 필요합니다. 키를 얻으려면 [Google AI Studio](https://aistudio.google.com/apikey)에 방문하여 새 API 키를 생성하세요"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Gemini REST Connection",
+          "source": "Google Gemini REST connection",
           "message": "Google Gemini REST 연결"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

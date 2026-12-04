@@ -33,6 +33,13 @@
 #include <qore/Qore.h>
 #include "qore/intern/QC_CallContext.h"
 #include "qore/intern/qore_program_private.h"
+#include <qore/QoreCallContext.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <new>
+#include <utility>
 
 // the functional domains that options restrict: not the positive options (which grant access) and not the tags of
 // system code (PO_IN_MODULE), which QDOM_ALL includes
@@ -42,27 +49,27 @@ static const QoreParseOptions& call_context_restriction_domains() {
     return domains;
 }
 
-bool QoreCallContext::hasRestrictions(const QoreThreadRuntimeParseOptions& o) {
+bool qore_call_context_private::hasRestrictions(const QoreThreadRuntimeParseOptions& o) {
     const QoreParseOptions& domains = call_context_restriction_domains();
     return (o.po & domains) || (o.caller_domain_restrictions & domains) || (o.lent_to_domain_restrictions & domains)
         || (o.override.caller_restrictions & domains) || (o.override.mask & o.override.value & domains)
         || o.override.sandboxed;
 }
 
-QoreCallContext::QoreCallContext() : runtime_po(QoreThreadRuntimeParseOptions::capture()),
-        pgm(getProgram()), has_restrictions(hasRestrictions(runtime_po)) {
+qore_call_context_private::qore_call_context_private() : runtime_po(QoreThreadRuntimeParseOptions::capture()),
+        pgm(getProgram()), pgm_id(pgm ? pgm->getProgramId() : 0), has_restrictions(hasRestrictions(runtime_po)) {
     if (pgm) {
         pgm->depRef();
     }
 }
 
-QoreCallContext::~QoreCallContext() {
+qore_call_context_private::~qore_call_context_private() {
     if (pgm) {
         pgm->depDeref();
     }
 }
 
-bool QoreCallContext::coversRestrictionsOf(const QoreThreadRuntimeParseOptions& cur) const {
+bool qore_call_context_private::coversRestrictionsOf(const QoreThreadRuntimeParseOptions& cur) const {
     // the functional domains that the running code may not use must be denied by the context too, and the positive
     // options (which grant access) of the context must be granted to the running code too
     const QoreParseOptions& domains = call_context_restriction_domains();
@@ -84,69 +91,285 @@ bool QoreCallContext::coversRestrictionsOf(const QoreThreadRuntimeParseOptions& 
         && runtime_po.lent_borrower == cur.lent_borrower;
 }
 
-QoreValue QoreCallContext::run(const ResolvedCallReferenceNode* code, const QoreListNode* args,
-        ExceptionSink* xsink) const {
-    // a context is not a capability of another Program (one module's context is not another's)
-    if (getProgram() != pgm) {
-        xsink->raiseException("CALL-CONTEXT-ERROR", "the call context was captured in another Program; it can only "
-            "be used in the Program that captured it");
+QoreValue qore_call_context_private::run(const ResolvedCallReferenceNode* code, const QoreListNode* args, int mode,
+        const char* name, ExceptionSink* xsink) const {
+    assert(code);
+    assert(mode == QoreCallContextScope::SameProgram || mode == QoreCallContextScope::EnterProgram);
+    QoreCallContextScope scope(*this, static_cast<QoreCallContextScope::Mode>(mode), xsink);
+    if (!scope.active()) {
         return QoreValue();
+    }
+
+    // the code is checked against the context's restrictions: the code of a restricted submitter does not run with
+    // the privileges of the module that runs the work
+    if (qore_check_module_owned_code(code, QDOM_THREAD_CONTROL, name, "run", xsink)
+            || qore_check_thread_callable(code, QDOM_THREAD_CONTROL, name, xsink)) {
+        return QoreValue();
+    }
+
+    ProgramCallContextHelper pch(code->getProgram());
+    return code->invoke(args, xsink);
+}
+
+// the number of call context scopes on the current thread (QoreCallContextScope::ScopeDepth)
+static thread_local unsigned call_context_scope_depth = 0;
+
+QoreCallContextScope::ScopeDepth::ScopeDepth() : depth(++call_context_scope_depth) {
+}
+
+QoreCallContextScope::ScopeDepth::~ScopeDepth() {
+    --call_context_scope_depth;
+}
+
+#ifdef DEBUG
+// the applications of call contexts left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_call_context_apply_fail_countdown = 0;
+
+void qore_dbg_fail_call_context_apply(int64 n) {
+    qore_dbg_call_context_apply_fail_countdown = n > 0 ? n : 0;
+}
+#endif
+
+QoreCallContextScope::QoreCallContextScope(const qore_call_context_private& c, Mode mode, ExceptionSink* xsink)
+        : tid(q_gettid()), ctx(const_cast<qore_call_context_private*>(&c)), app(xsink), ctx_pgm(xsink) {
+    assert(xsink);
+    c.ref();
+    // a C++ exception of apply() destroys the members constructed (the nesting level is uncounted, the installed
+    // captures are restored, the references are released), as the destructor of the scope does not run then
+    is_active = !apply(mode, xsink);
+}
+
+QoreCallContextScope::~QoreCallContextScope() {
+    // a scope destroyed on another thread or out of order would restore the state of another thread or one that a
+    // later scope still uses: the process is ended instead (a misuse of QoreCallContextHelper by native code)
+    if (tid != q_gettid() || scope_depth.depth != call_context_scope_depth) {
+        fprintf(stderr, "qore: QoreCallContextHelper destroyed %s; the process is ended, as restoring the context "
+            "would corrupt the state of a thread\n", tid != q_gettid() ? "on another thread than the one that created "
+            "it" : "out of order (helpers must be destroyed in the reverse order of their construction)");
+        abort();
+    }
+    // restored in the reverse order of the installation (the members are destroyed in the reverse order of their
+    // declaration): the caller Program, the sandbox, the Program entry, the run-time parse options; then the
+    // references to the Programs and the context are released, and the nesting level is uncounted last
+}
+
+int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
+    const qore_call_context_private& c = **ctx;
+
+#ifdef DEBUG
+    if (qore_dbg_call_context_apply_fail_countdown && !--qore_dbg_call_context_apply_fail_countdown) {
+        throw std::bad_alloc();
+    }
+#endif
+
+    // the state of the running code: whether it has restrictions, a sandbox or an application of its own
+    QoreSandboxCapture cur_sandbox;
+    QoreThreadRuntimeParseOptions cur = QoreThreadRuntimeParseOptions::capture();
+    bool cur_restricted = qore_call_context_private::hasRestrictions(cur) || cur_sandbox.isSandboxed()
+        || cur.override.app_pgm_id;
+
+    // the Program that the context was captured in
+    bool enter = false;
+    {
+        QoreProgram* cur_pgm = getProgram();
+        if (cur_pgm != c.pgm) {
+            // a context is not a capability of another Program (one module's context is not another's); in
+            // EnterProgram mode, only a trusted worker (code without restrictions, a sandbox or an application, the
+            // worker thread of a binary module) enters the Program of the context instead
+            if (mode == SameProgram || cur_restricted) {
+                xsink->raiseException("CALL-CONTEXT-ERROR", "the call context was captured in another Program; it "
+                    "can only be used in the Program that captured it");
+                return -1;
+            }
+            enter = true;
+        } else if (mode == EnterProgram && c.pgm && qore_program_thread_entry_pending(c.pgm)) {
+            // the Program is current, but the thread has not entered it
+            enter = true;
+        }
     }
 
     // code that has restrictions or a sandbox of its own, or that runs for an application, can only run work in a
     // context that adds to them: the same sandbox and application, with all of its restrictions; a context never
     // removes a restriction or replaces a sandbox or an application of the running code (code without them, a trusted
     // worker, can run work in any context: the context only adds restrictions and an application to it)
-    {
-        QoreSandboxCapture cur_sandbox;
-        QoreThreadRuntimeParseOptions cur = QoreThreadRuntimeParseOptions::capture();
-        if (hasRestrictions(cur) || cur_sandbox.isSandboxed() || cur.override.app_pgm_id) {
-            if (!cur_sandbox.sameSandbox(sandbox)) {
-                xsink->raiseException("PERMISSION-DENIED", "the call context was captured under another sandbox "
-                    "than the one that governs the running code, which cannot run work in it");
-                return QoreValue();
-            }
-            if (cur.override.app_pgm_id != runtime_po.override.app_pgm_id) {
-                xsink->raiseException("PERMISSION-DENIED", "the call context runs for another application than the "
-                    "running code, which has restrictions and cannot run work for another application");
-                return QoreValue();
-            }
-            if (!coversRestrictionsOf(cur)) {
-                xsink->raiseException("PERMISSION-DENIED", "the call context does not have all the restrictions of "
-                    "the running code, which cannot run work in it");
-                return QoreValue();
-            }
+    if (cur_restricted) {
+        if (!cur_sandbox.sameSandbox(c.sandbox)) {
+            xsink->raiseException("PERMISSION-DENIED", "the call context was captured under another sandbox than the "
+                "one that governs the running code, which cannot run work in it");
+            return -1;
+        }
+        if (cur.override.app_pgm_id != c.runtime_po.override.app_pgm_id) {
+            xsink->raiseException("PERMISSION-DENIED", "the call context runs for another application than the "
+                "running code, which has restrictions and cannot run work for another application");
+            return -1;
+        }
+        if (!c.coversRestrictionsOf(cur)) {
+            xsink->raiseException("PERMISSION-DENIED", "the call context does not have all the restrictions of the "
+                "running code, which cannot run work in it");
+            return -1;
         }
     }
 
     // the application must still exist: no work runs for an application that is gone or being deleted; its reference
     // is held while the work runs
-    ReferenceHolder<QoreProgram> app(xsink);
-    if (qore_program_id_t app_id = runtime_po.override.app_pgm_id) {
+    if (qore_program_id_t app_id = c.runtime_po.override.app_pgm_id) {
         app = qore_program_private::getReferencedProgram(app_id);
         if (!app || qore_program_private::get(**app)->dataDestructionStarted()) {
             xsink->raiseException("CALL-CONTEXT-ERROR", "the application that the call context runs for no longer "
                 "exists");
-            return QoreValue();
+            return -1;
+        }
+    }
+
+    // EnterProgram: the Program that the context was captured in must still exist; it is entered below, after the
+    // run-time parse options are installed, as a thread pool task enters the Program of its submitter
+    if (enter) {
+        assert(mode == EnterProgram);
+        if (!c.pgm) {
+            xsink->raiseException("CALL-CONTEXT-ERROR", "the call context was captured outside of any Program; it "
+                "cannot be applied in one");
+            return -1;
+        }
+        ctx_pgm = qore_program_private::getReferencedProgram(c.pgm, c.pgm_id);
+        if (!ctx_pgm || qore_program_private::get(**ctx_pgm)->dataDestructionStarted()) {
+            xsink->raiseException("CALL-CONTEXT-ERROR", "the Program that the call context was captured in no "
+                "longer exists");
+            return -1;
         }
     }
 
     // the captured context is applied as a thread pool task applies the context of its submission (ThreadTask::run()):
-    // the run-time parse options, then the sandbox, then the caller Program; they are restored in the reverse order
-    // when the code returns or raises an exception
-    QoreThreadRuntimeParseOptionsHelper po_helper(&runtime_po);
-    QoreSandboxCaptureHelper sandbox_helper(sandbox);
-    QoreCallerProgramScope caller_scope(&caller);
+    // the run-time parse options, then the Program (EnterProgram), then the sandbox, then the caller Program; they are
+    // restored in the reverse order by the destructor
+    po_helper.emplace(&c.runtime_po);
+    if (enter) {
+        // an internal entry: a C++ exception of the entry is raised in xsink; decided by the entry, not by the sink,
+        // which can hold exceptions of the caller already
+        pch.set(xsink, *ctx_pgm, true);
+        if (!pch.entered()) {
+            return -1;
+        }
+    }
+    sandbox_helper.emplace(c.sandbox);
+    caller_scope.emplace(&c.caller);
+    return 0;
+}
+// the public C++ API (qore#8158): the capture and the application are those of the language API above
 
-    // the code is checked against the context's restrictions: the code of a restricted submitter does not run with
-    // the privileges of the module that runs the work
-    if (qore_check_module_owned_code(code, QDOM_THREAD_CONTROL, "with_call_context()", "run", xsink)
-            || qore_check_thread_callable(code, QDOM_THREAD_CONTROL, "with_call_context()", xsink)) {
+QoreCallContext::QoreCallContext() : priv(is_valid_qore_thread() ? new qore_call_context_private : nullptr) {
+}
+
+QoreCallContext::QoreCallContext(std::nullptr_t) noexcept : priv(nullptr) {
+}
+
+QoreCallContext::QoreCallContext(const QoreCallContext& old) : priv(old.priv) {
+    if (priv) {
+        priv->ref();
+    }
+}
+
+QoreCallContext::QoreCallContext(QoreCallContext&& old) noexcept : priv(old.priv) {
+    old.priv = nullptr;
+}
+
+QoreCallContext::~QoreCallContext() {
+    if (priv) {
+        // the last copy must be released on a thread that Qore knows: it can release the last references to Programs,
+        // which needs the thread's data; a count of 1 means that no other copy exists, so the check never fails for a
+        // copy that is not the last one (two copies released at the same time can both see 2, which is not caught)
+        if (priv->reference_count() == 1 && !is_valid_qore_thread()) {
+            fputs("qore: the last copy of a QoreCallContext was released on a thread that is not known to Qore; the "
+                "process is ended, as the release needs the thread's data\n", stderr);
+            abort();
+        }
+        // the capture holds dependency references only, whose release raises no exception
+        priv->deref();
+    }
+}
+
+QoreCallContext& QoreCallContext::operator=(const QoreCallContext& other) {
+    if (other.priv != priv) {
+        // the other's reference is taken before this object's is released
+        if (other.priv) {
+            other.priv->ref();
+        }
+        if (priv) {
+            priv->deref();
+        }
+        priv = other.priv;
+    }
+    return *this;
+}
+
+QoreCallContext& QoreCallContext::operator=(QoreCallContext&& other) noexcept {
+    if (this != &other) {
+        qore_call_context_private* p = std::exchange(other.priv, nullptr);
+        if (priv) {
+            priv->deref();
+        }
+        priv = p;
+    }
+    return *this;
+}
+
+bool QoreCallContext::isValid() const {
+    return priv != nullptr;
+}
+
+bool QoreCallContext::restricted() const {
+    // an empty context is never mistaken for the context of a trusted call
+    return priv ? priv->restricted() : true;
+}
+
+qore_program_id_t QoreCallContext::getApplicationId() const {
+    return priv ? priv->getApplicationId() : 0;
+}
+
+// returns 0 if a context can be applied on the current thread, -1 if not: with CALL-CONTEXT-ERROR if it is empty;
+// on a thread that is not known to Qore, where no exception can be raised (it needs the thread's data), without one
+static int call_context_check_apply(const qore_call_context_private* priv, ExceptionSink* xsink) {
+    if (!is_valid_qore_thread()) {
+        return -1;
+    }
+    if (!priv) {
+        xsink->raiseException("CALL-CONTEXT-ERROR", "the call context is empty (created empty, moved from, or made "
+            "on a thread that is not known to Qore); it cannot be applied");
+        return -1;
+    }
+    return 0;
+}
+
+QoreValue QoreCallContext::run(const ResolvedCallReferenceNode* code, const QoreListNode* args,
+        ExceptionSink* xsink) const {
+    assert(xsink);
+    if (call_context_check_apply(priv, xsink)) {
         return QoreValue();
     }
+    if (!code) {
+        xsink->raiseException("CALL-CONTEXT-ERROR", "QoreCallContext::run() was called without code");
+        return QoreValue();
+    }
+    return priv->run(code, args, QoreCallContextScope::EnterProgram, "QoreCallContext::run()", xsink);
+}
 
-    ProgramCallContextHelper pch(code->getProgram());
-    return code->invoke(args, xsink);
+QoreCallContextHelper::QoreCallContextHelper(const QoreCallContext& ctx, ExceptionSink* xsink) : priv(nullptr) {
+    assert(xsink);
+    if (call_context_check_apply(ctx.priv, xsink)) {
+        return;
+    }
+    std::unique_ptr<QoreCallContextScope> scope(new QoreCallContextScope(*ctx.priv,
+        QoreCallContextScope::EnterProgram, xsink));
+    if (scope->active()) {
+        priv = scope.release();
+    }
+}
+
+QoreCallContextHelper::~QoreCallContextHelper() {
+    delete priv;
+}
+
+QoreCallContextHelper::operator bool() const {
+    return priv != nullptr;
 }
 
 //! An opaque, immutable context of a call, which work run on another thread can run in
@@ -165,7 +388,7 @@ QoreValue QoreCallContext::run(const ResolvedCallReferenceNode* code, const Qore
 
     @since %Qore 3.0
  */
-qclass CallContext [arg=QoreCallContext* ctx; ns=Qore; flags=final];
+qclass CallContext [arg=qore_call_context_private* ctx; ns=Qore; flags=final];
 
 //! Objects of this class can only be created with @ref Qore::get_call_context() "get_call_context()"
 /**

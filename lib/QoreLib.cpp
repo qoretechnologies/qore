@@ -318,59 +318,39 @@ const qore_option_s qore_option_list_l[] = {
 #endif
    },
    { QORE_OPT_DETERMINISTIC_GC,
-     "HAVE_DETEMINISTIC_GC",
+     "HAVE_DETERMINISTIC_GC",
      QO_OPTION,
      true
    },
    { QORE_OPT_SHA,
      "HAVE_SHA",
      QO_ALGORITHM,
-#ifdef HAVE_OPENSSL_SHA
-     true
-#else
      false
-#endif
    },
    { QORE_OPT_SHA224,
      "HAVE_SSH224",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_SHA256,
      "HAVE_SSH256",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_SHA384,
      "HAVE_SSH384",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_SHA512,
      "HAVE_SSH512",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_MDC2,
      "HAVE_MDC2",
      QO_ALGORITHM,
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MDC2
      true
 #else
      false
@@ -397,11 +377,7 @@ const qore_option_s qore_option_list_l[] = {
    { QORE_OPT_DSS,
     "HAVE_DSS",
     QO_ALGORITHM,
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    true
-#else
     false
-#endif
   },
   { QORE_OPT_FUNC_ROUND,
      "HAVE_ROUND",
@@ -545,18 +521,35 @@ int q_add_module_to_blacklist(const char* name, const char* msg) {
     return QMM.addModuleToBlacklist(name, msg);
 }
 
+bool qore_option_runtime_value(const qore_option_s& o) {
+    // the options that also depend on how the library was initialized: the value of the matching constant
+    // (HAVE_DETERMINISTIC_GC, HAVE_SIGNAL_HANDLING; qore#8357)
+    if (!o.value) {
+        return false;
+    }
+    if (!strcmp(o.option, QORE_OPT_DETERMINISTIC_GC)) {
+        return qore_is_gc_enabled();
+    }
+    if (!strcmp(o.option, QORE_OPT_SIGNAL_HANDLING)) {
+        return !(qore_library_options & QLO_DISABLE_SIGNAL_HANDLING);
+    }
+    return true;
+}
+
 bool q_get_option_value(const char* opt) {
     for (unsigned i = 0; i < QORE_OPTION_LIST_SIZE; ++i) {
-        if (!strcasecmp(opt, qore_option_list_l[i].option))
-            return qore_option_list_l[i].value;
+        if (!strcasecmp(opt, qore_option_list_l[i].option)) {
+            return qore_option_runtime_value(qore_option_list_l[i]);
+        }
     }
     return false;
 }
 
 bool q_get_option_constant_value(const char* opt) {
     for (unsigned i = 0; i < QORE_OPTION_LIST_SIZE; ++i) {
-        if (!strcasecmp(opt, qore_option_list_l[i].constant))
-            return qore_option_list_l[i].value;
+        if (!strcasecmp(opt, qore_option_list_l[i].constant)) {
+            return qore_option_runtime_value(qore_option_list_l[i]);
+        }
     }
     return false;
 }
@@ -5626,6 +5619,25 @@ QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset) {
     return q_fix_decimal_tmpl<QoreStringNode>(str, offset);
 }
 
+QoreString& q_concat_float(QoreString& str, double f) {
+    size_t offset = str.size();
+    str.sprintf("%.9g", f);
+    if (std::isnan(f)) [[unlikely]] {
+        // the C library of macOS writes a negative NaN without its sign; glibc writes it
+        str.terminate(offset);
+        str.concat(std::signbit(f) ? "-nan" : "nan");
+    }
+    // issue 1556: external modules that call setlocale() can change the decimal point character from '.' to ','
+    q_fix_decimal(&str, offset);
+    return str;
+}
+
+QoreStringNode* q_float_to_string_node(double f) {
+    QoreStringNodeHolder rv(new QoreStringNode);
+    q_concat_float(**rv, f);
+    return rv.release();
+}
+
 bool q_yaml_empty_container(const QoreValue v) {
     qore_type_t vtype = v.getType();
     if (vtype == NT_HASH) {
@@ -6128,6 +6140,8 @@ static thread_local int64 qore_dbg_alloc_fail_countdown = 0;
 //! the size from which an allocation counts for qore_dbg_alloc_fail_countdown
 static thread_local size_t qore_dbg_alloc_fail_min_size = 0;
 
+std::atomic<int64> qore_aot_stack_bound_calls{0};
+
 void qore_dbg_fail_allocation(int64 n, size_t min_size) {
     qore_dbg_alloc_fail_countdown = n > 0 ? n : 0;
     qore_dbg_alloc_fail_min_size = min_size;
@@ -6157,6 +6171,17 @@ void qore_dbg_fail_lvalue_temp_save(int64 n) {
 
 bool qore_dbg_lvalue_temp_save_fails() {
     return qore_dbg_lvalue_temp_save_fail_countdown && !--qore_dbg_lvalue_temp_save_fail_countdown;
+}
+
+//! the allocations of the setup of calls left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_call_setup_fail_countdown = 0;
+
+void qore_dbg_fail_call_setup(int64 n) {
+    qore_dbg_call_setup_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_call_setup_fails() {
+    return qore_dbg_call_setup_fail_countdown && !--qore_dbg_call_setup_fail_countdown;
 }
 
 //! the allocations of blocks of the thread's local and closure variable stacks left before one fails; 0: none fails
@@ -6189,5 +6214,27 @@ void qore_dbg_take_stack_block_failures(int64& all, int64& local_frame_boundary,
     closure_frame_boundary = qore_dbg_stack_block_failure_sites[QDSBF_CLOSURE_FRAME_BOUNDARY];
     qore_dbg_stack_block_failures = 0;
     qore_dbg_stack_block_failure_sites[0] = qore_dbg_stack_block_failure_sites[1] = 0;
+}
+
+//! the AOT PARSE_REF allocations left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_aot_parse_ref_alloc_fail_countdown = 0;
+
+void qore_dbg_fail_aot_parse_ref_alloc(int64 n) {
+    qore_dbg_aot_parse_ref_alloc_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_aot_parse_ref_alloc_fails() {
+    return qore_dbg_aot_parse_ref_alloc_fail_countdown && !--qore_dbg_aot_parse_ref_alloc_fail_countdown;
+}
+
+//! the allocations of the state of a copy of a RuntimeConfig left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_runtime_config_copy_fail_countdown = 0;
+
+void qore_dbg_fail_runtime_config_copy(int64 n) {
+    qore_dbg_runtime_config_copy_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_runtime_config_copy_fails() {
+    return qore_dbg_runtime_config_copy_fail_countdown && !--qore_dbg_runtime_config_copy_fail_countdown;
 }
 #endif

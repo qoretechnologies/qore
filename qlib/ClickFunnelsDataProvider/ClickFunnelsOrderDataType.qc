@@ -54,7 +54,7 @@ public class ClickFunnelsOrderDataType inherits HashDataType {
             },
             "order_number": {
                 "type": StringOrNothingType,
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "The order number",
                 "desc": "The order number for display purposes",
             },
@@ -66,7 +66,7 @@ public class ClickFunnelsOrderDataType inherits HashDataType {
             },
             "total_amount": {
                 "type": StringOrNothingType,
-                "display_name": "Total Amount",
+                "display_name": "Total amount",
                 "short_desc": "The total order amount",
                 "desc": "The total amount of the order as a string",
             },
@@ -96,13 +96,13 @@ public class ClickFunnelsOrderDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the order was created",
                 "desc": "The timestamp when the order was created",
             },
             "updated_at": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the order was last updated",
                 "desc": "The timestamp when the order was last updated",
             },

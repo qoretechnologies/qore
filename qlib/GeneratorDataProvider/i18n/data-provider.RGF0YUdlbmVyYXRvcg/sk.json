@@ -84,7 +84,7 @@
           "message": "Voliteľný čitateľný popis poľa"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.bmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Názov poľa"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.bmFtZQ.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Celočíselný seed pre generátor náhodných čísel; ak je zadaný, rovnaký seed vždy vytvorí rovnakú postupnosť záznamov, čo umožňuje reprodukovateľné testovacie dáta; účinné iba so stratégiou `random`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.YmFzZV9kYXRl.display_name": {
-          "source": "Base Date",
+          "source": "Base date",
           "message": "Základný dátum"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.YmFzZV9kYXRl.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Celočíselný seed pre generátor náhodných čísel pre reprodukovateľný výstup; účinné iba so stratégiou `random`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.YmFzZV9kYXRl.display_name": {
-          "source": "Base Date",
+          "source": "Base date",
           "message": "Základný dátum"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.YmFzZV9kYXRl.short_desc": {

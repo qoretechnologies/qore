@@ -47,7 +47,7 @@ public class ConvertApiFileResultDataType inherits HashDataType {
             },
             "FileSize": {
                 "type": SoftIntOrNothingType,
-                "display_name": "File Size",
+                "display_name": "File size",
                 "short_desc": "The size of the output file in bytes",
                 "desc": "The size of the output file in bytes",
             },
@@ -136,7 +136,7 @@ public class ConvertApiConverterParameterDataType inherits HashDataType {
             },
             "GroupName": {
                 "type": StringOrNothingType,
-                "display_name": "Group Name",
+                "display_name": "Group name",
                 "short_desc": "The parameter group",
                 "desc": "The name of the parameter group, for example `Input`, `Output` or `PDF Output`",
             },

@@ -81,6 +81,37 @@ class NativeModuleFarmTest(unittest.TestCase):
     def linked(self):
         return {p.name: os.readlink(p) for p in self.farm.iterdir()}
 
+    def test_gate_command_sees_build_and_compatible_external_drivers(self):
+        self.fake_qore("2.4\n")
+        host = self.module_dir("installed modules", ("pgsql-api-2.3.qmod", "mysql-api-2.3.qmod",
+                                                    "yaml-api-2.4.qmod", "Util.qmod"))
+        built = self.root / "modules" / "pgsql"
+        built.mkdir(parents=True)
+        (built / "pgsql-api-2.4.qmod").touch()
+        (self.root / "qore-external-module-dirs.txt").write_text(str(host) + "\n")
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("QORE_MODULE_DIR_ONLY", "QORE_CI_NATIVE_MODULE_API_TRANSITION")}
+        env.update(QORE_DB_CONNSTR_PGSQL="pgsql:user/pass@db", QORE_DB_CONNSTR_MYSQL="mysql:user/pass@db",
+                   TMPDIR=str(self.root))
+        command = '''
+            set -eu
+            test "$QORE_MODULE_DIR_ONLY" = 1
+            test "$QORE_DB_CONNSTR_PGSQL" = "pgsql:user/pass@db"
+            test -z "${QORE_DB_CONNSTR_MYSQL+x}"
+            farm=${QORE_MODULE_DIR##*:}
+            test -L "$farm/pgsql-api-2.4.qmod"
+            test -L "$farm/yaml-api-2.4.qmod"
+            test ! -e "$farm/mysql-api-2.3.qmod"
+            test ! -e "$farm/Util.qmod"
+            exit 19
+        '''
+        result = subprocess.run([ROOT / "examples/test/run-with-gate-env.sh", self.root, "sh", "-c", command],
+                                cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
+        self.assertEqual(19, result.returncode, result.stdout + result.stderr)
+        self.assertIn("QORE_DB_CONNSTR_MYSQL (mysql)", result.stdout)
+        self.assertNotIn("user/pass", result.stdout + result.stderr)
+        self.assertEqual([], list(self.root.glob("qore-gate-modules.*")))
+
     def test_only_loaded_api(self):
         mods = self.module_dir("mods", ("pgsql-api-2.0.qmod", "pgsql-api-2.1.qmod", "xml-api-2.0.qmod",
                                         "yaml-api-2.1.qmod", "SqlUtil.qmod", "Util-1.0.qmod"))

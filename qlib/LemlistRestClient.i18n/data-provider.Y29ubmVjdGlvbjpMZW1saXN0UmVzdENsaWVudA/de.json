@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Lemlist-REST-API für Vertriebsansprache und E-Mail-Kampagnenverwaltung.\n\nLemlist ist eine Vertriebs-Engagement-Plattform zur Durchführung personalisierter Ansprache-Kampagnen, Lead-Management und E-Mail-Automatisierung.\n\n**Geschwindigkeitsbegrenzungen:**\n- 20 Anfragen pro 2 Sekunden pro API-Schlüssel\n- Geschwindigkeitsbegrenzungs-Header sind in allen Antworten enthalten"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Lemlist REST Connection",
+          "source": "Lemlist REST connection",
           "message": "Lemlist-REST-Verbindung"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

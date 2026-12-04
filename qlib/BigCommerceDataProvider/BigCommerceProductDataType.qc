@@ -80,7 +80,7 @@ public class BigCommerceProductDataType inherits HashDataType {
                 "desc": "Retail price (MSRP)",
             },
             "sale_price": {
-                "display_name": "Sale Price",
+                "display_name": "Sale price",
                 "type": SoftFloatOrNothingType,
                 "desc": "Sale price (overrides price when set)",
             },
@@ -145,12 +145,12 @@ public class BigCommerceProductDataType inherits HashDataType {
                 ),
             },
             "date_created": {
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "type": SoftDateOrNothingType,
                 "desc": "Date/time the product was created",
             },
             "date_modified": {
-                "display_name": "Date Modified",
+                "display_name": "Date modified",
                 "type": SoftDateOrNothingType,
                 "desc": "Date/time the product was last modified",
             },

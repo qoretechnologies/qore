@@ -1,0 +1,714 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads, thread names, call stacks of other threads, thread cancellation and async I/O workers
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/sandbox-thread-visibility"
+%requires QUnit
+%requires ThreadVisLib
+
+%exec-class SandboxThreadVisibilityTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! a host operation on an event notifier that never completes until canceled
+class HostWaitOp inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier notifier;
+        bool canceled;
+    }
+    constructor(EventNotifier notifier) {
+        self.notifier = notifier;
+    }
+    string getGoal() { return "wait"; }
+    string getState() { return canceled ? "canceled" : "waiting"; }
+    bool goalReached() { return False; }
+    *hash<SocketPollInfo> continuePoll() {
+        return canceled ? NOTHING : <SocketPollInfo>{"events": SOCK_POLLIN, "socket": notifier};
+    }
+    abort() {
+        canceled = True;
+    }
+}
+
+#! runs tenant code on a thread of the host: the thread runs the tenant's code while it is parked there
+nothing sub host_runner(Program p, Queue q, Counter parked, Counter done) {
+    on_exit done.dec();
+    p.callFunction("park_in", q, parked);
+}
+
+#! runs tenant code on a thread of the host as host_runner() does, and reports the locked entries of its first call
+#! into the tenant's Program (debug builds): 0 when the thread enters it with a fast entry (qore#5702)
+nothing sub host_runner_fast(Program p, Queue q, Counter parked, Counter done, Queue locked) {
+    on_exit done.dec();
+    int before = call_function("dbg_program_locked_entries");
+    p.callFunction("mytid");
+    locked.push(call_function("dbg_program_locked_entries") - before);
+    p.callFunction("park_in", q, parked);
+}
+
+#! parks in a call that the host's code makes
+nothing sub host_park(Queue q, Counter parked) {
+    parked.dec();
+    q.get();
+}
+
+#! runs tenant code on a thread of the host, which calls back into code of the host that parks
+nothing sub host_runner_via(Program p, Queue q, Counter parked, Counter done) {
+    on_exit done.dec();
+    p.callFunction("park_via", sub () { host_park(q, parked); });
+}
+
+#! the threads of the process and what sandboxed code may see and do of them (qore#6750)
+/** A sandboxed caller sees, and acts on, exactly its own thread, the threads that the code of its own tenant started,
+    and threads that run the code of its own Program, the latter with their call stacks cut below the tenant's code;
+    a thread that it may not see does not exist for it.  Tenants A and B have different isolation domains, A2 has A's
+    domain, G is a governed sandbox (one that allows uncontrolled APIs) without a domain, and R is a Program without a
+    sandbox that is restricted from thread information, which library code serves.
+*/
+class SandboxThreadVisibilityTest inherits QUnit::Test {
+    public {
+        const TenantSource = "%modern
+class WaitOp inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier notifier;
+        bool canceled;
+    }
+    constructor(EventNotifier notifier) {
+        self.notifier = notifier;
+    }
+    string getGoal() { return \"wait\"; }
+    string getState() { return canceled ? \"canceled\" : \"waiting\"; }
+    bool goalReached() { return False; }
+    *hash<SocketPollInfo> continuePoll() {
+        return canceled ? NOTHING : <SocketPollInfo>{\"events\": SOCK_POLLIN, \"socket\": notifier};
+    }
+    abort() {
+        canceled = True;
+    }
+}
+
+# completes at once; its completion reports that it runs and waits for the gate
+class GatedOp inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier notifier;
+        bool done;
+        Queue started;
+        Counter gate;
+    }
+    constructor(EventNotifier notifier, Queue started, Counter gate) {
+        self.notifier = notifier;
+        self.started = started;
+        self.gate = gate;
+    }
+    string getGoal() { return \"ready\"; }
+    string getState() { return done ? \"ready\" : \"waiting\"; }
+    bool goalReached() { return done; }
+    *hash<SocketPollInfo> continuePoll() {
+        if (done) {
+            return;
+        }
+        done = True;
+        return <SocketPollInfo>{\"events\": SOCK_POLLIN, \"socket\": notifier};
+    }
+    onComplete(hash<SocketPollResultInfo> result) {
+        started.push(True);
+        gate.waitForZero(60s);
+    }
+}
+
+list<EventNotifier> notifiers;
+*Queue thread_q;
+*Counter thread_done;
+*string thread_result;
+
+list<int> sub tl() { return thread_list(); }
+int sub nt() { return num_threads(); }
+hash<auto> sub stacks() { return get_all_thread_call_stacks(); }
+*string sub tname(int tid) { return get_thread_name(tid); }
+bool sub tjoin(int tid, timeout t) { return thread_join(tid, t); }
+bool sub tcancel(int tid) { return cancel_thread(tid, \"visibility test\"); }
+int sub mytid() { return gettid(); }
+
+int sub start_thread() {
+    thread_q = new Queue();
+    thread_done = new Counter(1);
+    Queue q = thread_q;
+    Counter done = thread_done;
+    return background sub () {
+        on_exit done.dec();
+        try {
+            q.get();
+            thread_result = \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            thread_result = ex.err;
+        }
+    }();
+}
+nothing sub release_thread() {
+    thread_q.push(1);
+}
+*string sub thread_result() {
+    thread_done.waitForZero(60s);
+    return thread_result;
+}
+
+# called by a thread of the host: parked in a call that this Program's code makes
+nothing sub park_helper(Queue q, Counter parked) {
+    parked.dec();
+    q.get();
+}
+nothing sub park_in(Queue q, Counter parked) {
+    park_helper(q, parked);
+}
+# calls code that it is given
+nothing sub park_via(code c) {
+    c();
+}
+
+nothing sub submit_wait(string key) {
+    EventNotifier n();
+    push notifiers, n;
+    AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": n, \"spop\": new WaitOp(n), \"key\": key,
+        \"owner\": \"tv-owner\", \"to\": -1});
+}
+nothing sub submit_gated(Queue started, Counter gate) {
+    EventNotifier n();
+    push notifiers, n;
+    n.notify();
+    AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": n, \"spop\": new GatedOp(n, started, gate),
+        \"owner\": \"tv-gated\", \"to\": 60s});
+}
+hash<auto> sub info() { return AsyncIoController::getInfo(); }
+int sub cache_size() { return AsyncIoController::getCacheSize(); }
+nothing sub aio_flush() { AsyncIoController::flushCallbacks(); }
+nothing sub aio_flush_owner(string owner) { AsyncIoController::flushCallbacksByOwner(owner); }
+bool sub wait_processing(timeout t) { return AsyncIoController::waitForProcessing(t); }
+";
+
+        #! the restricted Program without a sandbox: it calls library code (a call reference that another Program
+        #! created would run in that Program, for which the library would then act)
+        const RestrictedSource = "%modern
+%requires ThreadVisLib
+list<int> sub thread_ids() { return ThreadVisLib::thread_ids(); }
+int sub thread_count() { return ThreadVisLib::thread_count(); }
+list<string> sub stack_tids() { return ThreadVisLib::stack_tids(); }
+*string sub thread_name(int tid) { return ThreadVisLib::thread_name(tid); }
+";
+    }
+
+    private {
+        Program a;
+        Program a2;
+        Program b;
+        Program g;
+        Program gd;
+        Program r;
+    }
+
+    constructor() : QUnit::Test("sandbox thread visibility", "1.0", \ARGV) {
+        a = getTenant("tv-a");
+        a2 = getTenant("tv-a");
+        b = getTenant("tv-b");
+        g = getTenant(NOTHING, True);
+        gd = getTenant("tv-gd", True);
+        r = new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_THREAD_INFO);
+        r.parse(RestrictedSource, "restricted");
+
+        # the first case starts the async I/O controller from a tenant's code
+        addTestCase("shared workers that a tenant's call starts", \sharedWorkerTest());
+        addTestCase("threads, counts, names and call stacks", \threadTest());
+        addTestCase("a thread of the host that runs a tenant's code", \hostThreadTest());
+        addTestCase("a thread of the host in a tenant's code with a fast entry", \hostFastEntryTest());
+        addTestCase("cancel and join", \cancelJoinTest());
+        addTestCase("library code for a Program restricted from thread information", \libraryTest());
+        addTestCase("async I/O controller information", \aioInfoTest());
+        addTestCase("async I/O flush and wait", \aioWaitTest());
+        addTestCase("a thread that runs a tenant's code and calls back into the host", \hostCallbackStackTest());
+        addTestCase("a flush of an owner of another tenant's work", \aioFlushOwnerTest());
+        addTestCase("a TID that a thread of the host takes meanwhile", \tidReuseTest());
+        set_return_value(main());
+    }
+
+    #! the I/O threads of the controller, which serve every caller, are no tenant's threads
+    sharedWorkerTest() {
+        if (AsyncIoController::running()) {
+            testSkip("the async I/O controller is running already");
+        }
+        b.callFunction("submit_wait", "tv-shared");
+        on_exit AsyncIoController::cancelByKey("tv-shared");
+        list<int> io_tids = map $1.tid, AsyncIoController::getInfo().threads, $1.tid;
+        assertGt(0, io_tids.size(), "the controller runs I/O threads");
+        list<int> b_tids = b.callFunction("tl");
+        foreach int tid in (io_tids) {
+            assertTrue(inlist(tid, thread_list()), "host: I/O thread " + tid);
+            assertFalse(inlist(tid, b_tids), "B: the I/O thread " + tid + " that its submission started");
+        }
+    }
+
+    threadTest() {
+        Queue hq();
+        Counter hparked(1);
+        Counter hdone(1);
+        int h = background sub () {
+            on_exit hdone.dec();
+            set_thread_name("tv-host");
+            hparked.dec();
+            hq.get();
+        }();
+        on_exit {
+            hq.push(1);
+            hdone.waitForZero(HangGuard);
+            thread_join(h, HangGuard);
+        }
+        assertEq(0, hparked.waitForZero(HangGuard));
+
+        int ta = a.callFunction("start_thread");
+        on_exit {
+            a.callFunction("release_thread");
+            a.callFunction("thread_result");
+            thread_join(ta, HangGuard);
+        }
+        int tb = b.callFunction("start_thread");
+        on_exit {
+            b.callFunction("release_thread");
+            b.callFunction("thread_result");
+            thread_join(tb, HangGuard);
+        }
+        int own = gettid();
+
+        # the host sees every thread (unchanged)
+        list<int> host_tids = thread_list();
+        foreach int tid in ((own, h, ta, tb)) {
+            assertTrue(inlist(tid, host_tids), "host: " + tid);
+        }
+        assertEq(host_tids.size(), num_threads(), "host: count");
+
+        # each tenant sees its own thread and the threads of its own tenant
+        assertEq(sort((own, ta)), sort(a.callFunction("tl")), "A");
+        assertEq(2, a.callFunction("nt"), "A: count");
+        assertEq(sort((own, ta)), sort(a2.callFunction("tl")), "A's domain");
+        assertEq(sort((own, tb)), sort(b.callFunction("tl")), "B");
+        assertEq(2, b.callFunction("nt"), "B: count");
+        assertEq((own,), g.callFunction("tl"), "a governed sandbox without a domain");
+        assertEq(1, g.callFunction("nt"), "governed: count");
+
+        # names and call stacks of threads that a tenant may not see
+        if (Option::HAVE_THREAD_NAME) {
+            assertEq("tv-host", get_thread_name(h), "host: name");
+        }
+        assertEq(NOTHING, a.callFunction("tname", h), "A: the name of the host's thread");
+        assertEq(NOTHING, b.callFunction("tname", ta), "B: the name of A's thread");
+        foreach string tid in (keys a.callFunction("stacks")) {
+            assertTrue(inlist(tid.toInt(), (own, ta)), "A: the call stack of thread " + tid);
+        }
+        foreach string tid in (keys g.callFunction("stacks")) {
+            assertEq(own, tid.toInt(), "governed: the call stack of thread " + tid);
+        }
+    }
+
+    hostThreadTest() {
+        Queue q();
+        Counter parked(1);
+        Counter done(1);
+        int ht = background host_runner(a, q, parked, done);
+        on_exit {
+            q.push(1);
+            done.waitForZero(HangGuard);
+            thread_join(ht, HangGuard);
+        }
+        assertEq(0, parked.waitForZero(HangGuard));
+        int own = gettid();
+
+        # the host sees the thread with its own frames
+        list<hash<CallStackInfo>> host_stack = get_all_thread_call_stacks(){ht};
+        assertTrue(inlist("host_runner", map $1.function, host_stack), "host: the host's frames");
+
+        # the tenant whose code the thread runs sees it, without the host's frames below its code
+        assertEq(sort((own, ht)), sort(a.callFunction("tl")), "A");
+        *list<hash<CallStackInfo>> a_stack = a.callFunction("stacks"){ht};
+        assertGt(0, a_stack.size(), "A: the call stack of the thread");
+        int a_id = a.getProgramId();
+        foreach hash<CallStackInfo> frame in (a_stack) {
+            assertEq(a_id, frame.programid, "A: frame " + $# + " (" + frame.function + ")");
+        }
+        assertTrue(inlist("park_helper", map $1.function, a_stack), "A: its own frames");
+        assertFalse(inlist("host_runner", map $1.function, a_stack), "A: the host's frames");
+
+        # another tenant, and another Program of the same domain whose code the thread does not run, do not see it
+        assertFalse(inlist(ht, b.callFunction("tl")), "B");
+        assertFalse(inlist(ht.toString(), keys b.callFunction("stacks")), "B: call stacks");
+        assertFalse(inlist(ht, a2.callFunction("tl")), "A2");
+    }
+
+    #! a thread of the host in the tenant's code that entered the tenant's Program with a fast entry, which no lock
+    #! of the Program records (qore#5702): the tenant sees it, with its own frames, and cancels it; another tenant
+    #! does not see it
+    hostFastEntryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the count of the locked entries requires a debug build");
+        }
+        Queue q();
+        Counter parked(1);
+        Counter done(1);
+        Queue locked();
+        int ht = background host_runner_fast(a, q, parked, done, locked);
+        on_exit {
+            q.push(1);
+            done.waitForZero(HangGuard);
+            thread_join(ht, HangGuard);
+        }
+        assertEq(0, locked.get(HangGuard), "the thread enters the tenant's Program with fast entries");
+        assertEq(0, parked.waitForZero(HangGuard));
+        int own = gettid();
+
+        assertEq(sort((own, ht)), sort(a.callFunction("tl")), "A sees the thread in its code");
+        assertTrue(inlist("park_helper", map $1.function, a.callFunction("stacks"){ht} ?? ()), "A: its own frames");
+        assertFalse(inlist(ht, b.callFunction("tl")), "B does not see it");
+        assertFalse(b.callFunction("tcancel", ht), "B cannot cancel it");
+        assertTrue(a.callFunction("tcancel", ht), "A cancels it");
+        assertEq(0, done.waitForZero(HangGuard), "the canceled thread ends");
+    }
+
+    cancelJoinTest() {
+        Queue hq();
+        Counter hparked(1);
+        Counter hdone(1);
+        int h = background sub () {
+            on_exit hdone.dec();
+            hparked.dec();
+            hq.get();
+        }();
+        on_exit {
+            hq.push(1);
+            hdone.waitForZero(HangGuard);
+            thread_join(h, HangGuard);
+        }
+        assertEq(0, hparked.waitForZero(HangGuard));
+
+        int ta = a.callFunction("start_thread");
+        int tb = b.callFunction("start_thread");
+        on_exit {
+            thread_join(ta, HangGuard);
+            thread_join(tb, HangGuard);
+        }
+
+        # a thread that A may not see does not exist for it: no cancel is delivered and its join returns at once
+        assertFalse(a.callFunction("tcancel", tb), "A cancels B's thread");
+        assertFalse(a.callFunction("tcancel", h), "A cancels the host's thread");
+        assertTrue(a.callFunction("tjoin", h, HangGuard), "A joins the host's thread");
+        assertTrue(inlist(h, thread_list()), "the host's thread still runs");
+
+        # a thread of its own tenant: a join that only checks reports it running, and a cancel ends it
+        assertFalse(a.callFunction("tjoin", ta, -1), "A checks its own thread");
+        assertTrue(a.callFunction("tcancel", ta), "A cancels its own thread");
+        assertEq("THREAD-CANCELLED", a.callFunction("thread_result"), "A's thread is canceled");
+
+        # B's thread was not disturbed
+        b.callFunction("release_thread");
+        assertEq("ok", b.callFunction("thread_result"), "B's thread");
+    }
+
+    libraryTest() {
+        Queue hq();
+        Counter hparked(1);
+        Counter hdone(1);
+        int h = background sub () {
+            on_exit hdone.dec();
+            set_thread_name("tv-host-lib");
+            hparked.dec();
+            hq.get();
+        }();
+        on_exit {
+            hq.push(1);
+            hdone.waitForZero(HangGuard);
+            thread_join(h, HangGuard);
+        }
+        assertEq(0, hparked.waitForZero(HangGuard));
+        int own = gettid();
+
+        # the host through the library: every thread
+        assertTrue(inlist(h, ThreadVisLib::thread_ids()), "host");
+        assertTrue(inlist(h.toString(), ThreadVisLib::stack_tids()), "host: call stacks");
+
+        # R through the library: its own thread only, as the library acts for it
+        assertEq((own,), r.callFunction("thread_ids"), "R");
+        assertEq(1, r.callFunction("thread_count"), "R: count");
+        assertEq((own.toString(),), r.callFunction("stack_tids"), "R: call stacks");
+        assertEq(NOTHING, r.callFunction("thread_name", h), "R: name");
+    }
+
+    aioInfoTest() {
+        a.callFunction("submit_wait", "tv-info");
+        on_exit AsyncIoController::cancelByKey("tv-info");
+        hash<auto> host = AsyncIoController::getInfo();
+        assertTrue(inlist("tv-info", host.cache_keys), "host: the operation");
+        assertGt(0, AsyncIoController::getCacheSize(), "host: cache size");
+
+        # restricted, isolated and governed sandboxed code gets the settings only and no count
+        foreach Program p in ((a, b, g, gd)) {
+            hash<auto> h = p.callFunction("info");
+            assertEq(host.io_threads, h.io_threads, "settings " + $#);
+            assertFalse(exists h.cache_keys, "keys " + $#);
+            assertFalse(exists h.cache_size, "size " + $#);
+            assertFalse(exists h.threads, "threads " + $#);
+            assertThrows("PERMISSION-DENIED", sub () { p.callFunction("cache_size"); }, NOTHING, "count " + $#);
+        }
+    }
+
+    aioWaitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the flush and the processing wait are observed with test hooks of a debug build");
+        }
+        # B's callback runs and is held
+        Counter gate(1);
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+        Queue started();
+        b.callFunction("submit_gated", started, gate);
+        assertTrue(started.get(HangGuard), "B's callback runs");
+
+        # A's flush does not wait for B's callback
+        Queue flushed();
+        background sub () {
+            try {
+                a.callFunction("aio_flush");
+                flushed.push("flushed");
+            } catch (hash<ExceptionInfo> ex) {
+                flushed.push(ex.err);
+            }
+        }();
+        auto got;
+        try {
+            got = flushed.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            got = ex.err;
+        }
+        assertEq("flushed", got, "A's flush while B's callback is held");
+        gate.dec();
+
+        # A's flush waits for its own callback
+        Counter a_gate(1);
+        on_exit if (a_gate.getCount()) {
+            a_gate.dec();
+        }
+        Queue a_started();
+        a.callFunction("submit_gated", a_started, a_gate);
+        assertTrue(a_started.get(HangGuard), "A's callback runs");
+        Queue a_flushed();
+        background sub () {
+            try {
+                a.callFunction("aio_flush");
+                a_flushed.push("flushed");
+            } catch (hash<ExceptionInfo> ex) {
+                a_flushed.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangGuard), "A's flush waits for its callback");
+        a_gate.dec();
+        assertEq("flushed", a_flushed.get(HangGuard), "A's flush returns once its callback has run");
+
+        # A's processing wait does not wait for B's submission that the I/O threads have not processed; the cancel
+        # runs after the I/O threads are released (on_exit blocks run in reverse order)
+        on_exit AsyncIoController::cancelByKey("tv-processing");
+        call_function("dbg_async_io_hold_io_commands", True);
+        on_exit call_function("dbg_async_io_hold_io_commands", False);
+        assertTrue(call_function("dbg_async_io_wait_io_commands_held", HangGuard), "the I/O threads are held");
+        b.callFunction("submit_wait", "tv-processing");
+        assertTrue(a.callFunction("wait_processing", HangGuard), "A's wait while B's submission is pending");
+    }
+
+    #! the call stack of a thread that runs the tenant's code, which calls back into code of the host, has the frames of
+    #! the tenant's code only
+    hostCallbackStackTest() {
+        Queue q();
+        Counter parked(1);
+        Counter done(1);
+        int ht = background host_runner_via(a, q, parked, done);
+        on_exit {
+            q.push(1);
+            done.waitForZero(HangGuard);
+            thread_join(ht, HangGuard);
+        }
+        assertEq(0, parked.waitForZero(HangGuard));
+
+        # the host sees the frames of its own code inside and outside the tenant's
+        list<string> host_functions = map $1.function, get_all_thread_call_stacks(){ht};
+        assertTrue(inlist("host_park", host_functions), "host: the host's inner frames");
+        assertTrue(inlist("host_runner_via", host_functions), "host: the host's outer frames");
+
+        # the tenant sees the thread with the frames of its own code only
+        *list<hash<CallStackInfo>> a_stack = a.callFunction("stacks"){ht};
+        assertGt(0, a_stack.size(), "A: the call stack of the thread");
+        int a_id = a.getProgramId();
+        foreach hash<CallStackInfo> frame in (a_stack) {
+            assertEq(a_id, frame.programid, "A: frame " + $# + " (" + frame.function + ")");
+        }
+        assertTrue(inlist("park_via", map $1.function, a_stack), "A: its own frames");
+        assertFalse(inlist("host_park", map $1.function, a_stack), "A: the host's inner frames");
+    }
+
+    #! a flush of an owner by a tenant does not wait for the callbacks of another tenant's operations of the owner
+    aioFlushOwnerTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the flush is observed with a test hook of a debug build");
+        }
+        # B's callback of the owner runs and is held
+        Counter gate(1);
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+        Queue started();
+        b.callFunction("submit_gated", started, gate);
+        assertTrue(started.get(HangGuard), "B's callback runs");
+
+        # A's flush of the same owner returns while B's callback is held
+        Queue flushed();
+        background sub () {
+            try {
+                a.callFunction("aio_flush_owner", "tv-gated");
+                flushed.push("flushed");
+            } catch (hash<ExceptionInfo> ex) {
+                flushed.push(ex.err);
+            }
+        }();
+        auto got;
+        try {
+            got = flushed.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            got = ex.err;
+        }
+        assertEq("flushed", got, "A's flush of the owner while B's callback of the owner is held");
+        gate.dec();
+
+        # A's flush of the owner waits for its own callback of the owner
+        Counter a_gate(1);
+        on_exit if (a_gate.getCount()) {
+            a_gate.dec();
+        }
+        Queue a_started();
+        a.callFunction("submit_gated", a_started, a_gate);
+        assertTrue(a_started.get(HangGuard), "A's callback runs");
+        Queue a_flushed();
+        background sub () {
+            try {
+                a.callFunction("aio_flush_owner", "tv-gated");
+                a_flushed.push("flushed");
+            } catch (hash<ExceptionInfo> ex) {
+                a_flushed.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_async_io_wait_owner_flush_blocked", HangGuard),
+            "A's flush of the owner waits for its own callback");
+        a_gate.dec();
+        assertEq("flushed", a_flushed.get(HangGuard), "A's flush of the owner returns once its callback has run");
+    }
+
+    #! a thread of A ends and a thread of the host takes its TID after A's view is decided and before the action: the
+    #! action does not reach the host's thread
+    tidReuseTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the TID is reused with test hooks of a debug build");
+        }
+        # the name of the host's thread
+        hash<auto> r = reuseCycle(auto sub (int tid) { return a.callFunction("tname", tid); });
+        assertEq(r.tid, r.reused, "name: the TID is reused");
+        if (Option::HAVE_THREAD_NAME) {
+            assertEq("tv-reused", r.host_name, "name: the host sees its thread's name");
+        }
+        assertEq(NOTHING, r.result, "name: A does not get the name of the host's thread");
+        assertEq("ok", r.host_result, "name: the host's thread");
+
+        # a join of the host's thread
+        r = reuseCycle(auto sub (int tid) { return a.callFunction("tjoin", tid, HangGuard); });
+        assertEq(r.tid, r.reused, "join: the TID is reused");
+        assertTrue(r.result, "join: A's join returns at once");
+        assertTrue(r.host_running, "join: the host's thread was still running");
+        assertEq("ok", r.host_result, "join: the host's thread");
+
+        # a cancellation request to the host's thread
+        r = reuseCycle(auto sub (int tid) { return a.callFunction("tcancel", tid); });
+        assertEq(r.tid, r.reused, "cancel: the TID is reused");
+        assertFalse(r.result, "cancel: A's request is not delivered");
+        assertEq("ok", r.host_result, "cancel: the host's thread is not canceled");
+    }
+
+    #! runs \a action in A with the TID of a thread of A, which a thread of the host takes meanwhile
+    /** The thread of A ends, and a thread that the host's own thread starts takes its TID, in the test hook that runs
+        between the decision of A's view and the action
+    */
+    private hash<auto> reuseCycle(code action) {
+        int tid = a.callFunction("start_thread");
+        Queue ctl();
+        Queue reply();
+        Queue release();
+        Counter host_done(1);
+        *string host_result;
+        # the host's thread that starts the thread that takes the TID, for no tenant
+        int starter = background sub () {
+            int reuse_tid = ctl.get();
+            call_function("dbg_thread_list_next_tid", reuse_tid);
+            background sub () {
+                on_exit host_done.dec();
+                set_thread_name("tv-reused");
+                reply.push(gettid());
+                try {
+                    release.get();
+                    host_result = "ok";
+                } catch (hash<ExceptionInfo> ex) {
+                    host_result = ex.err;
+                }
+            }();
+        }();
+        on_exit {
+            if (host_done.getCount()) {
+                release.push(1);
+                host_done.waitForZero(HangGuard);
+            }
+            thread_join(starter, HangGuard);
+        }
+        *int reused;
+        call_function("dbg_thread_visibility_hook", sub () {
+            # A's thread ends and its TID is released
+            a.callFunction("release_thread");
+            a.callFunction("thread_result");
+            thread_join(tid, HangGuard);
+            ctl.push(tid);
+            reused = reply.get(HangGuard);
+        });
+        on_exit call_function("dbg_thread_visibility_hook", NOTHING);
+        hash<auto> rv;
+        rv.tid = tid;
+        rv.result = action(tid);
+        rv.reused = reused;
+        rv.host_name = get_thread_name(tid);
+        rv.host_running = inlist(tid, thread_list());
+        release.push(1);
+        host_done.waitForZero(HangGuard);
+        rv.host_result = host_result;
+        return rv;
+    }
+
+    #! Returns a tenant: a Program with a sandbox, an isolation domain if given, and governed only if \a governed
+    private Program getTenant(*string domain, *bool governed) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(TenantSource, "tenant");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (governed) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        p.setSandboxManager(sm);
+        return p;
+    }
+}

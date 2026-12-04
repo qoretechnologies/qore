@@ -136,7 +136,7 @@
           "message": "EDIFACT 메시지 데이터를 특정 파일 위치에 씁니다"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "파일 경로"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.short_desc": {

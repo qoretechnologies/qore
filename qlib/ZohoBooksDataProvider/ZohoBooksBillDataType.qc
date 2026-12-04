@@ -49,7 +49,7 @@ public class ZohoBooksBillDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "vendor_name": {
-                "display_name": "Vendor Name",
+                "display_name": "Vendor name",
                 "short_desc": "Vendor name",
                 "desc": "The name of the vendor",
                 "type": SoftStringOrNothingType,
@@ -75,7 +75,7 @@ public class ZohoBooksBillDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "due_date": {
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Payment due date",
                 "desc": "The date payment is due",
                 "type": SoftStringOrNothingType,
@@ -87,13 +87,13 @@ public class ZohoBooksBillDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "currency_code": {
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency code",
                 "desc": "The currency code (e.g., USD, EUR)",
                 "type": SoftStringOrNothingType,
             },
             "exchange_rate": {
-                "display_name": "Exchange Rate",
+                "display_name": "Exchange rate",
                 "short_desc": "Currency exchange rate",
                 "desc": "The exchange rate for currency conversion",
                 "type": SoftFloatOrNothingType,
@@ -105,7 +105,7 @@ public class ZohoBooksBillDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "tax_total": {
-                "display_name": "Tax Total",
+                "display_name": "Tax total",
                 "short_desc": "Total tax amount",
                 "desc": "The total tax amount on the bill",
                 "type": SoftFloatOrNothingType,
@@ -123,13 +123,13 @@ public class ZohoBooksBillDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "reference_number": {
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "An optional reference number",
                 "type": SoftStringOrNothingType,
             },
             "line_items": {
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Bill line items",
                 "desc": "The line items on the bill",
                 "type": new SoftListDataType("LineItems", new ZohoBooksLineItemDataType(), True),
@@ -147,13 +147,13 @@ public class ZohoBooksBillDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "created_time": {
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "When the bill was created",
                 "desc": "The timestamp when the bill was created",
                 "type": SoftStringOrNothingType,
             },
             "last_modified_time": {
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "When the bill was last modified",
                 "desc": "The timestamp when the bill was last modified",
                 "type": SoftStringOrNothingType,

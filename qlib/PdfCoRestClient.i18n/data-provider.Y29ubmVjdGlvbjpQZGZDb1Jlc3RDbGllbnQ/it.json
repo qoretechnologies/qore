@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di PDF.co per il trattamento dei documenti.\n\nPDF.co offre API per la conversione PDF, manipolazione, estrazione dati, generazione e lettura di codici a barre, classificazione documenti e altro."
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "PDF.co REST Connection",
+          "source": "PDF.co REST connection",
           "message": "Connessione REST di PDF.co"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

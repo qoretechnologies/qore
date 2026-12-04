@@ -172,7 +172,7 @@ public class FirecrawlRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("FirecrawlRestClient",
             "FirecrawlRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Firecrawl REST Connection",
+            "display_name": "Firecrawl REST connection",
             "short_desc": "A connection to the Firecrawl REST API",
             "desc": "A connection to the Firecrawl REST API for web scraping, crawling, and data extraction",
             "cls": Class::forName("FirecrawlRestConnection"),

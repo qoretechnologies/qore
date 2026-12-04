@@ -53,7 +53,7 @@ public class Cin7CoreFindSaleInvoiceDataProvider inherits Cin7CoreDataProviderBa
                 "preselected": True,
             },
             "InvoiceNumber": <DataProviderOptionInfo>{
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "Filter by invoice number",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Return a specific invoice by number",
@@ -186,19 +186,19 @@ public class Cin7CoreInvoiceDataType inherits HashDataType {
             },
             "InvoiceNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "Invoice number",
                 "desc": "The invoice document number",
             },
             "InvoiceDate": {
                 "type": DateOrNothingType,
-                "display_name": "Invoice Date",
+                "display_name": "Invoice date",
                 "short_desc": "Invoice date",
                 "desc": "The date of the invoice",
             },
             "DueDate": {
                 "type": DateOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Payment due date",
                 "desc": "The payment due date",
             },
@@ -222,7 +222,7 @@ public class Cin7CoreInvoiceDataType inherits HashDataType {
             },
             "TotalTax": {
                 "type": FloatOrNothingType,
-                "display_name": "Total Tax",
+                "display_name": "Total tax",
                 "short_desc": "Total tax",
                 "desc": "The total tax on the invoice",
             },

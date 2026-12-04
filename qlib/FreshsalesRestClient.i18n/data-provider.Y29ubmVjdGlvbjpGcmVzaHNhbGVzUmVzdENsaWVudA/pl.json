@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST Freshsales CRM do zarządzania kontaktami, kontami, ofertami, zadaniami, spotkaniami i notatkami.\n\n**Aby uzyskać klucz API:**\n1. Zaloguj się do swojego konta Freshsales\n2. Kliknij ikonę profilu w prawym górnym rogu\n3. Przejdź do **Ustawienia** > **Ustawienia API**\n4. Skopiuj swój klucz API\n\n**Aby znaleźć subdomenę:**\nSubdomena to część przed `.myfreshworks.com` w adresie URL Freshsales (np. `mycompany` z `https://mycompany.myfreshworks.com`)\n\nZamiast klucza API można użyć **OAuth2**: użyj identyfikatora klienta i sekretu poświadczeń OAuth utworzonych dla Twojej organizacji Freshworks i ustaw zakresy wybrane dla tych poświadczeń. Punkty końcowe OAuth2 są tworzone na podstawie Twojej domeny."
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Freshsales REST Connection",
+          "source": "Freshsales REST connection",
           "message": "Połączenie REST Freshsales"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.desc": {

@@ -35,7 +35,7 @@ public class ConstantContactContactDataType inherits HashDataType {
             },
             "email_address": {
                 "type": new ConstantContactEmailAddressDataType(AutoHashOrNothingType),
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The contact's email address object",
                 "desc": "The contact's email address object containing `address`, "
                     "`permission_to_send`, `created_at`, `updated_at`, `opt_in_source`, "
@@ -43,27 +43,27 @@ public class ConstantContactContactDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The first name of the contact",
                 "example_value": "John",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The last name of the contact",
                 "example_value": "Doe",
             },
             "job_title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "The contact's job title",
                 "desc": "The job title of the contact",
             },
             "company_name": {
                 "type": StringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "The contact's company name",
                 "desc": "The company name associated with the contact",
             },
@@ -111,19 +111,19 @@ public class ConstantContactContactDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the contact was created",
                 "desc": "The timestamp when the contact was created (ISO-8601 format)",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the contact was last updated",
                 "desc": "The timestamp when the contact was last updated (ISO-8601 format)",
             },
             "deleted_at": {
                 "type": StringOrNothingType,
-                "display_name": "Deleted At",
+                "display_name": "Deleted at",
                 "short_desc": "When the contact was deleted",
                 "desc": "The timestamp when the contact was deleted (ISO-8601 format), "
                     "if applicable",
@@ -139,14 +139,14 @@ public class ConstantContactContactDataType inherits HashDataType {
             "phone_numbers": {
                 "type": new ListDataType("PhoneNumberList",
                     new ConstantContactPhoneNumberDataType(), True),
-                "display_name": "Phone Numbers",
+                "display_name": "Phone numbers",
                 "short_desc": "Contact phone numbers",
                 "desc": "A list of phone number objects for the contact",
             },
             "street_addresses": {
                 "type": new ListDataType("StreetAddressList",
                     new ConstantContactStreetAddressDataType(), True),
-                "display_name": "Street Addresses",
+                "display_name": "Street addresses",
                 "short_desc": "Contact street addresses",
                 "desc": "A list of street address objects for the contact",
             },
@@ -190,7 +190,7 @@ public class ConstantContactCreateContactRequestDataType inherits HashDataType {
         const Fields = {
             "email_address": {
                 "type": new ConstantContactEmailAddressDataType(AutoHashOrNothingType),
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The contact's email address",
                 "desc": "The contact's email address object. Must contain an `address` field "
                     "with the email address string and an optional `permission_to_send` field",
@@ -198,27 +198,27 @@ public class ConstantContactCreateContactRequestDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The first name of the contact",
                 "example_value": "John",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The last name of the contact",
                 "example_value": "Doe",
             },
             "job_title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "The contact's job title",
                 "desc": "The job title of the contact",
             },
             "company_name": {
                 "type": StringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "The contact's company name",
                 "desc": "The company name associated with the contact",
             },
@@ -263,14 +263,14 @@ public class ConstantContactCreateContactRequestDataType inherits HashDataType {
             "phone_numbers": {
                 "type": new ListDataType("PhoneNumberList",
                     new ConstantContactPhoneNumberDataType(), True),
-                "display_name": "Phone Numbers",
+                "display_name": "Phone numbers",
                 "short_desc": "Phone numbers",
                 "desc": "A list of phone number objects for the contact",
             },
             "street_addresses": {
                 "type": new ListDataType("StreetAddressList",
                     new ConstantContactStreetAddressDataType(), True),
-                "display_name": "Street Addresses",
+                "display_name": "Street addresses",
                 "short_desc": "Street addresses",
                 "desc": "A list of street address objects for the contact",
             },

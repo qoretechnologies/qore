@@ -95,7 +95,7 @@ public class SendCloudParcelRefDataType inherits HashDataType {
             },
             "tracking_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Carrier tracking number",
                 "desc": "Carrier tracking number of the outgoing parcel",
             },

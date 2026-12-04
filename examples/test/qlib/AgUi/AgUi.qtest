@@ -560,6 +560,7 @@ public class AgUiTest inherits QUnit::Test {
         assertEq("http://agent.example.com/api/agent", plain.get(False).getUrl());
 
         hash<ConnectionSchemeInfo> scheme = AgUiConnection::ConnectionScheme;
+        assertEq("AG-UI connection", scheme.display_name);
         assertTrue(scheme.schemes.agui);
         assertTrue(scheme.schemes.aguis);
         assertEq("agui", scheme.base_scheme_map.http);

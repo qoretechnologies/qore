@@ -384,7 +384,7 @@ public class OpenAiChatCompletionRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*float",
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "The response format",
                 "desc": "An object specifying the format that the model must output. Compatible with GPT-4 Turbo and "
                     "all GPT-3.5 Turbo models newer than gpt-3.5-turbo-1106.\n\n"
@@ -576,7 +576,7 @@ public class OpenAiChoiceDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "short_desc": "The reason the model stopped generating tokens",
                 "desc": "The reason the model stopped generating tokens. This will be `stop` if the model hit a "
                     "natural stop point or a provided stop sequence, `length` if the maximum number of tokens "
@@ -603,19 +603,19 @@ public class OpenAiChatCompletionUsageDataType inherits HashDataType {
         #! fields
         const Fields = {
             "prompt_tokens": {
-                "display_name": "Prompt Tokens",
+                "display_name": "Prompt tokens",
                 "short_desc": "Number of tokens in the prompt",
                 "desc": "Number of tokens in the prompt",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "completion_tokens": {
-                "display_name": "Completion Tokens",
+                "display_name": "Completion tokens",
                 "short_desc": "Number of tokens in the generated completion",
                 "desc": "Number of tokens in the generated completion",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "short_desc": "Total number of tokens used in the request (prompt + completion).",
                 "desc": "Total number of tokens used in the request (prompt + completion).",
                 "type": AbstractDataProviderTypeMap."int",

@@ -1,7 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# a module's declared domains widen only the parse-option domains of its own code, never its caller's sandbox
-# (qorus#867): DomThreadNet declares NETWORK and THREAD_CONTROL, DomThreadPlain declares nothing
+# a module's declared domains never widen its caller's sandbox (qorus#867); a library module has its own options
+# whatever loads it (qore#6874): DomThreadNet declares NETWORK and THREAD_CONTROL, DomThreadPlain declares nothing
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -41,11 +41,11 @@ on_exit {
     p.loadModule("DomThreadNet");
     p.parse("hash<auto> sub probe(int port, string path) { return DomThreadNet::probe(port, path); }", "restricted");
     hash<auto> h = p.callFunction("probe", port, path);
-    # the declared NETWORK domain is granted to the module's thread, the undeclared FILESYSTEM domain is not
+    # the module's code has its own options (qore#6874): its thread uses the network and the filesystem
     printf("restricted: net %s, fs %s\n", h.net, h.fs);
 }
 
-# a module that declares nothing cannot start a thread for such a caller: the caller cannot load it
+# a module that declares nothing is library code with its own options too: the caller loads it (qore#6874)
 {
     Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_THREAD_CONTROL);
     try {

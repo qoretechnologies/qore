@@ -14,8 +14,8 @@ public class EasyPostShipmentInvoiceResultType inherits HashDataType {
             "currency": {"display_name": "Currency", "type": SoftStringOrNothingType, "desc": "ISO currency code"},
             "status": {"display_name": "Status", "type": SoftStringOrNothingType, "desc": "Invoice status"},
             "object": {"display_name": "Object", "type": SoftStringOrNothingType, "desc": "Always `ShipmentInvoice`"},
-            "created_at": {"display_name": "Created At", "type": SoftDateOrNothingType, "desc": "Creation timestamp"},
-            "updated_at": {"display_name": "Updated At", "type": SoftDateOrNothingType, "desc": "Last-update timestamp"},
+            "created_at": {"display_name": "Created at", "type": SoftDateOrNothingType, "desc": "Creation timestamp"},
+            "updated_at": {"display_name": "Updated at", "type": SoftDateOrNothingType, "desc": "Last-update timestamp"},
         };
     }
     constructor() {

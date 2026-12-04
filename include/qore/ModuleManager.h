@@ -74,7 +74,8 @@
     QoreObject::setInternalMemberValue() and QoreObject::getReferencedInternalMemberValue() (#6839),
     qore_dbi_method_list::registerOption() with option flags, QDBI_OPT_SENSITIVE and their feature macro
     QORE_HAVE_DBI_SENSITIVE_OPTIONS (#7070), DBI_CAP_SENSITIVE_DBNAME and its feature macro
-    QORE_HAVE_DBI_SENSITIVE_DBNAME (#7275), QoreValue::resolveIndirectRef() (#7231),
+    QORE_HAVE_DBI_SENSITIVE_DBNAME (#7275), QDBI_OPT_DESTINATION, DBI_CAP_DESTINATION_OPTIONS and their feature macro
+    QORE_HAVE_DBI_DESTINATION_OPTIONS (#8343), QoreValue::resolveIndirectRef() (#7231),
     QoreHttpClientObject::getProxyURL(int) (#7236), qore_set_module_cleanup_handover_grace(),
     qore_get_module_cleanup_handover_grace() and qore_cleanup_left_library() with their feature macro
     _QORE_HAS_MODULE_CLEANUP_HANDOVER_GRACE (#7239), the ssl_trust_store member of
@@ -98,9 +99,10 @@
     subclasses) have the base class SocketPollOperationMembers, which keeps the socket and goal of their objects (#6839)
     @since %Qore 3.0: 2.4, which keeps opaque registrations across value transfers and releases them when
     a module's inline holder code takes a raw node (#6049); additive in 2.4 (no layout change for modules built with
-    the earlier 2.4 headers): qore_get_startup_environment() and qore_get_startup_environment_value() with their
-    feature macro _QORE_HAS_STARTUP_ENVIRONMENT, the read-only copy of the environment at library initialization
-    (#8215)
+    the earlier 2.4 headers): QoreCallContext and QoreCallContextHelper with their feature macro
+    _QORE_HAS_CALL_CONTEXT (#8158; new opaque classes in the new header qore/QoreCallContext.h);
+    qore_get_startup_environment() and qore_get_startup_environment_value() with their feature macro
+    _QORE_HAS_STARTUP_ENVIRONMENT, the read-only copy of the environment at library initialization (#8215)
 */
 #define QORE_MODULE_API_MINOR 4
 

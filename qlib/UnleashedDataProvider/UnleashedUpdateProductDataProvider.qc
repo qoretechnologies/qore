@@ -122,7 +122,7 @@ public class UnleashedUpdateProductRequestDataType inherits HashDataType {
             },
             "ProductDescription": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Product Description",
+                "display_name": "Product description",
                 "short_desc": "Product description",
                 "desc": "The product description",
                 "preselected": True,

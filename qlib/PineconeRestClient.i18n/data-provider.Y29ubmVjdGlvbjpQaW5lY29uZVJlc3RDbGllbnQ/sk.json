@@ -8,7 +8,7 @@
           "message": "Pripojte sa k [Pinecone Admin](https://docs.pinecone.io/guides/organizations/manage-service-accounts) na zriadenie projektov a správu prístupu.\n\n- Používa **ID klienta** a **tajný kľúč klienta** účtu služby\n- Automaticky získava a obnovuje nosné tokeny OAuth2\n- Overuje povolenia výpisom prístupných projektov\n\nVytvorte účet služby vo vašej organizácii Pinecone a pridajte mu právomoci potrebné pre jeho pracovné postupy."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Pinecone Admin Connection",
+          "source": "Pinecone Admin connection",
           "message": "Pripojenie k správcom Pinecone"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9pZA.desc": {
@@ -40,7 +40,7 @@
           "message": "Pripojenie k [Pinecone](https://www.pinecone.io) — spravovanému databázovému systému vektorov pre semantické vyhľadávanie, hybridné vyhľadávanie a generáciu založenú na získaných údajoch.\n\nVyžaduje API kľúč, ktorý sa pošle ako hlavička `Api-Key` (NIKOLÍ `Authorization: Bearer`). Vytvorte ho v [konzole Pinecone](https://app.pinecone.io/); kľúč je obmedzený na jeden projekt, takže pripojenie má prístup len k indexom tohto projektu.\n\nPinecone má **dvojrovinovú architektúru**, a toto pripojenie zasahuje do oboch. Riadiaca rovina na `https://api.pinecone.io` vytvára a popisuje indexy, zálohy a kolekcie. Dátová rovina — vyhľadávanie, vkladanie a načítanie, čo je vlastne to, čo je Pinecone — sa nachádza na **samostatnom hostiteľovi pre každý index**, ktorý pozná len riadiaca rovina. Akcie, ktoré k nemu smerujú, majú index ako voliteľný parameter a hostiteľ sa automaticky vyrieši a uloží do vyrovnávacej pamäte, takže tu nič nemusí byť nastavené pre každý index.\n\nStaršia verzia API je pevne stanovená touto modulom a odosielaná pri každom volaní, takže zmena prednastavenej verzie na strane servera nemôže ovplyvniť správanie bežiaceho toku."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Pinecone Vector Database Connection",
+          "source": "Pinecone vector database connection",
           "message": "Pripojenie k databáze Pinecone pre vektory"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

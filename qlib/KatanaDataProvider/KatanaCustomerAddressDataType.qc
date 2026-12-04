@@ -24,7 +24,7 @@ public class KatanaCustomerAddressDataType inherits HashDataType {
             },
             "entity_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Entity Type",
+                "display_name": "Entity type",
                 "short_desc": "Address entity type",
                 "desc": "Address type: `billing` or `shipping`",
                 "allowed_values": AddressEntityTypeAllowed,
@@ -37,13 +37,13 @@ public class KatanaCustomerAddressDataType inherits HashDataType {
             },
             "first_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Recipient first name",
                 "desc": "First name of the recipient",
             },
             "last_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Recipient last name",
                 "desc": "Last name of the recipient",
             },
@@ -85,7 +85,7 @@ public class KatanaCustomerAddressDataType inherits HashDataType {
             },
             "zip": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal/ZIP code",
                 "desc": "Postal or ZIP code",
             },

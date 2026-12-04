@@ -74,7 +74,7 @@ public class KitFormDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the form was created",
                 "desc": "The timestamp when the form was created",
             },

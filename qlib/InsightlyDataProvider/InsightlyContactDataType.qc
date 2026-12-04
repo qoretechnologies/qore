@@ -38,13 +38,13 @@ public class InsightlyContactDataType inherits HashDataType {
             },
             "FIRST_NAME": {
                 "type": SoftStringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Contact's first name",
                 "desc": "The first name of the contact",
             },
             "LAST_NAME": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Contact's last name",
                 "desc": "The last name of the contact",
             },
@@ -62,7 +62,7 @@ public class InsightlyContactDataType inherits HashDataType {
             },
             "EMAIL_ADDRESS": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "Primary email address",
                 "desc": "The primary email address of the contact",
             },
@@ -98,7 +98,7 @@ public class InsightlyContactDataType inherits HashDataType {
             },
             "OWNER_USER_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Owner User ID",
+                "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this contact",
             },
@@ -116,7 +116,7 @@ public class InsightlyContactDataType inherits HashDataType {
             },
             "VISIBLE_TO": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Visible To",
+                "display_name": "Visible to",
                 "short_desc": "Visibility setting",
                 "desc": "Who can see this contact",
                 "allowed_values": VisibleToAllowedValues,
@@ -173,7 +173,7 @@ public class InsightlyContactDataType inherits HashDataType {
             },
             "DATE_CREATED_UTC": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "Creation timestamp (UTC)",
                 "desc": "The UTC timestamp when the contact was created",
             },
@@ -199,7 +199,7 @@ public class InsightlyCreateContactRequestDataType inherits HashDataType {
         const Fields = {
             "FIRST_NAME": {
                 "type": SoftStringType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "required": True,
                 "short_desc": "Contact's first name",
                 "desc": "The first name of the contact (required)",
@@ -207,7 +207,7 @@ public class InsightlyCreateContactRequestDataType inherits HashDataType {
             },
             "LAST_NAME": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Contact's last name",
                 "desc": "The last name of the contact",
                 "preselected": True,
@@ -228,7 +228,7 @@ public class InsightlyCreateContactRequestDataType inherits HashDataType {
             },
             "EMAIL_ADDRESS": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "Primary email address",
                 "desc": "The primary email address of the contact",
                 "preselected": True,
@@ -275,14 +275,14 @@ public class InsightlyCreateContactRequestDataType inherits HashDataType {
             },
             "OWNER_USER_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Owner User ID",
+                "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this contact",
                 "ref_data": "users",
             },
             "VISIBLE_TO": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Visible To",
+                "display_name": "Visible to",
                 "short_desc": "Visibility setting",
                 "desc": "Who can see this contact",
                 "allowed_values": VisibleToAllowedValues,

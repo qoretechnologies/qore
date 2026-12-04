@@ -686,8 +686,33 @@ Reuse Safety (curl-aligned model)".  Pieces specific to the C++ manager:
   `acquireConnectionImpl` line ~360).  The drain guard captures the
   `max_age_evicted` vector and runs `setManager(nullptr) + closeConnection
   + deref` for each entry on every exit path of step 3 (shutdown,
-  live-found, capacity-error, fall-through).  Already-closed connections are
-  transferred to a separate vector and dereferenced after the same lock drop.
+  live-found, capacity-error, fall-through); on the live-found path it is
+  drained explicitly, with the creation of the key released, before the
+  readiness wait below.  Already-closed connections are transferred to a
+  separate vector and dereferenced after the same lock drop.
+
+- **Readiness of a pool hit** (qore#8278).  An asynchronous acquisition
+  (`acquireConnectionAsyncRef()`) pools its new connection while it is
+  still connecting, and another caller can reserve a stream of it.  A
+  synchronous acquisition (`acquireConnectionRef()`,
+  `acquireConnectionForStreamingSendRef()`) that takes a connection that
+  has never been ready from the pool, in the first scan or in the recheck
+  of step 3, waits for it under the contract of a new connection in
+  `createConnection()`: `waitForReadyOrError(getConnectWaitTimeoutMs())`,
+  with the connection's own connect error or the backstop timeout error.
+  The wait runs with no pool lock and without the creation of the key.  On
+  failure the caller's reservation (with its streaming-send slot) and
+  reference are released once, and the connection is not closed: other
+  callers can hold reservations of it, and one that failed is closed
+  already and leaves the pool with its close notification.  Asynchronous
+  acquisitions get the pooled connection as it is, without waiting.  The
+  wait for a pooled or a new connection is a cancellation point: it ends
+  at once with `THREAD-CANCELLED` or `PROGRAM-INTERRUPTED` (qore#8301),
+  and the caller's reservation and reference are released as on the other
+  failures.  So is the wait of an acquisition for another thread's creation
+  of the connection to the same origin (`create_cond_`), which reserves
+  nothing (qore#8307); it waits for up to the connect timeout (without a
+  limit for a negative one) and then takes the creation over.
 
 - **No in-band stale-detect timer** in `Http1ClientPollOperationPriv`.
   An earlier design had a 500ms (later 5s) `STALE_DETECT_TIMEOUT_MS` in

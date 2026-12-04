@@ -8,7 +8,7 @@
           "message": "Spojenie s Google Vertex AI pre prístup k generatívnym modelom prostredníctvom regiónových REST koncových bodov. Overenie identity je prostredníctvom predvolených kreditných údajov aplikácie alebo explicitného súboru JSON súčasťou služby."
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Google Vertex AI Connection",
+          "source": "Google Vertex AI connection",
           "message": "Spojenie s Google Vertex AI"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {

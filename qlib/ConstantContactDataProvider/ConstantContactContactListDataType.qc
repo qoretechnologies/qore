@@ -54,13 +54,13 @@ public class ConstantContactContactListDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the list was created",
                 "desc": "The timestamp when the contact list was created (ISO-8601 format)",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the list was last updated",
                 "desc": "The timestamp when the contact list was last updated (ISO-8601 format)",
             },

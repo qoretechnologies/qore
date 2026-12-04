@@ -8,7 +8,7 @@
           "message": "Una conexión con [LlamaParse](https://docs.cloud.llamaindex.ai/llamaparse/getting_started), la plataforma de documentos de LlamaIndex: analizar documentos en markdown, texto e items estructurados, extraer datos estructurados según un esquema, clasificar documentos según reglas y dividir un documento que contenga muchos.\n\nRequiere una clave de API para autenticación Bearer. Obtén tu clave de API desde el panel de [LlamaCloud](https://cloud.llamaindex.ai/).\n\nUna clave de API pertenece a una región y es rechazada por la otra. Cuando la región configurada rechaza la clave, la conexión intenta la otra región conocida en el siguiente ping y se mueve a la que la acepte."
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "LlamaParse Connection",
+          "source": "LlamaParse connection",
           "message": "Conexión LlamaParse"
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.desc": {

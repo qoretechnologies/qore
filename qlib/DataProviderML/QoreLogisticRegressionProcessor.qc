@@ -42,7 +42,7 @@ public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProc
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Fields to Analyze",
+                "display_name": "Fields to analyze",
                 "short_desc": "Which numeric fields help decide the category",
                 "desc": "The numeric fields the model uses to decide which category each "
                     "record belongs to. For example, if categorizing loan applications as "
@@ -54,7 +54,7 @@ public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProc
                 "input_field_names": True,
             },
             "target_field": <DataProviderOptionInfo>{
-                "display_name": "Category Field",
+                "display_name": "Category field",
                 "short_desc": "Which numeric field contains the category code",
                 "desc": "The field that contains a **numeric** category code for each record. "
                     "For example, `risk_level` with values `1`, `2`, `3` or `approved` "
@@ -66,7 +66,7 @@ public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProc
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "How many records to learn from before predicting",
                 "desc": "How many labeled records to collect before the model learns and "
                     "starts predicting. The model studies these examples to understand the "
@@ -78,7 +78,7 @@ public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProc
                 "example_value": 100,
             },
             "learning_rate": <DataProviderOptionInfo>{
-                "display_name": "Learning Speed",
+                "display_name": "Learning speed",
                 "short_desc": "How quickly the model adjusts to the data",
                 "desc": "How big of a step the model takes when learning from each example. "
                     "Smaller values are safer but slower; larger values are faster but may "
@@ -87,7 +87,7 @@ public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProc
                 "type": AbstractDataProviderTypeMap."*float",
             },
             "max_iterations": <DataProviderOptionInfo>{
-                "display_name": "Maximum Learning Passes",
+                "display_name": "Maximum learning passes",
                 "short_desc": "How many times to review the data",
                 "desc": "The maximum number of times the model reviews the data to improve "
                     "its understanding. More passes can improve accuracy but take longer. "
@@ -96,7 +96,7 @@ public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProc
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "regularization": <DataProviderOptionInfo>{
-                "display_name": "Overfitting Prevention",
+                "display_name": "Overfitting prevention",
                 "short_desc": "How strongly to prevent memorizing instead of learning",
                 "desc": "Controls how much the model is discouraged from memorizing the "
                     "training data instead of learning general patterns. Higher values "
@@ -106,7 +106,7 @@ public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProc
                 "type": AbstractDataProviderTypeMap."*float",
             },
             "penalty": <DataProviderOptionInfo>{
-                "display_name": "Overfitting Prevention Method",
+                "display_name": "Overfitting prevention method",
                 "short_desc": "Whether to apply overfitting prevention",
                 "desc": "Whether and how to prevent the model from memorizing the training "
                     "data. Enabled by default and recommended for most use cases",
@@ -127,7 +127,7 @@ public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProc
                 ),
             },
             "online": <DataProviderOptionInfo>{
-                "display_name": "Incremental Learning",
+                "display_name": "Incremental learning",
                 "short_desc": "Continuously improve categorization with new data",
                 "desc": "When enabled, the first batch of records creates the initial model "
                     "and each subsequent batch refines it, allowing the categorization to "
@@ -138,7 +138,7 @@ public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProc
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "fit_intercept": <DataProviderOptionInfo>{
-                "display_name": "Include Baseline",
+                "display_name": "Include baseline",
                 "short_desc": "Include a baseline value in the model",
                 "desc": "Whether to include a baseline constant. This should almost always "
                     "be enabled — it allows the model to account for the overall tendency "

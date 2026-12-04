@@ -163,11 +163,25 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
     }
 
     testTimeout() {
+        int timeout_ms = 1000;
         foreach string scheme in (Schemes) {
             # the connect timeout (30 s by default) is longer than the timeout: there is one attempt
             int start = clock_get_monotonic_us();
-            WebSocketClient ws = getClient(scheme, {"timeout": 1000});
+            WebSocketClient ws = getClient(scheme, {"timeout": timeout_ms});
             hash<ExceptionInfo> err = checkTimeout(scheme, connect(ws), "connect");
+            if (scheme == "wss") {
+                # Each notifier wait is bounded by the request's remaining time (qore#7694).
+                # The previous wait had ended before this budget was chosen. The current wait's start_ms is
+                # sampled after the choice, so a scheduling delay there must not reduce the expected budget.
+                int remaining_ms = timeout_ms;
+                foreach hash<auto> stage in (err.arg.stages) {
+                    string label = sprintf("%s requested timer budget (%y)", stage.stage, stage);
+                    assertGe(1, stage.asked_ms, label);
+                    assertLe(remaining_ms, stage.asked_ms, label);
+                    # Both recorded times round down to whole milliseconds; the timer rounds up to at least 1 ms.
+                    remaining_ms = max(1, timeout_ms - stage.start_ms - stage.took_ms);
+                }
+            }
             assertNRegex("attempt before", err.desc, scheme + ": no earlier attempt");
             assertFalse(exists err.arg.last_attempt_error, scheme + ": no earlier attempt in the argument");
             # the timeout, not the connect timeout of 30 s, ended it, as the description that checkTimeout() checks says

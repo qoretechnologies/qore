@@ -1,0 +1,567 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class ConditionalAccessTest
+
+%ifdef QoreDebug
+#! calls the constructor of its parent class with an argument
+class ConditionalAccessSub inherits DbgConditionalAccess {
+    constructor() : DbgConditionalAccess(1) {
+    }
+}
+
+#! has no constructor: its parent's constructor is called without arguments
+class ConditionalAccessSubNoCtor inherits DbgConditionalAccess {
+}
+
+#! has a variant of dbg_ca_m() that does not match an int argument
+class ConditionalAccessSubOver inherits DbgConditionalAccess {
+    constructor() : DbgConditionalAccess(1) {
+    }
+
+    string dbg_ca_m(list<auto> l) {
+        return "child-list";
+    }
+}
+
+#! makes an object of the class in the default value of a member
+class ConditionalAccessHolder {
+    public {
+        DbgConditionalAccess m = new DbgConditionalAccess(1);
+    }
+}
+%endif
+
+#! The run-time variant search does not select a builtin variant with QCF_CONDITIONAL_ACCESS that its module says
+#! cannot be called now (qore#8285)
+/** The debug builds of the library have the classes and functions used here (lib/ql_debug.cpp):
+    - DbgConditionalAccess: its constructor, its normal method dbg_ca_m() and its static method dbg_ca_sm() have the
+      external variants (int a) with QCF_CONDITIONAL_ACCESS, (auto a) without it and (string a, string b) with it;
+      each returns the name of its variant ("int", "auto", "string2"; the constructor's is returned by dbg_ca_ctor()),
+      or raises DBG-CONDITIONAL-ACCESS-ERROR, as a module raises its own error, if it has the flag and cannot be called
+      now.  The class has a check (QoreClass::setVariantCallableCheck()) that tells whether its variants with the flag
+      can be called now, as dbg_conditional_access_set_callable() sets it, and that asserts that it is called for them
+      only.  dbg_ca_u() has the variants (int a) and (auto a) without the flag
+    - DbgConditionalAccessNoCheck: the same variants, in a class without a check
+    - dbg_conditional_access_checks(): the number of calls of the check of DbgConditionalAccess so far
+    - dbg_new_object_call_bound(): whether the call expression that QoreClass::getNewObjectExpression() makes for a
+      class and arguments has its constructor variant bound from the arguments' values
+
+    As a Java member with package access mapped by the jni module (BigInteger.add(long) next to add(BigInteger)), the
+    variant (int a) is the better match of a call with an int, and the variant (auto a) also matches it
+*/
+class ConditionalAccessTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ConditionalAccess", "1.0", \ARGV) {
+%ifdef QoreDebug
+        addTestCase("a variant that cannot be called loses to another one that matches", \skippedTest());
+        addTestCase("named calls", \namedTest());
+        addTestCase("the same call sites, as the variants become callable and not", \sameSiteTest());
+        addTestCase("only a variant that cannot be called matches: it is called, and raises its error",
+            \onlyConditionalTest());
+        addTestCase("call references, call_object_method(), call_static_method(), create_object()",
+            \dynamicCallTest());
+        addTestCase("parse time: the call is resolved at run time, with its argument and return types checked",
+            \parseTimeTest());
+        addTestCase("variants chosen explicitly (reflection) are called as chosen", \reflectionTest());
+        addTestCase("a class without a check", \noCheckTest());
+        addTestCase("negative: variants without the flag are never skipped nor checked", \negativeTest());
+        addTestCase("AOT call sites and load-time bindings select the variant callable at each call", \aotTest());
+        addTestCase("subclasses, members, call references and the *_args() functions", \formsTest());
+        addTestCase("a call bound from its arguments' values is left unbound only for a variant with the flag",
+            \bindingTest());
+%else
+        addTestCase("requires a debug build", \testRequiresDebugBuild());
+%endif
+        set_return_value(main());
+    }
+
+%ifdef QoreDebug
+    globalTearDown() {
+        dbg_conditional_access_set_callable(True);
+    }
+
+    skippedTest() {
+        on_exit dbg_conditional_access_set_callable(True);
+
+        dbg_conditional_access_set_callable(False);
+        int checks = dbg_conditional_access_checks();
+        DbgConditionalAccess o(1);
+        assertEq("auto", o.dbg_ca_ctor());
+        assertEq("auto", o.dbg_ca_m(1));
+        assertEq("auto", DbgConditionalAccess::dbg_ca_sm(1));
+        # the check was called at run time for the calls above, also for those that the parser saw
+        assertGt(checks, dbg_conditional_access_checks());
+
+        dbg_conditional_access_set_callable(True);
+        DbgConditionalAccess o2(1);
+        assertEq("int", o2.dbg_ca_ctor());
+        assertEq("int", o2.dbg_ca_m(1));
+        assertEq("int", o.dbg_ca_m(1));
+        assertEq("int", DbgConditionalAccess::dbg_ca_sm(1));
+
+        # an argument that only the variant without the flag accepts selects it in both states
+        foreach bool callable in ((False, True)) {
+            dbg_conditional_access_set_callable(callable);
+            assertEq("auto", o.dbg_ca_m(1.5), "callable: " + callable);
+            assertEq("auto", DbgConditionalAccess::dbg_ca_sm("x"), "callable: " + callable);
+            assertEq("auto", new DbgConditionalAccess(1.5).dbg_ca_ctor(), "callable: " + callable);
+        }
+    }
+
+    namedTest() {
+        on_exit dbg_conditional_access_set_callable(True);
+
+        DbgConditionalAccess o(1);
+        foreach bool callable in ((False, True)) {
+            dbg_conditional_access_set_callable(callable);
+            string expected = callable ? "int" : "auto";
+            assertEq(expected, o.dbg_ca_m(a: 1), "callable: " + callable);
+            assertEq(expected, DbgConditionalAccess::dbg_ca_sm(a: 1), "callable: " + callable);
+            assertEq(expected, new DbgConditionalAccess(a: 1).dbg_ca_ctor(), "callable: " + callable);
+        }
+        dbg_conditional_access_set_callable(False);
+        assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", "string2", sub () { o.dbg_ca_m(a: "x", b: "y"); });
+        dbg_conditional_access_set_callable(True);
+        assertEq("string2", o.dbg_ca_m(a: "x", b: "y"));
+    }
+
+    sameSiteTest() {
+        on_exit dbg_conditional_access_set_callable(True);
+
+        DbgConditionalAccess o(1);
+        object u = o;
+        auto a = o;
+        code c = \o.dbg_ca_m();
+        # each call site is called many times in both states, so that the tiered and compiled modes compile the code
+        # that makes the calls, and that the call-site caches see the calls
+        for (int i = 0; i < 200; ++i) {
+            bool callable = (i % 2) == 0;
+            dbg_conditional_access_set_callable(callable);
+            string expected = callable ? "int" : "auto";
+            string msg = sprintf("iteration %d, callable: %y", i, callable);
+            assertEq(expected, o.dbg_ca_m(1), msg);
+            assertEq(expected, u.dbg_ca_m(1), "untyped receiver, " + msg);
+            assertEq(expected, a.dbg_ca_m(1), "auto receiver, " + msg);
+            assertEq(expected, DbgConditionalAccess::dbg_ca_sm(1), msg);
+            assertEq(expected, new DbgConditionalAccess(1).dbg_ca_ctor(), msg);
+            assertEq(expected, c(1), "call reference, " + msg);
+            assertEq(expected, call_object_method(o, "dbg_ca_m", 1), msg);
+            assertEq(expected, ConditionalAccessTest::callM(o, 1), "function, " + msg);
+        }
+        # a variant that is made callable is selected again from then on, as by a module that opens its access
+        dbg_conditional_access_set_callable(False);
+        for (int i = 0; i < 100; ++i) {
+            assertEq("auto", ConditionalAccessTest::callM(o, 1), "before, iteration " + i);
+        }
+        dbg_conditional_access_set_callable(True);
+        for (int i = 0; i < 100; ++i) {
+            assertEq("int", ConditionalAccessTest::callM(o, 1), "after, iteration " + i);
+        }
+    }
+
+    onlyConditionalTest() {
+        on_exit dbg_conditional_access_set_callable(True);
+
+        DbgConditionalAccess o(1);
+        # only the variant (string a, string b), with the flag, matches: it is called, and raises its module's error,
+        # not a RUNTIME-OVERLOAD-ERROR
+        dbg_conditional_access_set_callable(False);
+        int checks = dbg_conditional_access_checks();
+        assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", "dbg_ca_m\\(string2\\) cannot be called now",
+            sub () { o.dbg_ca_m("x", "y"); });
+        assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", "dbg_ca_sm\\(string2\\)",
+            sub () { DbgConditionalAccess::dbg_ca_sm("x", "y"); });
+        assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", "constructor\\(string2\\)",
+            sub () { DbgConditionalAccess o2("x", "y"); });
+        assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", "string2", \call_object_method(), (o, "dbg_ca_m", "x", "y"));
+        assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", "string2", \call_static_method(),
+            ("DbgConditionalAccess", "dbg_ca_sm", "x", "y"));
+        assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", "string2", \create_object(), ("DbgConditionalAccess", "x", "y"));
+        assertGt(checks, dbg_conditional_access_checks());
+        # a call that no variant matches, also with those that cannot be called now, is a RUNTIME-OVERLOAD-ERROR that
+        # lists every variant
+        assertThrows("RUNTIME-OVERLOAD-ERROR",
+            "no variant matching '::Qore::DbgConditionalAccess::dbg_ca_m\\(integer, integer\\)'",
+            \call_object_method(), (o, "dbg_ca_m", 1, 2));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "no variant matching", \call_static_method(),
+            ("DbgConditionalAccess", "dbg_ca_sm", 1, 2));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "no variant matching", \create_object(),
+            ("DbgConditionalAccess", 1, 2));
+        # callable: the same calls
+        dbg_conditional_access_set_callable(True);
+        assertEq("string2", o.dbg_ca_m("x", "y"));
+        assertEq("string2", DbgConditionalAccess::dbg_ca_sm("x", "y"));
+        assertEq("string2", new DbgConditionalAccess("x", "y").dbg_ca_ctor());
+        assertEq("string2", call_object_method(o, "dbg_ca_m", "x", "y"));
+    }
+
+    dynamicCallTest() {
+        on_exit dbg_conditional_access_set_callable(True);
+
+        DbgConditionalAccess o(1);
+        code m = \o.dbg_ca_m();
+        code sm = \DbgConditionalAccess::dbg_ca_sm();
+        foreach bool callable in ((False, True)) {
+            dbg_conditional_access_set_callable(callable);
+            string expected = callable ? "int" : "auto";
+            string msg = "callable: " + callable;
+            assertEq(expected, m(1), msg);
+            assertEq(expected, sm(1), msg);
+            assertEq(expected, call_object_method(o, "dbg_ca_m", 1), msg);
+            assertEq(expected, call_object_method_args(o, "dbg_ca_m", (1,)), msg);
+            assertEq(expected, call_static_method("DbgConditionalAccess", "dbg_ca_sm", 1), msg);
+            assertEq(expected, create_object("DbgConditionalAccess", 1).dbg_ca_ctor(), msg);
+            assertEq(expected, create_object_args("DbgConditionalAccess", (1,)).dbg_ca_ctor(), msg);
+            assertEq("auto", m(1.5), msg);
+        }
+    }
+
+    parseTimeTest() {
+        on_exit dbg_conditional_access_set_callable(True);
+
+        # the call has the return type of the variants (string): a value of another type is refused at parse time
+        Program p(PO_NEW_STYLE | PO_STRICT_TYPES);
+        assertThrows("PARSE-TYPE-ERROR", "string", \p.parse(),
+            ("int sub t() { DbgConditionalAccess o(1); int i = o.dbg_ca_m(1); return i; }", "t"));
+        # the argument types are checked: no variant takes two ints
+        Program p2(PO_NEW_STYLE);
+        assertThrows("PARSE-TYPE-ERROR", "no variant matching", \p2.parse(),
+            ("sub t() { DbgConditionalAccess o(1); o.dbg_ca_m(1, 2); }", "t"));
+        Program p3(PO_NEW_STYLE);
+        assertThrows("PARSE-TYPE-ERROR", "no variant matching", \p3.parse(),
+            ("sub t() { DbgConditionalAccess::dbg_ca_sm(1, 2); }", "t"));
+        # a call of another Program, parsed while the variant can be called, is resolved when it is made
+        Program p4(PO_NEW_STYLE);
+        p4.parse("string sub t() { DbgConditionalAccess o(1); return o.dbg_ca_m(1) "
+            "+ DbgConditionalAccess::dbg_ca_sm(1) + o.dbg_ca_ctor(); }", "t");
+        dbg_conditional_access_set_callable(False);
+        assertEq("autoautoauto", p4.callFunction("t"));
+        dbg_conditional_access_set_callable(True);
+        assertEq("intintint", p4.callFunction("t"));
+        dbg_conditional_access_set_callable(False);
+        assertEq("autoautoauto", p4.callFunction("t"));
+    }
+
+    reflectionTest() {
+        on_exit dbg_conditional_access_set_callable(True);
+
+        DbgConditionalAccess o(1);
+        Class cls = Class::forName("DbgConditionalAccess");
+        dbg_conditional_access_set_callable(False);
+        int checks = dbg_conditional_access_checks();
+        # the lookups by type do not check whether the variant can be called: they find the variant (int a)
+        NormalMethodVariant m = cls.getNormalMethod("dbg_ca_m").getVariant(IntType);
+        StaticMethodVariant sm = cls.getStaticMethod("dbg_ca_sm").getVariant(IntType);
+        ConstructorMethodVariant c = cls.getConstructorMethod().getVariant(IntType);
+        assertEq(checks, dbg_conditional_access_checks());
+        # a variant chosen explicitly is called as chosen, whether it can be called or not: its module decides
+        assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", "dbg_ca_m\\(int\\)", \m.call(), (o, 1));
+        assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", "dbg_ca_sm\\(int\\)", \sm.call(), (1,));
+        assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", "constructor\\(int\\)", \c.call(), (1,));
+        assertEq(checks, dbg_conditional_access_checks());
+        dbg_conditional_access_set_callable(True);
+        assertEq("int", m.call(o, 1));
+        assertEq("int", sm.call(1));
+        assertEq("int", c.call(1).dbg_ca_ctor());
+        # the variants without the flag, chosen explicitly, are called in both states
+        NormalMethodVariant ma = cls.getNormalMethod("dbg_ca_m").getVariant(AutoType);
+        foreach bool callable in ((False, True)) {
+            dbg_conditional_access_set_callable(callable);
+            assertEq("auto", ma.call(o, 1), "callable: " + callable);
+        }
+    }
+
+    noCheckTest() {
+        on_exit dbg_conditional_access_set_callable(True);
+
+        # a variant with the flag of a class without a check can always be called
+        foreach bool callable in ((False, True)) {
+            dbg_conditional_access_set_callable(callable);
+            int checks = dbg_conditional_access_checks();
+            string msg = "callable: " + callable;
+            DbgConditionalAccessNoCheck o(1);
+            assertEq("int", o.dbg_ca_ctor(), msg);
+            assertEq("int", o.dbg_ca_m(1), msg);
+            assertEq("int", o.dbg_ca_m(a: 1), msg);
+            assertEq("int", DbgConditionalAccessNoCheck::dbg_ca_sm(1), msg);
+            assertEq("string2", o.dbg_ca_m("x", "y"), msg);
+            assertEq("int", call_object_method(o, "dbg_ca_m", 1), msg);
+            assertEq("int", create_object("DbgConditionalAccessNoCheck", 1).dbg_ca_ctor(), msg);
+            assertEq("auto", o.dbg_ca_m(1.5), msg);
+            # the check of the other class is not called
+            assertEq(checks, dbg_conditional_access_checks(), msg);
+        }
+    }
+
+    negativeTest() {
+        on_exit dbg_conditional_access_set_callable(True);
+
+        DbgConditionalAccess o(1);
+        object u = o;
+        dbg_conditional_access_set_callable(False);
+        int checks = dbg_conditional_access_checks();
+        # dbg_ca_u() has no variant with the flag: the better match is selected, and the check is not called
+        for (int i = 0; i < 50; ++i) {
+            assertEq("int", o.dbg_ca_u(1), "iteration " + i);
+            assertEq("int", u.dbg_ca_u(1), "iteration " + i);
+            assertEq("int", call_object_method(o, "dbg_ca_u", 1), "iteration " + i);
+            assertEq("auto", o.dbg_ca_u("x"), "iteration " + i);
+            assertEq("int", o.dbg_ca_u(a: 1), "iteration " + i);
+        }
+        assertEq(checks, dbg_conditional_access_checks());
+        # the variant without the flag of dbg_ca_m() is selected while the other cannot be called: it is not skipped
+        assertEq("auto", o.dbg_ca_m(1));
+        assertEq("auto", o.dbg_ca_m("x"));
+    }
+
+    formsTest() {
+        on_exit dbg_conditional_access_set_callable(True);
+
+        code cr = \DbgConditionalAccess::dbg_ca_sm();
+        for (int i = 0; i < 30; ++i) {
+            bool callable = (i % 3) == 0;
+            dbg_conditional_access_set_callable(callable);
+            string exp = callable ? "int" : "auto";
+            string msg = sprintf("iteration %d, callable: %y", i, callable);
+            # the arguments of the parent's constructor in the constructor of a subclass
+            assertEq(exp, new ConditionalAccessSub().dbg_ca_ctor(), msg);
+            # an inherited method, and a method next to a variant of the subclass that does not match
+            assertEq(exp, new ConditionalAccessSub().dbg_ca_m(1), msg);
+            ConditionalAccessSubOver so();
+            assertEq(exp, so.dbg_ca_m(1), msg);
+            assertEq("child-list", so.dbg_ca_m((1,)), msg);
+            # the default value of a member
+            assertEq(exp, new ConditionalAccessHolder().m.dbg_ca_ctor(), msg);
+            # a subclass without a constructor calls its parent's constructor without arguments, which only the
+            # variant (auto a) matches: the search considers the refused variant (int a) without selecting it
+            assertEq("auto", new ConditionalAccessSubNoCtor().dbg_ca_ctor(), msg);
+            # a call reference to a static method, and the functions that take a list of arguments
+            assertEq(exp, cr(1), msg);
+            assertEq(exp, call_function_args(cr, (1,)), msg);
+            assertEq(exp, call_static_method_args("DbgConditionalAccess", "dbg_ca_sm", (1,)), msg);
+            DbgConditionalAccess o(1);
+            assertEq(exp, call_object_method_args(o, "dbg_ca_m", (1,)), msg);
+            assertEq(exp, create_object_args("DbgConditionalAccess", (1,)).dbg_ca_ctor(), msg);
+            # a receiver whose type accepts NOTHING
+            *DbgConditionalAccess no = o;
+            assertEq(exp, no.dbg_ca_m(1), msg);
+            assertEq(exp, no.dbg_ca_m(a: 1), msg);
+        }
+    }
+
+    bindingTest() {
+        on_exit dbg_conditional_access_set_callable(True);
+
+        # a list without an element type: the search checks its elements against list<string>
+        list<auto> names = ();
+        names += "no-network";
+        # the search checked the elements of the argument only: the call is bound
+        assertTrue(dbg_new_object_call_bound("ParseOptions", (names,)));
+        # the search checked nothing more than the types of the arguments: the call is bound
+        assertTrue(dbg_new_object_call_bound("ParseOptions", (1,)));
+        list<string> typed_names = ("no-network",);
+        assertTrue(dbg_new_object_call_bound("ParseOptions", (typed_names,)));
+        # the search checked a variant with the flag: the call is left to the search made when it runs, whether the
+        # variant can be called now or not
+        foreach bool callable in ((True, False)) {
+            dbg_conditional_access_set_callable(callable);
+            assertFalse(dbg_new_object_call_bound("DbgConditionalAccess", (1,)), "callable: " + callable);
+        }
+        # a class that cannot be found, and one without a constructor
+        assertThrows("DBG-NEW-OBJECT-CALL-BOUND-ERROR", "cannot be found", \dbg_new_object_call_bound(),
+            ("NoSuchClass::X", ()));
+        assertThrows("DBG-NEW-OBJECT-CALL-BOUND-ERROR", "has no constructor", \dbg_new_object_call_bound(),
+            ("ConditionalAccessHolder", (1,)));
+    }
+
+    aotTest() {
+        # the call site of an AOT-compiled module whose receiver's class is not known caches the variant it resolved
+        # for the receiver's class and the argument types (QoreAOTMethodDispatchCache); a resolution that checked a
+        # variant with the flag is not cached, so that the call site selects the variant that can be called at each
+        # call; and AOT loading does not bind a call to the variant that its arguments' values select when the search
+        # checked a variant with the flag
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        TmpDir tmp("qore-conditional-access-aot-");
+        string src_dir = tmp.path + "/src";
+        string qmod_dir = tmp.path + "/qmod";
+        mkdir(src_dir);
+        mkdir(qmod_dir);
+        string qm_path = src_dir + "/ConditionalAccessAot.qm";
+        ConditionalAccessTest::writeFile(qm_path, AotModuleSource);
+        string script_path = tmp.path + "/run.qr";
+        ConditionalAccessTest::writeFile(script_path, AotScriptSource);
+        string qmod_path = qmod_dir + "/ConditionalAccessAot.qmod";
+        string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b "
+            "--compile-module --output %s %s 2>&1", libqore_dir, libqore_dir, libqore_dir, qore_bin, qmod_path,
+            qm_path));
+        assertTrue(is_file(qmod_path), "compiled the module: " + compile_out);
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s "
+            "-b --enable-debug %s 2>&1", libqore_dir, libqore_dir, libqore_dir, qmod_dir, qore_bin, script_path));
+        *list<*string> m = (out =~ x/^result: ([0-9]+)\|([0-9]+)\|([0-9]+)\|([0-9]+)\|([0-9]+)\|([0-9]+)\|(.*)$/m);
+        assertTrue(exists m, "the script's output: " + out);
+        assertEq("200", m[0], "calls: " + out);
+        # every call selected the variant that could be called when it was made: the method called by name, the
+        # constructor called with a literal argument, the constructor of a parameter's default value, and the
+        # constructor of a member's default value, whose variant AOT loading resolves from the values of its
+        # arguments
+        assertEq("0", m[1], "method calls that selected the wrong variant: " + out);
+        assertEq("0", m[2], "constructor calls that selected the wrong variant: " + out);
+        assertEq("0", m[3], "parameter default constructor calls that selected the wrong variant: " + out);
+        assertEq("0", m[4], "member default constructor calls that selected the wrong variant: " + out);
+        # the other forms: a typed receiver, by position and by name; a static method, with a variable and a literal
+        # argument, by position and by name; the arguments of the parent's constructor in a subclass; an inherited
+        # method; a constructor called by name
+        assertEq("0", m[5], "calls of the other forms that selected the wrong variant: " + out);
+        assertEq("aot", m[6], "the module was loaded from its AOT file: " + out);
+    }
+
+    static string callM(object o, int i) {
+        return o.dbg_ca_m(i);
+    }
+
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(text);
+        f.close();
+    }
+
+    #! the AOT-compiled call sites: a method called by name on a receiver whose class is not known at compile time,
+    #! a constructor called with a literal argument, constructors in the default values of a parameter and a member,
+    #! and the other forms: a typed receiver, static methods, a subclass's constructor and an inherited method, by
+    #! position and by name
+    const AotModuleSource = "%modern
+
+module ConditionalAccessAot {
+    version = \"1.0\";
+    desc = \"QCF_CONDITIONAL_ACCESS AOT dispatch cache test module\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public namespace ConditionalAccessAot {
+    public class Holder {
+        public {
+            DbgConditionalAccess obj = new DbgConditionalAccess(1);
+        }
+
+        string get() {
+            return obj.dbg_ca_ctor();
+        }
+    }
+
+    public string sub callM(auto receiver, int i) {
+        return receiver.dbg_ca_m(i);
+    }
+
+    public string sub newObject() {
+        return new DbgConditionalAccess(1).dbg_ca_ctor();
+    }
+
+    public string sub newDefault(DbgConditionalAccess obj = new DbgConditionalAccess(1)) {
+        return obj.dbg_ca_ctor();
+    }
+
+    public string sub newMember() {
+        return (new Holder()).get();
+    }
+
+    public class Sub inherits DbgConditionalAccess {
+        constructor() : DbgConditionalAccess(1) {
+        }
+    }
+
+    public string sub typed(DbgConditionalAccess r, int i) {
+        return r.dbg_ca_m(i);
+    }
+
+    public string sub typedNamed(DbgConditionalAccess r, int i) {
+        return r.dbg_ca_m(a: i);
+    }
+
+    public string sub stat(int i) {
+        return DbgConditionalAccess::dbg_ca_sm(i);
+    }
+
+    public string sub statNamed(int i) {
+        return DbgConditionalAccess::dbg_ca_sm(a: i);
+    }
+
+    public string sub statLit() {
+        return DbgConditionalAccess::dbg_ca_sm(1);
+    }
+
+    public string sub baseCtor() {
+        return new Sub().dbg_ca_ctor();
+    }
+
+    public string sub inherited(Sub s) {
+        return s.dbg_ca_m(1);
+    }
+
+    public string sub newNamed() {
+        return new DbgConditionalAccess(a: 1).dbg_ca_ctor();
+    }
+}
+";
+
+    #! calls the AOT call sites 200 times, switching the variants (int a) between callable and not at each call
+    /** Prints the number of calls, the numbers of method, constructor, parameter default and member default
+        constructor calls and of calls of the other forms that returned another variant than expected, and \"aot\" if
+        the module was loaded from its AOT file
+    */
+    const AotScriptSource = "%modern
+%requires ConditionalAccessAot
+
+DbgConditionalAccess o(1);
+int wrong = 0;
+int wrong_new = 0;
+int wrong_default = 0;
+int wrong_member = 0;
+int wrong_forms = 0;
+ConditionalAccessAot::Sub s();
+for (int i = 0; i < 200; ++i) {
+    bool callable = (i % 2) == 0;
+    dbg_conditional_access_set_callable(callable);
+    string expected = callable ? \"int\" : \"auto\";
+    if (ConditionalAccessAot::callM(o, 1) != expected) {
+        ++wrong;
+    }
+    if (ConditionalAccessAot::newObject() != expected) {
+        ++wrong_new;
+    }
+    if (ConditionalAccessAot::newDefault() != expected) {
+        ++wrong_default;
+    }
+    if (ConditionalAccessAot::newMember() != expected) {
+        ++wrong_member;
+    }
+    foreach string got in ((ConditionalAccessAot::typed(o, 1), ConditionalAccessAot::typedNamed(o, 1),
+            ConditionalAccessAot::stat(1), ConditionalAccessAot::statNamed(1), ConditionalAccessAot::statLit(),
+            ConditionalAccessAot::baseCtor(), ConditionalAccessAot::inherited(s), ConditionalAccessAot::newNamed())) {
+        if (got != expected) {
+            ++wrong_forms;
+        }
+    }
+}
+dbg_conditional_access_set_callable(True);
+*hash<auto> info = get_module_hash().ConditionalAccessAot;
+printf(\"result: %d|%d|%d|%d|%d|%d|%s\\n\", 200, wrong, wrong_new, wrong_default, wrong_member, wrong_forms,
+    info.filename =~ /\\.qmod$/ ? \"aot\" : info.filename ?? \"-\");
+";
+%else
+    testRequiresDebugBuild() {
+        testSkip("the DbgConditionalAccess classes are only in debug builds of the library");
+    }
+%endif
+}

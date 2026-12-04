@@ -824,6 +824,13 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedCallableVariantCount("has_digest", ("digest",));
         assertNamedCallableVariantCount("pbkdf2", ("digest", "password", "salt", "iterations", "key_length"));
         assertNamedCallableVariantCount("get_random_bytes", ("size",));
+        assertNamedCallableVariantCount("scrypt", ("password", "salt", "n", "r", "p", "key_length", "max_memory"));
+        assertNamedCallableVariantCount("argon2id",
+            ("password", "salt", "iterations", "memory_kib", "parallelism", "key_length", "secret", "ad"));
+        assertNamedCallableVariantCount("password_hash", ("password", "algorithm", "options"));
+        assertNamedCallableVariantCount("password_verify", ("password", "hash"));
+        assertNamedCallableVariantCount("password_needs_rehash", ("hash", "algorithm", "options"));
+        assertNamedCallableVariantCount("password_get_info", ("hash",));
 
         foreach string name in (("absolute_path", "absolute_path_unix", "absolute_path_windows", "chdir",
                 "hlstat", "hstat", "is_bdev", "is_cdev", "is_dev", "is_dir", "is_executable", "is_file",

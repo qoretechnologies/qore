@@ -8,7 +8,7 @@
           "message": "用於支付、訂單、發票、客戶、庫存及預約的 Square REST API 連線"
         },
         "connection.U3F1YXJlUmVzdENsaWVudA.scheme.U3F1YXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Square REST Connection",
+          "source": "Square REST connection",
           "message": "Square REST 連線"
         },
         "connection.U3F1YXJlUmVzdENsaWVudA.scheme.U3F1YXJlUmVzdENvbm5lY3Rpb24.short_desc": {

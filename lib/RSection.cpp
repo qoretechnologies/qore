@@ -36,6 +36,14 @@
 std::atomic<void (*)(qore_rsection_priv* rs, QoreThreadLock& m, bool woken)> qore_rsection_wait_hook{nullptr};
 #endif
 
+void qore_rsection_priv::setVanishedConflictIntern(RNotifier* rn, int owner) {
+    printd(5, "qore_rsection_priv::setVanishedConflictIntern() this: %p holder TID %d does not exist in this "
+        "process\n", this, owner);
+    rn->owner_tid = owner;
+    rn->owner_scan = 0;
+    rn->owner_vanished = true;
+}
+
 // does not block if the rsection cannot be acquired, returns -1 if the lock cannot be acquired and sets a notification
 int qore_rsection_priv::tryRSectionLockNotifyWaitRead(RNotifier* rn, uint64_t scan) {
     assert(has_notify);

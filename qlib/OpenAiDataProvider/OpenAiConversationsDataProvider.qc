@@ -135,7 +135,7 @@ public class OpenAiConversationDataType inherits HashDataType {
                 "example_value": "conv_123",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "The object type, which is always conversation",
                 "desc": "The object type, which is always `conversation`",
                 "type": AbstractDataProviderTypeMap."string",
@@ -177,7 +177,7 @@ public class OpenAiDeletedConversationDataType inherits HashDataType {
                 "example_value": "conv_123",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "The object type, which is always conversation.deleted",
                 "desc": "The object type, which is always `conversation.deleted`",
                 "type": AbstractDataProviderTypeMap."string",
@@ -250,7 +250,7 @@ public class OpenAiConversationItemDataType inherits HashDataType {
                 "example_value": "msg_123",
             },
             "type": {
-                "display_name": "Item Type",
+                "display_name": "Item type",
                 "short_desc": "The type of the item",
                 "desc": "The type of the item; determines which additional fields are present (for example "
                     "`message`, `function_call`, `function_call_output`, `reasoning`, `web_search_call`)",
@@ -298,7 +298,7 @@ public class OpenAiConversationItemListDataType inherits HashDataType {
         #! fields
         const Fields = {
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "The type of object returned, which is always list",
                 "desc": "The type of object returned, which is always `list`",
                 "type": AbstractDataProviderTypeMap."string",

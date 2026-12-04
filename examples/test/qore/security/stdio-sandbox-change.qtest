@@ -30,7 +30,7 @@ class StdioSandboxChangeTest inherits QUnit::Test {
     public {
         #! the methods that change the state of the objects
         const Changing = ("setCharset", "setEncoding", "setEncodingErrors", "setPos", "open", "open2", "lock",
-            "lockBlocking", "chown", "setEventQueue", "close", "redirect");
+            "lockBlocking", "chown", "openUnnamed", "linkUnnamed", "chmod", "setEventQueue", "close", "redirect");
 
         #! the methods that read or write through the objects
         const Through = ("write", "print", "sync", "isOpen", "getCharset");

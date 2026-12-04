@@ -27,6 +27,9 @@ class IRLocalAssignmentAnalysisTest inherits QUnit::Test {
     private {
         #! the sizes of the generated functions of the scaling case
         const ScalingSizes = (256, 1024, 2048);
+
+        #! the Programs of the functions analyzed
+        list<Program> programs = ();
     }
 
     constructor() : QUnit::Test("IRLocalAssignmentAnalysisTest", "1.0", \ARGV) {
@@ -36,6 +39,8 @@ class IRLocalAssignmentAnalysisTest inherits QUnit::Test {
         addTestCase("lvalue mutations", \lvalueMutationTest());
         addTestCase("parameters", \parameterTest());
         addTestCase("many locals", \manyLocalsTest());
+        addTestCase("functions made of IR", \syntheticTest());
+        addTestCase("sparse sets", \sparseSetsTest());
         addTestCase("scaling", \scalingTest());
         set_return_value(main());
     }
@@ -47,14 +52,22 @@ class IRLocalAssignmentAnalysisTest inherits QUnit::Test {
     }
 
     #! parses \a src in a new Program and returns the analysis of its function \c f()
-    private hash<auto> analyze(string src) {
-        Program p(PO_NEW_STYLE | PO_STRICT_TYPES);
-        # a Program created at run time does not take the execution mode of the process; the IR needs %modern
-        p.setExecMode(EM_IR);
-        p.parse("%modern\n" + src + "\ncode sub get_f() { return \\f(); }\n", "IRLocalAssignmentAnalysis");
-        code f = p.callFunction("get_f");
+    private hash<auto> analyze(string src, bool all_storage = True) {
+        code f = parseFunction(src);
         hash<auto> rv = call_function("dbg_ir_local_assignment", f);
         assertTrue(rv.complete, "the analysis completes");
+        if (!all_storage) {
+            return rv;
+        }
+        # the results do not depend on how the sets of the blocks are stored
+        foreach string sets in (("dense", "sparse")) {
+            hash<auto> other = call_function("dbg_ir_local_assignment", f, sets);
+            if (sets == "dense") {
+                assertEq(0, other.list_set_stores, "dense: no set is a list");
+            }
+            assertEq(rv{"unsafe", "unassigned_loads", "complete"}, other{"unsafe", "unassigned_loads", "complete"},
+                sets + ": the same results");
+        }
         return rv;
     }
 
@@ -147,9 +160,92 @@ class IRLocalAssignmentAnalysisTest inherits QUnit::Test {
         assertEq(("v149", "v3", "v70"), rv.unsafe);
     }
 
+    #! functions made of IR: a load that names no local the analysis knows may observe no value, also in a function
+    #! without locals, whose sets have no words; the assigned set where paths join is their intersection
+    syntheticTest() {
+        skipWithoutDebug();
+        # case -> [unsafe locals, unassigned loads, locals]
+        hash<string, list<auto>> cases = {
+            "unkeyed-load": ((), 1, 0),
+            "unkeyed-load-with-local": ((), 1, 1),
+            "join-one-path": (("a",), 1, 1),
+            "join-both-paths": ((), 0, 1),
+            "loop": (("a",), 1, 1),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            foreach string sets in (("auto", "dense", "sparse")) {
+                string what = sprintf("%s, %s", i.key, sets);
+                hash<auto> rv = call_function("dbg_ir_local_assignment_synthetic", i.key, sets);
+                assertTrue(rv.complete, what + ": the analysis completes");
+                assertEq(i.value[2], rv.locals, what + ": the locals");
+                assertEq(i.value[0], rv.unsafe, what + ": the unsafe locals");
+                assertEq(i.value[1], rv.unassigned_loads, what + ": the unassigned loads");
+                if (sets == "dense") {
+                    assertEq(0, rv.list_set_stores, what + ": no set is a list");
+                } else if (sets == "sparse") {
+                    assertTrue(rv.list_set_stores > 0, what + ": the sets are lists");
+                }
+            }
+        }
+    }
+
+    #! returns the call reference to the function \c f() of \a src parsed in a new Program, which the test keeps
+    private code parseFunction(string src) {
+        Program p(PO_NEW_STYLE | PO_STRICT_TYPES);
+        # a Program created at run time does not take the execution mode of the process; the IR needs %modern
+        p.setExecMode(EM_IR);
+        p.parse("%modern\n" + src + "\ncode sub get_f() { return \\f(); }\n", "IRLocalAssignmentAnalysis");
+        programs += p;
+        return p.callFunction("get_f");
+    }
+
+    #! each set takes the memory of a bitset or of a list of its locals, whichever is less: the sets of a function
+    #! whose blocks know few of its locals assigned take memory for those locals, not for every local in every block
+    sparseSetsTest() {
+        skipWithoutDebug();
+        # 1024 locals, each declared, assigned and read in a block of its own: each set has at most a few locals
+        string src = "int sub f(int i) {\n    int s = 0;\n";
+        for (int k = 0; k < 1024; ++k) {
+            src += sprintf("    if (i > %d) {\n        int v%d = i;\n        s += v%d;\n    }\n", k, k, k);
+        }
+        src += "    return s;\n}\n";
+        code f = parseFunction(src);
+        hash<string, hash<auto>> rv = map {$1: call_function("dbg_ir_local_assignment", f, $1)},
+            ("auto", "dense", "sparse");
+        foreach string sets in (("dense", "sparse")) {
+            assertEq(rv.auto{"unsafe", "unassigned_loads", "complete"}, rv{sets}{"unsafe", "unassigned_loads",
+                "complete"}, sets + ": the same results");
+        }
+        assertEq(0, rv.dense.list_set_stores, "dense: no set is a list");
+        assertTrue(rv.sparse.list_set_stores > 0, "sparse: the sets are lists");
+        assertTrue(rv.auto.list_set_stores > 0, "auto: sets with few locals are lists");
+        # linear in the size of the function: the locals in the sets, at 4 bytes each, and the rows themselves
+        int bound = 64 * (rv.auto.instructions + rv.auto.blocks);
+        assertTrue(rv.auto.set_storage_bytes <= bound, sprintf("blocks=%d locals=%d: auto storage %d <= %d",
+            rv.auto.blocks, rv.auto.locals, rv.auto.set_storage_bytes, bound));
+        assertTrue(rv.auto.set_storage_bytes * 4 < rv.dense.set_storage_bytes, sprintf("auto storage %d, dense "
+            "storage %d", rv.auto.set_storage_bytes, rv.dense.set_storage_bytes));
+
+        # the generated function of the scaling case, whose sets hold most of its locals: bitsets, not lists
+        rv = map {$1: call_function("dbg_ir_local_assignment", parseFunction(generatedSource(1024)), $1)},
+            ("auto", "dense", "sparse");
+        assertTrue(rv.auto.set_storage_bytes <= rv.dense.set_storage_bytes + 64 * rv.auto.blocks,
+            sprintf("dense facts: auto storage %d, dense storage %d", rv.auto.set_storage_bytes,
+            rv.dense.set_storage_bytes));
+        assertTrue(rv.auto.set_storage_bytes * 4 < rv.sparse.set_storage_bytes, sprintf("dense facts: auto storage "
+            "%d, sparse storage %d", rv.auto.set_storage_bytes, rv.sparse.set_storage_bytes));
+    }
+
     #! the analysis of a function of \a n locals, each assigned with a conditional expression (three blocks each)
     #! and then read once
     private hash<auto> generated(int n) {
+        # the results with each storage are compared for the smallest size only: lists of most of the locals of the
+        # larger ones take much more time and memory
+        return analyze(generatedSource(n), n == ScalingSizes[0]);
+    }
+
+    #! the source of the function of generated()
+    private string generatedSource(int n) {
         string src = "int sub f(int i) {\n";
         for (int k = 0; k < n; ++k) {
             src += sprintf("    int v%d = i > %d ? i : 1;\n", k, k);
@@ -159,7 +255,7 @@ class IRLocalAssignmentAnalysisTest inherits QUnit::Test {
             src += sprintf("    s += v%d;\n", k);
         }
         src += "    return s;\n}\n";
-        return analyze(src);
+        return src;
     }
 
     scalingTest() {

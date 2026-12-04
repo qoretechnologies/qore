@@ -157,7 +157,7 @@ public class MongoDbVectorSearchRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "index_name": {
-                "display_name": "Index Name",
+                "display_name": "Index name",
                 "short_desc": "Atlas Vector Search index name",
                 "type": SoftStringType,
                 "desc": "Name of the Atlas Vector Search index on this collection.  Must "

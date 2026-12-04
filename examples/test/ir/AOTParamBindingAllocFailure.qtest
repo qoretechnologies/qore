@@ -1,0 +1,110 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - AOT code generation and linking of the fixture with qcc, and the fast entries of the JIT
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class AOTParamBindingAllocFailureTest
+
+#! The binding of a parameter that copies a container raises MEMORY-ALLOCATION-ERROR in every mode (qore#8015)
+/** A parameter of the plain type hash or list, or of the type `any`, that is given a container with a complex type
+    binds a copy of it without the type (copy_strip_complex_types()), which can fail only by running out of memory.
+    The binding on the runtime stack raises MEMORY-ALLOCATION-ERROR; the fast entry of JIT and AOT code makes the same
+    copy in its prologue (qore_rt_strip_plain_container_param(), qore_rt_strip_any_param()), which must raise the same
+    error, run no part of the body, release the arguments of the call and leave the next call working
+    (dbg_fail_allocation() makes the first allocation of a hash member or of a list's storage after it fail).  A
+    container with no complex type is bound as it is, so it makes no copy to fail.
+*/
+class AOTParamBindingAllocFailureTest inherits QUnit::Test {
+    public {
+        #! the cases whose call must raise the error
+        const Failing = ("hash", "list", "any", "two", "noted");
+    }
+
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        string source = get_script_dir() + "/AOTParamBindingAllocFailure.qr";
+    }
+
+    constructor() : Test("AOT parameter binding allocation failure", "1.0", \ARGV) {
+        addTestCase("the failure is the same in every mode and compiled", \results());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string loaderEnv() {
+        return (PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH=" : "LD_LIBRARY_PATH=") + quote(libdir) + " ";
+    }
+
+    private string run(list<string> args) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(loaderEnv()
+            + "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private string compile(TmpDir dir, string level) {
+        string executable = dir.path + "/fixture" + level;
+        hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(loaderEnv()
+            + sprintf("%s %s --strip-source -o %s %s", quote(qcc), level, quote(executable), quote(source)),
+            NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, c.rc, c.out);
+        return executable;
+    }
+
+    private hash<string, hash<auto>> parse(string out) {
+        hash<string, hash<auto>> rv;
+        foreach string line in (out.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            *list<*string> m = (line =~ x/^([a-z_]+)=(.*) (\d+)$/);
+            if (!m) {
+                throw "CHILD-OUTPUT-ERROR", sprintf("unexpected line '%s' in: %s", line, out);
+            }
+            rv{m[0]} = {"result": m[1], "bound": m[2].toInt()};
+        }
+        return rv;
+    }
+
+    private check(string what, hash<string, hash<auto>> expected, hash<string, hash<auto>> actual) {
+        assertEq(expected.keys(), actual.keys(), what + ": the cases");
+        foreach string name in (expected.keyIterator()) {
+            assertEq(expected{name}.result, actual{name}.result, sprintf("%s: %s", what, name));
+        }
+        foreach string name in (Failing) {
+            assertEq("MEMORY-ALLOCATION-ERROR", actual{name}.result, sprintf("%s: %s raises", what, name));
+        }
+        # the body of the call that raised did not run, the call after the failure works, and a plain container
+        # meets no failure
+        assertEq("0", actual.noted_body_runs.result, what + ": the body of the failed call did not run");
+        assertEq("7", actual.after.result, what + ": the call after the failure");
+        assertEq("7", actual.plain_given.result, what + ": a container with no complex type makes no copy");
+    }
+
+    private results() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is in the debug library only");
+        }
+        hash<string, hash<auto>> expected = parse(run((qore, "--exec-mode=ast", source)));
+        assertTrue(expected.size() > 5, "the cases");
+        foreach string mode in (("ir", "jit", "tiered")) {
+            check("--exec-mode=" + mode, expected, parse(run((qore, "--exec-mode=" + mode, source))));
+        }
+        TmpDir dir("qore-aot-param-binding-alloc-failure-");
+        foreach string level in (("-O0", "-O3")) {
+            check("qcc " + level, expected, parse(run((compile(dir, level),))));
+        }
+    }
+}

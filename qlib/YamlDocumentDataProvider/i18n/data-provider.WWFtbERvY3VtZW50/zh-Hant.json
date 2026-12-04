@@ -88,7 +88,7 @@
           "message": "包含一個或多個文件的 YAML 檔案的檔案系統路徑。文件由 `---` 標記分隔。"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -292,7 +292,7 @@
           "message": "要寫入 YAML 文件串流的檔案系統路徑。文件由 `---` 標記分隔。"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.short_desc": {

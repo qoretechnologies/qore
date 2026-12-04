@@ -8,7 +8,7 @@
           "message": "Połączenie z API REST [Stability AI](https://stability.ai) do generowania i edytowania obrazów, dźwięku oraz modeli 3D.\n\nWymaga klucza API do uwierzytelniania typu Bearer. Pobierz swój klucz API z [panelu sterowania Stability AI](https://platform.stability.ai)."
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Stability AI Connection",
+          "source": "Stability AI connection",
           "message": "Połączenie Stability AI"
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

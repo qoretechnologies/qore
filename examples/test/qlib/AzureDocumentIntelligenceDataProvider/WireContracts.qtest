@@ -329,6 +329,8 @@ class AzureDocumentIntelligenceWireTest inherits QUnit::Test {
     }
 
     private valueTest() {
+        assertEq("API version",
+            (new AzureDocumentIntelligenceAnalyzeRequestDataType()).getFields(){"api_version"}.getDisplayName());
         RestSchemaActionOperation op = AzureDocumentIntelligenceSchema::getActionSets()[0].getOperationEx("start-analysis");
         HashDataType type = cast<HashDataType>(Serializable::deserialize(op.getRequestType().serialize()));
         type = cast<HashDataType>(Serializable::deserialize(type.serialize()));

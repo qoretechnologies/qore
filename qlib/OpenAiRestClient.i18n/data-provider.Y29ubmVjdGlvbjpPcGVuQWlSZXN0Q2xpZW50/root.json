@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "OpenAi REST Connection",
-          "message": "OpenAi REST Connection"
+          "source": "OpenAi REST connection",
+          "message": "OpenAi REST connection"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the OpenAi REST API",

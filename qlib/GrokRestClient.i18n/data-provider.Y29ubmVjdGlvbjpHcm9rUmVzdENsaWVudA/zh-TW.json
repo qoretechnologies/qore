@@ -8,7 +8,7 @@
           "message": "連接到 xAI Grok REST API。\n\n需要 API 金鑰進行 Bearer 驗證。請從 [xAI 控制台](https://console.x.ai/) 取得您的 API 金鑰"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "xAI Grok REST Connection",
+          "source": "xAI Grok REST connection",
           "message": "xAI Grok REST 連接"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {

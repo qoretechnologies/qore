@@ -692,12 +692,16 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
 
     #! Returns the words of the prerequisites \a str of a make rule as the paths they name
     /** As CMake escapes the paths that it writes to a makefile: \c "\ " is a space and \c "\#" a \c # in a word (an
-        unescaped \c # starts a comment, which ends the words), and \c $$ is a \c $; any other backslash is part of the
-        word
+        unescaped \c # starts a comment, which ends the words), \c $$ is a \c $ and \c $(EQUALS) (a variable that
+        CMake defines as \c =) is a \c =; any other backslash is part of the word.  CMake writes no other escape in a
+        path of a makefile (CMake 4.5.1 writes every other ASCII punctuation character as it is and a backslash as a
+        \c /).  \c $$ is decoded first, as make reads a \c $ and the character after it as one reference from left to
+        right: \c $$(EQUALS) is a \c $ followed by \c (EQUALS)
     */
     private:internal static list<string> makeWords(string str) {
         # the escaped characters are replaced by control characters that a path written by CMake does not hold
-        str = replace(replace(replace(str, "\\ ", "\x01"), "\\#", "\x02"), "$$", "\x03");
+        str = replace(replace(replace(replace(str, "\\ ", "\x01"), "\\#", "\x02"), "$$", "\x03"), "$(EQUALS)",
+            "\x04");
         # a comment
         int comment = str.find("#");
         if (comment >= 0) {
@@ -707,7 +711,7 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
         foreach string word in (str.split(" ")) {
             word = trim(word);
             if (word) {
-                rv += replace(replace(replace(word, "\x01", " "), "\x02", "#"), "\x03", "$");
+                rv += replace(replace(replace(replace(word, "\x01", " "), "\x02", "#"), "\x03", "$"), "\x04", "=");
             }
         }
         return rv;

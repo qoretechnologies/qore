@@ -47,7 +47,7 @@ public class KatanaSupplierAddressDataType inherits HashDataType {
             },
             "zip": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal/ZIP code",
                 "desc": "Postal or ZIP code",
             },
@@ -59,13 +59,13 @@ public class KatanaSupplierAddressDataType inherits HashDataType {
             },
             "created_at": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Created",
                 "desc": "UTC creation timestamp",
             },
             "updated_at": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Updated",
                 "desc": "UTC update timestamp",
             },

@@ -33,6 +33,10 @@
 
 #define _QORE_ABSTRACTEXCEPTION_H
 
+#include <qore/common.h>
+
+class ExceptionSink;
+
 /** @file AbstractException.h
     Defines the abstract base class for c++ exceptions in the %Qore library
 */

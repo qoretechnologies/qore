@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API [Google Gemini](https://ai.google.dev) для послуг генеративного штучного інтелекту, включаючи генерацію тексту, векторні представлення та багатомодальні контенти.\n\nДля автентифікації потрібен ключ API. Щоб отримати його, перейдіть до [Google AI Studio](https://aistudio.google.com/apikey) та створіть новий ключ API"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Gemini REST Connection",
+          "source": "Google Gemini REST connection",
           "message": "З’єднання REST Google Gemini"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

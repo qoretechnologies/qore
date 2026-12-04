@@ -59,6 +59,8 @@ public class EdifactSchemaTest inherits QUnit::Test {
     }
 
     schemaLoaderFixtureTest() {
+        assertEq("File path",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Edifact", "write").options{"path"}.display_name);
         string fixtures_root = getFixturesRoot();
 
         string base_cache_dir = FsUtil::make_tmp_dir("edifactcache");

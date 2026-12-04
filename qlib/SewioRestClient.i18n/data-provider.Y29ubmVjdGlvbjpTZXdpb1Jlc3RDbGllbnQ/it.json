@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Sewio"
         },
         "connection.U2V3aW9SZXN0Q2xpZW50.scheme.U2V3aW9SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Sewio REST Connection",
+          "source": "Sewio REST connection",
           "message": "Connessione REST di Sewio"
         },
         "connection.U2V3aW9SZXN0Q2xpZW50.scheme.U2V3aW9SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

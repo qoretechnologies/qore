@@ -76,6 +76,8 @@ public class MilvusDataProviderTest inherits QUnit::Test {
     }
 
     private registrationTest() {
+        assertEq("API key",
+            MilvusDataProvider::MilvusDataProviderCommon::ConstructorOptions{"apikey"}.display_name);
         DataProvider::AbstractDataProviderFactory f =
             DataProvider::DataProvider::getFactory("milvus");
         assertEq("milvus", f.getInfo().name);

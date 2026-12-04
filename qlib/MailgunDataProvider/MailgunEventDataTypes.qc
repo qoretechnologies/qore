@@ -32,7 +32,7 @@ public class MailgunBaseEventDataType inherits HashDataType {
         const CommonFields = {
             "event": {
                 "type": StringType,
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The type of event",
                 "desc": "The type of event that occurred",
             },

@@ -49,7 +49,7 @@ public class AbstractDataProviderMLProcessor inherits DataProvider::AbstractData
         #! Shared constructor options for loading tokenizer/model artifacts from QoreModelRegistry
         const ModelRegistryConstructorOptions = {
             "registry_backend_type": <DataProviderOptionInfo>{
-                "display_name": "Registry Backend Type",
+                "display_name": "Registry backend type",
                 "short_desc": "Storage backend type for the model registry",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The storage backend used for registry artifacts: `filesystem`, "
@@ -58,37 +58,37 @@ public class AbstractDataProviderMLProcessor inherits DataProvider::AbstractData
                 "default_value": "filesystem",
             },
             "registry_path": <DataProviderOptionInfo>{
-                "display_name": "Registry Path",
+                "display_name": "Registry path",
                 "short_desc": "Filesystem path to the model registry",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Base directory for filesystem-backed model packages.",
             },
             "registry_datasource": <DataProviderOptionInfo>{
-                "display_name": "Registry Datasource",
+                "display_name": "Registry datasource",
                 "short_desc": "Database datasource for registry artifacts",
                 "type": AbstractDataProviderTypeMap."any",
                 "desc": "An AbstractDatasource object for database-backed registry storage.",
             },
             "registry_table_prefix": <DataProviderOptionInfo>{
-                "display_name": "Registry Table Prefix",
+                "display_name": "Registry table prefix",
                 "short_desc": "Table prefix for database registry backend",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Prefix for database registry tables; default is `ml_`.",
             },
             "registry_rest_client": <DataProviderOptionInfo>{
-                "display_name": "Registry REST Client",
+                "display_name": "Registry REST client",
                 "short_desc": "REST client object for registry artifacts",
                 "type": AbstractDataProviderTypeMap."any",
                 "desc": "A REST client object with model registry endpoints.",
             },
             "registry_rest_base_path": <DataProviderOptionInfo>{
-                "display_name": "Registry REST Base Path",
+                "display_name": "Registry REST base path",
                 "short_desc": "Base path for registry REST endpoints",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Base URL path for registry REST endpoints.",
             },
             "registry_tenant_id": <DataProviderOptionInfo>{
-                "display_name": "Registry Tenant ID",
+                "display_name": "Registry tenant ID",
                 "short_desc": "Tenant identifier for registry access",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Optional tenant identifier to scope registry model artifacts.",

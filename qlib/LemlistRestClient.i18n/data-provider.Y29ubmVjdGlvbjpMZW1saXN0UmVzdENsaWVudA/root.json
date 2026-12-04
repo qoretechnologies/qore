@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Lemlist REST Connection",
-          "message": "Lemlist REST Connection"
+          "source": "Lemlist REST connection",
+          "message": "Lemlist REST connection"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Lemlist REST API",

@@ -26,16 +26,16 @@ public class KatanaBatchStocksDataProvider inherits KatanaDataProviderBase {
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Filter by batch ID"},
             "batch_number": <DataProviderOptionInfo>{
-                "display_name": "Batch Number", "short_desc": "Filter by batch number",
+                "display_name": "Batch number", "short_desc": "Filter by batch number",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by batch number"},
             "expiration_date_min": <DataProviderOptionInfo>{
-                "display_name": "Expiration Date (Min)",
+                "display_name": "Expiration date (min)",
                 "short_desc": "Earliest expiration date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only return batches expiring on/after this date"},
             "expiration_date_max": <DataProviderOptionInfo>{
-                "display_name": "Expiration Date (Max)",
+                "display_name": "Expiration date (max)",
                 "short_desc": "Latest expiration date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only return batches expiring on/before this date"},

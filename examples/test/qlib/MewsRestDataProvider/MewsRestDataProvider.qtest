@@ -20,6 +20,7 @@ public class MewsRestClientDataProviderTest inherits QUnit::Test {
     private {
         MewsRestConnection mrc;
         MewsRestDataProvider mews;
+        bool public_demo;
         Logger logger;
 
         # command-line options
@@ -45,6 +46,7 @@ public class MewsRestClientDataProviderTest inherits QUnit::Test {
         addTestCase("test", \mainTest());
         addTestCase("action", \actionTest());
         addTestCase("date range", \dateRangeTest());
+        addTestCase("public demo edge response", \publicDemoEdgeResponseTest());
 
         try {
             setupConnection();
@@ -105,7 +107,7 @@ public class MewsRestClientDataProviderTest inherits QUnit::Test {
             assertNothing(i.getValue());
         } catch (hash<ExceptionInfo> ex) {
             # skips the test case if the external service is unavailable
-            checkExternalError(ex);
+            checkExternalError(ex, public_demo);
             rethrow;
         }
     }
@@ -148,7 +150,7 @@ public class MewsRestClientDataProviderTest inherits QUnit::Test {
             assertLe(2, recs.size());
         } catch (hash<ExceptionInfo> ex) {
             # skips the test case if the external service is unavailable
-            checkExternalError(ex);
+            checkExternalError(ex, public_demo);
             rethrow;
         }
     }
@@ -185,7 +187,7 @@ public class MewsRestClientDataProviderTest inherits QUnit::Test {
             assertEq(expected, rec);
         } catch (hash<ExceptionInfo> ex) {
             # skips the test case if the external service is unavailable
-            checkExternalError(ex);
+            checkExternalError(ex, public_demo);
             rethrow;
         }
     }
@@ -196,7 +198,7 @@ public class MewsRestClientDataProviderTest inherits QUnit::Test {
 
         @note this cannot rethrow itself; \c rethrow is only allowed directly in a catch block
     */
-    private checkExternalError(hash<ExceptionInfo> ex) {
+    private checkExternalError(hash<ExceptionInfo> ex, bool demo) {
         if (QUnit::Test::isConnectionError(ex)) {
             delete mews;
             testSkip(sprintf("connection error: %s: %s", ex.err, ex.desc));
@@ -208,6 +210,15 @@ public class MewsRestClientDataProviderTest inherits QUnit::Test {
             testSkip(sprintf("external service I/O timeout: %s: %s", ex.err, ex.desc));
         }
         *softint status_code = getHttpStatusCode(ex);
+        # The public demo sometimes returns a zero-length 404 from its edge between successful reads of
+        # the same route. A Mews error body or a response from a configured connection remains a failure.
+        if (demo && status_code == 404 && ex.err == "HTTP-CLIENT-RECEIVE-ERROR") {
+            *hash<auto> hdr = ex.arg.headers;
+            if (hdr.server == "cloudflare" && hdr."cf-ray" && hdr."content-length" === "0"
+                    && !exists hdr."content-type" && !exists ex.arg.body && !exists ex.arg."response-body") {
+                testSkip("public Mews demo unavailable: empty HTTP 404 from the Cloudflare edge");
+            }
+        }
         if (status_code == 429 || status_code == 408) {
             delete mews;
             testSkip("rate limited: HTTP " + status_code);
@@ -216,6 +227,27 @@ public class MewsRestClientDataProviderTest inherits QUnit::Test {
             delete mews;
             testSkip("external service unavailable: HTTP " + status_code);
         }
+    }
+
+    private publicDemoEdgeResponseTest() {
+        hash<auto> headers = {"server": "cloudflare", "cf-ray": "test-ray", "content-length": "0"};
+        hash<auto> edge = {"status_code": 404, "headers": headers};
+        code handle = sub (bool demo, hash<auto> response) {
+            try {
+                throw "HTTP-CLIENT-RECEIVE-ERROR", "HTTP status code 404 received", response;
+            } catch (hash<ExceptionInfo> ex) {
+                checkExternalError(ex, demo);
+                rethrow;
+            }
+        };
+        assertThrows("TEST-SKIPPED-EXCEPTION", "public Mews demo unavailable", handle, (True, edge));
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", NOTHING, handle, (False, edge));
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", NOTHING, handle,
+            (True, edge + {"headers": headers + {"content-type": "application/json"}}));
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", NOTHING, handle,
+            (True, edge + {"body": {"Message": "Not found"}}));
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", NOTHING, handle,
+            (True, edge + {"headers": headers - "cf-ray"}));
     }
 
     #! Extracts the HTTP status code from an exception, if available
@@ -258,6 +290,7 @@ public class MewsRestClientDataProviderTest inherits QUnit::Test {
                 }
                 mrc = conn;
             } else if (LiveProvider::enabled("mews")) {
+                public_demo = True;
                 # the public demo environment is an external service (qore#6964)
                 mrc = new MewsRestConnection({
                     "url": "https://api.mews-demo.com",

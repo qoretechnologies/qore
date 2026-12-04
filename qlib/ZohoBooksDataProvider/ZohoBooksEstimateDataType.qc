@@ -37,7 +37,7 @@ public class ZohoBooksEstimateDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "estimate_number": {
-                "display_name": "Estimate Number",
+                "display_name": "Estimate number",
                 "short_desc": "Estimate number",
                 "desc": "The estimate number visible to customers",
                 "type": SoftStringOrNothingType,
@@ -49,7 +49,7 @@ public class ZohoBooksEstimateDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "customer_name": {
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "The name of the customer",
                 "type": SoftStringOrNothingType,
@@ -68,13 +68,13 @@ public class ZohoBooksEstimateDataType inherits HashDataType {
                 ),
             },
             "date": {
-                "display_name": "Estimate Date",
+                "display_name": "Estimate date",
                 "short_desc": "Date of the estimate",
                 "desc": "The date of the estimate (`YYYY-MM-DD` format)",
                 "type": SoftStringOrNothingType,
             },
             "expiry_date": {
-                "display_name": "Expiry Date",
+                "display_name": "Expiry date",
                 "short_desc": "Expiry date",
                 "desc": "The date the estimate expires",
                 "type": SoftStringOrNothingType,
@@ -86,13 +86,13 @@ public class ZohoBooksEstimateDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "currency_code": {
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency code",
                 "desc": "The currency code (e.g., USD, EUR)",
                 "type": SoftStringOrNothingType,
             },
             "exchange_rate": {
-                "display_name": "Exchange Rate",
+                "display_name": "Exchange rate",
                 "short_desc": "Currency exchange rate",
                 "desc": "The exchange rate for currency conversion",
                 "type": SoftFloatOrNothingType,
@@ -104,7 +104,7 @@ public class ZohoBooksEstimateDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "tax_total": {
-                "display_name": "Tax Total",
+                "display_name": "Tax total",
                 "short_desc": "Total tax amount",
                 "desc": "The total tax amount on the estimate",
                 "type": SoftFloatOrNothingType,
@@ -122,13 +122,13 @@ public class ZohoBooksEstimateDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "reference_number": {
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "An optional reference number",
                 "type": SoftStringOrNothingType,
             },
             "line_items": {
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Estimate line items",
                 "desc": "The line items on the estimate",
                 "type": new SoftListDataType("LineItems", new ZohoBooksLineItemDataType(), True),
@@ -152,13 +152,13 @@ public class ZohoBooksEstimateDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "created_time": {
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "When the estimate was created",
                 "desc": "The timestamp when the estimate was created",
                 "type": SoftStringOrNothingType,
             },
             "last_modified_time": {
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "When the estimate was last modified",
                 "desc": "The timestamp when the estimate was last modified",
                 "type": SoftStringOrNothingType,

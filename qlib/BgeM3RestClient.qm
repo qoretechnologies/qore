@@ -274,7 +274,7 @@ public class BgeM3RestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("BgeM3RestClient",
             "BgeM3RestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "BGE-M3 FastAPI Connection",
+            "display_name": "BGE-M3 FastAPI connection",
             "short_desc": "A connection to a BGE-M3 FastAPI embedding sidecar",
             "desc": "A connection to a [BGE-M3](https://huggingface.co/BAAI/bge-m3) "
                 "FastAPI embedding sidecar.\n\n"

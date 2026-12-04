@@ -63,13 +63,13 @@ public class LemlistCreateTaskRequestDataType inherits HashDataType {
             },
             "assignedTo": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Assigned To",
+                "display_name": "Assigned to",
                 "short_desc": "User to assign the task to",
                 "desc": "The email or identifier of the user to assign this task to",
             },
             "dueDate": {
                 "type": DateOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Task due date",
                 "desc": "Date and time when this task is due",
                 "example_value": 2026-03-15T09:00:00,

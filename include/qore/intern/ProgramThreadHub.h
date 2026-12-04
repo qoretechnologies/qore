@@ -191,6 +191,10 @@ public:
     */
     DLLLOCAL void addActivityInterest();
 
+    //! removes the interest of a subscription in ACTIVITY events; also for a subscription that fails before
+    //! subscribe() takes over the interest
+    DLLLOCAL void removeActivityInterest();
+
     //! subscribes a queue to the hub's events
     /** @param queue the queue, which must have no maximum size; the reference is taken, also on error
         @param events the event bits to deliver (QORE_PTE_*); if QORE_PTE_ACTIVITY is set, addActivityInterest()
@@ -298,9 +302,6 @@ private:
     //! true if the Program was idle at activity_gen
     bool activity_idle = true;
 
-    //! removes the interest of a subscription in ACTIVITY events
-    DLLLOCAL void removeActivityInterest();
-
     DLLLOCAL ~ProgramThreadHub();
 
     //! returns a new event hash with the common keys of a thread event set
@@ -390,8 +391,19 @@ public:
     DLLLOCAL ProgramThreadActivityPublisher& operator=(const ProgramThreadActivityPublisher&) = delete;
 
     //! records a transition to publish; called with the Program's lock held
+    /** A second transition in the same critical section undoes the first, as transitions alternate, and neither is
+        published: a thread whose fast entry was counted (adopted) and that takes the locked entry leaves the adopted
+        entry and makes the counted one with the lock held (qore_program_private::fastWithdrawIntern()), so the Program
+        is not idle in between for any other thread
+    */
     DLLLOCAL void set(ProgramThreadHub* h, uint64_t g, bool i) {
-        assert(!hub);
+        if (hub) {
+            assert(hub == h);
+            assert(g > gen && i != idle);
+            hub->deref();
+            hub = nullptr;
+            return;
+        }
         h->ref();
         hub = h;
         gen = g;

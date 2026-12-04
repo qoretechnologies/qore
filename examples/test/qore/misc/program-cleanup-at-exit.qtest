@@ -45,6 +45,20 @@ class ProgramCleanupAtExitTest inherits QUnit::Test {
     public {
         #! the line the destructor of the global object of the module "staticpgmcode" prints at its end
         const TeardownMarker = "staticpgmcode: teardown complete";
+
+        #! the statement that ends a child with exit(0) once the background JIT compiler is idle
+        /** A background compile that is still in LLVM when exit() is called is detached, and the process then ends
+            with _exit(), which runs no static destructor (see QoreJIT::exitQuickly()): the static Program of the
+            module is not destroyed, and the destructor that prints the marker does not run.  The module's Program
+            calls a function when it is loaded, whose compile is queued in the background in the jit mode, and the
+            child calls exit() at once, so under load the compile is often still in LLVM then.  The debug function
+            dbg_wait_bg_compile_idle() lets the compile end first, so that exit() takes the path that destroys the
+            Program.  A build without library debugging has no such function (see have_bg_compile_wait)
+        */
+        const ExitWhenCompilerIdle = "call_function(\"dbg_wait_bg_compile_idle\"); exit(0);";
+
+        #! the line that QORE_JIT_TIMING prints when exit() detaches a background compile that is still in LLVM
+        const DetachLine = "[BG-JIT] detached an in-progress compile at shutdown";
     }
 
     private {
@@ -56,6 +70,8 @@ class ProgramCleanupAtExitTest inherits QUnit::Test {
         int staticpgm_available = -1;
         #! ends a child that hangs (see killAfter())
         string kill_after = killAfter(120);
+        #! True if the children can wait for the background JIT compiler (a debug build; see ExitWhenCompilerIdle)
+        bool have_bg_compile_wait = Option::HAVE_LIBRARY_DEBUGGING;
     }
 
     constructor() : Test("ProgramCleanupAtExitTest", "1.0") {
@@ -252,10 +268,26 @@ class ProgramCleanupAtExitTest inherits QUnit::Test {
         foreach string mode in (("ast", "ir", "jit", "tiered")) {
             string options = "--exec-mode=" + mode;
             string output = "";
-            assertEq(0, runChild("exit(0);", 0, "staticpgmcode", options, \output), "exit(0): " + mode);
-            assertRegex(TeardownMarker, output, "exit(0): the destructor ran to its end: " + mode);
+            assertEq(0, runChild(have_bg_compile_wait ? ExitWhenCompilerIdle : "exit(0);", 0, "staticpgmcode", options,
+                \output, "QORE_JIT_TIMING=1 "), "exit(0): " + mode);
+            checkTeardownAtExit(output, "exit(0): the destructor ran to its end: " + mode);
             assertEq(7, runChild("exit(7);", 7, "staticpgmcode", options), "exit(7): " + mode);
         }
+    }
+
+    #! checks that the destructor of the global object of the module ran to its end in a child that called exit(0)
+    /** A child that can wait for the background JIT compiler (see ExitWhenCompilerIdle) detaches no compile at exit().
+        One that cannot calls exit() while a compile can still be in LLVM: when its output shows the detach, the process
+        can have ended without its static destructors, as specified, and the marker is not required; otherwise it is
+    */
+    private checkTeardownAtExit(string output, string label) {
+        bool detached = output.find(DetachLine) >= 0;
+        if (have_bg_compile_wait) {
+            assertFalse(detached, label + ": no background compile was detached at exit()");
+        } else if (detached) {
+            return;
+        }
+        assertRegex(TeardownMarker, output, label);
     }
 
     #! a thread that the library did not start (a daemon thread of the Python module, for example) is blocked in Qore

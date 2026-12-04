@@ -74,13 +74,13 @@ public class ZohoBooksInvoicesDataProvider inherits ZohoBooksDataProviderBase {
                 "desc": "Filter invoices by customer ID",
             },
             "date_start": <DataProviderOptionInfo>{
-                "display_name": "Date Start",
+                "display_name": "Date start",
                 "short_desc": "Filter by start date",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter invoices created on or after this date (`YYYY-MM-DD`)",
             },
             "date_end": <DataProviderOptionInfo>{
-                "display_name": "Date End",
+                "display_name": "Date end",
                 "short_desc": "Filter by end date",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter invoices created on or before this date (`YYYY-MM-DD`)",
@@ -92,7 +92,7 @@ public class ZohoBooksInvoicesDataProvider inherits ZohoBooksDataProviderBase {
                 "desc": "Page number for pagination",
             },
             "per_page": <DataProviderOptionInfo>{
-                "display_name": "Per Page",
+                "display_name": "Per page",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Number of results per page (max 200)",

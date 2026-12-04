@@ -8,7 +8,7 @@
           "message": "Spojenie s [Azure Document Intelligence](https://azure.microsoft.com/products/ai-services/ai-document-intelligence) (dodnes Form Recognizer) — spravovanou službou Microsoftu na extrakci dokumentov.\n\n**Nastavenie spojenia**:\n- Použite adresu zdroja (`https://<resource-name>.cognitiveservices.azure.com`)\n- Zadajte buď kľúč predplatného alebo nosný token Entra\n- Koncový bod a kľúč nájdete v časti **Kľúče a koncový bod** v Azure Portal\n\n**Autentizácia prostredníctvom Entra**: tokeny vyžadujú účastníka `https://cognitiveservices.azure.com/.default` a oprávnenia na prostriedky. **Volajúci znovu obnovuje vypršané tokeny.** Ping číta informácie o prostriedku a overuje autentizáciu; iné operácie môžu vyžadovať ďalšie oprávnenia."
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Azure Document Intelligence Connection",
+          "source": "Azure Document Intelligence connection",
           "message": "Spojenie Azure Document Intelligence"
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.desc": {

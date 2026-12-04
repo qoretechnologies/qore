@@ -1709,7 +1709,9 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchNamed(const QoreListNode* ar
     // with), whose variants the names are bound to; a methodGate() method takes
     // its arguments by position
     const qore_class_private* cls = qore_class_private::get(*qore_object_private::get(*obj)->theclass);
-    const QoreMethod* m = cls->getMethodForEval(method.c_str(), obj->getProgram(), getLookupContext(), xsink);
+    QoreMethodDispatchEntry dispatch_entry(xsink);
+    const QoreMethod* m = cls->getMethodForEval(method.c_str(), obj->getProgram(), getLookupContext(), xsink,
+        &dispatch_entry, pgm_ctx);
     if (*xsink) {
         return QoreValue();
     }

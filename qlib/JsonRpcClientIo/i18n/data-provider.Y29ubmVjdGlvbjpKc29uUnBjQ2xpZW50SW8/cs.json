@@ -8,7 +8,7 @@
           "message": "Připojení k serveru JSON-RPC pomocí asynchronního I/O přes HttpClientIo s automatickou doménou protokolu (HTTP/3, HTTP/2, HTTP/1.1)"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.display_name": {
-          "source": "JSON-RPC (Async I/O) Connection",
+          "source": "JSON-RPC (async I/O) connection",
           "message": "JSON-RPC (asynchronní I/O) připojení"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.desc": {

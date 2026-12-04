@@ -252,6 +252,11 @@ public:
         after.  The caller gives back the reserved stream slot with @ref releaseConnection() and releases the
         reference with @c deref().  A connection is returned only when no exception was raised.
 
+        The caller owns the reservation and releases it exactly once: after the submit of its request returns,
+        whether the submit succeeded or failed (a submitted request is counted as an active stream before the submit
+        returns), or when it abandons the request without submitting it.  No submit function of the connection
+        releases it (qore#7309).
+
         A pooled connection is reused only if the network sandbox of the calling code allows where it leads (see
         HttpClientConnectionBase::checkSandboxUse()); otherwise a new connection is made, which the sandbox decides
         on.
@@ -283,6 +288,11 @@ public:
     /** Like @ref acquireConnectionRef, but reserves the connection's per-connection streaming-send slot in addition to
         a stream slot.  This prevents concurrent H2/H3 streaming-send callers from overwriting the single active
         body-push stream id stored on the connection object.
+
+        HttpClientConnectionBase::submitRequestStreamingSend() takes the streaming-send slot whether it succeeds or
+        fails; the caller then releases the stream slot once with @ref releaseConnection() after the submit returns.
+        A caller that abandons the request before the submit releases both slots with
+        HttpClientConnectionBase::releaseStreamReservation(true) (qore#7309).
 
         @param scheme URL scheme ("http" or "https")
         @param host target hostname
@@ -336,6 +346,14 @@ public:
         @param reserve_stream reserve a stream slot on the concrete connection for
             the caller, as @ref acquireConnectionRef would; pass @c false when the
             caller only needed to establish the connection
+
+        The stream reservation of the caller on @a conn is handed over: when a transitional connection is replaced,
+        this call releases its reservation, and the caller owns the reservation of the concrete connection instead
+        (with @a reserve_stream) or none; a connection that needs no morphing keeps the caller's reservation, as does
+        a transitional connection that fails (@c nullptr returned), whose reservation the caller releases.  With
+        @a reserve_stream, the hand-over fails if the concrete connection accepts no request (it is closed or
+        draining), so that a connection is returned with a reservation only (qore#7309): with the error of the
+        connection when it closed with one (ex: a TLS error), otherwise with @c HTTPCLIENT-STATE-ERROR.
         @param xsink for exception handling
 
         @return the connection to use from now on, with one reference owned by the
@@ -351,6 +369,10 @@ public:
     //! Releases a stream slot back to the pool.
     /** Decrements the connection's pending stream count.  Does NOT close
         the connection — the connection stays in the pool for reuse.
+
+        Called exactly once for each reservation of an acquire, by its caller, after the submit of the request
+        returns (on success or failure) or when the request is abandoned; the submit functions release no reservation
+        (qore#7309).
 
         @param conn the connection previously returned by @ref acquireConnectionRef
     */
@@ -664,8 +686,15 @@ protected:
     /** Without this, N threads racing to create a connection on a cold
         pool key would each create a connection — N handshakes when 1
         suffices.  The first thread sets @c creating_, others wait on
-        @c create_cond_.  Wait is bounded by @c connect_timeout_ms;
-        on timeout, the waiter takes over creation.
+        @c create_cond_.  Wait is bounded by @ref getConnectWaitTimeoutMs()
+        (@c connect_timeout_ms + @c ConnectWaitGraceMs when
+        @c connect_timeout_ms is positive; covers the creator's connect wait,
+        not DNS); a negative @c connect_timeout_ms waits without a limit; a
+        timeout of 0 takes over at once.  On timeout, the waiter takes over
+        creation.  The wait is a cancellation point: a thread cancel or
+        program interrupt ends it with @c THREAD-CANCELLED /
+        @c PROGRAM-INTERRUPTED without reserving a connection or taking over
+        creation.
     */
     std::mutex create_lock_;
     std::condition_variable create_cond_;

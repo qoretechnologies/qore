@@ -66,6 +66,8 @@ class WebSocketClientStreamConnectionClosedTest inherits QUnit::Test {
         addTestCase("the connection is aborted by another thread", \abortTest());
         addTestCase("the server ends the connection", \serverEndTest());
         addTestCase("an HTTP/3 connection is closed by its owner", \h3OwnerCloseTest());
+        addTestCase("send without an HTTP/2 session", sub () { sendWithoutSession(False); });
+        addTestCase("send without an HTTP/3 session", sub () { sendWithoutSession(True); });
         set_return_value(main());
     }
 
@@ -131,13 +133,45 @@ class WebSocketClientStreamConnectionClosedTest inherits QUnit::Test {
         Queue msgs();
         TestWsClient wsc = client(closed, msgs);
         on_exit delete wsc;
+        HttpClientConnection conn = wsc.getStreamConnection();
+        Socket sock = conn.getSocket();
         # the next time the connection's poll operation becomes idle, another thread aborts it, as an abort() of the
         # operation or a close of the connection does
-        call_function("dbg_poll_close_before_open_state", wsc.getStreamConnection().getPollOperation(), "cycle-start");
-        # makes the operation read and become idle again
-        wsc.send("two");
+        call_function("dbg_poll_close_before_open_state", conn.getPollOperation(), "cycle-start");
+        # Wake the poll operation directly: the hook may already have closed the session before a send.
+        Qore::AsyncIoController::wakeSocket(sock);
         assertNeq(NOTHING, call_function("dbg_poll_wait_close_before_open_state", 30000), "the abort ran");
         assertEq(0, closed.waitForZero(Bound), "the WebSocket learned that its connection was aborted");
+    }
+
+    # Drive the client connection on this thread. After closing its socket, leave the poll operation in its
+    # ready state so the WebSocket send reaches the missing session before any close notification.
+    private sendWithoutSession(bool h3) {
+        hash<auto> url = parse_url("https://127.0.0.1:" + port);
+        HttpClientConnection conn = h3
+            ? new Http3ClientConnection(url, Bound, NOTHING, DefaultMaxStreamsPerConnection, NOTHING, True)
+            : new Http2ClientConnection(url, Bound, NOTHING, DefaultMaxStreamsPerConnection, NOTHING, True);
+        on_exit conn.close();
+        HttpClientPollOperation op = conn.getPollOperation();
+        int deadline = clock_get_monotonic_us() + Bound.durationMicroseconds();
+        while (!conn.isReady()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            assertFalse(conn.isClosed(), "connection closed during setup");
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            assertTrue(remaining > 0, "connection setup timed out");
+            if (info && !conn.isReady()) {
+                Socket::poll((info,), remaining);
+            }
+        }
+        HttpClientStreamHandle stream = h3
+            ? new Http3ClientStreamHandle(cast<Http3ClientConnection>(conn))
+            : new Http2ClientStreamHandle(cast<Http2ClientConnection>(conn));
+        stream.startStreaming("POST", "/ws", NOTHING, True);
+        WebSocketClientHcioPollOp ws(stream, NOTHING, NOTHING, NOTHING, NOTHING);
+        conn.getSocket().close();
+        string cause = h3 ? "HTTP3-CONNECTION-CLOSED" : "HTTP2-ERROR: no HTTP/2 session active";
+        assertThrows("WEBSOCKET-ERROR", "^WebSocket connection lost: " + cause, sub () { ws.sendText("two"); });
+        assertEq(WSCC_AbnormalClosure, ws.getCloseCode());
     }
 
     h3OwnerCloseTest() {

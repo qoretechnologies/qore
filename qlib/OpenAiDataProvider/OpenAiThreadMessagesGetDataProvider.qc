@@ -236,7 +236,7 @@ public class OpenAiMessageContentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "image_file": {
-                "display_name": "Image File",
+                "display_name": "Image file",
                 "short_desc": "Image file information",
                 "desc": "Image file information",
                 "type": OpenAiImageFileDataType.getOrNothingType(),
@@ -277,7 +277,7 @@ public class OpenAiThreadMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "The object type",
                 "desc": "The object type",
                 "type": AbstractDataProviderTypeMap."string",

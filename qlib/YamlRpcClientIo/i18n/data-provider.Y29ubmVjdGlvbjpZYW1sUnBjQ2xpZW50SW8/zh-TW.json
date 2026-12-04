@@ -8,7 +8,7 @@
           "message": "透過 HttpClientIo 使用非同步 I/O 連線至 YAML-RPC 伺服器，並自動協商通訊協定（HTTP/3、HTTP/2、HTTP/1.1）"
         },
         "connection.WWFtbFJwY0NsaWVudElv.scheme.WWFtbFJwY0lvQ29ubmVjdGlvbg.display_name": {
-          "source": "YAML-RPC (Async I/O) Connection",
+          "source": "YAML-RPC (async I/O) connection",
           "message": "YAML-RPC（非同步 I/O）連線"
         },
         "connection.WWFtbFJwY0NsaWVudElv.scheme.WWFtbFJwY0lvQ29ubmVjdGlvbg.short_desc": {

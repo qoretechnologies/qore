@@ -187,6 +187,8 @@ public class Http2SseStream inherits AbstractSseConnection {
         @param msg raw bytes to send (must already be SSE-framed, e.g. \c ":hb\\n\\n")
     */
     setHeartbeat(int interval_ms, string msg = DefaultSseHeartbeatMsg) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex hbm_pin = heartbeat_mutex;
         AutoLock al(heartbeat_mutex);
         heartbeat_ms = interval_ms;
         heartbeat_msg = msg;
@@ -220,11 +222,15 @@ public class Http2SseStream inherits AbstractSseConnection {
     }
 
     bool isOpen() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex hbm_pin = heartbeat_mutex;
         AutoLock al(heartbeat_mutex);
         return stream_open && sock.isOpen();
     }
 
     bool isDisconnected() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex hbm_pin = heartbeat_mutex;
         AutoLock al(heartbeat_mutex);
         return !stream_open || !sock.isOpen();
     }
@@ -314,11 +320,15 @@ public class Http2SseStream inherits AbstractSseConnection {
     }
 
     private bool isStreamOpen() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex hbm_pin = heartbeat_mutex;
         AutoLock al(heartbeat_mutex);
         return stream_open;
     }
 
     private bool markStreamClosed() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex hbm_pin = heartbeat_mutex;
         AutoLock al(heartbeat_mutex);
         if (!stream_open) {
             return False;
@@ -329,12 +339,16 @@ public class Http2SseStream inherits AbstractSseConnection {
     }
 
     private noteSseDataSent() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex hbm_pin = heartbeat_mutex;
         AutoLock al(heartbeat_mutex);
         last_send_us = clock_get_monotonic_us();
         rescheduleHeartbeatTimerLocked();
     }
 
     private rescheduleHeartbeatTimer() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex hbm_pin = heartbeat_mutex;
         AutoLock al(heartbeat_mutex);
         rescheduleHeartbeatTimerLocked();
     }
@@ -377,6 +391,8 @@ public class Http2SseStream inherits AbstractSseConnection {
     }
 
     private handleHeartbeatTimer(int generation) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex hbm_pin = heartbeat_mutex;
         string msg;
         {
             AutoLock al(heartbeat_mutex);

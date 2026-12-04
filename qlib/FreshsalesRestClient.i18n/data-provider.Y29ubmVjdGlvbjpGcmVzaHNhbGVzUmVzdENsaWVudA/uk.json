@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Freshsales CRM для керування контактами, рахунками, угодами, завданнями, прийомами та нотатками.\n\n**Щоб отримати свій ключ API:**\n1. Увійдіть у свій обліковий запис Freshsales\n2. Натисніть свою фотографію профілю у верхньому правому куті\n3. Перейдіть до **Налаштувань** > **Налаштування API**\n4. Скопіюйте свій ключ API\n\n**Щоб знайти свій піддомен:**\nПіддомен — це частина перед `.myfreshworks.com` у вашому URL Freshsales (наприклад, `mycompany` з `https://mycompany.myfreshworks.com`)\n\nЗамість ключа API можна використовувати **OAuth2**: використайте ідентифікатор клієнта та секрет облікових даних OAuth, створених для вашої організації Freshworks, і задайте області доступу, вибрані для них. Кінцеві точки OAuth2 формуються з вашого домену."
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Freshsales REST Connection",
+          "source": "Freshsales REST connection",
           "message": "Підключення до REST API Freshsales"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.desc": {

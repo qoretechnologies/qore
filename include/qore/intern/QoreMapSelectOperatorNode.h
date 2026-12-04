@@ -77,15 +77,15 @@ public:
             returnTypeInfo(nullptr), iterator_func(nullptr) {
     }
 
-    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const;
-    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const override;
 
     // returns the type name as a c string
-    DLLLOCAL virtual const char* getTypeName() const {
+    DLLLOCAL virtual const char* getTypeName() const override {
         return map_str.getBuffer();
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         // the map and select expressions are evaluated for each element with the operator's implicit arguments
         ValueHolder n_e0(copy_value_and_resolve_lvar_refs_bound_implicit(e[0], xsink), xsink);
         if (*xsink)
@@ -101,7 +101,7 @@ public:
         return rv;
     }
 
-    DLLLOCAL virtual bool hasEffectAsRoot() const {
+    DLLLOCAL virtual bool hasEffectAsRoot() const override {
         return true;
     }
 
@@ -131,7 +131,7 @@ public:
     }
 
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
-            ExceptionSink* xsink) const;
+            ExceptionSink* xsink) const override;
 
 protected:
     //! Returns the functional iterator; that of an operator whose element type has a type parameter (\a Generic)
@@ -146,7 +146,7 @@ protected:
 
     DLLLOCAL static QoreString map_str;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
     //! Evaluates the operator; the element type of a list result has its type parameters substituted if generic
     template <bool generic>
@@ -160,9 +160,9 @@ protected:
     DLLLOCAL virtual ~QoreMapSelectOperatorNode() {
     }
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return returnTypeInfo;
     }
 

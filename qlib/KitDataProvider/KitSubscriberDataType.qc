@@ -38,13 +38,13 @@ public class KitSubscriberDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The subscriber's first name",
                 "desc": "The first name of the subscriber",
             },
             "email_address": {
                 "type": EmailType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The subscriber's email address",
                 "desc": "The email address of the subscriber",
             },
@@ -63,7 +63,7 @@ public class KitSubscriberDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the subscriber was created",
                 "desc": "The timestamp when the subscriber was created",
             },

@@ -33,6 +33,8 @@
 
 #define _QORE_QORETHREADLOCALSTORAGE_H
 
+#include <qore/common.h>
+
 #include <cassert>
 #include <pthread.h>
 

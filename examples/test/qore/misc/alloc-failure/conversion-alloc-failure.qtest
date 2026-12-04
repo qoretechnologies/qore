@@ -4,12 +4,14 @@
 # test-exec-mode: children - its checks run in children with explicit modes and qcc
 
 # A type conversion that cannot allocate the memory that it needs raises MEMORY-ALLOCATION-ERROR and leaves each value
-# with one owner (qore#8117): an assignment, a cast, a parameter, a list parameter, a nested list parameter, a member
-# and a return value are converted with each of their allocations failing in turn (dbg_fail_allocation(), debug
-# builds; the test is skipped in a release build).  Before the fix, an element that a conversion took out of its
-# container had no owner (leaked), the AST interpreter leaked the value converted, the IR interpreter released it twice
-# (SIGSEGV), and JIT code ended the process (std::terminate()).  The worker runs in every execution mode, with and
-# without --enable-debug, and compiled with qcc.
+# with one owner (qore#8117): an assignment, a cast, a parameter, a list parameter, a list cast, a nested list
+# parameter, a member and a return value are converted with each of their allocations failing in turn
+# (dbg_fail_allocation(), debug builds; the test is skipped in a release build).  Before the fix, an element that a
+# conversion took out of its container had no owner (leaked), the AST interpreter leaked the value converted, the IR
+# interpreter released it twice (SIGSEGV), and JIT code ended the process (std::terminate()).  The copy of the list
+# that a list cast converts, and the argument list that the call helper of AOT code makes, raise the exception as well:
+# the IR interpreter failed the call, past the try block, and native code ended the process (qore#8176).  The worker
+# runs in every execution mode, with and without --enable-debug, and compiled with qcc.
 
 %modern
 %no-child-restrictions
@@ -68,22 +70,13 @@ class ConversionAllocFailureTest inherits QUnit::Test {
         }
     }
 
-    #! the cases run in the compiled worker: the calls of a function whose argument is converted are left out, as the
-    #! call helper of AOT code allocates the argument list itself, without a handler for memory that it cannot allocate,
-    #! which ends the process (a native allocation that no runtime helper handles, qore#7466), before the conversion
-    const AotCases = ("assignment", "cast", "nested list parameter", "member", "return value");
-
     private checkAot(int opt) {
         TmpDir tmp("conversion-alloc-failure-");
         string exe = tmp.path + "/worker";
         checked(prefix + quote(qcc_bin) + sprintf(" -O%d -o ", opt) + quote(exe) + " " + quote(worker));
         assertTrue(is_file(exe), "qcc produced the executable");
-        string args = foldl $1 + " " + $2, (map quote($1), AotCases);
-        # the lines of the cases run, in the order of the worker
-        string aot_expected = foldl $1 + $2,
-            (map $1 + "\n", (select expected.split("\n"), inlist($1.split(": ")[0], AotCases)));
         foreach bool debug in (False, True) {
-            assertEq(aot_expected, checked(prefix + quote(exe) + (debug ? " -b --enable-debug " : " -b ") + args),
+            assertEq(expected, checked(prefix + quote(exe) + (debug ? " -b --enable-debug" : " -b")),
                 sprintf("qcc -O%d debug=%y", opt, debug));
         }
     }

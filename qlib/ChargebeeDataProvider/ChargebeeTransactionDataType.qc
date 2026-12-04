@@ -59,13 +59,13 @@ public class ChargebeeTransactionDataType inherits HashDataType {
             },
             "payment_source_id": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Source ID",
+                "display_name": "Payment source ID",
                 "short_desc": "Payment source identifier",
                 "desc": "The identifier of the payment source used for the transaction",
             },
             "payment_method": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Method",
+                "display_name": "Payment method",
                 "short_desc": "Method of payment",
                 "desc": "The payment method used for this transaction",
                 "allowed_values": (
@@ -176,7 +176,7 @@ public class ChargebeeTransactionDataType inherits HashDataType {
             },
             "currency_code": {
                 "type": StringOrNothingType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Transaction currency",
                 "desc": "The ISO 4217 currency code for the transaction",
             },
@@ -194,13 +194,13 @@ public class ChargebeeTransactionDataType inherits HashDataType {
             },
             "updated_at": {
                 "type": IntOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "Unix timestamp (in seconds) when the transaction was last updated",
             },
             "resource_version": {
                 "type": IntOrNothingType,
-                "display_name": "Resource Version",
+                "display_name": "Resource version",
                 "short_desc": "Version number for concurrency control",
                 "desc": "An incrementing version number used for concurrency control",
             },

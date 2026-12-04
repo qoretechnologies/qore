@@ -100,11 +100,26 @@ dbg.removeProgram(pc);
 printf("RESULT:%s:%d\n", s3, b);
 printf("STEPLINES:%y\n", dbg.step_lines);
 ';
+
+        # A function with a statement block, whose step hooks the lowering makes: the step event of each statement
+        # and the synthetic step event of the entry of the block of the if statement
+        const HelperScript = '
+%modern
+int sub f(int x) {
+    int t = x + 1;
+    if (t > 1) {
+        t += 2;
+    }
+    return t;
+}
+printf("RESULT:%d\n", f(1));
+';
     }
 
     constructor() : QUnit::Test("JitDebugStep", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         addTestCase("JIT emits step events on mid-execution attach", \testJitStepEvents());
+        addTestCase("the cold block of a step hook calls the step-event helper", \testStepEventHelpers());
         set_return_value(main());
     }
 
@@ -138,6 +153,30 @@ printf("STEPLINES:%y\n", dbg.step_lines);
             "out": out,
             "step_lines": step_lines,
         };
+    }
+
+    #! the cold block of each step hook is one call of the step-event helper, which makes the stores and the event
+    #! and returns whether an exception is pending, and a branch on its result (qore#8186)
+    /** Checked on the LLVM IR that the lowering makes, before any optimization (level 0), which calls
+        qore_rt_dbg_step_event() and qore_rt_dbg_synthetic_block_step_event() instead of qore_rt_dbg_step() and
+        qore_rt_dbg_synthetic_block_step() followed by a test of the exception sink
+    */
+    testStepEventHelpers() {
+        TmpFile tmp(NOTHING, ".q");
+        tmp.file.write(HelperScript);
+        tmp.file.close();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=jit %s",
+            qore_bin, tmp.path), NOTHING, ExecModeHarness::TraceEnv + " QORE_JIT_OPT_LEVEL=0 QORE_DUMP_LLVM_IR=1");
+        assertRegex("RESULT:4", r.stdout, "the function ran");
+        assertRegex("=== LLVM IR (\\(batch\\) )?for f@", r.stderr, "the LLVM IR of the function is dumped");
+        assertRegex("call zeroext i1 @qore_rt_dbg_step_event\\(", r.stderr,
+            "the step event of a statement is a call of the step-event helper");
+        assertRegex("call zeroext i1 @qore_rt_dbg_synthetic_block_step_event\\(", r.stderr,
+            "the step event of the entry of a block is a call of the synthetic step-event helper");
+        assertFalse(r.stderr =~ /call void @qore_rt_dbg_step\(/,
+            "no step event calls the step function and tests the sink itself");
+        assertFalse(r.stderr =~ /call void @qore_rt_dbg_synthetic_block_step\(/,
+            "no block entry calls the synthetic step function and tests the sink itself");
     }
 
     testJitStepEvents() {

@@ -1,0 +1,194 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the fixture of AOTObjectParamFastEntry.qtest (qore#8015): calls of functions whose parameter is object or a class,
+# given an object of a class that inherits it; one line per case: the case, "=", the result of the call, and the number
+# of calls that bound parameters on the local variable stack (dbg_aot_stack_bound_calls(), debug builds) in the rounds
+# after the first ones
+
+%modern
+
+const Rounds = 50;
+
+class Base {
+    public {
+        int value = 1;
+    }
+
+    int get() {
+        return value;
+    }
+
+    private int secret() {
+        return 10;
+    }
+
+    int callSecret() {
+        return secret();
+    }
+}
+
+class Derived inherits Base {
+    constructor() {
+        value = 2;
+    }
+
+    int get() {
+        return value * 10;
+    }
+}
+
+class Deepest inherits Derived {
+    constructor() {
+        value = 3;
+    }
+
+    int get() {
+        return value * 100;
+    }
+}
+
+# the base class is inherited privately: the object is a Base only where the context may see the base
+class PrivDerived inherits private Base {
+    constructor() {
+        value = 4;
+    }
+
+    int viaBase() {
+        return read_base(self);
+    }
+}
+
+# the parameters of the callees
+int sub read_object(object o) {
+    return 1;
+}
+
+int sub object_member(object o) {
+    return o.value;
+}
+
+int sub object_method(object o) {
+    return o.get();
+}
+
+object sub object_echo(object o) {
+    return o;
+}
+
+int sub read_base(Base b) {
+    return b.get() + b.value;
+}
+
+int sub read_base_secret(Base b) {
+    return b.callSecret();
+}
+
+int sub read_derived(Derived d) {
+    return d.get();
+}
+
+# a parameter that the callee writes
+int sub write_base(Base b) {
+    b.value = 9;
+    return b.get();
+}
+
+# the argument that the callee stores
+list<auto> kept;
+int sub keep_object(object o) {
+    kept += o;
+    return kept.size();
+}
+
+# the callee that the arguments below reach by an optional or untyped argument: the call is made as before
+auto sub make_derived() {
+    return new Derived();
+}
+
+int sub read_optional(*Derived d) {
+    return read_object(d);
+}
+
+# the cases: the call is made from the function of the case
+int sub c_object_base() { Base b(); return read_object(b); }
+int sub c_object_derived() { Derived d(); return read_object(d); }
+int sub c_object_member() { Derived d(); return object_member(d); }
+int sub c_object_method() { Deepest d(); return object_method(d); }
+int sub c_object_echo() { Derived d(); object o = object_echo(d); return cast<Derived>(o).get(); }
+int sub c_class_derived() { Derived d(); return read_base(d); }
+int sub c_class_deepest() { Deepest d(); return read_base(d); }
+int sub c_class_private_member() { Derived d(); return read_base_secret(d); }
+int sub c_class_to_class() { Deepest d(); return read_derived(d); }
+int sub c_write_base() { Derived d(); return write_base(d); }
+int sub c_keep_object() { kept = (); Derived d(); return keep_object(d); }
+int sub c_optional_arg() { Derived d(); return read_optional(d); }
+int sub c_untyped_arg() { auto a = make_derived(); return read_base(a); }
+int sub c_private_inheritance() { PrivDerived p(); return p.viaBase(); }
+int sub c_deleted_object() { Derived d(); Derived e = d; delete e; return read_object(d); }
+int sub c_deleted_class() { Derived d(); Derived e = d; delete e; return read_base(d); }
+
+# a class of another Program with the name and the signature of Base is the same type: its object reaches the call by
+# a cast, with the static type Base
+int sub c_other_program() {
+    Program p(PO_NEW_STYLE);
+    p.parse("class Base { public { int value = 7; } int get() { return value; } private int secret() { return 20; } "
+        "int callSecret() { return secret(); } } Base sub mk() { return new Base(); }", "other");
+    object o = p.callFunction("mk");
+    return read_base(cast<Base>(o)) + read_object(o);
+}
+
+# the first rounds compile the calls; the rounds after them are counted: no function with parameters is called by this
+# loop but the one of the case (a call of a function without parameters binds none)
+sub run(string name, code body) {
+    auto result;
+    for (int i = 0; i < 10; ++i) {
+        try {
+            result = body();
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+    }
+    # the counter is only in debug builds of the library: a parse-time guard on the build (HAVE_LIBRARY_DEBUGGING,
+    # which does not depend on the debugging that --enable-debug turns on at run time); a release build prints 0
+    int before = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    before = dbg_aot_stack_bound_calls();
+%endif
+    for (int i = 0; i < Rounds; ++i) {
+        try {
+            result = body();
+        } catch (hash<ExceptionInfo> ex) {
+            # the code of the exception: the messages of the interpreters differ
+            result = ex.err;
+        }
+    }
+    int bound = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    bound = dbg_aot_stack_bound_calls() - before;
+%endif
+    printf("%s=%y %d\n", name, result, bound);
+}
+
+sub main() {
+    run("object_base", \c_object_base());
+    run("object_derived", \c_object_derived());
+    run("object_member", \c_object_member());
+    run("object_method", \c_object_method());
+    run("object_echo", \c_object_echo());
+    run("class_derived", \c_class_derived());
+    run("class_deepest", \c_class_deepest());
+    run("class_private_member", \c_class_private_member());
+    run("class_to_class", \c_class_to_class());
+    run("write_base", \c_write_base());
+    run("keep_object", \c_keep_object());
+    run("optional_arg", \c_optional_arg());
+    run("untyped_arg", \c_untyped_arg());
+    run("private_inheritance", \c_private_inheritance());
+    run("deleted_object", \c_deleted_object());
+    run("deleted_class", \c_deleted_class());
+    run("other_program", \c_other_program());
+}
+
+main();

@@ -15,14 +15,14 @@
 %exec-class RestrictedFirstModulesTest
 
 #! Library modules that start threads for their callers, loaded first by a Program that may not control threads
-/** Each module declares the THREAD_CONTROL domain in its module header, which a module of the process-wide module path
-    keeps however it is loaded: its threads start for a caller restricted with PO_NO_THREAD_CONTROL, and they are
-    governed by the caller's sandbox (a thread over its thread limit is refused).  A module's declared domains widen
-    only the parse-option domains of its own code, never the caller's sandbox (qorus#867, design/thread-capability-scope.md).
+/** A module of the process-wide module path is parsed with its own options however it is loaded (qore#6874): its
+    threads start for a caller restricted with PO_NO_THREAD_CONTROL, and they are governed by the caller's sandbox (a
+    thread over its thread limit is refused).  A module's declared domains never widen the caller's sandbox (qorus#867,
+    design/thread-capability-scope.md).
 
     Each check runs a script of restricted-first/ in a child process, whose main Program does not load the module, so
-    that the restricted Program loads it first; the module path is the process-wide one (QORE_MODULE_DIR), as domain
-    declarations apply only to such modules.
+    that the restricted Program loads it first; the module path is the process-wide one (QORE_MODULE_DIR), whose
+    modules are library code.
 */
 class RestrictedFirstModulesTest inherits QUnit::Test {
     private {
@@ -40,7 +40,7 @@ class RestrictedFirstModulesTest inherits QUnit::Test {
         addTestCase("ExtractionPipeline", \testModule(), "extraction.q");
         addTestCase("ServerSentEventClient", \testModule(), "sse.q");
         addTestCase("WebSocketClient", \testModule(), "websocket.q");
-        addTestCase("declared domains widen only the module's parse-option domains", \testDomains());
+        addTestCase("library modules have their own options, never wider than the caller's sandbox", \testDomains());
         set_return_value(main());
     }
 
@@ -82,10 +82,11 @@ class RestrictedFirstModulesTest inherits QUnit::Test {
         string out = backquote(sprintf("QORE_MODULE_DIR=%s %s -b %s/domains.q %s 2>&1", module_dir, qore_bin,
             script_dir, dir.path + "/none"));
         list<string> lines = select out.split("\n"), $1 =~ /^(restricted|plain|sandboxed): /;
-        # the declared NETWORK domain is granted to the module's thread, the undeclared FILESYSTEM domain is not
-        assertEq("restricted: net ok, fs INVALID-FUNCTION-ACCESS", lines[0], out);
-        # a module without the declaration cannot be loaded by a caller that may not control threads
-        assertEq("plain: PARSE-EXCEPTION", lines[1], out);
+        # a library module is parsed with its own options whatever Program loads it (qore#6874): its thread uses the
+        # network and the filesystem, which the caller's parse options alone do not restrict in module code
+        assertEq("restricted: net ok, fs ok", lines[0], out);
+        # a module without the declaration is loaded by a caller that may not control threads as well
+        assertEq("plain: loaded", lines[1], out);
         # the declaration never widens the caller's sandbox: its network policy applies in the module's thread
         assertEq("sandboxed: net NETWORK-ACCESS-DENIED", lines[2], out);
     }

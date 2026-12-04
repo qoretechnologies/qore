@@ -516,6 +516,8 @@ public class ZohoInvoiceDataProviderTest inherits QUnit::Test {
         # Test invoice data type
         ZohoInvoiceDataProvider::ZohoInvoiceInvoiceDataType invoiceType();
         hash<string, AbstractDataField> invoiceFields = invoiceType.getFields();
+        assertEq("Customer name", invoiceFields.customer_name.getDisplayName());
+        assertEq("Due date", invoiceFields.due_date.getDisplayName());
         assertTrue(invoiceFields.hasKey("invoice_id"));
         assertTrue(invoiceFields.hasKey("customer_id"));
         assertTrue(invoiceFields.hasKey("customer_name"));
@@ -806,7 +808,7 @@ public class ZohoInvoiceDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("zohoinvoice");
-        assertEq("Zoho Invoice REST Connection", scheme.display_name);
+        assertEq("Zoho Invoice REST connection", scheme.display_name);
         assertTrue(scheme.short_desc.val());
         assertTrue(scheme.desc.val());
 

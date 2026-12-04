@@ -17,7 +17,7 @@ public class EasyPostCreateRefundRequestDataType inherits HashDataType {
                 "ref_data": "carrier_names",
             },
             "tracking_codes": {
-                "display_name": "Tracking Codes",
+                "display_name": "Tracking codes",
                 "short_desc": "Tracking codes to refund",
                 "desc": "List of tracking codes to refund",
                 "type": new ListDataType("EasyPostCreateRefundCodeList", SoftStringType, False),

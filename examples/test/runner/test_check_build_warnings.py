@@ -11,11 +11,13 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
 import http.server
+import io
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -130,7 +132,7 @@ class ParseTest(unittest.TestCase):
 
 class GitLab:
     """A stand-in GitLab API: the jobs of a pipeline and the build.log of their artifacts"""
-    def __init__(self, jobs, logs, job_token_allowed=True):
+    def __init__(self, jobs, logs, job_token_allowed=True, private_trace=False):
         self.jobs = jobs
         self.logs = logs
         self.job_token_allowed = job_token_allowed
@@ -160,6 +162,13 @@ class GitLab:
                     self.end_headers()
                     self.wfile.write(api.logs[(int(m.group(1)), m.group(2))].encode())
                     return
+                m = re.fullmatch(r"/api/v4/projects/7/jobs/(\d+)/trace", self.path)
+                if (m and (int(m[1]), "trace") in api.logs
+                        and (not private_trace or self.headers.get("PRIVATE-TOKEN"))):
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(api.logs[int(m[1]), "trace"].encode())
+                    return
                 self.send_response(404)
                 self.end_headers()
 
@@ -185,7 +194,10 @@ class FetchTest(unittest.TestCase):
                "CI_PROJECT_DIR": SRC}
         env.update(env_extra or {})
         report = self.dir / "report.txt"
-        with mock.patch.dict(os.environ, env, clear=False), mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+        self.stdout = io.StringIO()
+        self.stderr = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch("sys.stdout", self.stdout), \
+                mock.patch("sys.stderr", self.stderr):
             # the tokens are only the ones that the test gives: a CI job has QORE_CI_READ_API_TOKEN set, and the
             # checker would take it (patch.dict restores it on exit)
             for name in ("QORE_CI_READ_API_TOKEN",):
@@ -233,6 +245,113 @@ class FetchTest(unittest.TestCase):
         text = report.read_text()
         self.assertIn("ubuntu-amd64-release: lib/QuicPollOperations.cpp:648 [-Wunused-variable]", text)
         self.assertTrue(all(r[1] == "jt" for r in api.requests))
+
+    def test_macos_trace_when_runner_cannot_upload(self):
+        src = "/var/tmp/builds/mirror/qore"
+        prefix = "2026-12-03T11:34:18.498654Z 01O "
+        warning = f"{src}/lib/QoreLib.cpp:17:4: warning: missing case [-Wswitch]"
+        lines = ["=== Building Qore on macOS ===", f"-- Build files have been written to: {src}/build",
+                 "\x1b[33m" + warning + "\x1b[0m", warning,
+                 "/opt/homebrew/include/x.h:4:5: warning: unrelated [-Wswitch]",
+                 "=== Running Tests ===", f"{src}/lib/test.cpp:9:1: warning: from a test [-Wswitch]",
+                 "Missing gitlab-runner. Uploading artifacts is disabled."]
+        api = GitLab([{"id": 6, "name": "test-macos", "status": "success"}],
+                     {(6, "trace"): "".join(prefix + line + "\n" for line in lines)}, private_trace=True)
+        self.addCleanup(api.close)
+        rc, report = self.run_fetch(api, {"QORE_CI_READ_API_TOKEN": "rt"})
+        self.assertEqual(cbw.WARNINGS_FOUND, rc)
+        self.assertEqual([("jt", None), (None, "rt")], [(job, private) for path, job, private in api.requests
+                                                      if path.endswith("/trace")])
+        expected = {"file": "lib/QoreLib.cpp", "line": 17, "flag": "-Wswitch", "message": "missing case"}
+        self.assertEqual({"macos-release": [expected]}, json.loads(report.with_suffix(".json").read_text()))
+
+    def test_macos_failed_checkout_and_retry(self):
+        # The runner can join a section marker to the stdout continuation prefix without a space.
+        setup = (b"00O+section_start:123:get_sources\r\x1b[0KGetting source from Git repository\n"
+                 b"01E Process exited with status 128\n00O section_end:124:get_sources\n")
+        end = b"00O ERROR: Job failed: exit status 128\n"
+        with mock.patch("sys.stdout"):
+            self.assertIsNone(cbw.macos_trace_log(setup + end, "failed"))
+        for tail in (b"", b"00O+section_start:125:get_sources\n" + end,
+                     b"00O+section_start:125:step_script\n" + end):
+            with self.subTest(tail=tail), self.assertRaisesRegex(ValueError, "incomplete warning inventory"):
+                cbw.macos_trace_log(setup + tail, "failed")
+
+    def test_macos_failed_before_compile(self):
+        for name, output in (
+                ("brew", "=== Installing missing Homebrew package: eigen ===\nError: fetch failed\n"),
+                ("rust", "=== Installing Rust toolchain ===\ncurl: download failed\n"),
+                ("configure", "=== Building Qore on macOS ===\nCMake Error: missing package\n"
+                              "-- Configuring incomplete, errors occurred!\n")):
+            with self.subTest(name=name):
+                trace = ("section_start:123:step_script\n" + output + "section_end:124:step_script\n"
+                         "section_start:125:cleanup_file_variables\nsection_end:126:cleanup_file_variables\n"
+                         "ERROR: Job failed: exit status 1\n")
+                api = GitLab([{"id": 6, "name": "test-macos", "status": "failed"}], {(6, "trace"): trace})
+                self.addCleanup(api.close)
+                rc, report = self.run_fetch(api)
+                self.assertEqual(0, rc)
+                self.assertIn("failed before the compiler log was available", self.stdout.getvalue())
+                self.assertEqual({}, json.loads(report.with_suffix(".json").read_text()))
+
+    def test_macos_incomplete_trace(self):
+        build = ("=== Building Qore on macOS ===\n"
+                 f"-- Build files have been written to: {MACOS_SRC}/build\n"
+                 f"{MACOS_SRC}/lib/thread.cpp:9:1: warning: missing case [-Wswitch]\n")
+        notice = "2026-12-03T11:34:18.498654Z 00O \x1b[31;1mJob's log exceeded limit of 4194304 bytes.\x1b[0m\n"
+        for name, trace, reason in (
+                ("empty", "", "empty"),
+                ("whitespace", " \r\n", "empty"),
+                ("cut off during compilation", build, "build-end marker"),
+                ("lost build start", "lib/thread.cpp:9:1: warning: missing case\n=== Running Tests ===\n",
+                 "build-end marker"),
+                ("failed script after compilation started", "section_start:123:step_script\n" + build
+                 + "section_end:124:step_script\nERROR: Job failed: exit status 1\n", "build-end marker"),
+                ("compile output without configure directory", "section_start:123:step_script\n"
+                 "=== Building Qore on macOS ===\n[1/3] Building CXX object foo.o\n"
+                 "section_end:124:step_script\nERROR: Job failed: exit status 1\n", "build-end marker"),
+                ("runner log limit", build + notice + "=== Running Tests ===\n", "log limit"),
+                ("missing build directory", "=== Building Qore on macOS ===\n=== Running Tests ===\n",
+                 "build directory")):
+            for status in ("failed", "success"):
+                with self.subTest(name=name, status=status):
+                    api = GitLab([{"id": 6, "name": "test-macos", "status": status}], {(6, "trace"): trace})
+                    self.addCleanup(api.close)
+                    rc, report = self.run_fetch(api)
+                    self.assertEqual(1, rc)
+                    self.assertIn("macos-release: incomplete warning inventory", self.stderr.getvalue())
+                    self.assertIn(reason, self.stderr.getvalue())
+                    self.assertFalse(report.with_suffix(".json").exists())
+
+    def test_macos_completed_failed_build(self):
+        # The logged build command emitted its exit status, so its compiler output is complete.
+        trace = ("=== Building Qore on macOS ===\n"
+                 f"-- Build files have been written to: {MACOS_SRC}/build\n"
+                 f"{MACOS_SRC}/lib/thread.cpp:9:1: warning: missing case [-Wswitch]\n"
+                 f"the build failed (exit code 2): cmake --build {MACOS_SRC}/build --parallel 4\n"
+                 "Job's log exceeded limit of 4194304 bytes.\n")
+        api = GitLab([{"id": 6, "name": "test-macos", "status": "failed"}], {(6, "trace"): trace})
+        self.addCleanup(api.close)
+        rc, report = self.run_fetch(api)
+        self.assertEqual(cbw.WARNINGS_FOUND, rc)
+        data = json.loads(report.with_suffix(".json").read_text())
+        self.assertEqual(["lib/thread.cpp"], [w["file"] for w in data["macos-release"]])
+
+    def test_macos_trace_reports_reused_build(self):
+        api = GitLab([{"id": 6, "name": "test-macos", "status": "success"}],
+                     {(6, "trace"): "this tree already passed in pipeline 123 (commit abc):\nnothing to do\n"})
+        self.addCleanup(api.close)
+        rc, report = self.run_fetch(api)
+        self.assertEqual(0, rc)
+        self.assertEqual({}, json.loads(report.with_suffix(".json").read_text()))
+        self.assertIn("already passed in pipeline 123", self.stdout.getvalue())
+
+    def test_macos_trace_unreadable_success_is_a_failure(self):
+        api = GitLab([{"id": 6, "name": "test-macos", "status": "success"}],
+                     {(6, "trace"): "=== Building Qore on macOS ===\n"})
+        self.addCleanup(api.close)
+        rc, _ = self.run_fetch(api)
+        self.assertEqual(1, rc)
 
     def test_fetch_clean(self):
         api = GitLab([{"id": 1, "name": "build-ubuntu-amd64", "status": "success"}], {(1, "build/build.log"): "ok\n"})
@@ -291,6 +410,25 @@ class CiConfigTest(unittest.TestCase):
     def test_the_gcc_release_build_is_checked(self):
         # warnings that only the optimizations of a release build find (qore#7757) are reported from build-perf
         self.assertEqual(("build-perf", "build/build.log"), cbw.BUILD_JOBS["ubuntu-amd64-release"])
+
+    def test_parallel_compiler_output_is_grouped(self):
+        make = shutil.which("gmake") or shutil.which("make")
+        if not make or subprocess.run([make, "--output-sync=target", "--version"], capture_output=True).returncode:
+            self.skipTest("checks GNU make 4 output grouping")
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            (directory / "Makefile").write_text(
+                "all: first second\n"
+                "first:\n\t@printf 'first diagnostic '; touch ready; "
+                "while test ! -f done; do sleep 0.01; done; echo 'ends here'\n"
+                "second:\n\t@while test ! -f ready; do sleep 0.01; done; "
+                "echo 'second diagnostic'; touch done\n")
+            subprocess.run(["sh", "-ec", '. "$1"; qore_ci_build_logged build.log "$2" -j2', "sh",
+                            str(ROOT / "test/docker_test/ci-build-log.sh"), make], cwd=directory, check=True,
+                           env={**os.environ, "MAKEFLAGS": "", "QORE_SRC_DIR": work},
+                           capture_output=True, timeout=15)
+            self.assertCountEqual(["first diagnostic ends here", "second diagnostic"],
+                                  (directory / "build.log").read_text().splitlines()[1:])
 
     def test_logged_build_keeps_the_status(self):
         # the helper shows the output, keeps it with the source directory in its first line, and returns the

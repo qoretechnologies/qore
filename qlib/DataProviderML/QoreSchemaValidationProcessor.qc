@@ -43,7 +43,7 @@ public class QoreSchemaValidationProcessor inherits AbstractDataProviderMLProces
         #! Constructor options
         const ConstructorOptions = {
             "schema": <DataProviderOptionInfo>{
-                "display_name": "Validation Rules",
+                "display_name": "Validation rules",
                 "short_desc": "Schema defining validation rules for each field",
                 "desc": "A hash where each key is a field name and the value is a hash of "
                     "validation rules to enforce on that field:\n\n"
@@ -70,7 +70,7 @@ public class QoreSchemaValidationProcessor inherits AbstractDataProviderMLProces
                 "required": True,
             },
             "on_violation": <DataProviderOptionInfo>{
-                "display_name": "On Violation",
+                "display_name": "On violation",
                 "short_desc": "What to do when validation fails",
                 "desc": "Controls what happens when a record fails validation:\n"
                     "- **enrich**: pass the record through with `_validation_errors` and "
@@ -82,20 +82,20 @@ public class QoreSchemaValidationProcessor inherits AbstractDataProviderMLProces
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "enrich",
-                        "display_name": "Enrich Record",
+                        "display_name": "Enrich record",
                         "desc": "Pass invalid records through with `_validation_errors` (list of "
                             "error strings) and `_is_valid` (bool) fields added. Valid records "
                             "also get `_is_valid` = True with an empty error list",
                     },
                     <AllowedValueInfo>{
                         "value": "drop",
-                        "display_name": "Drop Invalid Records",
+                        "display_name": "Drop invalid records",
                         "desc": "Silently discard records that fail validation; only valid "
                             "records pass through to the next pipeline step",
                     },
                     <AllowedValueInfo>{
                         "value": "throw",
-                        "display_name": "Throw Exception",
+                        "display_name": "Throw exception",
                         "desc": "Throw a VALIDATION-ERROR exception when a record fails "
                             "validation; stops the pipeline immediately on the first invalid "
                             "record",

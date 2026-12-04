@@ -111,6 +111,7 @@ DLLLOCAL void init_alloc_tracking_functions(QoreNamespace& ns);
 #include "qore/intern/ql_thread.h"
 #include "qore/intern/QoreCancelScope.h"
 #include "qore/intern/ql_crypto.h"
+#include "qore/intern/QorePasswordHash.h"
 #include "qore/intern/ql_object.h"
 #include "qore/intern/ql_file.h"
 #include "qore/intern/ql_compression.h"
@@ -273,6 +274,10 @@ const TypedHashDecl* hashdeclImmediateCallerInfo = nullptr;
 const TypedHashDecl* hashdeclSandboxTimeZonePathInfo = nullptr;
 //! the cancellation request of a thread (THREAD-CANCELLED); see qore_make_thread_cancel_info()
 const TypedHashDecl* hashdeclThreadCancelInfo = nullptr;
+// password hashing; see QorePasswordHash.h
+const TypedHashDecl* hashdeclPasswordHashOptions = nullptr;
+const TypedHashDecl* hashdeclPasswordHashInfo = nullptr;
+const QoreEnumDecl* enumPasswordHashAlgorithm = nullptr;
 
 const TypedHashDecl* hashdeclStatInfo,
     * hashdeclDirStatInfo,
@@ -2306,6 +2311,10 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     enumExecMode = init_enum_ExecMode(qns);
     enumDateUnit = init_enum_DateUnit(qns);
 
+    hashdeclPasswordHashOptions = init_hashdecl_PasswordHashOptions(qns);
+    hashdeclPasswordHashInfo = init_hashdecl_PasswordHashInfo(qns);
+    enumPasswordHashAlgorithm = init_enum_PasswordHashAlgorithm(qns);
+
     // pre-init serializable class before Thread namespace so that classes
     // with vparent=Serializable (e.g. AbstractPoolableResource) can resolve it
     preinitSerializableClass();
@@ -2523,6 +2532,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     sqlns->addSystemClass(initDatasourceClass(*sqlns));
     sqlns->addSystemClass(initDatasourceCreatorSnapshotClass(*sqlns));
     sqlns->addSystemClass(initDatasourcePoolClass(*sqlns));
+    sqlns->addSystemClass(initDatasourceCreatorProofClass(*sqlns));
     sqlns->addSystemClass(initSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initSqlMutationDeclarationClass(*sqlns));
 

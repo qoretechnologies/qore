@@ -8,7 +8,7 @@
           "message": "Підключення до сервера [MongoDB](https://www.mongodb.com) або кластера [MongoDB Atlas](https://www.mongodb.com/atlas) для зберігання, отримання, агрегації документів та пошуку векторів у Atlas.\n\nВикористовуйте `mongodb://` URL для сервера або репліка-сету з відомими хостами, і `mongodb+srv://` URL для Atlas, де хостів виявляють через DNS, а TLS передбачається. URL-адреса підключення до Atlas має вигляд `mongodb+srv://cluster0.abcde.mongodb.net`.\n\nПідставте облікові дані як параметри `username` та `password`, а не в URL: вони зберігаються як параметри підключення — пароль як пароль — і URL-кодуються під час створення клієнта, тому пароль із `@`, `:` або `/` працює без необхідності кодування відповідно до викликача."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "Підключення до MongoDB"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

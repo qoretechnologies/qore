@@ -5,6 +5,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires QoreRagTypes
 %requires QoreRagUtils
@@ -27,7 +28,9 @@ public class MilvusRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("milvus");
-        assertEq("Milvus Vector DB Connection", info.display_name);
+        assertEq("Milvus vector DB connection", info.display_name);
+        assertEq(info.display_name,
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("milvuss").display_name);
         assertTrue(info.schemes.milvus);
     }
 

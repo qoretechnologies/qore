@@ -75,7 +75,7 @@ class MockStreamingLlm inherits QoreLlmUtils::LlmBackend {
     }
 
     hash<ChatResponse> chat(list<hash<ChatMessage>> messages,
-            *list<hash<ToolDefinition>> tools) {
+            *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts) {
         auto resp;
         if (chat_idx < responses.size()) {
             resp = responses[chat_idx];
@@ -112,7 +112,7 @@ class MockChatLlm inherits QoreLlmUtils::LlmBackend {
     }
 
     hash<LlmCompletionResult> complete(string system_prompt, string user_prompt,
-            *hash<auto> output_schema) {
+            *hash<auto> output_schema, *hash<LlmRequestOptions> opts) {
         auto resp = getNextResponse();
         ++total_calls;
         if (resp.typeCode() == NT_STRING) {
@@ -129,7 +129,7 @@ class MockChatLlm inherits QoreLlmUtils::LlmBackend {
     }
 
     hash<ChatResponse> chat(list<hash<ChatMessage>> messages,
-            *list<hash<ToolDefinition>> tools) {
+            *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts) {
         auto resp = getNextResponse();
         ++total_calls;
         if (resp.typeCode() == NT_HASH) {

@@ -48,13 +48,30 @@
 #define AOTV1_DESC_FUNC AOTV1_CAT(AOTV1_ID, _qore_module_desc)
 
 // the legacy C ABI of AOT modules exported by libqore (see include/qore/intern/QoreAOT.h)
-struct QoreAOTFunc;
+struct QoreAOTContext;
+typedef uint64_t (*AotFunctionPtr)(QoreAOTContext*, ExceptionSink*);
+struct QoreAOTFunc {
+    const char* name;
+    AotFunctionPtr fn_ptr;
+    int num_locals;
+    int num_globals;
+    int num_exprs;
+    int num_stmts;
+    int num_regex_cases;
+    const QoreProgramLocation* body_loc;
+};
 extern "C" QoreStringNode* qore_aot_module_init(const char* source, int source_len, const char* label,
         int64_t parse_options, const char* mod_name, const QoreAOTFunc* functions, int num_functions);
 extern "C" void qore_aot_module_ns_init_v2(QoreNamespace* root_ns, QoreNamespace* qore_ns, ExceptionSink* xsink);
 extern "C" void qore_aot_module_delete();
 
 namespace {
+#if !AOTV1_FAIL
+uint64_t aotv1_dummy_fn(QoreAOTContext*, ExceptionSink*) {
+    return 0;
+}
+#endif
+
 //! the source of the module, as an AOT module embeds it
 std::string module_source() {
     std::string src = "%modern\nmodule " AOTV1_NAME " {\n"
@@ -69,14 +86,32 @@ std::string module_source() {
     src += "        throw \"INIT-ERROR\", \"init fails\";\n";
 #endif
     src += "    };\n}\n";
+#if !AOTV1_FAIL
+    src += "public namespace " AOTV1_NAME " {\n"
+        "    public int sub f_alloc() {\n"
+        "        string s = \"abc\";\n"
+        "        printf(\"%s\", s);\n"
+        "        switch (s) { case =~ /^abc/: return 1; }\n"
+        "        return 0;\n"
+        "    }\n"
+        "}\n";
+#endif
     return src;
 }
 }
 
 static void aotv1_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     std::string src = module_source();
+#if !AOTV1_FAIL
+    static const QoreAOTFunc funcs[1] = {
+        { AOTV1_NAME "::f_alloc()", aotv1_dummy_fn, 1, 0, 1, 0, 1, nullptr },
+    };
+    QoreStringNode* err = qore_aot_module_init(src.c_str(), static_cast<int>(src.size()), AOTV1_NAME ".qm", 0,
+        AOTV1_NAME, funcs, 1);
+#else
     QoreStringNode* err = qore_aot_module_init(src.c_str(), static_cast<int>(src.size()), AOTV1_NAME ".qm", 0,
         AOTV1_NAME, nullptr, 0);
+#endif
     if (err) {
         xsink.raiseException("INIT-ERROR", err);
     }

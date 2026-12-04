@@ -51,13 +51,13 @@ public class LemlistUpdateTaskRequestDataType inherits HashDataType {
             },
             "assignedTo": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Assigned To",
+                "display_name": "Assigned to",
                 "short_desc": "User to assign the task to",
                 "desc": "Updated assignee for the task",
             },
             "dueDate": {
                 "type": DateOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Updated task due date",
                 "desc": "Updated date and time when this task is due",
             },

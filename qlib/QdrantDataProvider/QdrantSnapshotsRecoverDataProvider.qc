@@ -155,7 +155,7 @@ public class QdrantSnapshotsRecoverRequestDataType inherits DataProvider::HashDa
             },
             "api_key": {
                 "type": StringOrNothingType,
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "API key for remote snapshot",
                 "desc": "Optional API key for downloading the snapshot from a remote Qdrant server",
             },

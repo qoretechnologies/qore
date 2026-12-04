@@ -8,7 +8,7 @@
           "message": "Una conexión a [AWS Textract](https://aws.amazon.com/textract/) para la extracción de texto y estructura de documentos mediante llamadas REST firmadas con SigV4. Hereda todos los modos de credenciales de AWS de AwsRestConnection (claves estáticas, variables de entorno, rol de tarea ECS, IMDSv2, STS AssumeRole). El ping autentica con `ListAdapters` y requiere `textract:ListAdapters`; un rechazo de autorización se informa como un error."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "AWS Textract Connection",
+          "source": "AWS Textract connection",
           "message": "Conexión de AWS Textract"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.desc": {

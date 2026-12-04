@@ -4,7 +4,7 @@
 
   Qore Programming Language
 
-  Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+  Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
   Permission is hereby granted, free of charge, to any person obtaining a
   copy of this software and associated documentation files (the "Software"),
@@ -35,6 +35,46 @@
 #include <string>
 
 std::string to_base_intern(int64 i, int base);
+
+static int qore_int_bit_length(int64 i) {
+    // Two's-complement representation excluding the sign bit (equivalently, the 1-based position
+    // of the highest bit differing from the sign bit).  Converting to uint64_t before bitwise NOT
+    // avoids signed overflow at INT64_MIN (~static_cast<uint64_t>(INT64_MIN) == INT64_MAX).
+    uint64_t u = i < 0 ? ~static_cast<uint64_t>(i) : static_cast<uint64_t>(i);
+    if (!u) {
+        return 0;
+    }
+#if defined(__GNUC__) || defined(__clang__)
+    static_assert(sizeof(unsigned long long) >= sizeof(uint64_t),
+        "unsigned long long must be at least 64 bits");
+    return static_cast<int>(sizeof(unsigned long long) * 8) - __builtin_clzll(static_cast<unsigned long long>(u));
+#else
+    int n = 0;
+    while (u) {
+        ++n;
+        u >>= 1;
+    }
+    return n;
+#endif
+}
+
+static int qore_int_bit_count(int64 i) {
+    // Count bits differing from the sign bit (1-bits for i >= 0, 0-bits for i < 0), matching
+    // qore_int_bit_length() so 0 <= i.bitCount() <= i.bitLength() <= 63 for every 64-bit signed int.
+    uint64_t u = i < 0 ? ~static_cast<uint64_t>(i) : static_cast<uint64_t>(i);
+#if defined(__GNUC__) || defined(__clang__)
+    static_assert(sizeof(unsigned long long) >= sizeof(uint64_t),
+        "unsigned long long must be at least 64 bits");
+    return __builtin_popcountll(static_cast<unsigned long long>(u));
+#else
+    int n = 0;
+    while (u) {
+        u &= u - 1;
+        ++n;
+    }
+    return n;
+#endif
+}
 
 //! Methods in this pseudo-class can be executed on @ref integer "integer values"
 /**
@@ -322,7 +362,7 @@ i = i.abs();
     @since %Qore 0.8.8
 */
 int <int>::abs() [const;flags=CONSTANT] {
-   return i < 0 ? -i : i;
+   return qore_int_abs(i);
 }
 
 //! Returns a single character string in UTF-8 encoding for the integer value treated as a unicode value
@@ -384,16 +424,95 @@ string <int>::toBase(int base = 10) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return new QoreStringNode(s);
 }
 
-std::string to_base_intern(int64 i, int base) {
-    if (i < 0)
-        return '-' + to_base_intern(-i, base);
+//! Returns the number of bits needed to represent the integer in two's-complement binary, excluding the sign bit
+/** For non-negative integers, this is the 1-based position of the most significant \c 1 bit, or \c 0 for \c 0.
+    For negative integers, this is the 1-based position of the most significant \c 0 bit in two's-complement
+    representation, equivalently \c (~i).bitLength() (matching Java's \c BigInteger.bitLength() and Wolfram's
+    \c BitLength).
 
+    With this definition, an integer \c i fits in a signed \c (n + 1)-bit two's-complement integer
+    (\c [-2^n, 2^n - 1]) if and only if \c i.bitLength() <= n, every 64-bit integer satisfies
+    \c 0 <= i.bitLength() <= 63, and @ref Qore::MININT "MININT" (\c -2^63) returns \c 63 without overflow.
+
+    @return the minimal number of two's-complement value bits needed to represent the integer excluding the sign bit
+    (\c 0 to \c 63)
+
+    @par Example:
+    @code{.py}
+0.bitLength();         # returns 0
+1.bitLength();         # returns 1
+2.bitLength();         # returns 2
+3.bitLength();         # returns 2
+4.bitLength();         # returns 3
+7.bitLength();         # returns 3
+8.bitLength();         # returns 4
+MAXINT.bitLength();    # returns 63
+(-1).bitLength();      # returns 0
+(-2).bitLength();      # returns 1
+(-3).bitLength();      # returns 2
+(-4).bitLength();      # returns 2
+(-8).bitLength();      # returns 3
+MININT.bitLength();    # returns 63
+    @endcode
+
+    @see @ref <int>::bitCount() "<int>::bitCount()"
+
+    @since %Qore 3.0
+*/
+int <int>::bitLength() [const;flags=TOTAL,HOST_PORTABLE] {
+    return qore_int_bit_length(i);
+}
+
+//! Returns the number of bits in the two's-complement representation of the integer that differ from its sign bit
+/** For non-negative integers, this is the number of \c 1 bits (population count / Hamming weight).
+    For negative integers, this is the number of \c 0 bits in two's-complement representation, equivalently
+    \c (~i).bitCount() (matching Java's \c BigInteger.bitCount()).
+    For the raw 64-bit population count of a negative value, use <tt>64 - i.bitCount()</tt>.
+
+    With this definition, every 64-bit integer satisfies \c 0 <= i.bitCount() <= i.bitLength() <= 63 and
+    \c i.bitCount() == (~i).bitCount().
+
+    @return the number of bits differing from the sign bit (\c 0 to \c 63)
+
+    @par Example:
+    @code{.py}
+0.bitCount();          # returns 0
+1.bitCount();          # returns 1
+2.bitCount();          # returns 1
+3.bitCount();          # returns 2
+4.bitCount();          # returns 1
+7.bitCount();          # returns 3
+MAXINT.bitCount();     # returns 63
+(-1).bitCount();       # returns 0
+(-2).bitCount();       # returns 1
+(-3).bitCount();       # returns 1
+(-4).bitCount();       # returns 2
+(-8).bitCount();       # returns 3
+MININT.bitCount();     # returns 63
+    @endcode
+
+    @see @ref <int>::bitLength() "<int>::bitLength()"
+
+    @since %Qore 3.0
+*/
+int <int>::bitCount() [const;flags=TOTAL,HOST_PORTABLE] {
+    return qore_int_bit_count(i);
+}
+
+std::string to_base_intern(int64 i, int base) {
+    // the magnitude is computed as unsigned, as the smallest integer has no positive counterpart (qore#8330)
+    uint64_t u = i < 0 ? 0 - static_cast<uint64_t>(i) : static_cast<uint64_t>(i);
     std::string s;
     while (true) {
-        int rem = i % base;
-        s = char((rem < 10 ? 48 : 55) + rem) + s;
-        if ((i /= base) == 0)
+        int rem = static_cast<int>(u % static_cast<uint64_t>(base));
+        s.push_back(static_cast<char>((rem < 10 ? '0' : 'A' - 10) + rem));
+        u /= static_cast<uint64_t>(base);
+        if (!u) {
             break;
+        }
     }
-    return s;
+    if (i < 0) {
+        s.push_back('-');
+    }
+    return std::string(s.rbegin(), s.rend());
 }

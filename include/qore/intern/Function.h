@@ -48,6 +48,7 @@
 #include "qore/intern/QoreListNodeEvalOptionalRefHolder.h"
 #include "qore/intern/QoreParseTypeInfo.h"
 #include "qore/intern/LexicalSemanticPolicy.h"
+#include "qore/intern/QoreRetryableOnce.h"
 
 class qore_class_private;
 class QoreIRFunction;
@@ -89,6 +90,24 @@ class QoreFunction;
 //! Returns true if a variant with the given number of parameters can take a call with the given number of arguments
 //! at run time under strict arguments: it has no more arguments than parameters, or takes extra arguments (qore#6152)
 DLLLOCAL bool qore_variant_takes_call_arity(unsigned num_args, unsigned nparams, bool uses_extra_args);
+
+//! Returns true if a call that gives the first \a nargs parameters of the signature gives some but not all of its
+//! parameters without a default value (see QCF_NO_PARTIAL_ARGS); called only for variants with that flag
+DLLLOCAL bool qore_partial_call_args(const AbstractFunctionSignature* sig, size_t nargs);
+
+//! Returns true if a named call that fills the given parameter positions gives some but not all of the parameters of
+//! the signature without a default value (see QCF_NO_PARTIAL_ARGS); called only for variants with that flag
+DLLLOCAL bool qore_partial_named_call_args(const AbstractFunctionSignature* sig, const std::vector<bool>& supplied);
+
+//! Raises RUNTIME-OVERLOAD-ERROR and returns -1 if the variant, which the caller chose without a variant search (an
+//! explicit variant of the C++ API or of reflection), has QCF_NO_PARTIAL_ARGS and the arguments give some but not all
+//! of its parameters without a default value (qore#7990); returns 0 otherwise, also for no variant
+/** The calls of variants chosen by the parse-time or run-time searches are not checked: the searches skip a variant
+    with the flag for such a call, so a call that a variant was chosen for always gives it the arguments it was chosen
+    with (no check runs on that path)
+*/
+DLLLOCAL int qore_check_chosen_variant_args(const AbstractQoreFunctionVariant* variant, const QoreListNode* args,
+        const char* class_name, const char* name, ExceptionSink* xsink);
 class qore_class_private;
 class qore_ns_private;
 class QoreClosureBase;
@@ -1512,6 +1531,16 @@ public:
         return flags;
     }
 
+    //! Returns true if the variant can be called now (see QCF_CONDITIONAL_ACCESS)
+    /** Called by the run-time variant search only for a variant with QCF_CONDITIONAL_ACCESS; the external builtin
+        variants of a class call the check that the class's module registered with
+        QoreClass::setVariantCallableCheck(); any other variant, and one of a class without a check, can always be
+        called (qore#8285)
+    */
+    DLLLOCAL virtual bool isCallableNow() const {
+        return true;
+    }
+
     DLLLOCAL virtual int64 getFunctionality() const = 0;
 
     // set flag to recheck params against committed variants in stage 2 parsing after type resolution (only for user
@@ -1824,6 +1853,10 @@ public:
     //! fast_call_blocks: a closure of the variant was created that runs in another Program than \a pgm: the call path
     //! holds \a pgm before anything of the variant (its parameter types) is read (qore#7202); never cleared
     static constexpr uint8_t FAST_CALL_BLOCK_RUNS_FOREIGN = 2;
+    //! fast_call_blocks: the variant is synchronized (\a gate != nullptr): the call path acquires \a gate
+    //! (UserVariantBase::evalTiered() / evalIntern()), so fast paths that bypass it (such as execClosureDirect())
+    //! fall through with no extra check for non-synchronized variants (qore#8235); never cleared
+    static constexpr uint8_t FAST_CALL_BLOCK_SYNCHRONIZED = 4;
 
     //! returns true once the deletion of \a pgm has started (see FAST_CALL_BLOCK_PGM_DELETED)
     DLLLOCAL bool pgmDeleted() const {
@@ -1871,7 +1904,8 @@ protected:
     //! the location of the body of the AOT-compiled function, which its image holds (QoreAOTFunc::body_loc)
     const QoreProgramLocation* aot_body_loc = nullptr;
     mutable std::atomic<QoreAOTContext*> cached_aot_ctx{nullptr};
-    mutable std::once_flag ir_lower_once;
+    //! the lowering of the variant to IR, once, unless a request pending for its thread stops it (qore#8321)
+    mutable QoreRetryableOnce ir_lower_once;
     //! JIT compilation state: 0=not started, 1=submitted, 2=done (success or failure)
     /** A compile whose lowered code is over QORE_JIT_MAX_LLVM_INSTRUCTIONS goes back from 1 to 0 once, with
         jit_split_next set, instead of to 2 (see retryJITCompilationSplit(), qore#7994)
@@ -2006,30 +2040,49 @@ protected:
     template <typename Completion = QoreCallCompletion>
     DLLLOCAL QoreValue evalTiered(const char* name, ReferenceHolder<QoreListNode>& argv, QoreObject* self,
             ExceptionSink* xsink, bool caller_has_frame_boundary = false, Completion completion = {}) const;
-    //! Attempt to lower to IR; called via std::call_once.
+    //! Attempt to lower to IR; called through \a ir_lower_once
     /** If @p raise_on_failure is true and lowering fails, a parseException
         is raised describing the gap.  Used for parse-time eager compilation
         under --exec-mode=ir/jit/tiered so IR gaps surface as parse errors
         rather than silently falling back to AST.
+
+        @return true if the attempt is complete (the IR was published, or the lowering failed for good), false if a
+        request pending for the thread (a Program interrupt, a sandbox limit, a thread cancellation) stopped the
+        lowering: it is not a failure of the lowering, which a later call tries again; with @p raise_on_failure, a
+        request that is still pending is raised as a parse exception (qore#8321)
     */
-    DLLLOCAL void attemptIRLowering(const char* name, bool raise_on_failure = false,
+    DLLLOCAL bool attemptIRLowering(const char* name, bool raise_on_failure = false,
             bool promote_to_ir = true) const;
     //! Promotes the variant to the IR tier from evalTiered(): publishes a cached body, or lowers it once (qore#5719)
-    /** Out of line, so that the std::call_once() machinery and the first-call lowering hooks of module code do not
-        enlarge the frame of evalTiered(), which is on the per-call path of interpreted code
+    /** Out of line, so that the once-flag machinery (QoreRetryableOnce) and the first-call lowering hooks of module
+        code do not enlarge the frame of evalTiered(), which is on the per-call path of interpreted code
     */
     DLLLOCAL void promoteToIRTier(const char* name, bool lazy_module_code) const;
     //! @param enable_licm false for the private copy of a function that the JIT splits (qore#6379): hoisted values make
     //! regions of the outliner fail
+    //! @param stopped if not null, set to true when the lowering failed because a request pending for the thread
+    //! stopped it (see qore_cancel_stopped()): the failure is then neither recorded as an IR fallback nor marked
+    //! (\a ir_lower_failed), and with @p raise_on_failure a request that is still pending is raised as a parse
+    //! exception instead of IR-COMPILATION-ERROR (qore#8321)
     DLLLOCAL QoreIRFunction* lowerIRFunction(const char* name, const std::string& unique_name,
             const QoreTypeInfo* specialization_receiver_type_info,
             const QoreTypeParamInstantiation* specialization_type_param_instantiation,
             bool mark_failure, bool raise_on_failure, bool native_throw_terminates = false,
-            bool enable_licm = true) const;
+            bool enable_licm = true, bool* stopped = nullptr) const;
+    //! Returns true if a lowering that failed was stopped by a request pending for the thread (qore#8321)
+    /** @param found_count qore_get_cancel_found_count() when the lowering started
+        @param raise_on_failure true if a request that is still pending is raised as a parse exception
+        @param stopped set to true if the lowering was stopped; may be null
+    */
+    DLLLOCAL bool irLoweringStopped(unsigned found_count, bool raise_on_failure, bool* stopped) const;
+    //! Returns the specialization of the code for the receiver and type arguments, lowered on first use
+    /** @param stopped set to true if the lowering was stopped by a request pending for the thread, which is no
+        failure of the lowering (qore#8321); may be null
+    */
     DLLLOCAL QoreSpecializedIRRef getOrCreateSpecializedIR(const char* name,
             const QoreTypeInfo* receiver_type_info,
             const QoreTypeParamInstantiation* type_param_instantiation,
-            bool raise_on_failure) const;
+            bool raise_on_failure, bool* stopped = nullptr) const;
     template <typename Completion = QoreCallCompletion>
     DLLLOCAL QORE_INTERN_NOINLINE QoreValue evalSpecializedIR(const char* name, const QoreIRFunction* ir,
             ReferenceHolder<QoreListNode>& argv, QoreObject* self, ExceptionSink* xsink,
@@ -2491,13 +2544,13 @@ public:
         return lowerIRFunction(name, unique_name, nullptr, nullptr, false, false);
     }
 
-    //! Force IR lowering (thread-safe via call_once).  Used by batch compilation
+    //! Force IR lowering (thread-safe via \a ir_lower_once).  Used by batch compilation
     //! to ensure callees have IR before the root function is JIT-compiled.  Set
     //! promote_to_ir=false when the IR is only an internal batch body.
     DLLLOCAL void forceIRLowering(const char* name, bool raise_on_failure = false,
             bool promote_to_ir = true) const {
-        std::call_once(ir_lower_once, [this, name, raise_on_failure, promote_to_ir]() {
-            attemptIRLowering(name, raise_on_failure, promote_to_ir);
+        ir_lower_once.call([this, name, raise_on_failure, promote_to_ir]() {
+            return attemptIRLowering(name, raise_on_failure, promote_to_ir);
         });
     }
 
@@ -2986,9 +3039,10 @@ struct IList : public ilist_t {
         private:internal inheritance it is reached through (INode::owners), not to the code of the other classes of
         the hierarchy (qore#7410)
 
-        Defined inline in Function.cpp, its only user: the run-time variant search calls it for every call whose
-        variant was not resolved at parse time; an entry that the context can access without the search is taken
-        without a call, and the search past inaccessible ancestors is getNextFunction()
+        Defined inline in Function.cpp, its only translation unit (used by the parse-time and run-time variant
+        walks there): the run-time variant search calls it for every call whose variant was not resolved at parse
+        time, so an entry that the context can access without the search is taken without a call, and the search
+        past inaccessible ancestors is getNextFunction()
     */
     DLLLOCAL inline QoreFunction* getFunction(const qore_class_private* class_ctx,
         const qore_class_private*& last_class, const_iterator& aqfi, const_iterator aqfe, bool& internal_access) const;
@@ -3051,10 +3105,6 @@ public:
     // copy constructor (used by method functions when copied)
     DLLLOCAL QoreFunction(const QoreFunction& old, const QoreParseOptions& po = QoreParseOptions(), bool copy_all = false, bool n_inject = false)
         : name(old.name),
-            unique_functionality(old.unique_functionality),
-            unique_flags(old.unique_flags),
-            nn_unique_functionality(old.nn_unique_functionality),
-            nn_unique_flags(old.nn_unique_flags),
             nn_count(old.nn_count),
             same_return_type(old.same_return_type),
             nn_same_return_type(old.nn_same_return_type),
@@ -3115,11 +3165,7 @@ public:
     // copy constructor when importing public user variants from user modules into Program objects
     DLLLOCAL QoreFunction(bool ignore, const QoreFunction& old, qore_ns_private* nns)
         : name(old.name), ns(nns), same_return_type(old.same_return_type),
-            unique_functionality(old.unique_functionality),
-            unique_flags(old.unique_flags),
             nn_same_return_type(old.nn_same_return_type),
-            nn_unique_functionality(old.nn_unique_functionality),
-            nn_unique_flags(old.nn_unique_flags),
             nn_count(old.nn_count),
             parse_rt_done(true), parse_init_done(true),
             has_user(true), has_builtin(false), has_mod_pub(false /*old.has_mod_pub*/), inject(false),
@@ -3307,8 +3353,8 @@ public:
         return rv;
     }
 
-    DLLLOCAL int64 parseGetUniqueFunctionality() const {
-        bool nn = static_cast<bool>(parse_get_parse_options() & PO_REQUIRE_TYPES);
+    DLLLOCAL int64 getUniqueFunctionality(QoreParseOptions po) const {
+        bool nn = static_cast<bool>(po & PO_REQUIRE_TYPES);
         bool first = true;
         int64 rv = QDOM_DEFAULT;
         for (const AbstractQoreFunctionVariant* v : vlist) {
@@ -3322,10 +3368,20 @@ public:
         return rv;
     }
 
-    DLLLOCAL int64 parseGetUniqueFlags() const {
-        if (parse_get_parse_options() & PO_REQUIRE_TYPES)
-            return nn_unique_flags;
-        return unique_flags;
+    DLLLOCAL int64 parseGetUniqueFunctionality() const {
+        return getUniqueFunctionality(parse_get_parse_options());
+    }
+
+    //! Returns the code flags shared by candidate variants of the function or method (qore#8201)
+    /** Parse-time and reflection only: out of line so run-time inlining in Function.cpp is unchanged
+    */
+    DLLLOCAL __attribute__((noinline, cold)) int64 getUniqueFlags(QoreParseOptions po,
+            unsigned variant_filter = 0, const qore_class_private* class_ctx = nullptr,
+            bool include_inherited = false) const;
+
+    //! Returns the code flags shared by all accessible candidate variants of an unresolved call (qore#8201)
+    DLLLOCAL int64 parseGetUniqueCallFlags(const qore_class_private* class_ctx = nullptr) const {
+        return getUniqueFlags(parse_get_parse_options(), 0, class_ctx, true);
     }
 
     // object takes ownership of variant or deletes it if it can't be added
@@ -3620,14 +3676,45 @@ public:
             const QoreParseOptions* user_dom_po = nullptr, const QoreProgram* user_dom_code_pgm = nullptr) const;
 
     //! the variant search; LexicalInvocation: a legacy AST call; NAMED: a named call resolved by parameter name
-    //! (see runtimeFindVariantNamed())
-    template <bool LexicalInvocation, bool NAMED>
+    //! (see runtimeFindVariantNamed()); AnyAccess: a variant with QCF_CONDITIONAL_ACCESS is a candidate whether it
+    //! can be called now or not (see runtimeFindInaccessibleVariant())
+    template <bool LexicalInvocation, bool NAMED, bool AnyAccess = false>
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariantImpl(ExceptionSink* xsink, const QoreListNode* args,
             unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
             bool* content_dependent, LexicalSemanticPolicy invocation_policy,
             const QoreParseOptions* user_dom_po = nullptr, const QoreProgram* user_dom_code_pgm = nullptr,
             const name_vec_t* arg_names = nullptr, QoreListNode** named_bound_args = nullptr) const;
+
+    //! returns true if a variant of the function or of an ancestor has QCF_CONDITIONAL_ACCESS (qore#8285)
+    /** Called only by the run-time variant search of a call that no variant matched
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD bool hasConditionalAccessVariant() const;
+
+    //! returns true if a run-time search of this function reported as content-dependent can have depended on whether
+    //! a variant with QCF_CONDITIONAL_ACCESS can be called now (qore#8285)
+    /** For the code that binds or folds a call from a search made at parse or load time with the values of the
+        arguments: such a result is not bound.  A search is content-dependent also when it checked the elements of a
+        container argument; that depends only on the values of the arguments, so it does not prevent binding when the
+        function has no variant with QCF_CONDITIONAL_ACCESS (the result is then the one bound before qore#8285)
+    */
+    DLLLOCAL bool searchDependsOnCallableCheck(bool content_dependent) const {
+        return content_dependent && hasConditionalAccessVariant();
+    }
+
+    //! the variant search of a call that no variant matched once the variants with QCF_CONDITIONAL_ACCESS that
+    //! cannot be called now were skipped: the search again, with them as candidates (qore#8285)
+    /** The best of them is then called, so that its module raises its own error for the call; if none matches the
+        call, the error of a call that no variant matches is raised
+    */
+    template <bool LexicalInvocation, bool NAMED>
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD const AbstractQoreFunctionVariant* runtimeFindInaccessibleVariant(
+            ExceptionSink* xsink, const QoreListNode* args, unsigned variant_filter,
+            const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
+            QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
+            bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
+            const QoreProgram* user_dom_code_pgm, const name_vec_t* arg_names, QoreListNode** named_bound_args)
+            const;
 
     // finds the best match with the given arg types
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariant(ExceptionSink* xsink, const type_vec_t& args,
@@ -3721,12 +3808,7 @@ protected:
     // list of inherited methods for variant matching; the first pointer is always a pointer to "this"
     IList ilist;
 
-    int64 unique_functionality = QDOM_DEFAULT;
-    int64 unique_flags = QCF_NO_FLAGS;
-
-    // same as above but for variants without QCF_RUNTIME_NOOP
-    int64 nn_unique_functionality = QDOM_DEFAULT;
-    int64 nn_unique_flags = QCF_NO_FLAGS;
+    // count of variants without QCF_RUNTIME_NOOP for nn_uniqueReturnType
     int nn_count = 0;
 
     // if true means all variants have the same return value
@@ -3795,33 +3877,18 @@ protected:
     // FIXME: does not check unparsed types properly
     DLLLOCAL void addVariant(AbstractQoreFunctionVariant* variant) {
         const QoreTypeInfo* rti = variant->getReturnTypeInfo();
-        if (same_return_type && !vlist.empty() && !QoreTypeInfo::isOutputIdentical(rti, first()->getReturnTypeInfo()))
+        if (same_return_type && !vlist.empty() && !QoreTypeInfo::isOutputIdentical(rti, first()->getReturnTypeInfo())) {
             same_return_type = false;
-
-        int64 vf = variant->getFunctionality();
-        int64 vflags = variant->getFlags();
-
-        bool rtn = (bool)(vflags & QCF_RUNTIME_NOOP);
-
-        if (vlist.empty()) {
-            unique_functionality = vf;
-            unique_flags = vflags;
-        } else {
-            unique_functionality &= vf;
-            unique_flags &= vflags;
         }
 
-        if (!rtn) {
+        if (!(variant->getFlags() & QCF_RUNTIME_NOOP)) {
             if (!nn_count) {
-                nn_unique_functionality = vf;
-                nn_unique_flags = vflags;
                 nn_uniqueReturnType = rti;
                 ++nn_count;
             } else {
-                nn_unique_functionality &= vf;
-                nn_unique_flags &= vflags;
-                if (nn_uniqueReturnType && !QoreTypeInfo::isOutputIdentical(rti, nn_uniqueReturnType))
-                nn_uniqueReturnType = 0;
+                if (nn_uniqueReturnType && !QoreTypeInfo::isOutputIdentical(rti, nn_uniqueReturnType)) {
+                    nn_uniqueReturnType = nullptr;
+                }
                 ++nn_count;
             }
         }

@@ -8,7 +8,7 @@
           "message": "Spojenie s [AWS Bedrock](https://aws.amazon.com/bedrock/) pre čaty, vektorizáciu a správu modelov prostredníctvom podpísaných REST volaní SigV4.\n\nRuntime koncový bod sa odvodzuje z `aws_region`. Autentizácia používa explicitné prístupové kľúče, ak sú poskytnuté, inak štandardné prostredie AWS, úloha ECS alebo reťazec povolení IMDSv2. Voliteľný ARN úlohy sa použije pri STS AssumeRole po vyriešení základného povolenia. Testovacie spojenie vykoná autentizované, bez inšpirovania `ListFoundationModels` požiadavku."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AWS Bedrock Connection",
+          "source": "AWS Bedrock connection",
           "message": "Spojenie AWS Bedrock"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.desc": {

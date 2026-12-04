@@ -189,7 +189,17 @@ qore_qmod_cache_setup "${QORE_SRC_DIR}"
 qore_ccache_setup
 # CMake takes a semicolon-separated list. Use only the package prefixes selected above.
 cmake_module_dirs=$(printf '%s' "${EXTRA_MODULE_DIRS%:}" | tr : ';')
-cmake .. \
+# Apple make 3.81 cannot group parallel compiler diagnostics. Configure CMake and its recursive builds
+# with the same GNU make 4 that honors the logged build's MAKEFLAGS, or use Ninja's grouped output.
+if command -v gmake >/dev/null && gmake --output-sync=target --version >/dev/null 2>&1; then
+    generator=(-G "Unix Makefiles" "-DCMAKE_MAKE_PROGRAM=$(command -v gmake)")
+elif command -v ninja >/dev/null; then
+    generator=(-G Ninja)
+else
+    echo "The macOS CI build needs GNU make 4 (gmake) or Ninja for grouped compiler output" >&2
+    exit 1
+fi
+cmake .. "${generator[@]}" \
     "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS-${cmake_module_dirs}}" \
     -DCMAKE_BUILD_TYPE=release \
     -DQORE_QCC_TEST_HOOKS=ON \
@@ -201,7 +211,7 @@ cmake .. \
 
 # Build; the compiler output is kept in build.log for check-build-warnings (see ci-build-log.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-build-log.sh"
-qore_ci_build_logged "${BUILD_DIR}/build.log" make -j${MAKE_JOBS}
+qore_ci_build_logged "${BUILD_DIR}/build.log" cmake --build "${BUILD_DIR}" --parallel "${MAKE_JOBS}"
 qore_ccache_finish
 qore_qmod_cache_finish "${QORE_SRC_DIR}" "${BUILD_DIR}"
 

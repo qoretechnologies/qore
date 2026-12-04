@@ -8,7 +8,7 @@
           "message": "Spojenie s REST rozhraním [Paddle](https://www.paddle.com) pre účtovníctvo, predplatné a platby.\n\nPaddle je **obchodným zástupcom**: predáva vaše softvér za vaše meno, takže spracováva platby, daň z pridanej hodnoty a faktúry a vypláca zostatok. Integrácia pracuje s katalógovými produktmi a cenami, zákazníkmi, transakciami, predplatnými a správami.\n\n**Overenie** je kľúč API odoslaný ako nosič token; nie je tu žiadny OAuth2 tok. Kľúč sa vytvorí v rozhraní Paddle pod **Paddle > Nástroje pre vývojárov > Overenie** a je mu pridelená konkrétna množina oprávnení, takže sa dá ohraničiť presne podľa potrieb integrácie.\n\n**Sandbox a produkčné prostredie sú samostatné** s oddelenými dátami a oddelenými kľúčmi. Nastavte `instance_type` tak, aby zodpovedal kľúču.\n\nPaddle je ochranná známka spoločnosti Paddle.com Market Ltd."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Paddle REST Connection",
+          "source": "Paddle REST connection",
           "message": "Paddle REST spojenie"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.allowed_values.c3RyaW5nOmFwaQ.desc": {

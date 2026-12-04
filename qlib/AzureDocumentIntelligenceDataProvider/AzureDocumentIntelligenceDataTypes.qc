@@ -35,7 +35,7 @@ public class AzureDocIntelPageDataType inherits HashDataType {
     public {
         const Fields = {
             "pageNumber": {
-                "display_name": "Page Number",
+                "display_name": "Page number",
                 "desc": "1-indexed page number.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
@@ -189,14 +189,14 @@ public class AzureDocumentIntelligenceAnalyzeRequestDataType inherits HashDataTy
                 "sensitive": True,
             },
             "document_path": {
-                "display_name": "Document Path",
+                "display_name": "Document path",
                 "short_desc": "Local file path to read and base64-encode",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Local file path to read.  Mutually exclusive with "
                     "`document_url` and `document_bytes`.",
             },
             "api_version": {
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "Document Intelligence API version",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Document Intelligence API version (e.g. `2024-11-30`).",
@@ -234,7 +234,7 @@ public class AzureDocumentIntelligenceAnalyzeResponseDataType inherits HashDataT
     public {
         const Fields = {
             "apiVersion": {
-                "display_name": "API Version",
+                "display_name": "API version",
                 "desc": "Document Intelligence API version that produced this result.",
                 "type": AbstractDataProviderTypeMap."*string",
             },

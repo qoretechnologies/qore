@@ -34,6 +34,8 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/ql_thread.h"
+#include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreCancelScope.h"
 #include "qore/intern/QoreHashKeyHelper.h"
 #include "qore/intern/QC_TimeZone.h"
@@ -95,8 +97,11 @@ struct CallAsyncParams {
 
 // the call stacks of all threads as the calling code may see them: code restricted from external information is
 // given the file names of the sources only, as their directories are the host's layout (qore#7507)
-static QoreHashNode* q_get_all_call_stacks_for_caller() {
-    QoreHashNode* rv = getAllCallStacks();
+static QoreHashNode* q_get_all_call_stacks_for_caller(ExceptionSink* xsink) {
+    QoreHashNode* rv = getAllCallStacks(xsink);
+    if (!rv) {
+        return nullptr;
+    }
     if (runtime_no_external_info()) {
         HashIterator i(rv);
         while (i.next()) {
@@ -345,11 +350,16 @@ int num = num_threads();
     before the new thread has started running, until it has terminated (see @ref thread_join()); the count is the
     number of TIDs that @ref thread_list() returns when no thread starts or ends between the two calls
 
-    @note a thread whose work has ended is counted until its teardown is complete, which is after any
-    @ref on_exit code has run; use @ref thread_join() to wait until a thread is gone (see the teardown order there)
+    @note a thread whose work has ended is counted until its %Qore teardown is complete, which is after any
+    @ref on_exit code has run and before the native end of the thread; use @ref thread_join() to wait until a thread
+    is gone (see the teardown order there)
+
+    @note code with a restricted view of the process (sandboxed code, and library code that acts for code
+    restricted from thread information) counts only the threads that it may see (see @ref sandbox_runtime_introspection)
 */
 int num_threads() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
-    return thread_list.getNumThreads();
+    // restricted code counts the threads that it may see (qore#6750)
+    return qore_get_visible_thread_count(xsink);
 }
 
 //! Waits until the background thread with the given TID has terminated
@@ -367,8 +377,11 @@ int num_threads() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
     -# thread-local data and cleanup functions are released
     -# the thread is removed from the list returned by @ref thread_list() and no longer counted by
        @ref num_threads(); this is when @ref thread_join() returns
+    -# the native thread ends: its native thread-local data is destroyed and the library joins the native thread;
+       this step runs no %Qore code, and the end of the process normally waits for it
     .
-    Only this function waits for the last step.
+    Only this function waits for the fourth step.  It does not wait for the native end of the thread, which follows
+    it; the TID can be given to a new thread from the fourth step on.
 
     @param tid the TID of the thread to wait for, as returned by the @ref background "background" operator
     @param limit the maximum time to wait; an integer is interpreted as milliseconds, a relative date/time value
@@ -392,20 +405,37 @@ assert(!thread_list().find(tid));
     @note the function can be interrupted by thread cancellation or a Program interrupt like other blocking
     operations
 
+    @note code with a restricted view of the process (sandboxed code, and library code that acts for code
+    restricted from thread information) gets @ref True "True" at once for the TID of a thread that it may not see,
+    which does not exist for it (see @ref sandbox_runtime_introspection)
+
     @since %Qore 3.0
 */
 bool thread_join(int tid, *timeout limit) [dom=THREAD_CONTROL] {
+    // a thread that the calling code may not see does not exist for it, as for thread_list() (qore#6750); decided by
+    // the join under the lock with which it identifies the thread
+    QoreThreadVisibility vis;
+    if (qore_get_thread_visibility(vis, xsink)) {
+        return false;
+    }
+#ifdef DEBUG
+    // test hook: code run between the decision of the caller's view and the join (qore#6750)
+    if (qore_dbg_run_thread_visibility_hook(xsink)) {
+        return false;
+    }
+#endif
     int64 ms = limit == 0 ? -1 : (limit < 0 ? 0 : limit);
     int rc;
     {
         // a quiescent wait: no type read through a derived type is held across it (issue #6419)
         QoreTypeQuiescentWaitHelper qwh;
-        rc = thread_list.joinThread(tid, ms, xsink);
+        rc = thread_list.joinThread(tid, ms, xsink, vis.restricted ? &vis : nullptr);
     }
     if (*xsink) {
         return false;
     }
-    return !rc;
+    // -2: a thread that the calling code may not see, which does not exist for it, as one that has terminated
+    return !rc || rc == -2;
 }
 
 //! Returns a list of all current thread IDs
@@ -428,9 +458,13 @@ list<int> l = thread_list();
 
     @note a thread whose work has ended stays in the list until its teardown is complete, which is after any
     @ref on_exit code has run; use @ref thread_join() to wait until a thread is gone (see the teardown order there)
+
+    @note code with a restricted view of the process (sandboxed code, and library code that acts for code
+    restricted from thread information) gets only the threads that it may see: its own, those that code of its
+    tenant started, and those that run code of its %Program (see @ref sandbox_runtime_introspection)
 */
 list<int> thread_list() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
-    return get_thread_list();
+    return get_thread_list(xsink);
 }
 
 //! Saves the data passed in the thread-local hash; all keys are merged into the thread-local hash, overwriting any information that may have been there before
@@ -761,7 +795,7 @@ hash<auto> get_all_thread_data() [flags=RET_VALUE_ONLY,OWN_PROGRAM_STATE;dom=THR
     @deprecated use get_all_thread_call_stacks(); camel-case function names were deprecated in %Qore 0.8.12
 */
 hash<string, list<hash<CallStackInfo>>> getAllThreadCallStacks() [dom=THREAD_CONTROL,THREAD_INFO;flags=DEPRECATED] {
-    return q_get_all_call_stacks_for_caller();
+    return q_get_all_call_stacks_for_caller(xsink);
 }
 
 //! Returns a hash of lists of @ref CallStackInfo hashes keyed by TID (thread ID)
@@ -784,10 +818,15 @@ foreach string tid in (cs.keyIterator()) {
 }
     @endcode
 
+    @note code with a restricted view of the process (sandboxed code, and library code that acts for code
+    restricted from thread information) gets only the call stacks of the threads that it may see, and the call stack
+    of a thread that it sees because it runs code of its %Program only with the frames of that code
+    (see @ref sandbox_runtime_introspection)
+
     @since %Qore 0.8.12 as a replacement for deprecated camel-case getAllThreadCallStacks()
 */
 hash<string, list<hash<CallStackInfo>>> get_all_thread_call_stacks() [dom=THREAD_CONTROL,THREAD_INFO] {
-    return q_get_all_call_stacks_for_caller();
+    return q_get_all_call_stacks_for_caller(xsink);
 }
 
 //! Returns a list of @ref CallStackInfo hashes for the current TID (thread ID)
@@ -1406,12 +1445,28 @@ hash<string, *string> names = map {$1: get_thread_name($1)}, thread_list();
     @return the name of the thread, or @ref nothing if no thread with the given ID is active, if the thread has no
     name, or if the current platform does not support thread names
 
+    @note code with a restricted view of the process (sandboxed code, and library code that acts for code
+    restricted from thread information) gets @ref nothing for a thread that it may not see (see
+    @ref sandbox_runtime_introspection)
+
     @since %Qore 3.0
 */
 *string get_thread_name(softint tid) [dom=THREAD_INFO;flags=RET_VALUE_ONLY] {
 #ifdef QORE_HAVE_THREAD_NAME
+    // a thread that the calling code may not see does not exist for it, as for thread_list() (qore#6750); decided
+    // under the lock with which its name is read
+    QoreThreadVisibility vis;
+    if (qore_get_thread_visibility(vis, xsink)) {
+        return QoreValue();
+    }
+#ifdef DEBUG
+    // test hook: code run between the decision of the caller's view and the read (qore#6750)
+    if (qore_dbg_run_thread_visibility_hook(xsink)) {
+        return QoreValue();
+    }
+#endif
     SimpleRefHolder<QoreStringNode> rv(new QoreStringNode);
-    if (q_get_thread_name((int)tid, **rv)) {
+    if (q_get_visible_thread_name((int)tid, **rv, vis)) {
         return QoreValue();
     }
     return rv->empty() ? QoreValue() : rv.release();
@@ -1511,7 +1566,8 @@ bool active_exception() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
     cancellation check point.
 
     @return @ref True if the cancellation request was delivered, @ref False if the thread
-    was not found (it has not been started, or it has already finished)
+    was not found (it has not been started, or it has already finished), or if the calling code has a restricted view
+    of the process and may not see the thread (see @ref sandbox_runtime_introspection)
 
     @throw THREAD-CANCEL-ERROR cannot cancel the current thread (use \c throw instead);
     thrown also when \a thread_id <= 0
@@ -1556,7 +1612,19 @@ bool cancel_thread(int thread_id, *string reason) [flags=NAMED_ARGS;dom=THREAD_C
         return xsink->raiseException("THREAD-CANCEL-ERROR",
             "cannot cancel TID " QLLD "", (int64)thread_id), false;
     }
-    int rc = qore_cancel_thread(thread_id, reason ? reason->c_str() : nullptr);
+    // a thread that the calling code may not see does not exist for it, as for thread_list(): no request is delivered
+    // (qore#6750); decided under the lock with which the request is recorded
+    QoreThreadVisibility vis;
+    if (qore_get_thread_visibility(vis, xsink)) {
+        return false;
+    }
+#ifdef DEBUG
+    // test hook: code run between the decision of the caller's view and the request (qore#6750)
+    if (qore_dbg_run_thread_visibility_hook(xsink)) {
+        return false;
+    }
+#endif
+    int rc = qore_cancel_visible_thread(thread_id, reason ? reason->c_str() : nullptr, vis);
     return rc == 0;
 }
 
@@ -2961,7 +3029,7 @@ queue.push({"ctx": get_call_context(), "work": work});
     @since %Qore 3.0
 */
 CallContext get_call_context() {
-    return new QoreObject(QC_CALLCONTEXT, getProgram(), new QoreCallContext);
+    return new QoreObject(QC_CALLCONTEXT, getProgram(), new qore_call_context_private);
 }
 
 //! Runs code on the current thread in a captured call context and returns its value
@@ -3001,9 +3069,9 @@ with_call_context(h.ctx, h.work);
 
     @since %Qore 3.0
 */
-auto with_call_context(CallContext[QoreCallContext] ctx, code c, ...) [dom=THREAD_CONTROL;flags=MODULE_OWNED] {
+auto with_call_context(CallContext[qore_call_context_private] ctx, code c, ...) [dom=THREAD_CONTROL;flags=MODULE_OWNED] {
     ReferenceHolder<QoreListNode> vargs(num_args(args) > 2 ? args->copyListFrom(2) : nullptr, xsink);
-    return ctx->run(c, *vargs, xsink);
+    return ctx->run(c, *vargs, QoreCallContextScope::SameProgram, "with_call_context()", xsink);
 }
 
 ///@}

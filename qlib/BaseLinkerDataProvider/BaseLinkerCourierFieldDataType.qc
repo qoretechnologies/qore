@@ -16,7 +16,7 @@ public class BaseLinkerCourierFieldDataType inherits HashDataType {
                 "desc": "Courier field identifier; see `list-courier-fields` for the field catalog.",
             },
             "value": {
-                "display_name": "Field Value",
+                "display_name": "Field value",
                 "short_desc": "Value to assign to the field",
                 "type": SoftStringType,
                 "required": True,

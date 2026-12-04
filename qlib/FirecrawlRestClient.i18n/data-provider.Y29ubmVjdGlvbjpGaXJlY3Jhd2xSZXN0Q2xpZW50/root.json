@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Firecrawl REST Connection",
-          "message": "Firecrawl REST Connection"
+          "source": "Firecrawl REST connection",
+          "message": "Firecrawl REST connection"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Firecrawl REST API",

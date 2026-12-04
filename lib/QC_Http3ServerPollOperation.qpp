@@ -1371,7 +1371,17 @@ nothing Http3ServerPollOperation::startSendResponse(int status_code, *hash<auto>
 }
 
 //! Starts sending a streaming HTTP/3 response
-/** @param status_code the HTTP status code
+/** While the bounds of the connection are set (see @ref setStreamSendBound()), the response is bounded by the
+    connection's minimum rate while it waits for the client, as with
+    @ref Qore::Socket::startPollQuicSendStreamingResponse() "Socket::startPollQuicSendStreamingResponse()": when the
+    connection is found below it, the stream is cancelled, and the operation records a \c STREAM-SEND-TIMEOUT error
+    (see @ref getError()).  The response's progress (the data that the client acknowledges, or that is read from the
+    InputStream) then also renews the timeout of this operation in an I/O controller while it sends the response, so
+    that the timeout bounds the time without progress instead of the time of the whole response: a client that
+    progresses slowly is not cut off by it, while one that takes nothing at all still is.  Without the bounds, the
+    response is not bounded by a rate, and the operation's timeout covers the whole response.
+
+    @param status_code the HTTP status code
     @param headers response headers
     @param body InputStream providing the response body
     @param chunk_size optional chunk size for reading from the InputStream
@@ -1392,7 +1402,10 @@ nothing Http3ServerPollOperation::startSendStreamingResponse(int status_code,
     that acknowledges nothing of a body for \a stall_timeout, are ended with \c RESET_STREAM, and the event is logged.
     They apply to the response bodies, buffered or sent from an InputStream, of the connections that the operation has
     accepted and accepts later, until the bounds of a connection are set with
-    @ref Qore::Socket::setQuicInputStreamSendBound() "Socket::setQuicInputStreamSendBound()".
+    @ref Qore::Socket::setQuicInputStreamSendBound() "Socket::setQuicInputStreamSendBound()".  The minimum rate also
+    applies to the responses that @ref startSendStreamingResponse() sends while they wait for the client, and while
+    the bounds are set, the progress of such a response renews the operation's timeout in an I/O controller, which
+    then bounds the time without progress instead of the time of the whole response.
 
     @note Call it before the operation is submitted to an I/O controller, like the options of the constructor: the
     I/O thread that runs the operation does not synchronize with it
@@ -1452,9 +1465,14 @@ nothing Http3ServerPollOperation::abort() {
     // QoreObject member destruction, which can run after the owning program is
     // torn down (derefing freed class/closure data → SIGSEGV).  priv->abort()
     // has already cleared the non-owning C++ map under op_lock.
-    AutoLocker ml(priv->stream_member_lock);
-    self->setMemberValue("persistent_session_queue_objs", QC_HTTP3SERVERPOLLOPERATION,
-        new QoreHashNode(objectTypeInfo), xsink);
+    // the refs are dropped also if the abort of an inner operation raised an exception, which is reported
+    ExceptionSink member_xsink;
+    {
+        AutoLocker ml(priv->stream_member_lock);
+        self->setMemberValue("persistent_session_queue_objs", QC_HTTP3SERVERPOLLOPERATION,
+            new QoreHashNode(objectTypeInfo), &member_xsink);
+    }
+    xsink->assimilate(member_xsink);
 }
 
 //! Stages a certificate / private key swap to be applied on the I/O thread

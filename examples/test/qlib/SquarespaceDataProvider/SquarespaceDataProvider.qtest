@@ -390,6 +390,9 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Product type",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Squarespace", "list-products")
+                .options{"type"}.display_name);
         checkJson();
         # Test order data type
         SquarespaceDataProvider::SquarespaceOrderDataType orderType();
@@ -498,6 +501,7 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify the scheme is registered
         hash<auto> scheme = ConnectionSchemeCache::getScheme("squarespaceres");
+        assertEq("Squarespace REST connection", scheme.display_name);
         assertTrue(scheme.schemes.squarespaceres);
         assertTrue(scheme.auto_url);
 

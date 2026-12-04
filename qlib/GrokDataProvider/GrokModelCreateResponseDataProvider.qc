@@ -529,7 +529,7 @@ public class GrokResponseUsageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."int",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "short_desc": "Total number of tokens used",
                 "desc": "Total number of tokens used in the request (input + output)",
                 "type": AbstractDataProviderTypeMap."int",
@@ -797,7 +797,7 @@ public class GrokResponseCreateRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "previous_response_id": {
-                "display_name": "Previous Response ID",
+                "display_name": "Previous response ID",
                 "short_desc": "Prior response ID for continuation",
                 "desc": "The unique ID of a previous response to use as context for continuation without "
                     "repeating input",
@@ -1051,7 +1051,7 @@ public class GrokConversationContextDataType inherits HashDataType {
     public {
         const Fields = {
             "previous_response_id": {
-                "display_name": "Previous Response ID",
+                "display_name": "Previous response ID",
                 "short_desc": "ID of the previous response for continuation",
                 "desc": "The unique ID of the previous response, used for conversation continuation",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1277,13 +1277,13 @@ public class GrokResponseType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Unix timestamp of creation",
                 "desc": "Unix timestamp in seconds when the response was created",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "completed_at": {
-                "display_name": "Completed At",
+                "display_name": "Completed at",
                 "short_desc": "Completion timestamp",
                 "desc": "Unix timestamp when the response completed",
                 "type": AbstractDataProviderTypeMap."*int",

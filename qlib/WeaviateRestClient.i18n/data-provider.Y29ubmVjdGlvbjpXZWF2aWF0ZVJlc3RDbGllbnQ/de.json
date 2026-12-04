@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu [Weaviate](https://weaviate.io) — einer Open-Source-Vektor-Datenbank, die hybride Suche (Vektor + Schlüsselwort), Multi-Tenancy und eine breite Palette an Vektorisierungsmodulen unterstützt.\n\nAuthentifizierung: Optionaler Bearer-Token (Weaviate Cloud Services / WCD) oder anonym (lokale Bereitstellungen).\n\nDie Verbindung verwendet das `weaviate://`-Protokoll für reinen HTTP und `weaviates://` für Server hinter TLS."
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Weaviate Vector DB Connection",
+          "source": "Weaviate vector DB connection",
           "message": "Weaviate-Vektor-Datenbank-Verbindung"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

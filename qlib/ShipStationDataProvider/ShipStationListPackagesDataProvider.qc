@@ -31,7 +31,7 @@ public class ShipStationListPackagesRequestDataType inherits HashDataType {
         const Fields = {
             "carrierCode": {
                 "type": StringType,
-                "display_name": "Carrier Code",
+                "display_name": "Carrier code",
                 "short_desc": "The carrier code",
                 "desc": "The carrier code to list packages for (e.g., `ups`, `fedex`, `stamps_com`)",
                 "required": True,
@@ -109,7 +109,7 @@ public class ShipStationListPackagesDataProvider inherits ShipStationDataProvide
         string carrierCode = req.carrierCode;
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: listing packages for carrier %s", carrierCode));
 
-        hash<auto> response = doGet("/carriers/listpackages", {"carrierCode": carrierCode});
+        auto response = doGet("/carriers/listpackages", {"carrierCode": carrierCode});
         # Response is a list, wrap it
         return {"packages": response.typeCode() == NT_LIST ? response : ()};
     }
