@@ -44,7 +44,6 @@
 class AOTContainerParamCrossModuleTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string fixture_dir;
 
@@ -59,7 +58,6 @@ class AOTContainerParamCrossModuleTest inherits QUnit::Test {
         ExecModeHarness::set_default_check(ExecModeHarness::NativeCheck::Jit);
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? libqore_dir + "/qcc";
         fixture_dir = get_script_dir() + "/AOTContainerParamCrossModule";
 
         addTestCase("compiled modules whose provider ignores the parameter", \testUnreachedProvider());
@@ -116,6 +114,7 @@ class AOTContainerParamCrossModuleTest inherits QUnit::Test {
 
     #! Returns the fast-entry symbols that a compiled module publishes (qcc --dump-index-json)
     private list<string> fastEntries(string dir, string name) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string index = runChecked(sprintf("%s%s --dump-index-json %s", loaderEnv(), quote(qcc_bin),
             quote(dir + "/" + name + ".qmod")), "the index of " + name);
         hash<string, bool> found;
