@@ -62,6 +62,8 @@ class DataFrameCsvAutoDateTest inherits QUnit::Test {
         addTestCase("readCSV() of ISO-8601 dates", \readDateTest());
         addTestCase("column that holds any value", \autoTest());
         addTestCase("values that cannot be written", \autoErrorTest());
+        addTestCase("dates with a time zone", \zoneTest());
+        addTestCase("text that is not inferred as a date", \inferenceTest());
         set_return_value(main());
     }
 
@@ -208,6 +210,17 @@ class DataFrameCsvAutoDateTest inherits QUnit::Test {
                 "26-12-04T15:30:00Z",
                 "+1234567-01-01T00:00:00Z",
                 "+300000-01-01T00:00:00Z",
+                # a year is written with 4 digits and no sign from 0 to 9999, and with a sign and no leading zero
+                # outside of that range; no other form is read as a date
+                "12026-01-01T00:00:00Z",
+                "+2026-01-01T00:00:00Z",
+                "+9999-12-31T00:00:00Z",
+                "+09999-12-31T00:00:00Z",
+                "+010000-01-01T00:00:00Z",
+                "-0000-01-01T00:00:00Z",
+                "-00044-03-15T00:00:00Z",
+                "-000044-03-15T00:00:00Z",
+                "026-12-04T15:30:00Z",
                 "PT",
                 "PTS",
                 "P1DT2H",
@@ -298,6 +311,71 @@ class DataFrameCsvAutoDateTest inherits QUnit::Test {
                 v.type());
             # no partial file is left
             assertFalse(is_file(path), v.type());
+
+            # a file that exists is left as it was
+            string body = "x,y\n1,2\n";
+            path = writeFile(body);
+            assertThrows("DATAFRAME-IO-ERROR", "column 'a' has a value of type", \df.writeCSV(), (path,),
+                v.type());
+            assertEq(body, ReadOnlyFile::readTextFile(path), v.type());
+        }
+
+        # a date of a column that holds any value outside of the range of a date cell: the file is left as it was
+        DataFrame::DataFrame df({"a": (c'z', 2D, days(2147483647))});
+        string body = "x\n1\n";
+        string path = writeFile(body);
+        assertThrows("DATAFRAME-DATE-RANGE-ERROR", \df.writeCSV(), (path,));
+        assertEq(body, ReadOnlyFile::readTextFile(path));
+    }
+
+    zoneTest() {
+        # an absolute date in another time zone is written as its instant in UTC, and read back as the same instant
+        date east = 2026-12-04T16:30:00+01:00;
+        date west = 2026-12-04T10:00:00.5-05:30;
+        assertEq(1796398200000000, east.getEpochMicroseconds());
+        assertEq(1796398200500000, west.getEpochMicroseconds());
+        list<string> text = ("2026-12-04T15:30:00Z", "2026-12-04T15:30:00.500000Z");
+
+        # a date column
+        DataFrame::DataFrame df({"d": (east, west)});
+        assertEq(("date",), df.dtypes());
+        string path = write(df);
+        assertEq(text, lines(path));
+        DataFrame::DataFrame df2 = DataFrame::DataFrame::readCSV(path);
+        assertEq(("date",), df2.dtypes());
+        assertEq((1796398200000000, 1796398200500000), micros(df2.getColumn("d")));
+        assertEq(micros((east, west)), micros(df2.getColumn("d")));
+
+        # a column that holds any value: the character before the dates is left out of the file that is read back
+        df = new DataFrame::DataFrame({"a": (c'z', east, west)});
+        assertEq(("auto",), df.dtypes());
+        list<string> l = lines(write(df));
+        assertEq(("z",) + text, l);
+        df2 = DataFrame::DataFrame::readCSV(writeFile("a\n" + l[1] + "\n" + l[2] + "\n"));
+        assertEq(("date",), df2.dtypes());
+        assertEq(micros((east, west)), micros(df2.getColumn("a")));
+    }
+
+    #! readCSV() infers a date column only from timestamps with a time zone, as writeCSV() writes them
+    inferenceTest() {
+        list<hash<auto>> cases = (
+            # timestamps without a time zone
+            {"name": "unzoned", "values": ("2026-12-04T15:30:00", "2026-12-05T00:00:00.5", "2026-12-06T23:59:59")},
+            # dates without a time
+            {"name": "date only", "values": ("2026-12-04", "2026-12-05", "1970-01-01")},
+            # timestamps with a time zone and one other field
+            {"name": "zoned and other", "values": ("2026-12-04T15:30:00Z", "2026-12-05T00:00:00+01:00", "soon",
+                "2026-12-06T23:59:59.25-05:30")},
+            # durations and one other field
+            {"name": "durations and other", "values": ("PT90S", "-PT1.5S", "PT1M", "PT0S")},
+            # timestamps and one field after them that is not a date (the last row of the sample)
+            {"name": "other last", "values": (map "2026-12-04T15:30:00Z", range(1, 99)) + ("x",)},
+        );
+        foreach hash<auto> h in (cases) {
+            string path = writeFile("d\n" + (foldl $1 + "\n" + $2, h.values) + "\n");
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(path);
+            assertEq(("string",), df.dtypes(), h.name);
+            assertEq(h.values, df.getColumn("d"), h.name);
         }
     }
 }
