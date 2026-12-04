@@ -112,6 +112,24 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
         # the call site caches of the checks give the same result again
         assertLine(out, "repeated: 50");
         assertLine(out, "repeated program child: 50");
+        # one call site on objects of several classes in rotation: the private:internal method for every class
+        # (also beside a public and a private:internal method of the same name of subclasses), the private method
+        # only for the classes that inherit the class privately
+        list<string> rotation = ("ScPrivate", "ScPrivateChild", "ScInternal", "ScInternalChild", "ScInternalChildPin",
+            "ScMixedChild", "ScProgramChild");
+        foreach string cls in (rotation) {
+            int i = $#;
+            int n = rotation.size();
+            assertLine(out, sprintf("rotation pin %s: [\"ScAccess::pin %d\", \"ScAccess::pin %d\", "
+                "\"ScAccess::pin %d\"]", cls, i, i + n, i + 2 * n));
+            if (cls =~ /^ScPrivate/) {
+                assertLine(out, sprintf("rotation prv %s: [\"ScAccess::prv %d\", \"ScAccess::prv %d\", "
+                    "\"ScAccess::prv %d\"]", cls, i, i + n, i + 2 * n));
+            } else {
+                assertLine(out, sprintf("rotation prv %s: [\"METHOD-DOES-NOT-EXIST\", \"METHOD-DOES-NOT-EXIST\", "
+                    "\"METHOD-DOES-NOT-EXIST\"]", cls));
+            }
+        }
     }
 
     modes() {

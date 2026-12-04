@@ -6,8 +6,10 @@
 # The fixture of SelfCallPrivateInternalParent.qtest (qore#8359): unqualified self calls of private:internal,
 # private:internal final and private methods from the code of their class on objects of classes that inherit the
 # class with private and private:internal inheritance and of their subclasses (also one that another Program
-# declares), also when self is deleted before the call or by its arguments, with positional and named arguments, from
-# closures and from background code; each line of output is compared with the AST interpreter's
+# declares, and one that mixes private inheritance with a private:internal method of the same name), also when self is
+# deleted before the call or by its arguments, with positional and named arguments, from closures and from background
+# code, and through one call site on objects of several classes in rotation; each line of output is compared with the
+# AST interpreter's
 
 %modern
 
@@ -159,6 +161,18 @@ class ScInternalChildPin inherits ScInternal {
     }
 }
 
+#! multiple levels with mixed access: a class that inherits ScInternalChildPin (which declares a public method of the
+#! name of the private:internal one) privately and declares a private:internal method of that name itself
+class ScMixedChild inherits private ScInternalChildPin {
+    private:internal string pin(int v) {
+        return "ScMixedChild::pin";
+    }
+
+    string call(string name, int v) {
+        return ScInternal::call(name, v);
+    }
+}
+
 sub show_error(string label, code c) {
     try {
         printf("%s: %y\n", label, c());
@@ -202,3 +216,25 @@ for (int i = 0; i < 50; ++i) {
     }
 }
 printf("repeated program child: %d\n", n);
+
+# one call site (ScAccess::accPin(), ScAccess::accPrv()) on objects of several classes in rotation, so that its cache
+# is set for one class and then tested with another, in every order of the classes; the private method is found for
+# some of the classes and not for the others
+list<object> rotation = (new ScPrivate(), new ScPrivateChild(), new ScInternal(), new ScInternalChild(),
+    new ScInternalChildPin(), new ScMixedChild(), child_pgm.callFunction("get_child"));
+foreach string name in (("pin", "prv")) {
+    hash<string, list<string>> rotated;
+    for (int i = 0; i < 3 * rotation.size(); ++i) {
+        object o = rotation[i % rotation.size()];
+        string result;
+        try {
+            result = o.call(name, i);
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+        rotated{o.className()} += result;
+    }
+    foreach object o in (rotation) {
+        printf("rotation %s %s: %y\n", name, o.className(), rotated{o.className()});
+    }
+}
