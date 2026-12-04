@@ -67,6 +67,11 @@ class BuiltinAncestryTest inherits QUnit::Test {
         addTestCase("a member that a later ancestor declares as well", \hiddenMemberTest());
         addTestCase("an import copy retired in the gap", \retiredCopyTest());
         addTestCase("an import copy made while the parent class is completed", \copyAccessorRaceTest());
+        addTestCase("changes of rebuilt member maps whose new index cannot be built", \memberMapFaultsTest());
+        addTestCase("a member with accessors added to a finalized class whose new index cannot be built",
+            \lateAccessorFaultTest());
+        addTestCase("a member with accessors added to an open class whose index cannot be updated",
+            \openAccessorFaultTest());
         set_return_value(main());
     }
 
@@ -651,6 +656,25 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
             assertTrue(h.b_data_final);
             assertTrue(h.c_data_final);
         }
+        if (h.hasKey("b_index_error")) {
+            # the index of each map agrees with its members; the maps of B and C, whose members were built again,
+            # have one although they have fewer members than the size from which a map is indexed, and A's, whose
+            # members were never built again, has none (qore#7701)
+            foreach string cls in ("a", "b", "c") {
+                assertEq("", h{cls + "_index_error"}, cls);
+                # the accessor check agrees with the flags: no accessors, final data
+                assertEq("", h{cls + "_accessor_error"}, cls);
+                assertTrue(h{cls + "_data_final"}, cls);
+                assertFalse(h{cls + "_has_member_accessors"}, cls);
+                assertFalse(h{cls + "_may_have_accessors"}, cls);
+            }
+            assertEq(0, h.a_generations);
+            assertFalse(h.a_indexed);
+            foreach string cls in ("b", "c") {
+                assertEq(1, h{cls + "_generations"}, cls);
+                assertTrue(h{cls + "_indexed"}, cls);
+            }
+        }
     }
 
     lateMembersVirtualTest() {
@@ -693,6 +717,18 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
             assertTrue(h.copy_has_lateMember);
             assertEq(3, h.copy_obj_bMember);
             assertEq(42, h.copy_obj_lateMember);
+            if (h.hasKey("copy_index_error")) {
+                # B and its copy were built again once A was complete: their indexes and accessor checks agree with
+                # their members and flags (qore#7701)
+                foreach string cls in ("b", "copy") {
+                    assertEq("", h{cls + "_index_error"}, cls);
+                    assertEq(1, h{cls + "_generations"}, cls);
+                    assertTrue(h{cls + "_indexed"}, cls);
+                    assertEq("", h{cls + "_accessor_error"}, cls);
+                    assertTrue(h{cls + "_data_final"}, cls);
+                    assertFalse(h{cls + "_may_have_accessors"}, cls);
+                }
+            }
         }
     }
 
@@ -774,7 +810,94 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
             assertTrue(h{cls + "_has_acc"}, cls);
             # read through the accessors of the later ancestor
             assertEq(77, h{cls + "_obj_acc"}, cls);
+            if (h.hasKey(cls + "_accessor_error")) {
+                # the accessor check has the accessors of the later ancestor, and the final data (qore#7701)
+                assertEq("", h{cls + "_accessor_error"}, cls);
+                assertTrue(h{cls + "_has_member_accessors"}, cls);
+                assertTrue(h{cls + "_data_final"}, cls);
+                assertTrue(h{cls + "_may_have_accessors"}, cls);
+            }
         }
+    }
+
+    #! changes of member maps whose members were built again, with the build of their new index failing (qore#7701)
+    memberMapFaultsTest() {
+        *hash<auto> h = AncestryProbe::memberMapFaults();
+        if (!h) {
+            testSkip("the fault point of the index builds is only available in debug builds");
+        }
+        # a member added or replaced: the change is all or nothing, and the map keeps an index that agrees with its
+        # members; the map whose members were built again before its freeze keeps its index if the freeze fails; the
+        # map whose members cannot be built again keeps its members
+        foreach string c in ("add", "inherited", "replace", "freeze", "gen") {
+            assertTrue(h{c + "_threw"}, c);
+            assertEq("", h{c + "_error"}, c);
+            assertEq("", h{c + "_retry_error"}, c);
+            assertTrue(h{c + "_retry_found"}, c);
+        }
+        foreach string c in ("add", "inherited") {
+            assertFalse(h{c + "_found"}, c);
+            assertFalse(h{c + "_listed"}, c);
+            assertTrue(h{c + "_indexed"}, c);
+            assertTrue(h{c + "_late_found"}, c);
+        }
+        assertTrue(h.replace_found);
+        assertTrue(h.replace_listed);
+        assertTrue(h.replace_indexed);
+        assertFalse(h.freeze_frozen);
+        assertTrue(h.freeze_found);
+        assertTrue(h.freeze_listed);
+        assertTrue(h.freeze_indexed);
+        assertFalse(h.gen_found);
+        assertFalse(h.gen_listed);
+        assertFalse(h.gen_indexed);
+        assertEq(0, h.gen_generations);
+    }
+
+    #! a member with accessors added to a class that is not finalized, with the update of the index of its members
+    #! failing (qore#7701)
+    openAccessorFaultTest() {
+        *hash<auto> h = AncestryProbe::openAccessorFault();
+        if (!h) {
+            testSkip("the fault point of the index builds is only available in debug builds");
+        }
+        # the map of an open class keeps the member when its index cannot be updated (the index is dropped); the
+        # member keeps its accessors, and the class has the flags of a class with members with accessors
+        assertTrue(h.threw);
+        assertTrue(h.found_after_fault);
+        assertEq(0, h.releases_after_fault);
+        assertEq("", h.open_index_error);
+        assertEq("", h.open_accessor_error);
+        assertTrue(h.open_has_member_accessors);
+        assertTrue(h.open_has_public_memdecl);
+    }
+
+    #! a member with accessors added to a finalized class, as the jni module adds the fields of a Java class, with the
+    #! build of the new index of the members failing (qore#7701)
+    lateAccessorFaultTest() {
+        *hash<auto> h = AncestryProbe::lateAccessorFault();
+        if (!h) {
+            testSkip("the fault point of the index builds is only available in debug builds");
+        }
+        # the addition fails as a whole: the member is not added, and it is freed with its accessors, which release
+        # the module data
+        assertTrue(h.threw);
+        assertEq(1, h.releases_after_fault);
+        assertFalse(h.found_after_fault);
+        # the class, whose other members are private, still declares no public member
+        assertFalse(h.fault_has_public_memdecl);
+        assertEq("", h.fault_index_error);
+        # a public member without accessors added with the same fault is not added either
+        assertTrue(h.plain_threw);
+        assertFalse(h.plain_found);
+        assertFalse(h.plain_has_public_memdecl);
+        assertEq("", h.plain_index_error);
+        # the same addition without the fault succeeds; the accessors keep the module data
+        assertEq(0, h.retry_rc);
+        assertTrue(h.retry_found);
+        assertEq(1, h.releases_after_retry);
+        assertTrue(h.retry_has_public_memdecl);
+        assertEq("", h.retry_accessor_error);
     }
 
     gapObjectTest() {

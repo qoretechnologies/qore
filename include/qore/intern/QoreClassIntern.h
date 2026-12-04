@@ -2639,6 +2639,15 @@ public:
     }
 };
 
+#ifdef DEBUG
+//! debug builds: throws std::bad_alloc at the armed step of the index builds of member maps (qore#7701); see
+//! qore_dbg_member_map_faults()
+DLLLOCAL void qore_member_index_fault_point();
+#define QORE_MEMBER_INDEX_FAULT_POINT() qore_member_index_fault_point()
+#else
+#define QORE_MEMBER_INDEX_FAULT_POINT()
+#endif
+
 //! The members of a class (#6272)
 /** The members are kept in a list, whose order the AOT serializer, the signatures and reflection rely on.  Once the
     class's members are frozen (freeze(): when the class is committed, published or copied), find() reads an index by
@@ -2652,9 +2661,13 @@ public:
     The members that readers use are those of a generation (MemberGen): the list of the map itself until the members
     of a published class are built again (publishGeneration(), qore#7701: a builtin subclass created while its parent
     class still got base classes gets the members of the later ancestors when the parent class is complete); the new
-    list is then a generation of its own, published with release stores of the generation and of its list (find()
-    and getList() read the list with one load), and the replaced ones are kept with their members until the map is
-    destroyed, so that a reader that holds one (an iterator, or a member found in it) never reads freed memory.
+    list is then a generation of its own, published with release stores of the generation and of its list (getList()
+    reads the list with one load), and the replaced ones are kept with their members until the map is destroyed, so
+    that a reader that holds one (an iterator, or a member found in it) never reads freed memory.  A map whose members
+    were built again always has an index, whatever its size (see makeIndex()): find() searches the map's own list only
+    when it finds no index, so that the lookup of a map whose members are never built again (every user class) reads
+    that list directly, without loading the current generation, and a reader that finds no index reads the members of
+    the first generation, which are kept.
 */
 class QoreMemberMap : protected QoreMemberMapBase<QoreMemberInfo> {
 public:
@@ -2717,12 +2730,16 @@ public:
     /** Small, so that it is inlined as the linear search was: the lookup of the index, which is larger, is a call
         (an inlined hash table lookup made the callers call find() instead, which cost each write of a member of a
         small class about 20 instructions)
+
+        Without an index, the members are those of the map's own list (the first generation): a map whose members
+        were built again always has an index (see makeIndex()), so the list is read directly, without loading the
+        current generation (qore#7701)
     */
     DLLLOCAL QoreMemberInfo* find(const char* name, size_t len) const {
         if (const MemberIndex* idx = index.load(std::memory_order_acquire)) {
             return findIndexed(*idx, name, len);
         }
-        return findInList(getList(), name, len);
+        return findInList(member_list, name, len);
     }
 
     DLLLOCAL bool inList(const char* name) const {
@@ -2731,8 +2748,11 @@ public:
 
     //! Freezes the members: builds the index once the list is complete (#6272)
     /** Called when the class is committed (user classes), published (builtin classes) or copied; idempotent.
-    */
-    /** @param assume_internal true if the members can be built again with those of later ancestors once the map is
+
+        Strong exception guarantee: the index is built before anything changes, so that a map whose members were
+        built again keeps its index if the new one cannot be built (qore#7701)
+
+        @param assume_internal true if the members can be built again with those of later ancestors once the map is
         published (qore#7701): hasInternalEntries() is then true from the start, so that a reader that loads the flag
         before it finds a member is never given a false one for a member of a later generation (the flag is never
         cleared for a published map, see publishGeneration())
@@ -2741,11 +2761,12 @@ public:
         if (frozen) {
             return;
         }
+        bool sticky = internal_sticky || assume_internal;
+        PreparedIndex p = prepareIndex(*writerGen().list, nullptr, sticky);
+        internal_sticky = sticky;
+        // the index of the parse (see afterChange()) had no other reader: it is deleted, as the map is not frozen yet
+        publishPrepared(p);
         frozen = true;
-        // the index of the parse (see afterChange()) had no other reader
-        delete index.exchange(nullptr, std::memory_order_acq_rel);
-        internal_sticky = assume_internal;
-        publishIndex();
     }
 
     DLLLOCAL bool isFrozen() const {
@@ -2773,31 +2794,28 @@ public:
     }
     DLLLOCAL void moveAllTo(QoreClass* qc, ClassAccess access);
 
+    //! adds a member at the end of the list; see addEntry() for the exception guarantee
     DLLLOCAL void addNoCheck(char* name, QoreMemberInfo* info) {
         assert(info->getClass());
         assertChangeAllowed();
-        addToList(name, info);
-        afterChange(name, info);
+        addEntry(name, info, false);
     }
 
     //! adds a member of a declaration's pending map, whose info has no class yet (see MemberList in the parser)
     DLLLOCAL void addNoCheck(std::pair<char*, QoreMemberInfo*> pair) {
         assertChangeAllowed();
-        addToList(pair.first, pair.second);
-        afterChange(pair.first, pair.second);
+        addEntry(pair.first, pair.second, false);
     }
 
+    //! adds a member imported from a base class at the start of the list; see addEntry() for the exception guarantee
+    /** Only for a map that is not frozen (a class that is parsed or built, or a map in which the members of a class
+        are built again): the number of the members imported, which it changes, is read without a lock by the
+        readers of a published map (localRange())
+    */
     DLLLOCAL void addInheritedNoCheck(char* name, QoreMemberInfo* info) {
-        assert(name);
-        assert(info);
-        assert(!inList(name));
+        assert(!frozen);
         assertChangeAllowed();
-        MemberGen& g = writerGen();
-        g.list->emplace(g.list->begin(), name, info);
-        if (g.num_front != (size_t)-1) {
-            ++g.num_front;
-        }
-        afterChange(name, info);
+        addEntry(name, info, true);
     }
 
     //! returns an iterator to the first member that was not added at the start of the list
@@ -2818,7 +2836,15 @@ public:
     }
 
     //! replaces the value of a member; the name, which the index refers to, is kept
+    /** Only for a map that is not frozen (a class that is parsed or built, or a map in which the members of a class
+        are built again): the caller frees the member replaced, which a reader of a published map could still use.
+
+        The map is left unchanged if the index cannot be updated: the caller keeps \a info.  A map that publishes its
+        index (publishesIndex(): here, one whose members were built again) publishes the new index, with \a info,
+        before the list refers to \a info (qore#7701)
+    */
     DLLLOCAL QoreMemberInfo* replace(const char* name, QoreMemberInfo* info) {
+        assert(!frozen);
         assertChangeAllowed();
         member_list_t& l = *writerGen().list;
         size_t len = strlen(name);
@@ -2827,8 +2853,20 @@ public:
         });
         assert(i != l.end());
         QoreMemberInfo* rv = i->second;
+        if (publishesIndex()) {
+            PreparedIndex p = prepareIndex(l, nullptr, internal_sticky);
+            if (p.idx) {
+                MemberIndex::iterator ii = p.idx->find(std::string_view(i->first, i->len));
+                assert(ii != p.idx->end());
+                ii->second = info;
+            }
+            // the flag of the list with \a info in place of the member it replaces
+            p.internal = internal_sticky || isInternal(info) || hasInternal(l, &*i);
+            publishPrepared(p);
+            i->second = info;
+            return rv;
+        }
         i->second = info;
-        // the map is left unchanged if the index cannot be updated: the caller keeps \a info
         try {
             afterChange();
         } catch (...) {
@@ -2876,11 +2914,10 @@ public:
     //! debug builds: checks the index against the list; returns an error message, or an empty string
     DLLLOCAL std::string dbgCheckIndex() const;
 
-    //! debug builds: adds a member after the freeze, to test that a new index is published (see afterChange()) while
+    //! debug builds: adds a member after the freeze, to test that a new index is published (see addEntry()) while
     //! threads read the members; returns the number of indexes replaced so far
     DLLLOCAL size_t dbgLateAdd(char* name, QoreMemberInfo* info) {
-        addToList(name, info);
-        afterChange();
+        addEntry(name, info, false);
         return retired_indexes.size();
     }
 
@@ -2916,7 +2953,11 @@ private:
     };
 
     //! Returns the member with the name \a name of \a len bytes in the index, or nullptr
-    DLLLOCAL static QoreMemberInfo* findIndexed(const MemberIndex& idx, const char* name, size_t len);
+    /** Not inline: inlined in find(), its hash table lookup made the linear search of a small map pay for a stack
+        frame (qore#7701)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE static QoreMemberInfo* findIndexed(const MemberIndex& idx, const char* name,
+            size_t len);
 
     //! Returns the member with the name \a name of \a len bytes in the list \a l, or nullptr
     DLLLOCAL static QoreMemberInfo* findInList(const member_list_t& l, const char* name, size_t len) {
@@ -2947,12 +2988,103 @@ private:
         return *gen.load(std::memory_order_relaxed);
     }
 
-    //! adds a member at the end of the list of the current generation
-    DLLLOCAL void addToList(char* name, QoreMemberInfo* info) {
+    //! returns true if a change of the map builds a new index and publishes it before the list changes
+    /** True for a frozen map, which other threads read, and for a map whose members were built again, which must
+        always have an index of its current generation (see makeIndex(), qore#7701)
+    */
+    DLLLOCAL bool publishesIndex() const {
+        return frozen || !owned_gens.empty();
+    }
+
+    //! adds a member at the start (\a front) or at the end of the list of the current generation
+    /** The node of the new entry is allocated first, and spliced into the list without allocating.  A map that
+        publishes its index (publishesIndex()) builds the new index with the new member and publishes it before the
+        member is added to the list: all or nothing (strong exception guarantee, qore#7701), as find() only searches
+        the index of such a map, and a reader that finds the new member in the index before the list has it is given
+        a member that is kept.  The index of a map that is parsed is changed after the member is added (afterChange()),
+        which drops the index if it cannot be updated: find() then searches the list, which has the member (basic
+        guarantee); the caller frees \a name and \a info if the list does not have them.
+    */
+    DLLLOCAL void addEntry(char* name, QoreMemberInfo* info, bool front) {
         assert(name);
         assert(info);
         assert(!inList(name));
-        writerGen().list->emplace_back(name, info);
+        MemberGen& g = writerGen();
+        member_list_t tmp;
+        tmp.emplace_back(name, info);
+        if (publishesIndex()) {
+            PreparedIndex p = prepareIndex(*g.list, &tmp.front(), internal_sticky);
+            publishPrepared(p);
+            spliceEntry(g, tmp, front);
+            return;
+        }
+        spliceEntry(g, tmp, front);
+        afterChange(name, info);
+    }
+
+    //! moves the entry of \a tmp to the start (\a front) or to the end of the list of \a g; does not throw
+    DLLLOCAL static void spliceEntry(MemberGen& g, member_list_t& tmp, bool front) {
+        if (front) {
+            g.list->splice(g.list->begin(), tmp);
+            if (g.num_front != (size_t)-1) {
+                ++g.num_front;
+            }
+        } else {
+            g.list->splice(g.list->end(), tmp);
+        }
+    }
+
+    //! A new index, and the internal-member flag for it, made before the map changes (prepareIndex())
+    struct PreparedIndex {
+        //! the new index, or nullptr if the map has none
+        std::unique_ptr<MemberIndex> idx;
+        //! the value of has_internal_entries for the new members
+        bool internal;
+    };
+
+    //! makes the index of the list \a l with the entry \a add added, if any, and the room to keep the current one
+    /** The index is made if the list will have at least IndexThreshold members, or if the members were built again;
+        nothing of the map changes, so that the caller changes it only once the allocations are made
+
+        @param l the list of the current generation
+        @param add an entry to add to the index, or nullptr
+        @param sticky the value of internal_sticky for the new members
+    */
+    DLLLOCAL PreparedIndex prepareIndex(const member_list_t& l, const member_list_element_t* add, bool sticky) {
+        PreparedIndex p;
+        p.internal = sticky || hasInternal(l) || (add && isInternal(add->second));
+        size_t n = l.size() + (add ? 1 : 0);
+        if (!owned_gens.empty() || n >= IndexThreshold) {
+            p.idx.reset(new MemberIndex);
+            p.idx->reserve(n);
+            for (auto& i : l) {
+                p.idx->emplace(std::string_view(i.first, i.len), i.second);
+            }
+            if (add) {
+                p.idx->emplace(std::string_view(add->first, add->len), add->second);
+            }
+            QORE_MEMBER_INDEX_FAULT_POINT();
+        }
+        retired_indexes.reserve(retired_indexes.size() + 1);
+        return p;
+    }
+
+    //! publishes the index made by prepareIndex(); does not throw
+    /** The internal-member flag is published before the index that holds the new member, so that a reader that finds
+        the member through the index also sees the flag that it requires (a fold of the lookup is only made without
+        internal entries).  The index replaced is kept for the readers of a frozen map (prepareIndex() made the room
+        for it), and deleted otherwise, as the map has no other reader then
+    */
+    DLLLOCAL void publishPrepared(PreparedIndex& p) {
+        has_internal_entries.store(p.internal, std::memory_order_release);
+        const MemberIndex* old = index.exchange(p.idx.release(), std::memory_order_acq_rel);
+        if (old) {
+            if (frozen) {
+                retired_indexes.emplace_back(old);
+            } else {
+                delete old;
+            }
+        }
     }
 
     //! the map's own list (the list of the base class) and the number of members at its start imported from base
@@ -2981,28 +3113,40 @@ private:
 
     //! A change of a frozen map: legal, as a module can add a builtin member to a class it has published
     /** module-jni adds the fields of a Java class to its QoreClass when the class is first used, after it is published
-        (QoreClass::addBuiltinMemberWithAccessors()).  The change publishes a new index (afterChange()), which readers
-        load atomically; the indexes it replaces are kept until the map is destroyed, as a reader can still hold one.
-        The member list itself is changed as it was before the index (#6272): a module adds members to a published
-        class before code that uses the new members can run, and serializes its own additions to one class.
+        (QoreClass::addBuiltinMemberWithAccessors()).  The change publishes a new index (addEntry()), which readers
+        load atomically, before the list changes; the indexes it replaces are kept until the map is destroyed, as a
+        reader can still hold one.  The member list itself is changed as it was before the index (#6272): a module
+        adds members to a published class before code that uses the new members can run, and serializes its own
+        additions to one class.
     */
     DLLLOCAL void assertChangeAllowed() const {
     }
 
+    //! returns true if the member needs the storage context of a class (see hasInternalEntries())
+    DLLLOCAL static bool isInternal(const QoreMemberInfo* info) {
+        return info && (info->access == Internal || info->access == Inaccessible || info->getContextSize());
+    }
+
     //! returns true if the members of the list need the storage context of a class (see hasInternalEntries())
-    DLLLOCAL static bool hasInternal(const member_list_t& l) {
+    /** @param l the list
+        @param skip an entry of the list that is not checked (one that is replaced), or nullptr
+    */
+    DLLLOCAL static bool hasInternal(const member_list_t& l, const member_list_element_t* skip = nullptr) {
         for (auto& i : l) {
-            if (i.second && (i.second->access == Internal || i.second->access == Inaccessible
-                    || i.second->getContextSize())) {
+            if (&i != skip && isInternal(i.second)) {
                 return true;
             }
         }
         return false;
     }
 
-    //! returns a new index of the members of \a l, or nullptr if it has fewer than IndexThreshold members
-    DLLLOCAL static MemberIndex* makeIndex(const member_list_t& l) {
-        if (l.size() < IndexThreshold) {
+    //! returns a new index of the members of \a l, or nullptr if it has fewer than IndexThreshold members and
+    //! \a always is false
+    /** \a always is true for the members of a map whose members were built again (publishGeneration()): find()
+        searches the map's own list, the first generation, when it finds no index (qore#7701)
+    */
+    DLLLOCAL static MemberIndex* makeIndex(const member_list_t& l, bool always) {
+        if (!always && l.size() < IndexThreshold) {
             return nullptr;
         }
         std::unique_ptr<MemberIndex> idx(new MemberIndex);
@@ -3010,6 +3154,7 @@ private:
         for (auto& i : l) {
             idx->emplace(std::string_view(i.first, i.len), i.second);
         }
+        QORE_MEMBER_INDEX_FAULT_POINT();
         return idx.release();
     }
 
@@ -3018,12 +3163,12 @@ private:
         class, and a long map (a class in a deep hierarchy has the members of all of its ancestors) is indexed so that
         a member is not found by searching the list: the index is changed in place, without publishing a copy for
         each change, which would take time that grows with the square of the number of members (issue #6106)
+
+        Only for a map that does not publish its index: a frozen map, or a map whose members were built again,
+        publishes a new one before its list changes (addEntry(), replace(), qore#7701)
     */
     DLLLOCAL void afterChange(const char* name = nullptr, QoreMemberInfo* info = nullptr) {
-        if (frozen) {
-            publishIndex();
-            return;
-        }
+        assert(!publishesIndex());
         const member_list_t& l = *writerGen().list;
         if (l.size() < IndexThreshold) {
             return;
@@ -3031,6 +3176,7 @@ private:
         MemberIndex* idx = const_cast<MemberIndex*>(index.load(std::memory_order_relaxed));
         if (idx && name && idx->size() + 1 == l.size()) {
             try {
+                QORE_MEMBER_INDEX_FAULT_POINT();
                 idx->emplace(std::string_view(name), info);
             } catch (...) {
                 delete index.exchange(nullptr, std::memory_order_acq_rel);
@@ -3046,6 +3192,7 @@ private:
         }
         // an index that cannot be built is dropped: find() searches the list then (basic guarantee)
         try {
+            QORE_MEMBER_INDEX_FAULT_POINT();
             idx->reserve(l.size() * 2);
             for (auto& i : l) {
                 idx->emplace(std::string_view(i.first, i.len), i.second);
@@ -3053,19 +3200,6 @@ private:
         } catch (...) {
             delete index.exchange(nullptr, std::memory_order_acq_rel);
             throw;
-        }
-    }
-
-    //! builds an index from the complete list and publishes it, keeping the replaced one
-    DLLLOCAL void publishIndex() {
-        const member_list_t& l = *writerGen().list;
-        // published before the index that holds the new member, so that a reader that finds the member through the
-        // index also sees the flag that it requires (a fold of the lookup is only made without internal entries)
-        has_internal_entries.store(internal_sticky || hasInternal(l), std::memory_order_release);
-        MemberIndex* idx = makeIndex(l);
-        const MemberIndex* old = index.exchange(idx, std::memory_order_acq_rel);
-        if (old) {
-            retired_indexes.emplace_back(old);
         }
     }
 };
@@ -4212,9 +4346,23 @@ public:
     /** see QoreClass::addBuiltinMemberWithAccessors(); set before the class is published, so that member access
         only looks for the accessors of such classes; also set after it is published, when its members are built again
         with the members of later ancestors (qore#7701), before the new members are published and before the data of
-        the class are marked final: readers use mayHaveMemberAccessors(), which reads it after data_final
+        the class are marked final: member access uses mayHaveMemberAccessors(), which reads it with the finality of
+        the data in member_accessor_check; set with setHasMemberAccessors()
     */
     std::atomic<bool> has_member_accessors{false};
+    //! the state that mayHaveMemberAccessors() reads with one load (qore#7701): MAC_HAS (has_member_accessors) and
+    //! MAC_NOT_FINAL (the data of the class are not final: !data_final); 0 for a class that has no member held in
+    //! external storage and whose members are final, every user class among them
+    /** Written with atomic read-modify-write operations only (setHasMemberAccessors(), setDataFinal()), so that the
+        two flags, which different threads can set, are never lost; MAC_NOT_FINAL is cleared with a release store after
+        the new members of the class are published and data_final is set, so that a reader that loads 0 (acquire) sees
+        the final members
+    */
+    std::atomic<uint8_t> member_accessor_check{0};
+    //! set in member_accessor_check when the class declares or inherits a member held in external storage
+    static constexpr uint8_t MAC_HAS = 1;
+    //! set in member_accessor_check while the data of the class are not final
+    static constexpr uint8_t MAC_NOT_FINAL = 2;
     //! Set when code in other threads can reach the class (issue #6422)
     /** A builtin class committed into a namespace (QoreNamespace::addSystemClass()) outside a module's
         initialization, a builtin class committed during a module's initialization once the initialization has
@@ -4242,12 +4390,67 @@ public:
     //! returns true if the class can have a member whose value is held in external storage
     /** False only if the class has none and its members are final (qore#7701): the members of a class whose data are
         not final can be built again with members of later ancestors that have accessors, which are published after
-        the flag is set; data_final is read first (acquire), as it is set after the members are published, so that a
-        class whose data are final is seen with its final flag, and a class whose data are not final is checked member
-        by member
+        the flag is set, so a class whose data are not final is checked member by member.  Both are read with one
+        acquire load of member_accessor_check, whose MAC_NOT_FINAL flag is cleared after the new members are
+        published, so that a class seen without flags is seen with its final members
     */
     DLLLOCAL bool mayHaveMemberAccessors() const {
-        return !data_final.load(std::memory_order_acquire) || has_member_accessors.load(std::memory_order_relaxed);
+        // one load, as the check of has_member_accessors alone was (see member_accessor_check)
+        return member_accessor_check.load(std::memory_order_acquire) != 0;
+    }
+
+#ifdef DEBUG
+    //! debug builds: returns an empty string if member_accessor_check agrees with has_member_accessors and data_final,
+    //! else the disagreement (qore#7701)
+    /** @param check_has false to check only MAC_NOT_FINAL, where a module can add a member with accessors to the
+        class in another thread meanwhile (setHasMemberAccessors() sets the flag and then the bit)
+    */
+    DLLLOCAL std::string dbgCheckAccessorState(bool check_has = true) const {
+        uint8_t s = member_accessor_check.load(std::memory_order_acquire);
+        if (check_has && static_cast<bool>(s & MAC_HAS) != has_member_accessors.load(std::memory_order_acquire)) {
+            return std::string("MAC_HAS is ") + ((s & MAC_HAS) ? "set" : "not set") + " but has_member_accessors is "
+                + (has_member_accessors.load(std::memory_order_acquire) ? "true" : "false");
+        }
+        if (static_cast<bool>(s & MAC_NOT_FINAL) == data_final.load(std::memory_order_acquire)) {
+            return std::string("MAC_NOT_FINAL is ") + ((s & MAC_NOT_FINAL) ? "set" : "not set")
+                + " but data_final is " + (data_final.load(std::memory_order_acquire) ? "true" : "false");
+        }
+        return "";
+    }
+#endif
+
+    //! marks the class as declaring or inheriting a member whose value is held in external storage
+    /** Written only when it changes: a member added to a published class (module-jni) is added while other threads
+        read the class's flags without a lock
+    */
+    DLLLOCAL void setHasMemberAccessors() {
+        if (!has_member_accessors.load(std::memory_order_relaxed)) {
+            has_member_accessors.store(true, std::memory_order_relaxed);
+        }
+        if (!(member_accessor_check.load(std::memory_order_relaxed) & MAC_HAS)) {
+            member_accessor_check.fetch_or(MAC_HAS, std::memory_order_release);
+        }
+    }
+
+    //! sets data_final and the MAC_NOT_FINAL flag of member_accessor_check accordingly (qore#7701)
+    /** The two are written one after the other: the writers are serialized, as for data_final itself.  Before the
+        class is published (openBuiltinAncestry(), closeAncestry() for the pseudo-classes, the import copy
+        constructor) only the thread that makes the class writes them; once it is published, only the registry of the
+        data does (DataRegistry::link() and DataRegistry::complete()), with its lock held.  A reader that sees one
+        written and not the other yet takes the accessor path for a class that may not need it, which is only slower.
+
+        @param is_final true if the data of the class are final
+        @param order the memory order of the store of data_final (release, or relaxed before the class is published)
+    */
+    DLLLOCAL void setDataFinal(bool is_final, std::memory_order order = std::memory_order_release) {
+        if (is_final) {
+            data_final.store(true, order);
+            member_accessor_check.fetch_and(static_cast<uint8_t>(~MAC_NOT_FINAL), order);
+        } else {
+            // set first: a reader that sees data_final false must also take the accessor path
+            member_accessor_check.fetch_or(MAC_NOT_FINAL, order);
+            data_final.store(false, order);
+        }
     }
 
     //! returns the class that registered the member write gate of the class: the class or one of its base classes
@@ -4871,7 +5074,7 @@ public:
         ancestry_closed.store(false, std::memory_order_relaxed);
         ancestry_final.store(false, std::memory_order_relaxed);
         // its data (members) are final once it is finalized (finalizeBuiltinData(), qore#7701)
-        data_final.store(false, std::memory_order_relaxed);
+        setDataFinal(false, std::memory_order_relaxed);
     }
 
     //! Marks the base classes of a class that is never registered as all added; see closeBuiltinAncestry()
@@ -4879,7 +5082,10 @@ public:
     */
     DLLLOCAL static void closeAncestry(QoreClass& qc) {
         qc.priv->closeBuiltinAncestry();
-        qc.priv->data_final.store(true, std::memory_order_release);
+        qc.priv->setDataFinal(true);
+#ifdef DEBUG
+        assert(qc.priv->dbgCheckAccessorState().empty());
+#endif
     }
 
 #ifdef DEBUG
@@ -6473,17 +6679,15 @@ public:
     /** @param loc the location of its declaration, if known (code read from an AOT image)
     */
     DLLLOCAL void addMember(const char* mem, ClassAccess access, const QoreTypeInfo* n_typeinfo, QoreValue initial_value,
-            const QoreProgramLocation* loc = nullptr) {
-        assert(!members.inList(mem));
-        if (!has_sig_changes) {
-            has_sig_changes = true;
-        }
-        members.addNoCheck(strdup(mem), new QoreMemberInfo(loc ? loc : &loc_builtin, n_typeinfo, nullptr,
-            initial_value, access, this));
-        if (access == Public && !has_public_memdecl) {
-            has_public_memdecl = true;
-        }
-    }
+            const QoreProgramLocation* loc = nullptr);
+
+    //! adds a member, which the map owns from here on, with a copy of its name; the name and \a info are freed if
+    //! the map does not keep them (qore#7701)
+    /** The flag of a public member declaration is set before the member is added, as the map of a class that is not
+        finalized keeps the member also if its index cannot be updated; it is cleared again if the map does not keep
+        the member, as it makes the objects of the class reject the members that it does not declare
+    */
+    DLLLOCAL void addOwnedMember(const char* mem, ClassAccess access, QoreMemberInfo* info);
 
     DLLLOCAL void insertBuiltinStaticMethod(QoreMethod* m) {
         assert(m->isStatic());

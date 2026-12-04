@@ -4639,8 +4639,10 @@ bool qore_object_private::memberReadRunsNoCode(const char* mem) const {
 
 bool qore_object_private::tryReadUniqueWeakMember(const std::string& name, QoreValue& result) {
     const qore_class_private* cls = qore_class_private::get(*theclass);
-    // A gate, accessor or notification can run user code as part of ordinary lvalue navigation.
-    if (cls->member_write_gate || cls->memberGate || cls->mayHaveMemberAccessors() || cls->memberNotification) {
+    // A gate, accessor or notification can run user code as part of ordinary lvalue navigation.  The atomic flag of
+    // the accessors is loaded first, while the arguments are still in the registers that the checks do not need
+    // (qore#7701: loaded third, it cost each call 13 instructions of register moves and spills more)
+    if (cls->mayHaveMemberAccessors() || cls->member_write_gate || cls->memberGate || cls->memberNotification) {
         return false;
     }
     const qore_class_private* reader_ctx = runtime_get_class();
