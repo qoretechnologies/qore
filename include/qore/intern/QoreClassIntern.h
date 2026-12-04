@@ -332,11 +332,15 @@ struct AbstractMethod {
 
     DLLLOCAL ~AbstractMethod();
 
+    //! adds the pending and the saved variants of \a old to this empty method, each with a reference of its own
+    //! (qore#7702); on an exception, the variants added are released by the destructor
+    DLLLOCAL void copyFullFrom(const AbstractMethod& old);
+
     //! merges the abstract variants of the parent class's method \a m of the same name during parse initialization
     /** A concrete variant of the class's own method \a f (if any) implements the parent class's variant with its
         signature, whether the class has the abstract method already or not (qore#7330)
     */
-    DLLLOCAL void parseMergeBase(AbstractMethod& m, MethodFunctionBase* f, bool committed = false);
+    DLLLOCAL void parseMergeBase(const AbstractMethod& m, MethodFunctionBase* f, bool committed = false);
 
     DLLLOCAL void parseAdd(MethodVariantBase* v);
 
@@ -399,6 +403,11 @@ struct AbstractMethodMap : amap_t {
             delete i.second;
         }
     }
+
+    //! copies the abstract methods of \a old, with their saved variants and their empty methods, into this empty map
+    //! (qore#7702): the map in which the abstract methods of a published class are completed; on an exception, the
+    //! methods added are freed by the destructor
+    DLLLOCAL void copyFullFrom(const AbstractMethodMap& old);
 
     DLLLOCAL AbstractMethod* findMethod(const std::string& name) {
         amap_t::iterator i = find(name);
@@ -4944,11 +4953,16 @@ public:
         (QoreMemberMap::publishGeneration(), member_init_cur).
 
         The abstract methods of the parent classes that the class did not merge (abstract_deferred) are merged for the
-        first time and resolved again as the class resolved them (AbstractMethodMap::runtimeInit() if
-        QoreClass::runtimeResolveAbstractMethods() was called, otherwise as parseResolveAbstract() does; qore#7702).
-        The method maps are not published for concurrent readers: the merge and the resolution can add methods to the
-        class and rebuild the inheritance lists of its methods; the module that creates the classes must not let
-        other threads use a subclass before its parent classes are complete (qore#7703).
+        first time (qore#7702).  A class that is not published yet (isReachable()) resolves them again as it resolved
+        them (AbstractMethodMap::runtimeInit() if QoreClass::runtimeResolveAbstractMethods() resolved it, otherwise
+        as parseResolveAbstract() does), which can add methods to the class and build the inheritance lists of its
+        methods again.  A published class changes only its map of abstract methods: they are merged and resolved in a
+        copy of the map (stagedResolveAbstract()), which is swapped with it under the lock (see AbstractReadGuard);
+        its methods and their inheritance lists, which lookups and calls read without a lock, are not changed.
+
+        The lock is held: the completion takes no other lock than the leaf locks of the data of classes, and runs no
+        Qore or module code (the lock order is a Program's parse lock, then the locks of a module, then a root
+        namespace's runtime lock, then the lock of the registry of the data, then the locks of the data of classes).
     */
     DLLLOCAL void completeBuiltinData();
 
@@ -4956,8 +4970,58 @@ public:
     //! them with a new member initialization list (qore#7701)
     DLLLOCAL void rebuildBuiltinMembers();
 
-    //! Merges the abstract methods of the parent class \a p into the class (see mergeAbstract())
-    DLLLOCAL void mergeAbstractFrom(qore_class_private& p);
+    //! Merges the abstract methods \a mm of a parent class into \a target: the map of the abstract methods of the
+    //! class, or the map in which they are completed (see mergeAbstract(), completeBuiltinData()); the methods of the
+    //! class are only read
+    DLLLOCAL void mergeAbstractFrom(const AbstractMethodMap& mm, AbstractMethodMap& target) const;
+
+    //! Returns the abstract methods of the parent class \a p to merge into a subclass: its map if its data are final,
+    //! otherwise \a copy, which gets a copy of its map made under the lock of the registry of the data (qore#7702)
+    /** The merge itself runs without the lock: it reads the methods of the subclass, whose types a parse can resolve
+        (AbstractReadGuard: the lock is a leaf)
+    */
+    DLLLOCAL static const AbstractMethodMap& abstractMergeSource(const qore_class_private& p, AbstractMethodMap& copy);
+
+    //! Resolves the abstract variants of \a staging, a copy of the map of the abstract methods of the class, without a
+    //! change to the class (qore#7702)
+    /** Called with the lock of the registry of the data held, by the completion of the abstract methods of a published
+        class and by QoreClass::runtimeResolveAbstractMethods() for a published class.  An abstract variant is resolved
+        (moved to the saved variants of its method) when a concrete variant of the class's own method of the name
+        implements it, or when a concrete variant of a parent class implements it and a call of the method of the name
+        on an object of the class reaches it (runtimeDispatchReaches()).  Unlike AbstractMethodMap::runtimeInit(), no
+        method is created or changed and no inheritance list is built again, as lookups and calls read them without a
+        lock: a variant that only a method created for it would reach stays pending, so that the class is abstract
+        (the documented limit of qore#7702).
+
+        @return the number of the variants resolved, and of those that a parent class implements but that a call does
+        not reach
+    */
+    struct StagedResolution {
+        //! the number of the abstract variants resolved
+        unsigned resolved = 0;
+        //! the number of the abstract variants that a parent class implements but that a call does not reach
+        unsigned unreached = 0;
+    };
+    DLLLOCAL StagedResolution stagedResolveAbstract(AbstractMethodMap& staging) const;
+
+    //! Resolves the abstract methods of a published class for QoreClass::runtimeResolveAbstractMethods() (qore#7702)
+    /** The lock of the registry of the data is held.  The map of the abstract methods is resolved in a copy
+        (stagedResolveAbstract()), which replaces it only if the data of the class are not final: readers of the map
+        of a class whose data are final do not take the lock (AbstractReadGuard).  The map of a class whose data are
+        final is not changed (an abstract variant that a method added to an ancestor after the class was published
+        would implement stays pending); a class resolved before a change of its own or of its ancestors is resolved
+        again before it is published (finalizeBuiltin())
+    */
+    DLLLOCAL void resolveAbstractStaged();
+
+    //! Returns true if a call of the method \a mname on an object of the class reaches the concrete variant \a v of
+    //! a parent class: through the class's own method of the name or, if it has none, the method that the lookup by
+    //! name finds in the parent classes, and its inheritance list (qore#7702)
+    DLLLOCAL bool runtimeDispatchReaches(const char* mname, const MethodVariantBase* v) const;
+
+    //! Completes the abstract methods of a published class in a map of its own, swapped with its map; the lock of the
+    //! registry of the data is held (qore#7702)
+    DLLLOCAL void completeAbstractStaged(const std::vector<qore_class_private*>& deferred);
 
     //! Resolves the abstract methods of the class as parseResolveAbstract() does, without the recursion into the
     //! parent classes
@@ -5173,7 +5237,41 @@ public:
         }
     }
 
+    //! Locks the registry of the data of classes while the abstract methods of a class can be completed (qore#7702)
+    /** The abstract methods of a builtin class whose data are not final are completed once the data of its parent
+        classes are (completeBuiltinData()): once the class is published, the completion builds them in a map of its
+        own and swaps it with the class's map (ahm) under the lock of the registry of the data, before the data of the
+        class are marked final (release).  A reader of the map of a class whose data are final (acquire) reads it
+        without a lock; any other reader takes the lock, unless its thread holds it already (a completion, a
+        resolution).  The lock is a leaf for a reader: no other lock is taken under it, no Qore or module code runs and
+        no exception is raised while it is held.  Method lookups and calls do not read the map.
+    */
+    class AbstractReadGuard {
+    public:
+        DLLLOCAL explicit AbstractReadGuard(const qore_class_private& qc)
+                : locked(!qc.dataFinal() && lockRegistry(qc)) {
+        }
+
+        DLLLOCAL ~AbstractReadGuard() {
+            if (locked) {
+                unlockRegistry();
+            }
+        }
+
+        AbstractReadGuard(const AbstractReadGuard&) = delete;
+        AbstractReadGuard& operator=(const AbstractReadGuard&) = delete;
+
+    private:
+        bool locked;
+
+        //! takes the lock of the registry of the data unless the thread holds it; returns true if it took it
+        DLLLOCAL static bool lockRegistry(const qore_class_private& qc);
+        //! releases the lock taken by lockRegistry()
+        DLLLOCAL static void unlockRegistry();
+    };
+
     DLLLOCAL bool hasAbstract() const {
+        AbstractReadGuard g(*this);
         return !ahm.empty();
     }
 
@@ -5183,6 +5281,7 @@ public:
         parent class than this one (issue #6161)
     */
     DLLLOCAL bool hasUnimplementedAbstractVariants(const char* mname) const {
+        AbstractReadGuard g(*this);
         return ahm.find(mname) != ahm.end();
     }
 
@@ -5245,8 +5344,16 @@ public:
     }
 
     DLLLOCAL int runtimeCheckInstantiateClass(ExceptionSink* xsink) const {
+        // the abstract methods of a class whose data are not final are read under the lock of the registry of the
+        // data, and the exception is raised without it (qore#7702)
+        if (!dataFinal()) {
+            return runtimeCheckInstantiateClassNotFinal(xsink);
+        }
         return ahm.runtimeCheckInstantiateClass(name.c_str(), xsink);
     }
+
+    //! runtimeCheckInstantiateClass() for a class whose data are not final (qore#7702)
+    DLLLOCAL int runtimeCheckInstantiateClassNotFinal(ExceptionSink* xsink) const;
 
     DLLLOCAL void parseCheckAbstractNew(const QoreProgramLocation* loc) const;
 
@@ -5669,11 +5776,19 @@ public:
     DLLLOCAL void parseImportMembers(qore_class_private& qc, ClassAccess access, QoreMemberMap& target);
 
     DLLLOCAL bool parseHasMemberGate() const {
-        return memberGate || hm.find("memberGate") != hm.end() || ahm.find("memberGate") != ahm.end();
+        if (memberGate || hm.find("memberGate") != hm.end()) {
+            return true;
+        }
+        AbstractReadGuard g(*this);
+        return ahm.find("memberGate") != ahm.end();
     }
 
     DLLLOCAL bool parseHasMethodGate() const {
-        return methodGate || hm.find("methodGate") != hm.end() || ahm.find("methodGate") != ahm.end();
+        if (methodGate || hm.find("methodGate") != hm.end()) {
+            return true;
+        }
+        AbstractReadGuard g(*this);
+        return ahm.find("methodGate") != ahm.end();
     }
 
     DLLLOCAL const QoreMethod* parseGetMethodGate() const {

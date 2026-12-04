@@ -1192,17 +1192,26 @@ public:
         completed like any other subclass.
 
         The abstract methods of this class are merged into the subclass for the first time when it is completed, and
-        resolved again as the subclass resolved its own (with runtimeResolveAbstractMethods() if it was called for
-        the subclass), so that the subclass is abstract if this class is, and not abstract if this class implements
-        the abstract methods of its parent classes; the initialization of the subclass does not initialize this class
-        while its base classes are still being added (it is initialized by this call).  The completion of the
-        abstract methods adds methods to the subclass and rebuilds the inheritance lists of its methods, which other
-        threads must not read meanwhile.
+        resolved, so that the subclass is abstract if this class is, and not abstract if this class implements the
+        abstract methods of its parent classes; the initialization of the subclass does not initialize this class
+        while its base classes are still being added (it is initialized by this call).  A subclass that is not
+        published yet (registered in a namespace) is resolved as it resolved its own abstract methods (with
+        runtimeResolveAbstractMethods() if it was called for the subclass), which can add methods to it and rebuild
+        the inheritance lists of its methods.  A published subclass, whose methods other threads can look up and call
+        meanwhile, changes only its abstract methods, which are replaced as a whole under a lock of the library that
+        their readers (such as the check made when an object is created, and isAbstract()) take until the subclass is
+        complete: method lookups and calls are not affected.  An abstract method of this class that another parent
+        class of the subclass implements is resolved if a call of the method on an object of the subclass reaches the
+        implementation; otherwise (the lookup of the method by name finds a method that has only the abstract
+        declaration first), it stays abstract in the published subclass, as only a method created in the subclass
+        would reach it (qore#7702).
 
         Limits: a class that is closed with this call but never finalized (registered, or finalized with
         finalizeBuiltinWithoutRegistration()) never completes the members and abstract methods of its subclasses
         (they keep what they have); a subclass parsed from %Qore code (or imported from compiled code) while this class is not complete
-        gets only the completion of its list of ancestors; a member gate or member write gate that this class gets
+        gets only the completion of its list of ancestors, and is checked against the abstract methods that the
+        builtin subclasses have then; the inheritance lists of the methods of a published subclass do not get the
+        methods that the ancestors of this class get afterwards (qore#7703); a member gate or member write gate that this class gets
         after a subclass inherited it is not inherited by the subclass; a QoreClass (not a QoreBuiltinClass) that
         inherits this class is completed like a builtin subclass, but its own subclasses registered before it are
         not.
@@ -1622,12 +1631,14 @@ cls->addBuiltinMemberWithAccessors("count", Public, bigIntOrNothingTypeInfo, jav
         The lock is taken after any lock that the caller holds (such as the parse lock of a Program); it must not be
         called from code that runs under it (no callback of the library is made under it).
 
-        @note A resolution writes the data of the class (the inheritance lists of its methods, its method map and its
-        abstract methods): a thread that only reads them, such as one calling a method of the class or parsing code
-        that uses it, must not run at the same time as a call that resolves.  The class must therefore be resolved
-        before other threads can use it (before it is published in a namespace), and no method may be added to it or
-        to its ancestors afterwards; resolving a published class again after such a change is not safe for such
-        readers (qore#7702)
+        @note Before the class is published (registered in a namespace), a resolution writes the data of the class
+        (the inheritance lists of its methods, its method map and its abstract methods).  Once it is published, a
+        resolution changes only its abstract methods, and only while the class is not complete (a parent class of it
+        still gets base classes or methods): they are replaced as a whole under the lock, which their readers take
+        until the class is complete; its methods, which other threads look up and call without a lock, are not
+        changed (qore#7702).  An abstract method that only a method created in the class would implement stays
+        abstract then, and so does one that a method added to an ancestor after the class was complete would
+        implement.  A class resolved before it or its ancestors changed is resolved again when it is registered.
 
         @since %Qore 3.0
      */

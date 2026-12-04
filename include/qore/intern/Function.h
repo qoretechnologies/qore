@@ -3386,6 +3386,22 @@ public:
         return addAncestor(ancestor, access, std::move(owners));
     }
 
+    //! returns true if \a f is in the inheritance list (the function itself is its first entry); the list is only read
+    //! (qore#7702)
+    DLLLOCAL bool hasAncestor(const QoreFunction* f) const {
+        for (size_t i = 0, e = ilist.size(); i < e; ++i) {
+            if (ilist[i].func == f) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! returns the number of the entries of the inheritance list, the function itself included (for tests; qore#7702)
+    DLLLOCAL size_t ancestorCount() const {
+        return ilist.size();
+    }
+
     //! removes the ancestors from the inheritance list, so that it can be built again
     /** The list is built again when a parent class has created a method by resolving an abstract method after the
         list was built (qore#7307)

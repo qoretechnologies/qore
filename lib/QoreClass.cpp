@@ -1465,6 +1465,31 @@ AbstractMethod::~AbstractMethod() {
         i.second->deref();
 }
 
+void AbstractMethod::copyFullFrom(const AbstractMethod& old) {
+    assert(vlist.empty() && pending_save.empty());
+    check_parse = old.check_parse;
+    // each reference is taken once the variant is in its list, so that the destructor releases exactly those taken
+    for (auto& i : old.vlist) {
+        vlist.insert(vmap_t::value_type(i.first, i.second));
+        i.second->ref();
+    }
+    for (auto& i : old.pending_save) {
+        pending_save.insert(vmap_t::value_type(i.first, i.second));
+        i.second->ref();
+    }
+}
+
+void AbstractMethodMap::copyFullFrom(const AbstractMethodMap& old) {
+    assert(empty());
+    relaxed_match = old.relaxed_match;
+    for (auto& i : old) {
+        std::unique_ptr<AbstractMethod> m(new AbstractMethod(i.second->relaxed_match));
+        m->copyFullFrom(*i.second);
+        insert(amap_t::value_type(i.first, m.get()));
+        m.release();
+    }
+}
+
 static bool method_contract_satisfied(const MethodVariantBase* required, const MethodVariantBase* candidate) {
     // With %broken-varargs an abstract user method without an ellipsis is marked as accepting extra
     // arguments implicitly. Preserve that mode's exact match on the declared ellipsis.
@@ -1492,7 +1517,7 @@ int AbstractMethod::parseCommit() {
     declarations, or not: a class's own variant implements the abstract variants of every parent class, also when
     another parent class declares an overload that the class's own method does not implement (qore#7330).
 */
-void AbstractMethod::parseMergeBase(AbstractMethod& m, MethodFunctionBase* f, bool committed) {
+void AbstractMethod::parseMergeBase(const AbstractMethod& m, MethodFunctionBase* f, bool committed) {
     //printd(5, "AbstractMethod::parseMergeBase(m: %p, f: %p %s::%s) this: %p m.pending_save: %d m.vlist: %d\n", &m,
     //    f, f ? f->getClassName() : "n/a", f ? f->getName() : "n/a", this, !m.pending_save.empty(),
     //    !m.vlist.empty());
@@ -1963,7 +1988,10 @@ static bool parent_has_pending_abstract_variant(const BCList& scl, const std::st
         if (!n->sclass) {
             continue;
         }
-        const AbstractMethodMap& pahm = qore_class_private::get(*n->sclass)->ahm;
+        const qore_class_private& p = *qore_class_private::get(*n->sclass);
+        // the map of a parent class whose data are not final can be completed by another thread (qore#7702)
+        qore_class_private::AbstractReadGuard g(p);
+        const AbstractMethodMap& pahm = p.ahm;
         amap_t::const_iterator i = pahm.find(name);
         if (i != pahm.end() && i->second->vlist.find(sig) != i->second->vlist.end()) {
             return true;
@@ -2117,6 +2145,9 @@ static QoreMethod* new_resolution_method(qore_class_private& qc, const char* nam
 unsigned AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
     //printd(5, "AbstractMethodMap::runtimeInit() this: %p cname: %s scl: %p ae: %d\n", this, qc.name.c_str(), scl,
     //    empty());
+    // the methods of a published class and their inheritance lists are read without a lock: it is resolved in a copy of
+    // its map of abstract methods (qore_class_private::stagedResolveAbstract(), qore#7702)
+    assert(!qc.isReachable());
     // the methods that the parent classes created by resolving abstract methods are in the inheritance lists of the
     // class's methods (qore#7307); setting abstract_method_created changes the resolutions of the subclasses, which
     // check it in all their ancestors (qore#7993)
@@ -2425,7 +2456,6 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         name(new_name ? new_name : old.name.c_str()),
         path(old.path),
         decl_ns(ns),
-        ahm(old.ahm),
         constlist(old.constlist, 0, this),    // committed constants
         member_write_gate(old.member_write_gate),
         member_write_gate_classid(old.member_write_gate_classid),
@@ -2777,6 +2807,14 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     // the completion of the class publishes its new members before it marks its data final, so a class seen final
     // here has its complete members
     bool old_data_partial = !old.dataFinal();
+    // the abstract methods of a class whose data are final are complete, and are not written any more; those of a
+    // class whose data are not final are taken by relinkCopiedData(), under the lock under which they are completed,
+    // with the parent classes whose abstract methods the class has not merged yet (qore#7702)
+    ahm.relaxed_match = old.ahm.relaxed_match;
+    if (!old_data_partial) {
+        AbstractMethodMap tmp(old.ahm);
+        ahm.swap(tmp);
+    }
     // and the flag of members with accessors, which the completion sets before it publishes the members: read again
     // after the data of the class were seen final, as the one copied in the initializer list can be older
     if (old.has_member_accessors.load(std::memory_order_relaxed)) {
@@ -3898,37 +3936,50 @@ void qore_class_private::mergeAbstract() {
                 }
             }
             assert(cls->initialized);
-            mergeAbstractFrom(*cls);
+            // the map of a builtin parent class whose data are not final can be completed by another thread while a
+            // class that is not builtin merges it (qore#7702)
+            AbstractMethodMap copy;
+            mergeAbstractFrom(abstractMergeSource(*cls, copy), ahm);
         }
     }
 }
 
-void qore_class_private::mergeAbstractFrom(qore_class_private& cls) {
-    // called during class initialization to copy committed abstract variants to our variant lists
-    AbstractMethodMap& mm = cls.ahm;
-    //printd(5, "qore_class_private::mergeAbstractFrom() this: %p '%s' parent: %p '%s' mm empty: %d\n", this,
-    //    name.c_str(), &cls, cls.name.c_str(), (int)mm.empty());
+const AbstractMethodMap& qore_class_private::abstractMergeSource(const qore_class_private& p,
+        AbstractMethodMap& copy) {
+    if (p.dataFinal()) {
+        return p.ahm;
+    }
+    AbstractReadGuard g(p);
+    copy.copyFullFrom(p.ahm);
+    return copy;
+}
+
+void qore_class_private::mergeAbstractFrom(const AbstractMethodMap& mm, AbstractMethodMap& target) const {
+    // called during class initialization to copy committed abstract variants to our variant lists, and by the
+    // completion of the abstract methods of a builtin class (qore#7702), which merges into a map of its own
+    //printd(5, "qore_class_private::mergeAbstractFrom() this: %p '%s' mm empty: %d\n", this, name.c_str(),
+    //    (int)mm.empty());
     for (auto& j : mm) {
         // skip if vlists are empty
         if (j.second->vlist.empty()) {
             continue;
         }
         // see if there are pending normal variants...
-        hm_method_t::iterator mi = hm.find(j.first);
+        hm_method_t::const_iterator mi = hm.find(j.first);
         MethodFunctionBase* f = mi == hm.end() ? nullptr : qore_method_private::get(*mi->second)->getFunction();
-        amap_t::iterator vi = ahm.find(j.first);
-        if (vi != ahm.end()) {
+        amap_t::iterator vi = target.find(j.first);
+        if (vi != target.end()) {
             // the class's own variants implement the variants of every parent class (qore#7330)
             vi->second->parseMergeBase(*(j.second), f, true);
             continue;
         }
         // now we import the abstract method to our class
-        std::unique_ptr<AbstractMethod> m(new AbstractMethod(ahm.relaxed_match));
+        std::unique_ptr<AbstractMethod> m(new AbstractMethod(target.relaxed_match));
 
         // merge committed parent abstract variants with any pending local variants
         m->parseMergeBase((*j.second), f, true);
         if (!m->empty()) {
-            ahm.insert(amap_t::value_type(j.first, m.get()));
+            target.insert(amap_t::value_type(j.first, m.get()));
             m.release();
         }
     }
@@ -3980,6 +4031,13 @@ void qore_class_private::finalizeBuiltin(const char* nspath) {
     // added when they are; the data of its registered subclasses are completed if this class completes them
     // (qore#7701, qore#7702)
     finalizeBuiltinData();
+    // a class that QoreClass::runtimeResolveAbstractMethods() resolved before it or its ancestors changed (a method
+    // added, its relaxed matching set) is resolved again now, completely, as it is not published yet: once it is, a
+    // resolution changes only its map of abstract methods, and only while its data are not final (qore#7702)
+    if (runtimeAbstractResolved()
+            && abstract_resolved_gen.load(std::memory_order_acquire) != abstractGenerationSum()) {
+        cls->runtimeResolveAbstractMethods();
+    }
 }
 
 void qore_class_private::initializeBuiltin() {
@@ -4602,7 +4660,10 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
     }
 
 #ifdef DEBUG
-    if (!allow_abstract) {
+    // the abstract methods of a published builtin class whose data are not final can change under the lock of the
+    // registry of the data until they are (qore#7702): they are checked once they are final, which is when they
+    // cannot change, so this check reads them without the lock
+    if (!allow_abstract && dataFinal()) {
         // instantiation checks have to be made at parse time
         for (auto& i : ahm) {
             printd(0, "qore_class_private::execConstructor() %s::constructor() abstract error '%s':\n",
@@ -9410,6 +9471,43 @@ DataRegistry& data_registry() {
     return *r;
 }
 
+//! the number of the locks of the registry of the data that the thread holds (0 or 1; qore#7702): a reader of the
+//! abstract methods of a class whose data are not final (qore_class_private::AbstractReadGuard) does not take the
+//! lock again in a thread that holds it (a completion, a resolution)
+thread_local unsigned data_registry_held = 0;
+
+//! records that the thread holds the lock of the registry of the data while it exists; made once the lock is taken
+class DataRegistryHeldMark {
+public:
+    DataRegistryHeldMark() {
+        assert(!data_registry_held);
+        ++data_registry_held;
+    }
+
+    ~DataRegistryHeldMark() {
+        assert(data_registry_held == 1);
+        --data_registry_held;
+    }
+
+    DataRegistryHeldMark(const DataRegistryHeldMark&) = delete;
+    DataRegistryHeldMark& operator=(const DataRegistryHeldMark&) = delete;
+};
+
+//! holds the lock of the registry of the data while it exists, and records it for the thread
+class DataRegistryLock {
+public:
+    explicit DataRegistryLock(DataRegistry& r) : l(r.lck) {
+    }
+
+    DataRegistryLock(const DataRegistryLock&) = delete;
+    DataRegistryLock& operator=(const DataRegistryLock&) = delete;
+
+private:
+    std::lock_guard<std::mutex> l;
+    //! made after the lock is taken, destroyed before it is released
+    DataRegistryHeldMark held;
+};
+
 #ifdef DEBUG
 //! true while the thread completes the data of classes, with the lock of the registry of the data held: no class may
 //! be destroyed then, as its destruction takes that lock
@@ -9418,6 +9516,27 @@ thread_local bool data_completion_active = false;
 //! a test hook called by qore_class_private::completeBuiltinData() after the members of a class are published, with
 //! the lock of the registry of the data held (qore#7701); see qore_dbg_set_member_publish_hook()
 std::atomic<void (*)(const QoreClass*)> member_publish_hook{nullptr};
+
+//! a test hook of the completion of the abstract methods of a published class (qore#7702), called with the class and a
+//! phase: 0 when the copy of its map is complete and 1 when it has replaced the map (both with the lock of the
+//! registry of the data held, before the data of the class are final), 2 when a reader of the map of a class whose
+//! data are not final is about to take the lock (with no lock of the registry held); see
+//! qore_dbg_set_abstract_complete_hook()
+std::atomic<void (*)(const QoreClass*, int)> abstract_complete_hook{nullptr};
+
+//! the number of the abstract variants that a staged resolution found implemented by a parent class but not reached
+//! by a call of the class (qore#7702, case 4)
+std::atomic<int64> abstract_staged_unreached{0};
+
+//! the number of the staged resolutions of a published class whose data are final that resolved variants and left
+//! its map unchanged (qore#7702)
+std::atomic<int64> abstract_staged_refused{0};
+
+void qore_class_abstract_complete_test_hook(const QoreClass* qc, int phase) {
+    if (void (*hook)(const QoreClass*, int) = abstract_complete_hook.load(std::memory_order_acquire)) {
+        hook(qc, phase);
+    }
+}
 
 //! a test hook called by qore_class_private::runtimeGetContextStorageMembers() after the list is built and before it
 //! is cached (qore#7701); see qore_dbg_set_context_storage_hook()
@@ -9464,6 +9583,35 @@ void add_owned_member(QoreMemberMap& map, const char* name, QoreMemberInfo* info
 */
 extern "C" DLLEXPORT void qore_dbg_set_member_publish_hook(void (*hook)(const QoreClass*)) {
     member_publish_hook.store(hook, std::memory_order_release);
+}
+
+//! sets the test hook of the completion of the abstract methods of a published class (qore#7702); debug builds only,
+//! looked up by test modules with dlsym()
+/** In phases 0 and 1 the hook is called with the lock of the registry of the data held: it must not register,
+    complete, copy nor destroy classes, nor resolve abstract methods, nor read the abstract methods of a class whose
+    data are not final, but it can wait for other threads that read them (which call it in phase 2, with no lock of
+    the registry held, before they wait for the lock)
+*/
+extern "C" DLLEXPORT void qore_dbg_set_abstract_complete_hook(void (*hook)(const QoreClass*, int)) {
+    abstract_complete_hook.store(hook, std::memory_order_release);
+}
+
+//! returns the counters of the staged resolutions of the abstract methods of published classes (qore#7702): the number
+//! of the variants implemented by a parent class that a call of the class does not reach, and the number of the
+//! resolutions of a class whose data are final that left its map unchanged; debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT void qore_dbg_abstract_staged_counters(int64* unreached, int64* refused) {
+    *unreached = abstract_staged_unreached.load(std::memory_order_relaxed);
+    *refused = abstract_staged_refused.load(std::memory_order_relaxed);
+}
+
+//! returns the number of the entries of the inheritance list of the method \a mname of \a qc (the method itself
+//! included), or -1 if the class has no such method (qore#7702); debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT int64 qore_dbg_method_ancestor_count(const QoreClass* qc, const char* mname) {
+    const QoreMethod* m = qore_class_private::get(*qc)->findLocalCommittedMethod(mname);
+    if (!m) {
+        return -1;
+    }
+    return static_cast<int64>(qore_method_private::get(*m)->getFunction()->ancestorCount());
 }
 
 //! sets the test hook called by the lookup of the members that a class context has a storage of in an object of a
@@ -9577,7 +9725,7 @@ size_t qore_class_private::dataLinkCount() {
 
 void qore_class_private::assertNoDataLinks() {
     DataRegistry& r = data_registry();
-    std::lock_guard<std::mutex> al(r.lck);
+    DataRegistryLock al(r);
     for (auto& i : r.children) {
         printd(0, "qore_class_private::assertNoDataLinks() '%s' has %d registered subclass(es)\n",
             i.first->name.c_str(), (int)i.second.size());
@@ -9606,7 +9754,7 @@ void qore_class_private::finalizeBuiltinData() {
         }
     }
     DataRegistry& r = data_registry();
-    std::lock_guard<std::mutex> al(r.lck);
+    DataRegistryLock al(r);
     bool linked = false;
     if (scl) {
         // the registration is undone if it fails part of the way: the class then keeps the data that it has
@@ -9661,30 +9809,42 @@ void qore_class_private::completeBuiltinData() {
         // variant that the class has resolved (qore#7702)
         std::vector<qore_class_private*> deferred;
         deferred.swap(abstract_deferred);
-        try {
-            for (qore_class_private* p : deferred) {
-                assert(p->dataFinal());
-                assert(p->initialized);
-                mergeAbstractFrom(*p);
+        if (isReachable()) {
+            // a published class (qore#6422): code in other threads looks up and calls its methods without a lock, so
+            // only its map of abstract methods is changed, as a whole: completed in a copy that replaces it
+            try {
+                completeAbstractStaged(deferred);
+            } catch (...) {
+                // nothing was changed: the merges are made by a later completion
+                abstract_deferred.swap(deferred);
+                throw;
             }
-        } catch (...) {
-            // the merges are made again by a later completion
-            abstract_deferred.swap(deferred);
-            throw;
+        } else {
+            try {
+                for (qore_class_private* p : deferred) {
+                    assert(p->dataFinal());
+                    assert(p->initialized);
+                    mergeAbstractFrom(p->ahm, ahm);
+                }
+            } catch (...) {
+                // the merges are made again by a later completion
+                abstract_deferred.swap(deferred);
+                throw;
+            }
+            // resolved again as the class resolved them: with QoreClass::runtimeResolveAbstractMethods() (the jni
+            // module: a recorded resolution generation), or as finalizeBuiltin() does
+            if (scl) {
+                if (runtimeAbstractResolved()) {
+                    ahm.runtimeInit(*this, scl);
+                } else {
+                    resolveAbstractIntern();
+                }
+            }
         }
         // the abstract variants merged are an input of the resolution of the class (qore#7993): its generation is
         // incremented, so that the sum that a resolution by QoreClass::runtimeResolveAbstractMethods() recorded
         // before no longer matches, for the class and its subclasses
         bumpAbstractGeneration();
-        // resolved again as the class resolved them: with QoreClass::runtimeResolveAbstractMethods() (the jni module:
-        // a recorded resolution generation), or as finalizeBuiltin() does
-        if (scl) {
-            if (runtimeAbstractResolved()) {
-                ahm.runtimeInit(*this, scl);
-            } else {
-                resolveAbstractIntern();
-            }
-        }
     }
 #ifdef DEBUG
     if (void (*hook)(const QoreClass*) = member_publish_hook.load(std::memory_order_acquire)) {
@@ -9692,6 +9852,184 @@ void qore_class_private::completeBuiltinData() {
     }
 #endif
 }
+
+void qore_class_private::completeAbstractStaged(const std::vector<qore_class_private*>& deferred) {
+    assert(data_registry_held);
+    assert(!dataFinal());
+    // the copy of the map, merged and resolved without a change to the class
+    AbstractMethodMap staging;
+    staging.copyFullFrom(ahm);
+    for (qore_class_private* p : deferred) {
+        assert(p->dataFinal());
+        assert(p->initialized);
+        mergeAbstractFrom(p->ahm, staging);
+    }
+    if (scl) {
+        StagedResolution sr = stagedResolveAbstract(staging);
+        if (sr.unreached) {
+            printd(1, "qore_class_private::completeAbstractStaged() '%s': %u abstract variant(s) implemented by a "
+                "parent class that a call of the class does not reach stay pending (qore#7702)\n", name.c_str(),
+                sr.unreached);
+        }
+    }
+#ifdef DEBUG
+    qore_class_abstract_complete_test_hook(cls, 0);
+#endif
+    // no allocation from here on: the readers of the map hold the lock, as the data of the class are not final; the
+    // replaced map is freed with the lock held, when the copy is destroyed
+    ahm.swap(staging);
+#ifdef DEBUG
+    qore_class_abstract_complete_test_hook(cls, 1);
+#endif
+}
+
+void qore_class_private::resolveAbstractStaged() {
+    assert(data_registry_held);
+    if (!scl) {
+        return;
+    }
+    AbstractMethodMap staging;
+    staging.copyFullFrom(ahm);
+#ifdef DEBUG
+    // inside the resolution, with the lock held (see qore_dbg_set_abstract_resolve_hook())
+    qore_class_abstract_resolve_test_hook(cls, 1);
+#endif
+    StagedResolution sr = stagedResolveAbstract(staging);
+    if (!sr.resolved) {
+        // nothing changed: the map is not written
+        return;
+    }
+    if (dataFinal()) {
+        // the map of a class whose data are final is read without the lock (AbstractReadGuard): it is not replaced;
+        // only a change of an ancestor made after the class was published (a method added to a published class)
+        // leads here
+        printd(1, "qore_class_private::resolveAbstractStaged() '%s': %u abstract variant(s) implemented after the "
+            "class was published stay pending (qore#7702)\n", name.c_str(), sr.resolved);
+#ifdef DEBUG
+        abstract_staged_refused.fetch_add(1, std::memory_order_relaxed);
+#endif
+        return;
+    }
+    ahm.swap(staging);
+#ifdef DEBUG
+    qore_class_abstract_resolve_write();
+#endif
+}
+
+qore_class_private::StagedResolution qore_class_private::stagedResolveAbstract(AbstractMethodMap& staging) const {
+    StagedResolution rv;
+    for (amap_t::iterator i = staging.begin(), e = staging.end(); i != e;) {
+        AbstractMethod& am = *i->second;
+        const QoreMethod* own = findLocalCommittedMethod(i->first.c_str());
+        const MethodFunctionBase* of = own ? qore_method_private::get(*own)->getFunction() : nullptr;
+        for (vmap_t::iterator vi = am.vlist.begin(), ve = am.vlist.end(); vi != ve;) {
+            MethodVariantBase* av = vi->second;
+            bool resolved = false;
+            // a concrete variant of the class's own method implements it (case 1)
+            if (of) {
+                MethodVariantBase* ov = of->runtimeHasVariantWithSignature(av, staging.relaxed_match);
+                resolved = ov && !ov->isAbstract();
+            }
+            if (!resolved && scl) {
+                // a concrete variant of a parent class implements it, and a call of the class reaches it (case 3);
+                // a call that reaches another method first would need a method of the class created for it, which
+                // is not done for a published class (case 4)
+                ClassAccess va = Public;
+                MethodVariantBase* v = scl->runtimeMatchNonAbstractVariant(i->first, av, staging.relaxed_match, va);
+                if (v) {
+                    if (runtimeDispatchReaches(i->first.c_str(), v)) {
+                        resolved = true;
+                    } else {
+                        ++rv.unreached;
+#ifdef DEBUG
+                        abstract_staged_unreached.fetch_add(1, std::memory_order_relaxed);
+#endif
+                    }
+                }
+            }
+            if (!resolved) {
+                ++vi;
+                continue;
+            }
+            // the reference of the pending list moves to the saved list, or is released if the saved list has a
+            // variant of the signature already; the insertion is made first, so that a failure leaves it pending
+            if (!am.pending_save.insert(vmap_t::value_type(av->getAbstractSignature(), av)).second) {
+                av->deref();
+            }
+            vi = am.vlist.erase(vi);
+            ++rv.resolved;
+        }
+        // as in AbstractMethodMap::runtimeInit() (issue #2741)
+        if (am.vlist.empty()) {
+            delete i->second;
+            i = staging.erase(i);
+        } else {
+            ++i;
+        }
+    }
+    return rv;
+}
+
+bool qore_class_private::runtimeDispatchReaches(const char* mname, const MethodVariantBase* v) const {
+    const QoreMethod* vm = v->method();
+    if (!vm) {
+        return false;
+    }
+    const QoreFunction* target = qore_method_private::get(*vm)->getFunction();
+    // the method that a call of the name on an object of the class calls: its own, or the first one that the lookup
+    // finds in the parent classes
+    const QoreMethod* m = findLocalCommittedMethod(mname);
+    if (!m && scl) {
+        ClassAccess access = Public;
+        m = scl->runtimeFindCommittedMethod(mname, access, nullptr, false);
+    }
+    if (!m) {
+        return false;
+    }
+    // its variants and those of its inheritance list are those that the call can select
+    const MethodFunctionBase* f = qore_method_private::get(*m)->getFunction();
+    return f == target || f->hasAncestor(target);
+}
+
+int qore_class_private::runtimeCheckInstantiateClassNotFinal(ExceptionSink* xsink) const {
+    // the description is made under the lock, and the exception raised without it
+    QoreStringNode* desc;
+    {
+        AbstractReadGuard g(*this);
+        desc = ahm.checkAbstract(name.c_str());
+    }
+    if (desc) {
+        xsink->raiseException("ABSTRACT-CLASS-ERROR", desc);
+        return -1;
+    }
+    return 0;
+}
+
+bool qore_class_private::AbstractReadGuard::lockRegistry(const qore_class_private& qc) {
+    // a thread that holds the lock (a completion, a resolution) reads the map that it writes itself
+    if (data_registry_held) {
+        return false;
+    }
+#ifdef DEBUG
+    // before a reader takes the lock: no lock of the registry is held (qore_dbg_set_abstract_complete_hook())
+    qore_class_abstract_complete_test_hook(qc.cls, 2);
+#endif
+    data_registry().lck.lock();
+    ++data_registry_held;
+    return true;
+}
+
+void qore_class_private::AbstractReadGuard::unlockRegistry() {
+    assert(data_registry_held == 1);
+    --data_registry_held;
+    data_registry().lck.unlock();
+}
+
+#ifdef DEBUG
+bool qore_data_registry_lock_held() {
+    return data_registry_held != 0;
+}
+#endif
 void qore_class_private::rebuildBuiltinMembers() {
     // the members are built in a map of their own, which readers do not see, and published as a whole
     QoreMemberMap staging;
@@ -9743,7 +10081,7 @@ void qore_class_private::dropDataLinks() {
     // a class is never released while the data of classes are completed (see DataRegistry)
     assert(!data_completion_active);
     DataRegistry& r = data_registry();
-    std::lock_guard<std::mutex> al(r.lck);
+    DataRegistryLock al(r);
     // the subclasses keep the data that they have, as for the ancestry (see dropAncestryLinks())
     auto i = r.children.find(this);
     if (i != r.children.end()) {
@@ -9751,6 +10089,10 @@ void qore_class_private::dropDataLinks() {
         r.children.erase(i);
         for (qore_class_private* c : cl) {
             r.unlinkParent(c, this);
+            // nor do they merge its abstract methods later: the list of the parent classes that they have not merged
+            // must not refer to the class (qore#7702)
+            std::vector<qore_class_private*>& d = c->abstract_deferred;
+            d.erase(std::remove(d.begin(), d.end(), this), d.end());
         }
     }
     data_parent.store(false, std::memory_order_release);
@@ -9759,7 +10101,16 @@ void qore_class_private::dropDataLinks() {
 
 void qore_class_private::relinkCopiedData(const qore_class_private& old) {
     DataRegistry& r = data_registry();
-    std::lock_guard<std::mutex> al(r.lck);
+    DataRegistryLock al(r);
+    // the abstract methods of the class and the parent classes whose abstract methods it has not merged yet are taken
+    // together, under the lock under which the class is completed (qore#7702): the copy constructor did not copy the
+    // map of a class whose data were not final, which another thread can complete meanwhile
+    {
+        AbstractMethodMap tmp(old.ahm);
+        std::vector<qore_class_private*> deferred = old.abstract_deferred;
+        ahm.swap(tmp);
+        abstract_deferred.swap(deferred);
+    }
     // the copy took the members of the class when its data were not final (the caller checked it before it copied
     // them); the members are completed as the class's are, also if the class was completed meanwhile: its parent
     // classes are those of the copy (those of the source Program)
@@ -9767,11 +10118,6 @@ void qore_class_private::relinkCopiedData(const qore_class_private& old) {
         return;
     }
     data_partial = true;
-    // the abstract methods were copied with the class's (in the constructor's initializer list), which must not be
-    // completed meanwhile: the module that creates the classes does not let other threads use a class before it is
-    // complete (qore#7702, qore#7703)
-    std::vector<qore_class_private*> deferred = old.abstract_deferred;
-    abstract_deferred.swap(deferred);
     if (old.runtimeAbstractResolved()) {
         abstract_resolved_gen.store(CopiedResolvedGeneration, std::memory_order_release);
     }
@@ -9854,7 +10200,16 @@ void qore_class_private::parseCheckAbstractNew(const QoreProgramLocation* loc) c
 
 void qore_class_private::parseDoCheckAbstractNew(const QoreProgramLocation* loc) const {
     assert(initialized);
-    ahm.parseCheckAbstractNew(loc, name.c_str());
+    // the map of a builtin class whose data are not final is read under the lock of the registry of the data, and the
+    // exception raised without it (qore#7702)
+    QoreStringNode* desc;
+    {
+        AbstractReadGuard g(*this);
+        desc = ahm.checkAbstract(name.c_str());
+    }
+    if (desc) {
+        parseException(*loc, "ABSTRACT-CLASS-ERROR", desc);
+    }
 }
 
 const QoreMethod* qore_class_private::parseFindNormalMethod(const char* nme, const qore_class_private* class_ctx) {
@@ -13726,11 +14081,13 @@ int qore_class_private::parseInitPartialIntern() {
                 // resolved types are keyed again (qore#7331)
                 ahm.parseResolveSignatures(*this);
 
-                // get parent's abstract method map
-                AbstractMethodMap& mm = (*i)->sclass->priv->ahm;
+                // get parent's abstract method map; that of a builtin parent class whose data are not final can be
+                // completed by another thread: a copy is merged (qore#7702)
+                AbstractMethodMap copy;
+                const AbstractMethodMap& mm = abstractMergeSource(*(*i)->sclass->priv, copy);
 
                 // iterate parent's method map and merge parent changes to our method map
-                for (amap_t::iterator ai = mm.begin(), ae = mm.end(); ai != ae; ++ai) {
+                for (amap_t::const_iterator ai = mm.begin(), ae = mm.end(); ai != ae; ++ai) {
                     amap_t::iterator vi = ahm.find(ai->first);
                     printd(5, "qore_class_private::parseInitPartialIntern() this: %p '%s' checking '%s::%s()' "
                         "found: %d\n", this, name.c_str(), (*i)->sclass->getName(), ai->first.c_str(), vi != ahm.end());
@@ -14798,6 +15155,8 @@ void qore_class_private::runtimeUpdateAbstractAncestors() {
     if (!scl || !ancestor_created_abstract_method(*scl)) {
         return;
     }
+    // the inheritance lists of a published class are read without a lock (qore#7702)
+    assert(!isReachable());
     // as in parseUpdateAbstractAncestors()
     abstract_method_created = true;
     AncestorAccessCache ancestor_access;
@@ -15433,8 +15792,9 @@ void QoreClass::runtimeResolveAbstractMethods() {
         qore_class_abstract_resolve_test_hook(priv->cls, 2);
         al.lock();
     }
+    DataRegistryHeldMark held;
 #else
-    std::lock_guard<std::mutex> al(r.lck);
+    DataRegistryLock al(r);
 #endif
     // the generations that the class is resolved with, taken before it is resolved: a change made meanwhile (a method
     // added in another thread) makes the next call resolve again; checked again: another thread can have resolved the
@@ -15446,6 +15806,18 @@ void QoreClass::runtimeResolveAbstractMethods() {
 #ifdef DEBUG
     AbstractResolveInsideHelper inside;
 #endif
+    // a published class (qore#6422) is resolved in a copy of its map of abstract methods, without a change to its
+    // methods and their inheritance lists, which lookups and calls read without a lock (qore#7702); before it is
+    // published, it is resolved completely, below
+    if (priv->isReachable()) {
+        priv->resolveAbstractStaged();
+        // written only if not set yet: the flag of a published class is read by the parse of the Programs that use it
+        if (!priv->parse_resolve_abstract) {
+            priv->parse_resolve_abstract = true;
+        }
+        priv->abstract_resolved_gen.store(gen, std::memory_order_release);
+        return;
+    }
     // a resolution that fails (std::bad_alloc) leaves the recorded generations as they were: the next call resolves
     // again; AbstractMethodMap::runtimeInit() keeps an abstract variant pending until it is replaced, adds a method
     // that it creates only once it is complete, and leaves the references balanced, but a failure inside

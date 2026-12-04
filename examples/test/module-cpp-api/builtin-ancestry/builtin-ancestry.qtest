@@ -70,6 +70,15 @@ class BuiltinAncestryTest inherits QUnit::Test {
         addTestCase("a member that a later ancestor declares as well", \hiddenMemberTest());
         addTestCase("an import copy retired in the gap", \retiredCopyTest());
         addTestCase("an import copy made while the parent class is completed", \copyAccessorRaceTest());
+        addTestCase("a later abstract method implemented by another parent class of a published subclass",
+            \lateAbstractPublishedTest());
+        addTestCase("a later abstract method implemented by another parent class of an unpublished subclass",
+            \lateAbstractUnpublishedTest());
+        addTestCase("a later abstract method of a published subclass with a method of its own",
+            \lateAbstractLocalTest());
+        addTestCase("the completion of a published subclass resolved before", \abstractStagedIdempotentTest());
+        addTestCase("an import copy made while the abstract methods of the parent class are completed",
+            \copyAbstractRaceTest());
         set_return_value(main());
     }
 
@@ -903,6 +912,126 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
                 # the copy, made while A was completed, reads the member through its accessors
                 assertEq(77, h{cls + "_obj_acc"}, label + " " + cls);
             }
+        }
+    }
+
+    #! B, published in the gap, gets the abstract method m() of the later interface of A when A is complete: the
+    #! completion changes only the map of abstract methods of B, not its methods (qore#7702)
+    lateAbstractPublishedTest() {
+        # J, the first parent class of B, implements m(): a call of m() on an object of B reaches J::m(), so B is not
+        # abstract (case 3)
+        {
+            hash<auto> h = AncestryProbe::lateAbstractCases("reached", True, False);
+            assertEq("", h.b_error);
+            assertFalse(h.b_own_m);
+            assertEq(7, h.b_m);
+            assertTrue(h.b_m_same);
+            if (exists h.b_m_ancestors_same) {
+                assertTrue(h.b_m_ancestors_same);
+            }
+            if (exists h.unreached) {
+                assertEq(0, h.unreached);
+            }
+        }
+        # A is the first parent class: the lookup of m() finds I::m(), which has only the abstract variant, before
+        # J::m(), so a call of m() does not reach J::m() and B stays abstract (case 4, the limit of a published class)
+        {
+            hash<auto> h = AncestryProbe::lateAbstractCases("unreached", True, False);
+            assertEq("ABSTRACT-CLASS-ERROR", h.b_error);
+            assertRegex("\\bm\\(", h.b_desc);
+            assertFalse(h.b_own_m);
+            assertTrue(h.b_m_same);
+            if (exists h.b_m_ancestors_same) {
+                assertTrue(h.b_m_ancestors_same);
+            }
+            if (exists h.unreached) {
+                assertEq(1, h.unreached);
+            }
+            # the call does not reach J::m()
+            assertNeq(7, h.b_m);
+        }
+    }
+
+    #! B, finalized without registration in the gap, is not published when A is complete: it is resolved completely,
+    #! as before qore#7702 was fixed: m() of J implements the abstract method in either order of the parent classes
+    lateAbstractUnpublishedTest() {
+        foreach string shape in ("reached", "unreached") {
+            hash<auto> h = AncestryProbe::lateAbstractCases(shape, False, False);
+            assertEq("", h.b_error, shape);
+            # the resolution creates B::m(), whose inheritance list reaches J::m() whatever the order
+            assertTrue(h.b_own_m, shape);
+            assertEq(7, h.b_m, shape);
+            if (exists h.unreached) {
+                # an unpublished class is not resolved in stages
+                assertEq(0, h.unreached, shape);
+            }
+        }
+    }
+
+    #! B, published in the gap, has an m() of its own (as the jni module adds the inherited default methods of a Java
+    #! class): it implements the later abstract method (case 1); the other later abstract method n() of the
+    #! interface, which nothing implements, makes B abstract (qore#7702)
+    lateAbstractLocalTest() {
+        foreach string shape in ("reached", "unreached") {
+            hash<auto> h = AncestryProbe::lateAbstractCases(shape, True, True);
+            assertEq("ABSTRACT-CLASS-ERROR", h.b_error, shape);
+            assertRegex("\\bn\\(", h.b_desc, shape);
+            assertNRegex("\\bm\\(", h.b_desc, shape);
+            assertTrue(h.b_own_m, shape);
+            assertTrue(h.b_m_same, shape);
+            # the method of B
+            assertEq(-1, h.b_m, shape);
+            if (exists h.unreached) {
+                assertEq(0, h.unreached, shape);
+            }
+        }
+    }
+
+    #! B, published and resolved while A is open, is completed when A is registered, and then resolved again, and
+    #! copies of it are resolved: the completion and the resolutions find the abstract method implemented and change
+    #! nothing of B after the completion (qore#7702)
+    abstractStagedIdempotentTest() {
+        int calls = 5;
+        Program p(PO_NEW_STYLE);
+        *hash<auto> h = AncestryProbe::abstractStagedIdempotent(p, calls);
+        if (!h) {
+            testSkip("the libqore debug functions are only available in debug builds");
+        }
+        # the completion of a published class does not resolve it with the resolution of runtimeResolveAbstractMethods
+        assertEq(0, h.complete_writes);
+        # B is resolved once after the completion (its generation changed), finds nothing to change, and is not resolved
+        # again
+        assertEq(1, h.first_resolutions);
+        assertEq(0, h.first_writes);
+        assertEq(0, h.again_resolutions);
+        assertEq(0, h.again_writes);
+        assertEq(0, h.inside_after);
+        # the methods of B are unchanged: it has no m() of its own; A::m() implements the abstract method
+        assertTrue(h.bv_same);
+        if (exists h.bv_count_same) {
+            assertTrue(h.bv_count_same);
+        }
+        assertFalse(h.b_own_m);
+        assertEq("", h.b_error);
+        assertEq(42, h.b_m);
+    }
+
+    #! B is imported while A gets the later interface I with the abstract method m(): the copy, made while A is
+    #! completed, gets the abstract method as B does (qore#7702)
+    copyAbstractRaceTest() {
+        foreach int point in (1, 2) {
+            string label = sprintf("point %d", point);
+            Program p(PO_NEW_STYLE);
+            *hash<auto> h = AncestryProbe::copyAbstractRace(p, sub (string path) {
+                p.importClass(path, "AbsB");
+            }, point);
+            if (!h) {
+                testSkip("the libqore test hook is only available in debug builds");
+            }
+            assertFalse(h.worker_failed, label);
+            assertTrue(h.a_complete, label);
+            assertEq("ABSTRACT-CLASS-ERROR", h.b_error, label);
+            assertEq("ABSTRACT-CLASS-ERROR", h.copy_error, label);
         }
     }
 
