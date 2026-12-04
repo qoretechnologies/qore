@@ -6,7 +6,9 @@
 # the destructor of an object of the static Program of that module, which runs while the static objects of the process
 # are destroyed (qore#8424).  Each line uses a part of the library whose statics are tested: IR lowering and its
 # validation, the verification of the instructions that make lists and hashes, closure calls and the name of their
-# frames, the arguments of an overridable method bound by name (interned), arithmetic types and type matching.
+# frames, the arguments of an overridable method bound by name (interned), arithmetic types and type matching; and
+# the objects at namespace scope and the function-local statics of the rest of the library (qore#8450): the builtin
+# types and the caches of complex types, the lines of a stream, the text of a system error.
 
 %new-style
 %require-types
@@ -45,5 +47,22 @@ int sub late_run() {
     float f = 1.5;
     total += (v + f).toInt();
     total += foldl $1 + $2, l;
+    # complex types made at run time (the caches of complex types) and the builtin types that they are made of
+    hash<string, list<int>> hl = {"x": l};
+    *softlist<string> sl = "a";
+    list<hash<string, int>> lh = (h,);
+    total += hl.x.size() + sl.size() + lh[0].size();
+    total += (hl.type() == "hash" && sl.type() == "list") ? 1 : 0;
+    # the lines of a stream (the empty line terminator)
+    InputStreamLineIterator it(new BinaryInputStream(binary("a\nbc\n")));
+    while (it.next()) {
+        total += it.getValue().size();
+    }
+    # the text of a system error
+    try {
+        ReadOnlyFile f("/nonexistent-qore-8450/file");
+    } catch (hash<ExceptionInfo> ex) {
+        total += ex.desc ? 1 : 0;
+    }
     return total;
 }

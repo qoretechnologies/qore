@@ -171,16 +171,11 @@ class SandboxTrustedPrivateAccessBase inherits QUnit::Test {
         skipIfLeftOut(prog_list);
     }
 
-    #! returns the qcc of the test
-    private string qccBin() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        return is_file(qcc_bin) ? qcc_bin : "qcc";
-    }
-
     #! compiles a program with qcc; skips the test case if it cannot
     private compile(string src, string exe, string opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         int rc;
-        string out = backquote(sprintf("%s -O%s -o %s %s 2>&1", qccBin(), opt, exe, src), \rc);
+        string out = backquote(sprintf("%s -O%s -o %s %s 2>&1", qcc_bin, opt, exe, src), \rc);
         if (rc || !is_file(exe)) {
             testSkip("qcc is not available or cannot compile " + src + ": " + out);
         }

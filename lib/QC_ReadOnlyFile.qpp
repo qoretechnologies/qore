@@ -211,10 +211,12 @@ const S_ISVTX = S_ISVTX;
     end, such a file with a blocking descriptor returns the end also when a new writer has opened the pipe without
     writing yet; a nonblocking descriptor is read at once instead, and its reads wait for that writer.  A file opened
     after the end does not take it: as on Linux, its reads wait for the writers that the pipe has, and with a
-    nonblocking descriptor, return the end at once when the pipe has none.  On macOS, the end that a reader in another
-    process has read is not seen; a wait for the file's pollable descriptor (an event loop) does not report the end
-    until a read of the file, or \c isDataAvailable(), has taken it; and a read of a nonblocking descriptor that finds
-    no data, made just as the last writer closes the pipe, can make the end unseen by the waits (see
+    nonblocking descriptor, return the end at once when the pipe has none; only a file opened in the moment between
+    the other file's read returning the end and that read noting it takes it (see
+    <a href="https://github.com/qoretechnologies/qore/issues/8473">issue #8473</a>).  On macOS, the end that a reader
+    in another process has read is not seen; a wait for the file's pollable descriptor (an event loop) does not report
+    the end until a read of the file, or \c isDataAvailable(), has taken it; and a read of a nonblocking descriptor
+    that finds no data, made just as the last writer closes the pipe, can make the end unseen by the waits (see
     <a href="https://github.com/qoretechnologies/qore/issues/8453">issue #8453</a>).
 
     @anchor file_close_on_exec

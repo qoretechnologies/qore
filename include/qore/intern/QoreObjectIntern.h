@@ -706,23 +706,36 @@ public:
     //! set when the object's destruction has started; read without the object's locks as status is
     std::atomic<bool> in_destructor;
     bool recursive_ref_found;
-    //! The bits of the object's state as an object for every Program of the process; see ShareShared,
-    //! ShareRegistered and ShareRegisteredPending; the first two are never cleared
-    /** Set before the object is published to other Programs, and read with relaxed ordering on every member write:
-        the member-write paths test the whole byte once, and decide only for an object with a bit set.  Declared with
-        the other flags, in the padding before the next pointer, so that it does not make the object larger: every
-        Qore object has one, and 8 more bytes take it to the next size class of the allocator (16 more bytes for each
-        object; sizeof(qore_object_private) is 520 in an x86_64 Linux release build, with or without this flag).  The
-        flags around it are plain members, not bit-fields, so it is a memory location of its own.
-    */
-    std::atomic<uint8_t> share_state{0};
     //! Set when trusted code marks the object as shared by every Program of the process (qore#6843)
     /** Code that a sandbox governs cannot then change the object's members or delete it, except for the code of a
         class of the object that runs in an update scope for it (see SandboxManager::updateSharedObject()); see
-        checkSharedChange().
+        checkSharedChange().  Set before the object is published to other Programs, and read with relaxed ordering on
+        every member write.
+
+        The byte also holds the bit of an object whose members a data breakpoint of a debugger watches
+        (\c WG_WATCHED, qore#5565), the bit of a constant of the whole process (\c WG_PROCESS_CONSTANT, a copy of
+        process_constant) and the bits of an object that a process-wide registration accepted (\c WG_REGISTERED and
+        \c WG_REGISTERED_PENDING, qore#7882): the member writes test the byte once (\c WG_MEMBER_WRITE, see
+        hasMemberWriteGate()), as they tested the flag of a shared object before, and only when a bit is set do they
+        continue in the out-of-line checkSharedChangeIntern() (or the cold branch of setValueIntern()), so a write of
+        an object with no bit set runs the instructions that it ran before.  See design/debugger-data-breakpoints.md.
+
+        Declared with the other flags, in the padding before the next pointer, so that it does not make the object
+        larger: every Qore object has one, and 8 more bytes take it to the next size class of the allocator (16 more
+        bytes for each object; sizeof(qore_object_private) is 520 in an x86_64 Linux release build, with or without
+        this byte).  The flags around it are plain members, not bit-fields, so it is a memory location of its own.
     */
-    static constexpr uint8_t ShareShared = 1;
-    //! Set when a process-wide registration has accepted the object (qore#7882)
+    std::atomic<uint8_t> write_gate{0};
+
+    //! write_gate: the object is shared by every Program of the process; set once, never cleared (qore#6843)
+    static constexpr uint8_t WG_SHARED = 1;
+    //! write_gate: a data breakpoint watches a member of the object (qore#5565); counted by the registry of the
+    //! watched objects in lib/QoreDataBreakpoint.cpp, which sets and clears it
+    static constexpr uint8_t WG_WATCHED = 2;
+    //! write_gate: the object is a constant of the whole process (a copy of process_constant, qore#6749); set once,
+    //! never cleared
+    static constexpr uint8_t WG_PROCESS_CONSTANT = 4;
+    //! write_gate: a process-wide registration has accepted the object (qore#7882); set once, never cleared
     /** Every registration sets it on every object of its value's graph before the registry publishes the value (see
         qore_check_process_wide_registration_of(): for governed code, the objects are marked after the first walk and
         the value is checked again; a registration of host code marks the graph with no check), and host code that
@@ -730,14 +743,14 @@ public:
         trusted (governed) code, then changes the object only with plain data or with objects that are registered too,
         and adds, replaces or drops no object, code or callback otherwise (see checkRegisteredChange()); a refusal
         raises SANDBOX-REGISTRATION-ERROR.  Code that no sandbox governs is not affected.  It does not mark the object as
-        shared (ShareShared): the shared mark stays the mark that trusted code sets for an object of its own, which
+        shared (WG_SHARED): the shared mark stays the mark that trusted code sets for an object of its own, which
         library code takes as the state of an object that it froze (a data provider type or field), and a graph that
         the host registers can hold an object that governed code created
     */
-    static constexpr uint8_t ShareRegistered = 2;
-    //! Set with ShareRegistered on an object whose contents are still to be read (qore#7882)
+    static constexpr uint8_t WG_REGISTERED = 8;
+    //! write_gate: set with WG_REGISTERED on an object whose contents are still to be read (qore#7882)
     /** The marking walk (QoreRegisteredGraphMarker) sets it with the mark of each object that it finds, before it
-        reads what the object holds, and clears it once it has marked and read the whole graph, so that an object
+        reads what the object holds, and clears it alone once it has marked and read the whole graph, so that an object
         without it ("registered and done") holds only objects that are done too.  It is needed for two cases:
         - another walk that reaches the object while the first one is still running reads it again instead of taking
           it as done, as the first one may still fail;
@@ -745,7 +758,12 @@ public:
           did not read with it (over-marking): the next walk that reaches one of them reads it.
         Code that a sandbox governs cannot change an object with the bit.
     */
-    static constexpr uint8_t ShareRegisteredPending = 4;
+    static constexpr uint8_t WG_REGISTERED_PENDING = 16;
+    //! write_gate: the bits for which a member write leaves its fast path (see hasMemberWriteGate()); a constant of
+    //! the whole process is tested where its members are written (setValueIntern(), the lvalue paths)
+    static constexpr uint8_t WG_MEMBER_WRITE = WG_SHARED | WG_WATCHED | WG_REGISTERED | WG_REGISTERED_PENDING;
+    //! write_gate: the bits of the object's state as an object for every Program of the process (getShareBits())
+    static constexpr uint8_t WG_SHARE_BITS = WG_SHARED | WG_REGISTERED;
 
     QoreObject* obj;
 
@@ -777,25 +795,31 @@ public:
     mutable std::atomic<QoreStringNode*> unique_hash{nullptr};
 
 
-    //! Marks the object as shared by every Program of the process; see ShareShared
+    //! Marks the object as shared by every Program of the process; see write_gate
     DLLLOCAL void setShared() {
-        share_state.fetch_or(ShareShared, std::memory_order_release);
+        write_gate.fetch_or(WG_SHARED, std::memory_order_release);
     }
 
-    //! Returns true if the object is marked as shared by every Program of the process; see ShareShared
+    //! Returns true if the object is marked as shared by every Program of the process; see write_gate
     DLLLOCAL bool isShared() const {
-        return share_state.load(std::memory_order_relaxed) & ShareShared;
+        return write_gate.load(std::memory_order_relaxed) & WG_SHARED;
     }
 
-    //! Returns true if the object is shared or registered: the fast paths that test it, such as the scalar member
-    //! store of compiled code, leave such an object to the checked paths (qore#7882)
+    //! Returns true if the object is shared or registered (qore#7882); a watched object is neither (see
+    //! hasMemberWriteGate() for the test of the member-write fast paths)
     DLLLOCAL bool isSharedOrRegistered() const {
-        return share_state.load(std::memory_order_relaxed);
+        return write_gate.load(std::memory_order_relaxed) & WG_SHARE_BITS;
     }
 
-    //! Marks the object as registered process-wide; see ShareRegistered
+    //! Returns true if a member write must take the checked path: the object is shared, watched or registered; see
+    //! write_gate
+    DLLLOCAL bool hasMemberWriteGate() const {
+        return write_gate.load(std::memory_order_relaxed) & WG_MEMBER_WRITE;
+    }
+
+    //! Marks the object as registered process-wide; see WG_REGISTERED
     DLLLOCAL void setRegistered() {
-        share_state.fetch_or(ShareRegistered, std::memory_order_release);
+        write_gate.fetch_or(WG_REGISTERED, std::memory_order_release);
     }
 
     //! Marks the object as registered and done if it holds nothing that a marking walk reads: no members and no private
@@ -805,24 +829,24 @@ public:
     */
     DLLLOCAL bool markRegisteredIfNothingToRead(bool (*reads)(qore_classid_t));
 
-    //! Returns the ShareShared and ShareRegistered bits of the object (qore#7882)
+    //! Returns the WG_SHARED and WG_REGISTERED bits of the object (qore#7882)
     DLLLOCAL uint8_t getShareBits() const {
-        return share_state.load(std::memory_order_acquire) & (ShareShared | ShareRegistered);
+        return write_gate.load(std::memory_order_acquire) & WG_SHARE_BITS;
     }
 
-    //! Returns true if a process-wide registration accepted the object; see ShareRegistered
+    //! Returns true if a process-wide registration accepted the object; see WG_REGISTERED
     DLLLOCAL bool isRegistered() const {
-        return share_state.load(std::memory_order_acquire) & ShareRegistered;
+        return write_gate.load(std::memory_order_acquire) & WG_REGISTERED;
     }
 
-    //! Marks a registered object as one whose contents are still to be read; see ShareRegisteredPending
+    //! Marks a registered object as one whose contents are still to be read; see WG_REGISTERED_PENDING
     DLLLOCAL void setRegisteredContentsPending() {
-        share_state.fetch_or(ShareRegistered | ShareRegisteredPending, std::memory_order_release);
+        write_gate.fetch_or(WG_REGISTERED | WG_REGISTERED_PENDING, std::memory_order_release);
     }
 
-    //! Clears ShareRegisteredPending once what the object holds was read and marked
+    //! Clears WG_REGISTERED_PENDING once what the object holds was read and marked
     DLLLOCAL void clearRegisteredContentsPending() {
-        share_state.fetch_and(static_cast<uint8_t>(~ShareRegisteredPending), std::memory_order_acq_rel);
+        write_gate.fetch_and(static_cast<uint8_t>(~WG_REGISTERED_PENDING), std::memory_order_acq_rel);
     }
 
     //! Waits until no thread holds the object's write lock, and returns with no lock of it held (qore#7882)
@@ -847,9 +871,9 @@ public:
     //! waited with the lock released (qore#7882)
     DLLLOCAL QoreValue* registeredSlotRebind(const char* key, const QoreHashNode* h, bool& no_memory);
 
-    //! Returns true if the object is registered with what it holds still to be read; see ShareRegisteredPending
+    //! Returns true if the object is registered with what it holds still to be read; see WG_REGISTERED_PENDING
     DLLLOCAL bool isRegisteredContentsPending() const {
-        return share_state.load(std::memory_order_acquire) & ShareRegisteredPending;
+        return write_gate.load(std::memory_order_acquire) & WG_REGISTERED_PENDING;
     }
 
     //! Returns 0 if the calling code may make a change of the kind \a kind to the object, which is registered, or
@@ -874,11 +898,11 @@ public:
     DLLLOCAL int registeredCallerDecision() const;
 
     //! Raises SANDBOX-REGISTRATION-ERROR for a change of code that a sandbox governs of a registered object whose
-    //! contents are still to be read (ShareRegisteredPending; qore#7882)
+    //! contents are still to be read (WG_REGISTERED_PENDING; qore#7882)
     DLLLOCAL void raiseRegisteredPendingError(const char* what, ExceptionSink* xsink) const;
 
     //! For a governed check of the object \a o (this object): if its contents are still to be read
-    //! (ShareRegisteredPending), reads them with a walk that the governed caller's sandbox limits stop; returns 0 if
+    //! (WG_REGISTERED_PENDING), reads them with a walk that the governed caller's sandbox limits stop; returns 0 if
     //! the object is done then, or raises SANDBOX-REGISTRATION-ERROR (with \a what; nothing raised if it is nullptr)
     //! and returns -1 if that walk cannot finish (qore#7882)
     /** Called with no lock held, as the walk waits for the locks of the objects that it reads
@@ -896,7 +920,7 @@ public:
     */
     DLLLOCAL int checkSharedLValueChange(const char* mem, LValueHelper& lvh, ExceptionSink* xsink,
             bool for_remove = false) const {
-        if (!share_state.load(std::memory_order_relaxed)) [[likely]] {
+        if (!(write_gate.load(std::memory_order_relaxed) & WG_MEMBER_WRITE)) [[likely]] {
             return 0;
         }
         return checkSharedLValueChangeIntern(mem, lvh, xsink, for_remove);
@@ -929,7 +953,7 @@ public:
     //! Returns 0 if the calling code can merge the members of another object into the object, 1 if it can and is code
     //! that no sandbox governs merging into a registered object (see mergeImpl()), or raises an exception and returns
     //! -1 (qore#6843, qore#7882)
-    DLLLOCAL QORE_INTERN_NOINLINE int checkObjectMergeChange(ExceptionSink* xsink) const;
+    DLLLOCAL QORE_INTERN_NOINLINE int checkObjectMergeChange(AutoVLock* vl, ExceptionSink* xsink) const;
 
     //! checkSharedLValueChange() for an object marked as shared; a removal (\a for_remove) from a registered object
     //! is refused to code that a sandbox governs
@@ -967,6 +991,37 @@ public:
     DLLLOCAL int bindMemberLValuePrehashedImpl(const char* key, size_t hash, LValueHelper& lvh,
             const qore_class_private* member_class_ctx, const QoreTypeInfo* mti, bool for_remove);
 
+    //! Sets or clears the bit of an object whose members a data breakpoint watches (qore#5565)
+    /** Called only by the registry of the watched objects (lib/QoreDataBreakpoint.cpp), which counts the watches of
+        each object; the bit is atomic, so no lock of the object is taken
+    */
+    DLLLOCAL void setWatched(bool watched) {
+        if (watched) {
+            write_gate.fetch_or(WG_WATCHED, std::memory_order_relaxed);
+        } else {
+            write_gate.fetch_and(static_cast<uint8_t>(~WG_WATCHED), std::memory_order_relaxed);
+        }
+    }
+
+    //! Returns the value of a member of the object for a data breakpoint of a debugger (qore#5565)
+    /** Reads the member in the object's own data with its read lock held; no user code runs (no member gate, no
+        accessor)
+
+        @param member the name of the member
+        @param deleted set to true if the object has been deleted
+
+        @return the value, referenced, or no value
+    */
+    DLLLOCAL QoreValue getMemberValueForDataWatch(const char* member, bool& deleted) const;
+
+    //! Checks whether a member of the object can be watched by a data breakpoint of a debugger (qore#5565)
+    /** A member that the object holds in its own data can be watched; one held in external storage (an accessor or a
+        member gate) or only in the private:internal data of a class cannot
+
+        @return 0 if it can be watched, -1 with \c DATA-BREAKPOINT-ERROR raised if not
+    */
+    DLLLOCAL int checkMemberForDataWatch(const char* member, ExceptionSink* xsink) const;
+
     //! Returns true if the calling thread is running the destructor of the object
     DLLLOCAL bool inDestructorOfThisThread() const {
         return status.load(std::memory_order_acquire) == getDestroyingStatus();
@@ -990,29 +1045,55 @@ public:
         @param mem the member to change, or nullptr if the whole object is deleted or its members are changed together
         @param xsink for the exception
         @param del true if the object is deleted
+        @param vl the lock of the lvalue that writes the member, if any: the write of a member of an object that a
+        data breakpoint watches is noted for the writing thread now, and recorded for the other Programs when the lock
+        is released, after the value is stored (qore#5565)
+        @param pending if not null and \a vl is null, set to the record for the other Programs of the write of a
+        member of an object that a data breakpoint watches, which the caller makes after the value is stored
+        (qore_data_watch_publish_object_write()); with neither, the record is made now
     */
-    DLLLOCAL int checkSharedChange(const char* mem, ExceptionSink* xsink, bool del = false) const {
-        if (!share_state.load(std::memory_order_relaxed)) [[likely]] {
+    DLLLOCAL int checkSharedChange(const char* mem, ExceptionSink* xsink, bool del = false, AutoVLock* vl = nullptr,
+            DataWatchPendingNote* pending = nullptr) const {
+        // one test for all bits: a write of an object that is neither shared, watched nor registered runs the
+        // instructions that it ran before (qore#5565, qore#7882)
+        if (!(write_gate.load(std::memory_order_relaxed) & WG_MEMBER_WRITE)) [[likely]] {
             return 0;
         }
-        return checkSharedChangeIntern(mem, xsink, del);
+        return checkSharedChangeIntern(mem, xsink, del, vl, pending);
     }
 
-    //! checkSharedChange() for an object marked as shared
-    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del) const;
+    //! checkSharedChange() for an object marked as shared or watched by a data breakpoint
+    /** A watched object notes the write for the data breakpoints of the debugger (qore#5565), whose record for the
+        other Programs is made after the value is stored where the caller allows it, then a shared object is checked
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del,
+            AutoVLock* vl, DataWatchPendingNote* pending) const;
 
     //! checkSharedChange() for the removal of member \a mem; returns 1 for trusted (governed) code that removes a
     //! member of a registered object: the removal is then made only if the member's value holds no object or code
     //! (checkRegisteredMemberRemoval(), called with the object's lock held; qore#7882)
-    DLLLOCAL int checkSharedMemberRemoval(const char* mem, ExceptionSink* xsink) const {
-        if (!share_state.load(std::memory_order_relaxed)) [[likely]] {
+    /** \a vl and \a pending: the record of the removal of a member of a watched object for the other Programs, as for
+        checkSharedChange() (qore#5565)
+    */
+    DLLLOCAL int checkSharedMemberRemoval(const char* mem, ExceptionSink* xsink, AutoVLock* vl = nullptr,
+            DataWatchPendingNote* pending = nullptr) const {
+        if (!(write_gate.load(std::memory_order_relaxed) & WG_MEMBER_WRITE)) [[likely]] {
             return 0;
         }
-        return checkSharedMemberRemovalIntern(mem, xsink);
+        return checkSharedMemberRemovalIntern(mem, xsink, vl, pending);
     }
 
-    //! checkSharedMemberRemoval() for an object marked as shared
-    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMemberRemovalIntern(const char* mem, ExceptionSink* xsink) const;
+    //! checkSharedMemberRemoval() for an object with a bit of WG_MEMBER_WRITE set
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMemberRemovalIntern(const char* mem, ExceptionSink* xsink,
+            AutoVLock* vl, DataWatchPendingNote* pending) const;
+
+    //! notes the write of a member of the object, which a data breakpoint watches, for the writing thread, and records
+    //! it for the other Programs with \a vl, through \a pending or now (qore#5565); see checkSharedChange()
+    DLLLOCAL QORE_INTERN_NOINLINE void noteWatchedWrite(AutoVLock* vl, DataWatchPendingNote* pending) const;
+
+    //! the rules of checkSharedChangeIntern() without the note of a watched object: of a registered object
+    //! (qore#7882), then of a shared object (qore#6843); for callers that noted the write already
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedRuleIntern(const char* mem, ExceptionSink* xsink, bool del) const;
 
     //! Returns 0 if trusted (governed) code may remove member \a key of a registered object, whose value is \a ov: it
     //! holds no object or code (plain data); raises SANDBOX-REGISTRATION-ERROR and returns -1 if not; called with the
@@ -1455,6 +1536,22 @@ public:
 
     DLLLOCAL void setValueIntern(const qore_class_private* class_ctx, const char* key, QoreValue val,
             ExceptionSink* xsink);
+
+    //! the store of setValueIntern(), inline in both of its paths
+    /** @param registered the decision for a registered object made before the object's lock (qore#7882): 1 = the
+        change is checked with the lock held, 0 = the graph of the value is marked before the lock, -1 = no registered
+        rule applies (decided again with the lock held)
+    */
+    DLLLOCAL void setValueStoreIntern(const qore_class_private* class_ctx, const char* key, QoreValue val,
+            int registered, ExceptionSink* xsink);
+
+    //! the removal of takeMember(ExceptionSink*, ...) once the member is checked, inline in both of its paths
+    /** @param removal 1 if trusted (governed) code removes a member of a registered object, whose value must then be
+        plain data (see checkSharedMemberRemoval(); qore#7882), else 0
+    */
+    DLLLOCAL QoreValue takeMemberStoreIntern(ExceptionSink* xsink, const char* key, bool keep_system_object,
+            bool for_delete, bool* exists, const qore_class_private* cls, const qore_class_private* member_class_ctx,
+            bool declared, int removal);
 
     DLLLOCAL int checkMemberAccess(const char* mem, const qore_class_private* class_ctx,
             const qore_class_private*& member_class_ctx) const;

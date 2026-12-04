@@ -396,6 +396,8 @@ QORE_TEST_BUILD_DIR=$PWD/build \
 %files -n %{libname}
 %license COPYING.LGPL COPYING.GPL COPYING.MIT README-LICENSE debian/copyright
 %{_libdir}/libqore.so.%{soname}*
+# the install marker that relocated installations are recognized by (qore#8434)
+%{_libdir}/libqore-%{soname}.install
 
 %files stdlib
 %license COPYING.MIT COPYING.LGPL debian/copyright

@@ -53,18 +53,11 @@ class EnumIntConversionTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("EnumIntConversionTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + DirSep + "qcc") ? libqore_dir + DirSep + "qcc"
-                : dirname(qore_bin) + DirSep + "qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
         addTestCase("each execution mode", \testExecModes());
         addTestCase("IR tier", \testIrTier());
@@ -91,7 +84,7 @@ class EnumIntConversionTest inherits QUnit::Test {
         TmpDir tmp("qore-enum-int-conversion-");
         string exe = tmp.path + DirSep + "enum-int-conversion";
         string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s --strip-source -o %s %s 2>&1", libqore_dir,
-            qcc_bin, exe, getWorker()));
+            TestInterpreter::require_qcc_compiler(), exe, getWorker()));
         assertTrue(is_file(exe), "compiled program: " + compile_out);
         # the output on stdout followed by the output on stderr, as of the execution modes, apart from the module
         # loader's warnings and the native compilation trace, which are not output of the program

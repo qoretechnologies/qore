@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - runs throw-alloc-failure.q in child processes of every execution mode and qcc executables
+# test-platform: macos - JIT and AOT code of throw and rethrow statements whose exception cannot be allocated
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class ThrowAllocFailureTest
+
+#! The exception of a throw or rethrow statement that cannot be created for lack of memory is caught by the try blocks
+#! of the statement's own function in every execution mode (qore#8481)
+/** The creation of the exception of a throw statement allocates its call stack, and a rethrow copies the exception
+    with the rethrow added to its call stack; the dbg_fail_allocation() hook (debug builds of the library only) makes
+    the creation of a hash member of the call stack fail with std::bad_alloc.  The AST interpreter raises
+    MEMORY-ALLOCATION-ERROR in place of the exception at the statement (AbstractStatement::exec()), and the try blocks
+    of the function catch it.  Before the fix, the IR interpreter left the function for its caller (its frame's handler
+    of a std::bad_alloc), and native (JIT and qcc) code ended the process, as the runtime helpers of the throw and
+    rethrow statements did not handle the std::bad_alloc.
+
+    throw-alloc-failure.q runs the statements in one and two try blocks, a rethrow with and without arguments, and a
+    throw in a function without a try block, whose caller catches the exception, with the n-th creation of a hash member
+    armed to fail (n = 1000000 does not fail); each function runs twice, the second time as native code in the jit and
+    tiered modes.
+*/
+public class ThrowAllocFailureTest inherits QUnit::Test {
+    public {
+        #! the lines of the output of throw-alloc-failure.q for one run of its functions
+        const Lines = (
+            "throwOneTry n=1: same MEMORY-ALLOCATION-ERROR",
+            "throwOneTry n=2: same MEMORY-ALLOCATION-ERROR",
+            "throwOneTry n=3: same MEMORY-ALLOCATION-ERROR",
+            "throwOneTry n=1000000: same TEST-ERROR",
+            "throwTwoTries n=1: same MEMORY-ALLOCATION-ERROR MEMORY-ALLOCATION-ERROR",
+            "throwTwoTries n=2: same MEMORY-ALLOCATION-ERROR MEMORY-ALLOCATION-ERROR",
+            "throwTwoTries n=3: same MEMORY-ALLOCATION-ERROR MEMORY-ALLOCATION-ERROR",
+            "throwTwoTries n=1000000: same TEST-ERROR TEST-ERROR",
+            "rethrowArgs n=1: same MEMORY-ALLOCATION-ERROR",
+            "rethrowArgs n=2: same MEMORY-ALLOCATION-ERROR",
+            "rethrowArgs n=3: same MEMORY-ALLOCATION-ERROR",
+            "rethrowArgs n=1000000: same NEW-ERROR",
+            "callNoTry n=1: caller MEMORY-ALLOCATION-ERROR",
+            "callNoTry n=2: caller MEMORY-ALLOCATION-ERROR",
+            "callNoTry n=3: caller MEMORY-ALLOCATION-ERROR",
+            "callNoTry n=1000000: caller TEST-ERROR",
+        );
+
+        #! the functions that must be compiled to native code in the jit and tiered modes
+        const NativeFunctions = ("throwOneTry", "throwTwoTries", "rethrowArgs", "throwNoTry", "callNoTry");
+    }
+
+    private {
+        string src = get_script_dir() + "/throw-alloc-failure.q";
+        #! the expected output: the functions run twice
+        string expected;
+        *string dir;
+    }
+
+    constructor() : Test("throw allocation failure", "1.0", \ARGV) {
+        string run = foldl $1 + "\n" + $2, Lines;
+        expected = run + "\n" + run + "\n";
+        foreach string m in (ExecModeHarness::ExecModes) {
+            # a variable of each iteration: the closure keeps it
+            string mode = m;
+            addTestCase("throw allocation failure: " + mode, sub () { checkMode(mode); });
+        }
+        addTestCase("throw allocation failure: qcc", \checkQcc());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    private checkMode(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        # native compilation is synchronous with the harness's environment, so the functions run native code in the
+        # jit and tiered modes
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=%s %s",
+            shellQuote(TestInterpreter::qore_interpreter()), mode, shellQuote(src)));
+        assertEq(0, r.rc, mode + ": exit status: " + r.out);
+        assertEq(expected, r.stdout, mode);
+        assertEq("", r.stderr, mode + ": stderr");
+        if (mode == "jit" || mode == "tiered") {
+            foreach string func in (NativeFunctions) {
+                string prefix = "[BG-JIT] compiled '" + func + "@";
+                list<string> compiled = select r.trace, $1.find(prefix) == 0;
+                assertFalse(compiled.empty(), sprintf("%s: %s() was compiled to native code: %s", mode, func,
+                    r.trace.join("\n")));
+            }
+        } else {
+            assertEq((), r.trace, mode + ": no native code");
+        }
+    }
+
+    private checkQcc() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        string qcc = TestInterpreter::require_qcc_compiler();
+        dir = make_tmp_dir();
+        foreach int opt in ((0, 3)) {
+            string program = sprintf("%s/throw-alloc-failure-O%d", dir, opt);
+            string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc), opt, shellQuote(program),
+                shellQuote(src)));
+            assertTrue(is_file(program), sprintf("-O%d: compiled: %s", opt, output));
+            # the program runs in its default environment; a warning of the module loader on stderr is not its output
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program), NOTHING,
+                "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, sprintf("qcc -O%d: exit status: %s", opt, r.out));
+            assertEq(expected, r.stdout, sprintf("qcc -O%d", opt));
+            assertEq("", r.stderr, sprintf("qcc -O%d: stderr", opt));
+        }
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

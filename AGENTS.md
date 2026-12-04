@@ -175,7 +175,9 @@
   code (`qore/misc/ValgrindSuppressions-*.qtest` checks it); add a library false positive there only with such a
   reproduction.
 - Disable signal handling with `-b` (`--disable-signals`), for example
-  `QORE_PCRE2_NO_JIT=1 valgrind qore -b --exec-mode=ir --enable-debug <test>`.  Qore wakes its signal handling thread
+  `valgrind qore -b --exec-mode=ir --enable-debug <test>` (PCRE2 JIT is disabled automatically under any Valgrind tool;
+  set `QORE_PCRE2_NO_JIT=0` to force PCRE2 JIT on under Valgrind or `QORE_PCRE2_NO_JIT=1` to force the interpreter
+  explicitly).  Qore wakes its signal handling thread
   with `SIGSYS`, and valgrind treats `SIGSYS` as a fault signal: a wake-up that arrives while the signal thread is
   outside a system call is delivered with its default action, and the process dies with "Bad system call" (exit
   code 159; the valgrind log shows "Process terminating with default action of signal 31 (SIGSYS)").  This happens
@@ -195,7 +197,7 @@
   glibc uses `mprotect(PROT_NONE)` guard pages, which valgrind tracks:
   ```
   cc -O2 -o build/valgrind-noguard test/cpp/valgrind-noguard.c
-  QORE_PCRE2_NO_JIT=1 build/valgrind-noguard valgrind qore -b --exec-mode=ir --enable-debug <test>
+  build/valgrind-noguard valgrind qore -b --exec-mode=ir --enable-debug <test>
   ```
 - Run the tests and code that read or write Parquet or Arrow IPC data with the dataframe module with
   `ARROW_DEFAULT_MEMORY_POOL=system` under valgrind: the module allocates every Arrow buffer from Arrow's default
@@ -215,9 +217,9 @@
   once with `--leak-check=no` so that the children's memory errors still show (a forked child that does not exec
   stays under valgrind; only `--child-silent-after-fork=yes` hides its output):
   ```
-  QORE_PCRE2_NO_JIT=1 valgrind --leak-check=full --child-silent-after-fork=yes qore -b --exec-mode=ir \
+  valgrind --leak-check=full --child-silent-after-fork=yes qore -b --exec-mode=ir \
       --enable-debug <test>
-  QORE_PCRE2_NO_JIT=1 valgrind --leak-check=no qore -b --exec-mode=ir --enable-debug <test>
+  valgrind --leak-check=no qore -b --exec-mode=ir --enable-debug <test>
   ```
 
 ## Running Tests Under ThreadSanitizer

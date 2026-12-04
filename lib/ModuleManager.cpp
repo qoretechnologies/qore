@@ -3448,18 +3448,18 @@ void QoreModuleManager::addStandardModulePaths() {
    moduleDirList.addDirList(QoreEnvironmentValue("QORE_MODULE_DIR").c_str());
 
    // append version-specific binary/AOT module directory
-   if (strcmp(MODULE_VER_DIR, USER_MODULE_VER_DIR))
-      moduleDirList.push_back(module_dir_prefix(MODULE_VER_DIR));
+   if (strcmp(qore_module_ver_dir, qore_user_module_ver_dir))
+      moduleDirList.push_back(module_dir_prefix(qore_module_ver_dir));
 
    // append version-specific user module source directory
-   moduleDirList.push_back(module_dir_prefix(USER_MODULE_VER_DIR));
+   moduleDirList.push_back(module_dir_prefix(qore_user_module_ver_dir));
 
    // append qore module directory
-   if (strcmp(MODULE_DIR, USER_MODULE_DIR))
-      moduleDirList.push_back(module_dir_prefix(MODULE_DIR));
+   if (strcmp(qore_module_dir, qore_user_module_dir))
+      moduleDirList.push_back(module_dir_prefix(qore_module_dir));
 
    // append user-module source directory
-   moduleDirList.push_back(module_dir_prefix(USER_MODULE_DIR));
+   moduleDirList.push_back(module_dir_prefix(qore_user_module_dir));
 }
 
 void ModuleManager::addStandardModulePaths() {
@@ -7871,7 +7871,7 @@ static int qore_check_elf_headers(int fd, uint64_t size, QoreString& err, uint32
     if (rc != (ssize_t)sizeof(eh)) {
         return -2;
     }
-    // a file that is not of this machine's byte order or with other sizes of the entries is for dlopen() to refuse
+    // a file with other sizes of the entries is for dlopen() to refuse
     if (eh.e_phnum == 0 || eh.e_phentsize != sizeof(Phdr)) {
         return 0;
     }
@@ -7923,9 +7923,9 @@ static int qore_check_elf_headers(int fd, uint64_t size, QoreString& err, uint32
     regular file (the size and the headers are of the same file), so that the module is refused with an exception, or
     replaced by its source when one can be loaded, as for any other module that cannot be loaded.
 
-    A file that is not an ELF file, or one of another class or byte order, is not checked: dlopen() refuses it.  A
-    file that is changed in place between this check and dlopen() is not protected: that takes write access to the
-    module's directory.
+    A file that is not an ELF file is not checked: dlopen() refuses it.  One of another class or byte order than the
+    process is refused, as not every dynamic loader checks them (musl's does not).  A file that is changed in place
+    between this check and dlopen() is not protected: that takes write access to the module's directory.
 
     The module flags of the module's "Qore" notes (QORE_MODULE_FLAGS_NOTE_TYPE, qore#8402) are read in the same pass.
 
@@ -7958,16 +7958,20 @@ static int qore_check_module_file_segments(const char* path, QoreString& err, ui
 #else
     const unsigned char native_data = QORE_MODFILE_ELFDATA2MSB;
 #endif
-    if (ident[QORE_MODFILE_EI_DATA] != native_data) {
-        return 0;
+    const unsigned char native_class = sizeof(void*) == 8 ? QORE_MODFILE_ELFCLASS64 : QORE_MODFILE_ELFCLASS32;
+    // a file of another class or byte order cannot be loaded in this process: it is refused here, as not every
+    // dynamic loader refuses it (musl's reads the headers of the file as its own class and byte order, and maps it)
+    if (ident[QORE_MODFILE_EI_CLASS] != native_class || ident[QORE_MODFILE_EI_DATA] != native_data) {
+        err.sprintf("the ELF file is of class %u and byte order %u, and this process loads files of class %u and "
+            "byte order %u", (unsigned)ident[QORE_MODFILE_EI_CLASS], (unsigned)ident[QORE_MODFILE_EI_DATA],
+            (unsigned)native_class, (unsigned)native_data);
+        return -1;
     }
     int rc;
-    if (ident[QORE_MODFILE_EI_CLASS] == QORE_MODFILE_ELFCLASS64) {
+    if (native_class == QORE_MODFILE_ELFCLASS64) {
         rc = qore_check_elf_headers<QoreModFileElf64Ehdr, QoreModFileElf64Phdr>(fd, size, err, module_flags);
-    } else if (ident[QORE_MODFILE_EI_CLASS] == QORE_MODFILE_ELFCLASS32) {
-        rc = qore_check_elf_headers<QoreModFileElf32Ehdr, QoreModFileElf32Phdr>(fd, size, err, module_flags);
     } else {
-        return 0;
+        rc = qore_check_elf_headers<QoreModFileElf32Ehdr, QoreModFileElf32Phdr>(fd, size, err, module_flags);
     }
     if (rc == -2) {
         // a read of a regular file failed: it cannot be told that the file is intact, so it is not loaded

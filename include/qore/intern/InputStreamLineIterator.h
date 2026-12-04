@@ -39,6 +39,7 @@
 #include "qore/intern/BufferedStreamReader.h"
 #include "qore/intern/StreamReader.h"
 #include "qore/intern/EncodingConversionInputStream.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 //! A line iterator that reports the end-of-line marker it removed from its current line
 /** A quoted field that continues on the next line is joined with this marker, so the line break in the field is the
@@ -57,8 +58,9 @@ public:
 protected:
     //! the empty marker
     DLLLOCAL static const std::string& noLineTerminator() {
-        static const std::string none;
-        return none;
+        // never destroyed: code run at exit can still read lines (qore#8450)
+        static const QoreNeverDestroyed<std::string> none;
+        return none.value;
     }
 };
 

@@ -262,13 +262,27 @@ set(QORE_CATALOG_DIR ${CMAKE_INSTALL_FULL_DATADIR}/qore/i18n CACHE PATH
 
 # The install destinations of the modules and catalogs, relative to the install prefix where the absolute directories
 # above are below the configured prefix, so that "cmake --install --prefix <dir>" relocates the installation; a
-# directory configured outside the prefix stays absolute (qore#7849).  The absolute directories stay the paths compiled
-# into the library and written to QoreConfig.cmake: a relocated installation runs with QORE_MODULE_DIR and QORE_LIBDIR.
+# directory configured outside the prefix stays absolute (qore#7849).  On Unix, libqore uses these prefix-relative
+# paths to resolve standard module directories from its loaded library location when relocated, while keeping any
+# directory configured outside the prefix absolute (qore#8434).
 include(${CMAKE_SOURCE_DIR}/cmake/QoreInstallRelativeDir.cmake)
+qore_install_relative_dir(QORE_INSTALL_LIBDIR "${CMAKE_INSTALL_FULL_LIBDIR}")
 qore_install_relative_dir(QORE_INSTALL_MODULE_DIR "${MODULE_DIR}")
 qore_install_relative_dir(QORE_INSTALL_MODULE_VER_DIR "${MODULE_VER_DIR}")
+qore_install_relative_dir(QORE_INSTALL_USER_MODULE_DIR "${USER_MODULE_DIR}")
 qore_install_relative_dir(QORE_INSTALL_USER_MODULE_VER_DIR "${USER_MODULE_VER_DIR}")
 qore_install_relative_dir(QORE_CATALOG_INSTALL_DIR "${QORE_CATALOG_DIR}")
+# The install marker (qore#8434): "cmake --install" (and every package built with it) writes it beside the installed
+# libqore; libqore takes the directories of a relocated installation from its location only when the marker beside the
+# real path of the loaded library names this version and library directory (see qore_relocated_dirs.h).  A build tree
+# never has it: the file is generated under another name, in a directory that holds no library, and renamed when it
+# is installed.
+set(QORE_LIBQORE_SOVERSION 20)
+set(QORE_INSTALL_MARKER_NAME "libqore-${QORE_LIBQORE_SOVERSION}.install")
+file(WRITE "${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker.in"
+    "qore-install 1 ${VERSION} ${QORE_INSTALL_LIBDIR}\n")
+configure_file("${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker.in"
+    "${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker" COPYONLY)
 # the install directory of the binary modules of the source tree (the macros of QoreMacros.cmake); an external module
 # gets the absolute one from QoreConfig.cmake
 set(QORE_MODULES_DIR "${QORE_INSTALL_MODULE_DIR}")
@@ -1675,6 +1689,10 @@ cmake_pop_check_state()
 include(CheckIncludeFiles)
 check_include_files("sys/types.h;sys/socket.h;net/if_dl.h" HAVE_NET_IF_DL_H)
 
+# optional Valgrind client-request header for automatic PCRE2 JIT disabling under Valgrind (qore#8475)
+include(CheckIncludeFile)
+check_include_file(valgrind/valgrind.h HAVE_VALGRIND_VALGRIND_H)
+
 # the debug hook dbg_reset_socket() reads the receive window that the peer of a TCP socket last advertised: the
 # tcpi_snd_wnd member of struct tcp_info (Linux) or of struct tcp_connection_info (macOS)
 include(CheckStructHasMember)
@@ -1898,6 +1916,7 @@ set(LIBQORE_CPP_SRC
     lib/WeakListReferenceNode.cpp
     lib/WeakHashReferenceNode.cpp
     lib/QoreProgram.cpp
+    lib/QoreDataBreakpoint.cpp
     lib/QoreProgramHelper.cpp
     lib/ProgramThreadHub.cpp
     lib/QoreNamespace.cpp
@@ -2275,6 +2294,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/ThreadClosureVariableStack.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/ThreadLocalVariableData.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreProgram.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreDataBreakpoint.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreProgramHelper.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/ProgramThreadHub.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreNamespace.cpp\"
@@ -2851,6 +2871,12 @@ target_compile_definitions(libqore PRIVATE MODULE_VER_DIR="${MODULE_VER_DIR}")
 target_compile_definitions(libqore PRIVATE USER_MODULE_DIR="${USER_MODULE_DIR}")
 target_compile_definitions(libqore PRIVATE USER_MODULE_VER_DIR="${USER_MODULE_VER_DIR}")
 target_compile_definitions(libqore PRIVATE QORE_INSTALL_PREFIX="${CMAKE_INSTALL_PREFIX}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_MARKER_NAME="${QORE_INSTALL_MARKER_NAME}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_LIBDIR="${QORE_INSTALL_LIBDIR}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_MODULE_DIR="${QORE_INSTALL_MODULE_DIR}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_MODULE_VER_DIR="${QORE_INSTALL_MODULE_VER_DIR}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_USER_MODULE_DIR="${QORE_INSTALL_USER_MODULE_DIR}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_USER_MODULE_VER_DIR="${QORE_INSTALL_USER_MODULE_VER_DIR}")
 option(ENABLE_ASYNC_IO_TRACE "Enable async I/O controller trace instrumentation" OFF)
 if (ENABLE_ASYNC_IO_TRACE)
     target_compile_definitions(libqore PRIVATE DEBUG_ASYNC_IO)
@@ -3014,13 +3040,13 @@ endif (WIN32 OR MINGW OR MSYS)
 
 set_target_properties(libqore PROPERTIES OUTPUT_NAME qore)
 if (APPLE)
-    set_target_properties(libqore PROPERTIES VERSION 20)
-    set_target_properties(libqore PROPERTIES SOVERSION 20)
+    set_target_properties(libqore PROPERTIES VERSION ${QORE_LIBQORE_SOVERSION})
+    set_target_properties(libqore PROPERTIES SOVERSION ${QORE_LIBQORE_SOVERSION})
     # Keep libqore's install name consistent between build and install to avoid dyld loading duplicates.
     set_target_properties(libqore PROPERTIES INSTALL_NAME_DIR "@rpath")
 else (APPLE)
-    set_target_properties(libqore PROPERTIES VERSION 20.0.0)
-    set_target_properties(libqore PROPERTIES SOVERSION 20)
+    set_target_properties(libqore PROPERTIES VERSION ${QORE_LIBQORE_SOVERSION}.0.0)
+    set_target_properties(libqore PROPERTIES SOVERSION ${QORE_LIBQORE_SOVERSION})
 endif (APPLE)
 
 if (ADDRESS_SANITIZER)
@@ -3970,6 +3996,14 @@ install(TARGETS qore qcc qpp libqore
             COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP}
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
             COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
+# the install marker beside the library (see QORE_INSTALL_MARKER_NAME above; packages ship it with libqore); not on
+# Windows, where the library does not relocate
+if (NOT WIN32)
+    install(FILES ${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            RENAME ${QORE_INSTALL_MARKER_NAME}
+            COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
+endif()
 install(FILES ${QCC_FORMAT_STAMP}
         DESTINATION ${CMAKE_INSTALL_BINDIR}
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})

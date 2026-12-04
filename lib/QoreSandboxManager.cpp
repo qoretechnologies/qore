@@ -4415,8 +4415,8 @@ namespace {
 
 //! The walk that marks the whole graph of a value before host code stores it in a registered object, or registers it
 //! (qore#7882)
-/** The invariant that it keeps: an object counts as registered and done (ShareRegistered without
-    ShareRegisteredPending) only when every object that it holds, directly or not, is marked and done too.  Each
+/** The invariant that it keeps: an object counts as registered and done (WG_REGISTERED without
+    WG_REGISTERED_PENDING) only when every object that it holds, directly or not, is marked and done too.  Each
     object found is marked with the pending bit before what it holds is read (mark-first), so that a change that
     governed code makes to it from then on is checked; its contents are read with its own lock, and every object that
     they hold, through lists, hashes, closures and call references, is marked and read in turn.  An object that is
@@ -6059,7 +6059,7 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
             }
         }
 #endif
-        // the objects are marked first, with their contents still to be read (ShareRegisteredPending), and then the
+        // the objects are marked first, with their contents still to be read (WG_REGISTERED_PENDING), and then the
         // values are checked again: an object that governed code changed after the first walk read it and before the
         // mark was set is seen by the second walk, and once the mark is set every change by governed code is checked,
         // so the second walk is final.  Only the objects that the second walk read and accepted are then done; the
