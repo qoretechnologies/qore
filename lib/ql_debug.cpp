@@ -30627,6 +30627,14 @@ static QoreValue f_dbg_release_data_breakpoint_note_gate(const QoreListNode* par
     return QoreValue();
 }
 
+//! Debug-only: returns the number of records of the writes of watched values for the other Programs made so far in
+//! the process (qore#5565): each write that another Program's data breakpoints may have to compare makes one record;
+//! DEBUG builds only
+static QoreValue f_dbg_data_breakpoint_foreign_records(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_data_watch_foreign_records();
+}
+
 //! Debug-only: stops the next parse of the Program once it has started (issue #6206)
 /** The parse (Program::parse(), Program::parsePending() or Program::parseCommit()) stops after it has been marked
     as in progress, until dbg_release_parse_start_gate() is called; dbg_wait_parse_start_gate() waits until it has
@@ -49983,6 +49991,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_data_breakpoint_note_gate", f_dbg_release_data_breakpoint_note_gate,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_data_breakpoint_foreign_records", f_dbg_data_breakpoint_foreign_records,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_arm_parse_start_gate", f_dbg_arm_parse_start_gate, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", boolTypeInfo, QORE_PARAM_NO_ARG,
         "fail");

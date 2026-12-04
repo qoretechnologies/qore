@@ -165,7 +165,73 @@ sub blocks() {
         b = 6;       # L:block_after
     }
 }
+
+sub set_go(*object o) {
+    go = o;
+}
 ';
+
+#! the code of the library tenant of the merge refused by the sandboxed write rule: the class of the object, whose
+#! private member the subclass of a child tenant writes, and the child tenant, with a sandbox of its own
+const TenantLibSource = "%modern
+public class WTarget {
+    public {
+        int pub = 0;
+    }
+
+    private {
+        int n = 0;
+    }
+}
+
+WTarget sub make_target() {
+    return new WTarget();
+}
+
+Program sub child(string src, Qore::ExecMode mode) {
+    Program b(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+    b.setExecMode(mode);
+    b.setSandboxManager(new SandboxManager());
+    b.parse(src, \"child\");
+    return b;
+}
+";
+
+#! the code of the child tenant: its subclass merges a public and a private member into an object that its sandbox did
+#! not create, held in a global variable (the lvalue holds the variable's lock); the public member is stored, then the
+#! private one is refused with SANDBOX-OBJECT-ACCESS-ERROR (qore#6842)
+const TenantChildSource = "%modern
+our *WTarget gw;
+
+class WSub inherits WTarget {
+    static string merge() {
+        try {
+            gw += {\"pub\": 5, \"n\": 1};
+            return \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+string sub merge(WTarget w) {
+    gw = w;
+    on_exit gw = NOTHING;
+    return WSub::merge();
+}
+";
+
+#! the object of the removals of the members of a watched object
+class SliceTarget {
+    public {
+        auto a = 1;
+        auto b = 2;
+        auto c = 3;
+        auto d = 4;
+        auto e = 5;
+        auto o;
+    }
+}
 
 #! a global variable of the test program that a debugged program imports
 our int imported_g;
@@ -301,6 +367,15 @@ class PlainDebugger inherits DebugProgram {
 
 #! The data breakpoints of the debugger stop the thread that changes a watched value (qore#5565)
 class DataBreakpointTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the code of the tenant whose merge is refused part-way
+        const TenantExecModes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+        };
+    }
+
     private {
         #! the lines of the markers in Code
         hash<string, int> lines;
@@ -336,6 +411,11 @@ class DataBreakpointTest inherits QUnit::Test {
         addTestCase("writing thread stops", \threadTest());
         addTestCase("no lock held while comparing", \compareGateTest());
         addTestCase("a foreign write of a member is recorded after it is stored", \noteGateTest());
+        addTestCase("a foreign removal of members is recorded once", \sliceRecordTest());
+        foreach string mode in (keys TenantExecModes) {
+            addTestCase("a merge refused part-way is recorded after its stores in " + mode,
+                getRefusedMergeTest(mode));
+        }
         addTestCase("invalid targets", \invalidTest());
         addTestCase("access types", \accessTest());
         addTestCase("program deleted or removed with data breakpoints", \lifetimeTest());
@@ -1036,6 +1116,118 @@ class DataBreakpointTest inherits QUnit::Test {
         int wtid = written.get(60000);
         assertEq(wtid, ev[0].hits[0].writer_tid);
         assertEq((), d.dataEvents());
+        # the change is reported once
+        pgm.callFunction("step");
+        assertEq(1, d.foreignEvents().size());
+    }
+
+    #! A removal of the members of a watched object by a writer that cannot be stopped makes one record of the write for
+    #! the other Programs, after the members are removed (qore#5565): also when the lvalue holds the object's own lock
+    #! (the object is a member of itself), where the members are taken one at a time after the lvalue released it
+    sliceRecordTest() {
+        if (!exists_function("dbg_data_breakpoint_foreign_records")) {
+            testSkip("needs a debug build of the library");
+        }
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        SliceTarget t();
+        t.o = t;
+        # the cycle is broken on every path out of the test
+        on_exit remove t.o;
+        pgm.callFunction("set_go", t);
+        on_exit pgm.callFunction("set_go");
+        d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "go", "path": ("a",)});
+        d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "go", "path": ("e",)});
+
+        # the thread of the test's Program, which no debugger debugs, writes as a writer that cannot be stopped
+        int n0 = call_function("dbg_data_breakpoint_foreign_records");
+        hash<auto> h = remove t{"c", "d"};
+        assertEq({"c": 3, "d": 4}, h);
+        assertEq(1, call_function("dbg_data_breakpoint_foreign_records") - n0, "a slice of an object");
+
+        n0 = call_function("dbg_data_breakpoint_foreign_records");
+        h = remove t.o{"a", "b"};
+        assertEq({"a": 1, "b": 2}, h);
+        assertEq(1, call_function("dbg_data_breakpoint_foreign_records") - n0,
+            "a slice of an object whose lock the lvalue holds");
+
+        n0 = call_function("dbg_data_breakpoint_foreign_records");
+        auto v = remove t.o.e;
+        assertEq(5, v);
+        assertEq(1, call_function("dbg_data_breakpoint_foreign_records") - n0,
+            "a member of an object whose lock the lvalue holds");
+
+        # a debugged thread compares the members, which have been removed: each change is reported once
+        pgm.callFunction("step");
+        list<hash<auto>> ev = d.foreignEvents();
+        assertEq(1, ev.size(), sprintf("%y", ev));
+        assertEq(2, ev[0].hits.size(), sprintf("%y", ev));
+        assertEq((1, 5), sort(map $1.old_value, ev[0].hits));
+        assertEq((True, True), (map !exists $1.new_value, ev[0].hits));
+        assertEq((True, True), (map $1.foreign, ev[0].hits));
+        pgm.callFunction("step");
+        assertEq(1, d.foreignEvents().size());
+    }
+
+    #! returns the test of a merge refused part-way in the given execution mode of the tenant's code
+    private code getRefusedMergeTest(string mode) {
+        return sub () { refusedMergeTest(mode); };
+    }
+
+    #! A merge that stores a public member and is then refused for a private one by the sandboxed write rule (qore#6842)
+    #! makes its record of the write for the other Programs after the public member is stored (qore#5565): the checks
+    #! of the sandboxed write rule made before the merge note nothing
+    refusedMergeTest(string mode) {
+        if (!exists_function("dbg_arm_data_breakpoint_note_gate")) {
+            testSkip("needs a debug build of the library");
+        }
+        Program lib(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        lib.setExecMode(TenantExecModes{mode});
+        lib.setSandboxManager(new SandboxManager());
+        lib.parse(TenantLibSource, "lib");
+        Program tenant = lib.callFunction("child", TenantChildSource, TenantExecModes{mode});
+        object w = lib.callFunction("make_target");
+
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+        pgm.callFunction("set_go", w);
+        on_exit pgm.callFunction("set_go");
+        d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "go", "path": ("pub",)});
+
+        call_function("dbg_arm_data_breakpoint_note_gate");
+        Queue done();
+        Counter running(1);
+        # a thread of the tenant, which no debugger debugs: it stops at the gate at its first record of the write
+        background sub () {
+            on_exit running.dec();
+            try {
+                done.push(tenant.callFunction("merge", w));
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        }();
+        # the thread ends on every path out of the test
+        on_exit {
+            call_function("dbg_release_data_breakpoint_note_gate");
+            running.waitForZero(60000);
+        }
+        assertTrue(call_function("dbg_wait_data_breakpoint_note_gate", 60000), "the write reached the gate");
+        # a debugged thread takes the record and compares the member, which has its new value already
+        pgm.callFunction("step");
+        list<hash<auto>> ev = d.foreignEvents();
+        assertEq(1, ev.size(), sprintf("%s: %y", mode, ev));
+        assertEq(0, ev[0].hits[0].old_value);
+        assertEq(5, ev[0].hits[0].new_value);
+        assertTrue(ev[0].hits[0].foreign);
+        call_function("dbg_release_data_breakpoint_note_gate");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", done.get(60000), mode);
+        # the public member was stored before the private one was refused
+        assertEq(5, w.pub, mode);
         # the change is reported once
         pgm.callFunction("step");
         assertEq(1, d.foreignEvents().size());
