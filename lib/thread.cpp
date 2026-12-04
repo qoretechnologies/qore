@@ -2585,6 +2585,9 @@ public:
         // an object that a user TLD destructor above used first registered its release after the cleanups ran
         runExitCleanups();
 
+        // the spare block of the thread's lvalue object-count records (#5578)
+        qore_free_objcount_rec_block();
+
         assert(on_block_exit_list.empty());
         assert(!tpd);
         assert(!trlist->prev);
