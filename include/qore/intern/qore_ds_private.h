@@ -170,8 +170,11 @@ public:
 
     //! returns true if the code may choose the connection target of a datasource now (qore#8320)
     /** False if the code that the record acted for was restricted from the \c DATABASE domain; otherwise, with a
-        raw-policy manager, its current QoreSandboxManager::getRawDatasourcePolicy(), so that a host that changes the
-        policy later is honored in both directions; without one, the value captured when the record was made: true
+        raw-policy manager, read now, so that a host that changes the policy later is honored in both directions: its
+        setting (QoreSandboxManager::getRawDatasourcePolicySetting()), or its effective policy
+        (QoreSandboxManager::getRawDatasourcePolicy()) if the code was restricted from no class of
+        @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS (its parse options and those of the code that it acted for, in
+        the domains of the record: qore#7832); without one, the value captured when the record was made: true
         if no sandbox policy governed the code, otherwise the decision of the walk then (the raw-policy lookup could
         not allocate)
     */

@@ -565,8 +565,17 @@ bool qore_ds_option_setter::allowsRawDatasources() const {
     if (caller_domains.hasAny(QoreParseOptions(QDOM_DATABASE))) {
         return false;
     }
-    // read now, as allowsUncontrolledApis() does
-    return raw_policy ? raw_policy->getRawDatasourcePolicy() : allows_raw;
+    // without a manager: the decision of the walk when the record was made, which applies the restriction classes of
+    // the code as well
+    if (!raw_policy) {
+        return allows_raw;
+    }
+    // read now, as allowsUncontrolledApis() does: the setting, or uncontrolled APIs that the code can use, which reach
+    // any database; code restricted from a restriction class (by its parse options or those of the code that it acts
+    // for) is refused uncontrolled APIs that do not enforce it, so its sandbox's denial holds (qore#7832)
+    return raw_policy->getRawDatasourcePolicySetting()
+        || (!(caller_domains.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)
+            && raw_policy->getRawDatasourcePolicy());
 }
 
 bool qore_ds_option_setter::allowsUncontrolledApis() const {

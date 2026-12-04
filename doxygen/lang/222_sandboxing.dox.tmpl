@@ -980,7 +980,12 @@ authenticate();
     network refuses the uncontrolled APIs that do not enforce that class (see
     @ref uncontrolled-api-restriction-classes), so its raw datasource policy applies; where several sandboxes govern
     the code, uncontrolled APIs allow raw datasources only if every one of them allows uncontrolled APIs and none
-    restricts files or the network.  The confinement of a call
+    restricts files or the network.  Code that its parse options restrict from files, the network or external
+    processes (@ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK",
+    @ref Qore::PO_NO_EXTERNAL_PROCESS "PO_NO_EXTERNAL_PROCESS"), and library code that acts for such code, is refused
+    the uncontrolled APIs that do not enforce the class as well, so the raw datasource policy of its sandbox applies
+    to it; a datasource records these restrictions of the code that chose its target, and its open is refused
+    accordingly whoever opens it.  The confinement of a call
     (@ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()") is not such a
     restriction: the code inside it keeps the raw datasources of its sandbox.
 

@@ -775,7 +775,8 @@ public:
         (Datasource::getConnectChoosers()).  A sandbox that allows uncontrolled APIs and restricts no restriction class
         (neither files nor the network) allows raw datasources effectively (getRawDatasourcePolicy()), as uncontrolled
         APIs reach any database; one that restricts a class refuses the uncontrolled APIs that do not enforce it
-        (qore#7832), so its setting applies.
+        (qore#7832), so its setting applies, as it does for code that its parse options, or those of the code that it
+        acts for, restrict from a class.
 
         @since %Qore 3.0 (qore#8320)
     */
@@ -1218,7 +1219,8 @@ DLLEXPORT bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::P
 //! Returns true if the code running on the current thread may choose the connection target of a datasource
 /** Every sandbox that governs the code, resolved as for qore_sandbox_allows_uncontrolled_apis(), must allow raw
     datasources (QoreSandboxManager::getRawDatasourcePolicySetting()), or the code must be able to use uncontrolled APIs
-    with no restriction class restricted (qore#7832; the confinements of calls are not one, see
+    with no restriction class restricted, by a governing sandbox or by the parse options of the code or of the code
+    that it acts for (qore#7832; the confinements of calls are not one, see
     QoreSandboxManager::getRawDatasourcePolicy()); fails closed as qore_sandbox_allows_uncontrolled_apis() does
 
     @since %Qore 3.0 (qore#8320)

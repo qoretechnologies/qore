@@ -1678,8 +1678,9 @@ DLLLOCAL QoreStringNode* qore_get_caller_temp_dir();
 */
 DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found = nullptr);
 //! returns true if every sandbox that governs the code of the thread allows raw datasources in its setting (qore#8320),
-//! or if the code may use uncontrolled APIs with no restriction class restricted (qore#7832,
-//! qore_thread_sandbox_uncontrolled_api_state()); see qore_thread_sandbox_allows_uncontrolled_apis()
+//! or if the code may use uncontrolled APIs with no restriction class restricted by its sandboxes
+//! (qore_thread_sandbox_uncontrolled_api_state()) or by its parse options and those of the code that it acts for
+//! (qore_get_caller_restricted_domains()) (qore#7832); see qore_thread_sandbox_allows_uncontrolled_apis()
 DLLLOCAL bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found = nullptr);
 
 //! Applies the fail-closed rule of the policy lookup to \a sm, a policy manager (referenced) that a walk resolved

@@ -1577,7 +1577,9 @@ nothing SandboxManager::setUncontrolledApiPolicy(bool allow) [flags=NAMED_ARGS] 
     (\c DATASOURCE-ACCESS-DENIED), and refuses the setters of such code at once.  A sandbox that allows uncontrolled
     APIs (setUncontrolledApiPolicy()) and restricts neither the file system nor the network allows raw datasources
     effectively, as uncontrolled APIs reach any database; one that restricts either refuses the code the uncontrolled
-    APIs that do not enforce that restriction (see @ref uncontrolled-api-restriction-classes), so its setting applies.
+    APIs that do not enforce that restriction (see @ref uncontrolled-api-restriction-classes), so its setting applies,
+    as it does for code that its own parse options (or those of the code that it acts for) restrict from files, the
+    network or external processes.
     When more than one sandbox governs the code, raw datasources are allowed only if every one of them allows them.
     See @ref sandbox_raw_datasources.
 
@@ -4214,7 +4216,8 @@ static bool SandboxManager::isUncontrolledApiAllowed() [flags=RET_VALUE_ONLY] {
 //! Returns @ref Qore::True "True" if the current thread's code may choose the connection target of a datasource
 /** Resolves the sandboxes that govern the code as isUncontrolledApiAllowed() does; raw datasources are allowed if no
     sandbox governs the code, every governing sandbox allows them (setRawDatasourcePolicy()), or the code may use
-    uncontrolled APIs (isUncontrolledApiAllowed()) and no governing sandbox restricts the file system or the network
+    uncontrolled APIs (isUncontrolledApiAllowed()), no governing sandbox restricts the file system or the network, and
+    neither its parse options nor those of the code that it acts for restrict files, the network or external processes
     (see @ref uncontrolled-api-restriction-classes); the confinements of SandboxManager::callWithFilesystemRoot() do
     not count as such a restriction, as the code inside them may still use uncontrolled APIs; and the code is not
     restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" (see isCallerRestricted()).  Library code uses it for an

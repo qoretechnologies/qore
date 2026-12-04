@@ -56,7 +56,11 @@ Gaps that this design closes:
   database through JDBC or Python, so a raw denial would be incoherent where the code can use them: the
   uncontrolled-API rule).  A manager that restricts files or the network refuses the code the uncontrolled APIs that do
   not enforce that class (qore#7832; "Restriction Classes of Uncontrolled APIs" in `222_sandboxing`), so its raw
-  denial holds (fail-closed, decided for qore#7832).  For a composition: the setting of every member, or every member
+  denial holds (fail-closed, decided for qore#7832).  The same holds for code that its parse options, or those of the
+  code that it acts for, restrict from a class (`PO_NO_FILESYSTEM`, `PO_NO_NETWORK`, `PO_NO_EXTERNAL_PROCESS`): the
+  creation-time walk checks `qore_get_caller_restricted_domains()`, and a chooser record decides at open from its
+  `caller_domains` (captured at creation, nothing new) and the live policy: setting, or effective policy if
+  `caller_domains` has no restriction class.  For a composition: the setting of every member, or every member
   allows uncontrolled APIs and none restricts a class; an empty composition denies.  `getConfiguration()` reports the
   stored setting (`raw_datasource_policy`) and the effective one is documented.
 - `static bool isRawDatasourceCreationAllowed()`: whether the calling code may choose a datasource target: every
