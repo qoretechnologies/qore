@@ -23,7 +23,8 @@ class AOTNativeRefSelfTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        # the build's qcc (TestInterpreter: the environment's, the one next to the interpreter, or the PATH's)
+        *string qcc = TestInterpreter::qcc_compiler();
         string source = get_script_dir() + "/AOTNativeRefSelf.qr";
         const Expected = "native-refself: ok\n";
     }
@@ -57,13 +58,17 @@ class AOTNativeRefSelfTest inherits QUnit::Test {
     }
 
     private checkQcc() {
+        if (!qcc) {
+            testSkip("no qcc: none in the environment, next to the interpreter or in the PATH");
+        }
+        string compiler = qcc;
         TmpDir dir("qore-native-refself-");
         foreach string prefix in (("", "QORE_DISABLE_AOT_NATIVE_REFSELF=1 ", "QORE_AOT_EH=1 ",
                 "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {
             bool disabled = prefix.startsWith("QORE_DISABLE_");
             foreach string level in (("-O0", "-O3")) {
                 string executable = dir.path + "/fixture";
-                string ir = run((qcc, level, "--strip-source", "-o", executable, source),
+                string ir = run((compiler, level, "--strip-source", "-o", executable, source),
                     prefix + "QORE_DUMP_IR_AFTER_OPT=1 ");
                 if (level == "-O3") {
                     # the snapshot of a native float or bool local takes no reference, unless disabled; that of an

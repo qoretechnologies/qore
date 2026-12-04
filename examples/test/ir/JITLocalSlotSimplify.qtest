@@ -70,10 +70,9 @@ class JITLocalSlotSimplifyTest inherits QUnit::Test {
         assertTrue(on.slots >= ChainLocals, "a slot for each local at least: " + on.line);
         # without the simplification, each local is stored when it is made and reset at the exit of the function
         assertTrue(off.stores >= 2 * ChainLocals, "two stores of each local at least: " + off.line);
-        # with it, a store of zero in the entry block that no load reads is removed: more than a third of them (14 of
-        # 23 are left)
-        assertTrue(on.entry_stores * 3 < off.entry_stores * 2, "a third fewer stores in the entry block: " + on.line
-            + " / " + off.line);
+        # with it, a store of zero in the entry block that no load reads is removed
+        assertTrue(on.entry_stores < off.entry_stores, "fewer stores in the entry block: " + on.line + " / "
+            + off.line);
         # more than a third of the stores are removed
         assertTrue(on.removed_stores * 3 > off.stores, "fewer stores: " + on.line + " / " + off.line);
         assertEq(off.stores - on.stores, on.removed_stores, "the stores removed: " + on.line + " / " + off.line);

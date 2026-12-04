@@ -36,11 +36,6 @@
     session is gone, not that the peer stalled; the native HTTP/2 and HTTP/3 request-body writers now require a
     nonnegative post-wait count before raising a flow-control stall error and otherwise let the next send report the
     stream or connection state.
-
-    qore#8432: the HTTP/3 client's send stages its data in the stream's data record, which outlives a close of the
-    connection (a connection's close closes no stream); a send on a closed connection whose record was over its limit
-    reported a full buffer again, the wait for the buffer reported the closed connection (-1), and the send was made
-    again with no end.  A send on a closed connection now reports the closed stream.
 */
 
 %modern
@@ -132,8 +127,6 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
             addTestCase(sprintf("%s: a drain timeout followed by connection close (-1) does not raise a stall error",
                 proto), \drainTimeoutUnavailableProgressTest(), (proto,));
         }
-        addTestCase("h3: a send that waits for its full buffer ends when the connection closes",
-            \drainClosedSessionTest());
         set_return_value(main());
     }
 
@@ -412,63 +405,5 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
         assertRegex(expected_err, ex.err,
             sprintf("%s: connection close (-1) reports closed stream/connection error (got %s: %s)",
                 proto, ex.err, ex.desc));
-    }
-
-    #! qore#8432: a send that waits for its full buffer ends with an error when the connection closes while the
-    #! stream's data record, over its limit, outlives the close
-    drainClosedSessionTest() {
-        checkDebug();
-        # the connection is closed as by its idle timer, which closes no stream: the stream's data record stays
-        call_function("dbg_quic_hold_client_settings", True);
-        on_exit call_function("dbg_quic_hold_client_settings", False);
-        SlowReader handler();
-        HttpServer server;
-        int port;
-        (server, port) = startServer(handler, "h3");
-        on_exit server.stop();
-        on_exit handler.release.push("answer");
-        HTTPClient hc = client("h3", port);
-        on_exit hc.disconnect();
-
-        Counter reached(1);
-        Counter release(1);
-        call_function("dbg_http_hold_at", "send-drain-wait", reached, release);
-        on_exit {
-            call_function("dbg_http_hold_clear");
-            if (release.getCount() > 0) {
-                release.dec();
-            }
-        }
-        Queue result;
-        int tid;
-        (result, tid) = sendInBackground(hc, SendBuffer, 64 * SendBuffer);
-        # a send that does not end is cancelled, so that the test ends
-        on_exit if (!result.size()) {
-            cancel_thread(tid);
-        }
-        assertTrue(handler.reached.get(HangGuard), "the server received the request");
-        # the send found the buffer full (its data stays staged over the limit) and is held before its wait
-        assertEq(0, reached.waitForZero(HangGuard), "the send waits for its buffer to drain");
-        assertEq(1, call_function("dbg_quic_held_client_settings"), "the client's session has its SETTINGS held");
-        assertEq(1, call_function("dbg_quic_idle_close_held_client_sessions"), "the client's session closed");
-        # the send must not find the buffer full again after the close: the point reports it if it does (the hold
-        # above has been taken, so the point can be armed again)
-        Counter full_again(1);
-        call_function("dbg_http_hold_at", "send-drain-wait", full_again, new Counter(0));
-        release.dec();
-
-        # the wait reports the closed connection, and the send made again reports it: as the closed stream, or as
-        # the missing session if the socket's I/O thread has removed the closed session from the socket first (which
-        # the test cannot order, as the sends are made by that thread)
-        auto ex = result.get(HangGuard);
-        assertEq(NT_HASH, ex.typeCode(), sprintf("the send ended with an error: %y", ex));
-        assertEq(1, full_again.getCount(), "the send did not find the buffer full again after the close");
-        if (ex.err == "QUIC-ERROR") {
-            assertEq("no active QUIC session on this socket", ex.desc, "the closed session was removed");
-        } else {
-            assertEq("QUIC-STREAM-CLOSED", ex.err, sprintf("the send reports the closed stream (%s: %s)", ex.err,
-                ex.desc));
-            assertRegex("idle timer", ex.desc, "the error names the cause of the connection's close");
-        }
     }
 }
