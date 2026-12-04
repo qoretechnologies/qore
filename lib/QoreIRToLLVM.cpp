@@ -29824,6 +29824,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 call_name = "qore_rt_call_fast";
                             }
                         }
+                        // a call of 1 to LIST_PAD arguments takes a spare argument list without testing their
+                        // number (qore#8056)
+                        if (call_name == std::string_view("qore_rt_call_function_direct") && nargs > 0
+                                && nargs <= LIST_PAD) {
+                            call_name = "qore_rt_call_function_direct_small";
+                        }
 
                         // the call of a call that gives nothing
                         auto emit_plain_direct_call = [&]() -> llvm::Value* {
@@ -34020,6 +34026,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     if (uvb && uvb->isStaticallyFastCallEligible()) {
                         call_name = "qore_rt_call_fast";
                     }
+                }
+                // a call of 1 to LIST_PAD arguments takes a spare argument list without testing their number
+                // (qore#8056)
+                if (call_name == std::string_view("qore_rt_call_function_direct") && nargs > 0 && nargs <= LIST_PAD) {
+                    call_name = "qore_rt_call_function_direct_small";
                 }
 
                 // the call of a call that gives nothing

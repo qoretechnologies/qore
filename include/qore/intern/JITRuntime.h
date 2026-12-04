@@ -2722,6 +2722,11 @@ uint64_t qore_rt_call_direct_aot_consume_args(QoreAOTContext* ctx, int32_t slot,
 uint64_t qore_rt_call_function_direct(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
     QoreProgram* pgm, uint64_t* args, int nargs, ExceptionSink* xsink);
 
+//! qore_rt_call_function_direct() for a call of 1 to LIST_PAD arguments, which the JIT emits when it knows the number:
+//! the call takes one of the thread's spare argument lists without testing it (qore#8056)
+uint64_t qore_rt_call_function_direct_small(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+    QoreProgram* pgm, uint64_t* args, int nargs, ExceptionSink* xsink);
+
 //! Calls a resolved function after prepending a pseudo-call base to its pre-evaluated arguments.
 //! Used when a synthetic global-function optimization must fall back to the original call semantics.
 uint64_t qore_rt_call_function_with_base(const QoreFunction* func,

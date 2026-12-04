@@ -8067,24 +8067,30 @@ void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
 }
 
 // documented in qore_thread_intern.h
-QoreListNode* thread_take_call_args(size_t nargs) {
+QoreListNode* thread_take_call_args_small() {
     ThreadData* td = thread_data.get();
-    if (nargs <= LIST_PAD) [[likely]] {
-        if (QoreListNode* args = td->takeSpareImplicitArgv()) {
-            qore_list_private::prepareReuse(*args);
-            return args;
-        }
-        // held until it is returned: the reservation below can fail with std::bad_alloc
-        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
-        qore_list_private* p = qore_list_private::get(**args);
-        p->implicit_argv = true;
-        // the storage that a spare list keeps (LIST_PAD + 1 entries, see qore_list_private::releaseForReuse(); the
-        // storage of one entry and its padding): a call of up to LIST_PAD arguments reserves no more, so that its list
-        // goes back to the spare lists
-        p->reserve(1);
-        assert(p->allocated == LIST_PAD + 1);
-        return args.release();
+    if (QoreListNode* args = td->takeSpareImplicitArgv()) {
+        qore_list_private::prepareReuse(*args);
+        return args;
     }
+    // held until it is returned: the reservation below can fail with std::bad_alloc
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
+    qore_list_private* p = qore_list_private::get(**args);
+    p->implicit_argv = true;
+    // the storage that a spare list keeps (LIST_PAD + 1 entries, see qore_list_private::releaseForReuse(); the storage
+    // of one entry and its padding): a call of up to LIST_PAD arguments reserves no more, so that its list goes back to
+    // the spare lists
+    p->reserve(1);
+    assert(p->allocated == LIST_PAD + 1);
+    return args.release();
+}
+
+// documented in qore_thread_intern.h
+QoreListNode* thread_take_call_args(size_t nargs) {
+    if (nargs <= LIST_PAD) [[likely]] {
+        return thread_take_call_args_small();
+    }
+    ThreadData* td = thread_data.get();
     // a call of more arguments than a small spare list holds takes the larger spare list, whose storage is kept up to
     // QORE_THREAD_CALL_ARGS_LARGE_MAX entries
     if (QoreListNode* args = td->takeSpareCallArgsLarge()) {

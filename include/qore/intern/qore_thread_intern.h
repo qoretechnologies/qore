@@ -5241,6 +5241,10 @@ DLLLOCAL void thread_implicit_loop_end(QoreImplicitLoopContext& ctx);
 */
 DLLLOCAL QoreListNode* thread_take_call_args(size_t nargs);
 
+//! thread_take_call_args() for a call of 1 to LIST_PAD arguments, whose code knows that it has so many (the JIT's
+//! direct calls, qore#8056): one of the thread's spare implicit argument lists, or a new list of that storage
+DLLLOCAL QoreListNode* thread_take_call_args_small();
+
 //! Releases the argument list of a call taken with thread_take_call_args() when the call has returned
 /** The values are released in their order, as the release of the list releases them.  A list that the thread holds
     alone (the code that was called kept no reference to <tt>$argv</tt>) is kept empty as a spare list instead of being

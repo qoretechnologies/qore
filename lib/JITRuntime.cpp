@@ -15153,6 +15153,9 @@ extern "C" DLLEXPORT uint64_t qore_fast_abs(uint64_t arg_bits, ExceptionSink* xs
 
 // --- Direct function call (resolved at parse time, skips AST round-trip) ---
 
+//! \a SmallArgs: the call has 1 to LIST_PAD arguments, which its code knows (the _small helpers): it takes one of the
+//! thread's spare implicit argument lists without testing their number (qore#8056)
+template <bool SmallArgs = false>
 static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
         uint64_t* args, uint64_t** arg_cleanups, int nargs,
@@ -15177,8 +15180,10 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
     // (e.g., hash<string, bool> -> hash<auto>) from arguments in untyped lists,
     // breaking function overload resolution; the list is one of the thread's spare argument lists, which goes back to
     // them when the call has returned if the called code kept no reference to it (qore#8056)
-    QoreCallArgsHolder arg_list(nargs > 0 ? thread_take_call_args(nargs) : nullptr, xsink);
-    if (nargs > 0) {
+    assert(!SmallArgs || (nargs > 0 && nargs <= LIST_PAD));
+    QoreCallArgsHolder arg_list(SmallArgs ? thread_take_call_args_small()
+        : (nargs > 0 ? thread_take_call_args(nargs) : nullptr), xsink);
+    if (SmallArgs || nargs > 0) {
         qore_list_private* priv = qore_list_private::get(**arg_list);
         priv->reserve(nargs);
         for (int i = 0; i < nargs; ++i) {
@@ -15236,6 +15241,26 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_consume_args(const Qo
         return qore_rt_call_function_direct(func, variant, pgm, args, nargs, xsink);
     }
     return qore_rt_call_function_direct_impl(func, variant, pgm, args, arg_cleanups, nargs, xsink);
+}
+
+//! qore_rt_call_function_direct() for a call of 1 to LIST_PAD arguments: the JIT emits it when it knows the number
+//! (qore#8056), so that the call takes a spare argument list without testing it
+extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_small(const QoreFunction* func,
+        const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
+        uint64_t* args, int nargs, ExceptionSink* xsink) {
+    return qore_rt_call_function_direct_impl<true>(func, variant, pgm, args, nullptr, nargs, xsink);
+}
+
+//! qore_rt_call_function_direct_consume_args() for a call of 1 to LIST_PAD arguments (see
+//! qore_rt_call_function_direct_small())
+extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_small_consume_args(const QoreFunction* func,
+        const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
+    // no array: the slots of reads through references that the call gives hold nothing (issue #6262)
+    if (!arg_cleanups) {
+        return qore_rt_call_function_direct_small(func, variant, pgm, args, nargs, xsink);
+    }
+    return qore_rt_call_function_direct_impl<true>(func, variant, pgm, args, arg_cleanups, nargs, xsink);
 }
 
 //! qore_rt_call_function_direct_with_inst() for a call that gives the references of its temporary arguments to the
