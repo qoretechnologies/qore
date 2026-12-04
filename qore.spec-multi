@@ -238,7 +238,8 @@ BuildArch: noarch
 Requires: %{name} = %{version}-%{release}
 
 %description debug-tools
-The remote debugger, debugger server and Visual Studio Code debug adapter.
+The remote debugger, debugger server, Visual Studio Code debug adapter and the
+MCP debugging server for coding agents (qdbg-mcp).
 
 %if %{with docs}
 %package doc
@@ -443,9 +444,11 @@ QORE_TEST_BUILD_DIR=$PWD/build \
 %{_bindir}/qdbg-server
 %{_bindir}/qdbg-remote
 %{_bindir}/qdbg-vsc-adapter
+%{_bindir}/qdbg-mcp
 %{_mandir}/man1/qdbg-server.1*
 %{_mandir}/man1/qdbg-remote.1*
 %{_mandir}/man1/qdbg-vsc-adapter.1*
+%{_mandir}/man1/qdbg-mcp.1*
 
 %if %{with docs}
 %files doc
