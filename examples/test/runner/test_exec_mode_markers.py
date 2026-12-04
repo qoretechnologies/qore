@@ -268,6 +268,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   standard streams are /dev/null, as the calls redirect and reopen the standard streams of the process
         # - stdio-std-descriptor-sandbox (#8347): its checks run in child interpreters that set their own --exec-mode,
         #   started with a standard descriptor closed
+        # - stdio-std-descriptor-refill (#8347): its checks run in child interpreters that set their own --exec-mode,
+        #   which close standard descriptors before a sandbox is activated
         # - short-string-native-access (#7038): its probes run in child processes that set their own --exec-mode and
         #   as qcc executables
         # - short-string-access of the dataframe, i18n, logger_bin and tokenizer modules (#7062): their probes run in
@@ -358,6 +360,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/security/stdio-sandbox-change.qtest",
                                  "examples/test/qore/security/stdio-redirect-sandbox.qtest",
                                  "examples/test/qore/security/stdio-std-descriptor-sandbox.qtest",
+                                 "examples/test/qore/security/stdio-std-descriptor-refill.qtest",
                                  "examples/test/qore/classes/FtpClient/FtpPortAcceptUnreferenced.qtest",
                                  "examples/test/qore/functions/user-functional-domains/library-registry-origin.qtest",
                                  "examples/test/qore/lists/broken-list-range-past-end.qtest",

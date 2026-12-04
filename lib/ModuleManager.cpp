@@ -5308,7 +5308,9 @@ static void inherit_module_sandbox_manager(QoreProgram& module_pgm, QoreProgram*
     if (!sm && sandboxed_caller) {
         sm = qore_caller_sandbox_ref();
     }
-    module_pgm.setSandboxManager(sm);
+    // the manager of a module's Program is that of code that is sandboxed already, whose activation reopened the
+    // closed standard descriptors (QoreProgram::setSandboxManager(); qore#8347)
+    qore_program_private::get(module_pgm)->setOwnSandboxManager(sm, false, false);
     // a module that a sandboxed Program without a manager of its own (one that sandboxed code created), or a
     // sandboxed caller, chose is sandboxed as well; its code is governed by the sandbox of its callers
     if (sandboxed_caller || qore_program_is_sandboxed(parent_pgm)) {

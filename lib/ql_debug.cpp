@@ -29862,6 +29862,63 @@ static QoreValue f_dbg_sandbox_deny_all_fail_set_manager(const QoreListNode* par
     return rv.release();
 }
 
+//! Makes the reopening of a closed standard descriptor on the null device fail in this thread while it is in scope
+//! (qore#8347)
+class DbgStandardRefillFailHelper {
+public:
+    DLLLOCAL DbgStandardRefillFailHelper() : old(qore_dbg_set_standard_refill_fails(true)) {
+    }
+
+    DLLLOCAL ~DbgStandardRefillFailHelper() {
+        qore_dbg_set_standard_refill_fails(old);
+    }
+
+    DbgStandardRefillFailHelper(const DbgStandardRefillFailHelper&) = delete;
+    DbgStandardRefillFailHelper& operator=(const DbgStandardRefillFailHelper&) = delete;
+
+private:
+    bool old;
+};
+
+//! Calls \a call while the reopening of a closed standard descriptor on the null device fails in this thread
+//! (qore#8347)
+static QoreValue f_dbg_standard_refill_fail(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    DbgStandardRefillFailHelper fail;
+    return call->invoke(nullptr, xsink);
+}
+
+//! Gives a new Program a sandbox manager with the C++ API while the reopening of a closed standard descriptor on the
+//! null device fails (qore#8347)
+/** Returns a hash with \c threw (std::system_error was thrown), \c error (its error code, or 0) and \c sandboxed
+    (qore_program_is_sandboxed() of the Program afterwards); the failure is only seen while a standard descriptor is
+    closed
+*/
+static QoreValue f_dbg_standard_refill_fail_set_manager(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the Program is released however the function ends
+    auto pgm_deleter = [xsink](QoreProgram* p) {
+        p->waitForTerminationAndDeref(xsink);
+    };
+    std::unique_ptr<QoreProgram, decltype(pgm_deleter)> pgm(
+        new QoreProgram(QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS)), pgm_deleter);
+    ReferenceHolder<QoreSandboxManager> sm(new QoreSandboxManager, xsink);
+    bool threw = false;
+    int error = 0;
+    try {
+        DbgStandardRefillFailHelper fail;
+        pgm->setSandboxManager(*sm);
+    } catch (const std::system_error& e) {
+        threw = true;
+        error = e.code().value();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("threw", threw, xsink);
+    rv->setKeyValue("error", error, xsink);
+    rv->setKeyValue("sandboxed", qore_program_is_sandboxed(pgm.get()), xsink);
+    return rv.release();
+}
+
 //! Calls \a call while the policy managers of \a pgm cannot be referenced on the thread (issue #8133)
 /** A Program that a policy governs always has its managers; this simulates managers that are set but cannot be
     referenced, which every policy lookup that visits the Program (also as a caller of the code that runs) must treat
@@ -49833,6 +49890,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_deny_all_fail", f_dbg_sandbox_deny_all_fail, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_sandbox_deny_all_fail_set_manager", f_dbg_sandbox_deny_all_fail_set_manager,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_standard_refill_fail", f_dbg_standard_refill_fail, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_standard_refill_fail_set_manager", f_dbg_standard_refill_fail_set_manager,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
     // refused (its policy cannot be resolved) can still describe a capture of its sandbox

@@ -28,6 +28,7 @@
 #include <qore/OutputStream.h>
 #include <qore/QoreColumnarResult.h>
 #include <qore/QoreSandboxManager.h>
+#include <qore/QoreSocketObject.h>
 #include <qore/QoreTypeSafeReferenceHelper.h>
 #include <qore/QoreColumnarResult.h>
 
@@ -1595,6 +1596,26 @@ hash<auto> cpp_api_fd_write_and_close(int fd, string path, string data, *int ref
     rv->setKeyValue("written", written, xsink);
     rv->setKeyValue("close_rc", close_rc, xsink);
     return rv.release();
+}
+
+//! returns the descriptor of a Socket object (QoreSocketObject::getPollableDescriptor()), which Qore code cannot get
+/** Lets tests check the number of the descriptor that a socket was given
+
+    @param sock a Socket object
+
+    @return the descriptor of the socket, or -1 if it is not open
+
+    @throw OBJECT-INCOMPATIBLE \a sock is not a Socket object
+*/
+int cpp_api_socket_descriptor(object sock) [dom=NETWORK] {
+    // raises an exception if it returns nullptr
+    ReferenceHolder<QoreSocketObject> s(static_cast<QoreSocketObject*>(sock->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!s) {
+        assert(*xsink);
+        return QoreValue();
+    }
+    return s->getPollableDescriptor();
 }
 
 //! returns whether the dynamic linker finds a symbol in the objects loaded into the process
