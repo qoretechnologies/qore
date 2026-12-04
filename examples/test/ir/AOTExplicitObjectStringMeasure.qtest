@@ -30,12 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc"
-        : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string root = tmp.path + "/explicit-object-string-measure";
 mkdir(root);
@@ -70,64 +65,6 @@ hot_file.close();
 string hot_ast = ExecModeHarness::run(sprintf(
     "LD_LIBRARY_PATH=%s %s --exec-mode=ast %s",
     libqore_dir, qore_bin, hot_source));
-string hot_enabled_compile = backquote(sprintf(
-    "LD_LIBRARY_PATH=%s %s -O3 --strip-source -o %s %s 2>&1",
-    libqore_dir, qcc_bin, hot_enabled, hot_source));
-string hot_fusion_disabled_compile = backquote(sprintf(
-    "LD_LIBRARY_PATH=%s"
-        + " QORE_DISABLE_AOT_OBJECT_INT_STRING_MEASURE_FUSION=1"
-        + " %s -O3 --strip-source -o %s %s 2>&1",
-    libqore_dir, qcc_bin, hot_fusion_disabled, hot_source));
-string hot_facts_disabled_compile = backquote(sprintf(
-    "LD_LIBRARY_PATH=%s"
-        + " QORE_DISABLE_IR_DIRECT_DOT_CALL_FACT_PRESERVATION=1"
-        + " %s -O3 --strip-source -o %s %s 2>&1",
-    libqore_dir, qcc_bin, hot_facts_disabled, hot_source));
-if (!is_file(hot_enabled) || !is_file(hot_fusion_disabled)
-        || !is_file(hot_facts_disabled)) {
-    printf("compile failed:\nenabled:\n%sfusion disabled:\n%s"
-        + "facts disabled:\n%s", hot_enabled_compile,
-        hot_fusion_disabled_compile, hot_facts_disabled_compile);
-    test_exit(2);
-}
-
-string hot_enabled_output = run_executable(sprintf(
-    "LD_LIBRARY_PATH=%s %s", libqore_dir, hot_enabled));
-string hot_fusion_disabled_output = run_executable(sprintf(
-    "LD_LIBRARY_PATH=%s %s", libqore_dir, hot_fusion_disabled));
-string hot_facts_disabled_output = run_executable(sprintf(
-    "LD_LIBRARY_PATH=%s %s", libqore_dir, hot_facts_disabled));
-if (hot_enabled_output != hot_ast
-        || hot_fusion_disabled_output != hot_ast
-        || hot_facts_disabled_output != hot_ast) {
-    printf("hot output mismatch:\nast:\n%senabled:\n%s"
-        + "fusion disabled:\n%sfacts disabled:\n%s",
-        hot_ast, hot_enabled_output, hot_fusion_disabled_output,
-        hot_facts_disabled_output);
-    test_exit(2);
-}
-
-string hot_enabled_undefined =
-    backquote(sprintf("nm -u %s 2>&1", hot_enabled));
-string hot_fusion_disabled_undefined =
-    backquote(sprintf("nm -u %s 2>&1", hot_fusion_disabled));
-string hot_facts_disabled_undefined =
-    backquote(sprintf("nm -u %s 2>&1", hot_facts_disabled));
-if (hot_enabled_undefined !~ /qore_rt_check_valid_object_call_receiver/
-        || hot_enabled_undefined !~ /qore_rt_int_to_string_measure/
-        || hot_enabled_undefined =~ /qore_rt_dot_eval_object_method_direct_aot/
-        || hot_fusion_disabled_undefined
-            !~ /qore_rt_dot_eval_object_method_direct_aot/
-        || hot_fusion_disabled_undefined =~ /qore_rt_int_to_string_measure/
-        || hot_facts_disabled_undefined
-            !~ /qore_rt_dot_eval_object_method_direct_aot/
-        || hot_facts_disabled_undefined =~ /qore_rt_int_to_string_measure/) {
-    printf("unexpected lowering:\nenabled:\n%sfusion disabled:\n%s"
-        + "facts disabled:\n%s", hot_enabled_undefined,
-        hot_fusion_disabled_undefined, hot_facts_disabled_undefined);
-    test_exit(2);
-}
-
 string safety_source = root + "/safety.qr";
 string safety_enabled = root + "/safety-enabled";
 string safety_disabled = root + "/safety-disabled";
@@ -206,6 +143,68 @@ foreach string mode in (("ir", "tiered", "jit")) {
             mode, safety_ast, output);
         test_exit(2);
     }
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
+string hot_enabled_compile = backquote(sprintf(
+    "LD_LIBRARY_PATH=%s %s -O3 --strip-source -o %s %s 2>&1",
+    libqore_dir, qcc_bin, hot_enabled, hot_source));
+string hot_fusion_disabled_compile = backquote(sprintf(
+    "LD_LIBRARY_PATH=%s"
+        + " QORE_DISABLE_AOT_OBJECT_INT_STRING_MEASURE_FUSION=1"
+        + " %s -O3 --strip-source -o %s %s 2>&1",
+    libqore_dir, qcc_bin, hot_fusion_disabled, hot_source));
+string hot_facts_disabled_compile = backquote(sprintf(
+    "LD_LIBRARY_PATH=%s"
+        + " QORE_DISABLE_IR_DIRECT_DOT_CALL_FACT_PRESERVATION=1"
+        + " %s -O3 --strip-source -o %s %s 2>&1",
+    libqore_dir, qcc_bin, hot_facts_disabled, hot_source));
+if (!is_file(hot_enabled) || !is_file(hot_fusion_disabled)
+        || !is_file(hot_facts_disabled)) {
+    printf("compile failed:\nenabled:\n%sfusion disabled:\n%s"
+        + "facts disabled:\n%s", hot_enabled_compile,
+        hot_fusion_disabled_compile, hot_facts_disabled_compile);
+    test_exit(2);
+}
+
+string hot_enabled_output = run_executable(sprintf(
+    "LD_LIBRARY_PATH=%s %s", libqore_dir, hot_enabled));
+string hot_fusion_disabled_output = run_executable(sprintf(
+    "LD_LIBRARY_PATH=%s %s", libqore_dir, hot_fusion_disabled));
+string hot_facts_disabled_output = run_executable(sprintf(
+    "LD_LIBRARY_PATH=%s %s", libqore_dir, hot_facts_disabled));
+if (hot_enabled_output != hot_ast
+        || hot_fusion_disabled_output != hot_ast
+        || hot_facts_disabled_output != hot_ast) {
+    printf("hot output mismatch:\nast:\n%senabled:\n%s"
+        + "fusion disabled:\n%sfacts disabled:\n%s",
+        hot_ast, hot_enabled_output, hot_fusion_disabled_output,
+        hot_facts_disabled_output);
+    test_exit(2);
+}
+
+string hot_enabled_undefined =
+    backquote(sprintf("nm -u %s 2>&1", hot_enabled));
+string hot_fusion_disabled_undefined =
+    backquote(sprintf("nm -u %s 2>&1", hot_fusion_disabled));
+string hot_facts_disabled_undefined =
+    backquote(sprintf("nm -u %s 2>&1", hot_facts_disabled));
+if (hot_enabled_undefined !~ /qore_rt_check_valid_object_call_receiver/
+        || hot_enabled_undefined !~ /qore_rt_int_to_string_measure/
+        || hot_enabled_undefined =~ /qore_rt_dot_eval_object_method_direct_aot/
+        || hot_fusion_disabled_undefined
+            !~ /qore_rt_dot_eval_object_method_direct_aot/
+        || hot_fusion_disabled_undefined =~ /qore_rt_int_to_string_measure/
+        || hot_facts_disabled_undefined
+            !~ /qore_rt_dot_eval_object_method_direct_aot/
+        || hot_facts_disabled_undefined =~ /qore_rt_int_to_string_measure/) {
+    printf("unexpected lowering:\nenabled:\n%sfusion disabled:\n%s"
+        + "facts disabled:\n%s", hot_enabled_undefined,
+        hot_fusion_disabled_undefined, hot_facts_disabled_undefined);
+    test_exit(2);
 }
 
 string safety_enabled_compile = backquote(sprintf(

@@ -31,7 +31,6 @@ class AOTOverrideInliningTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string fixture;
 
         #! the fixture's output
@@ -142,8 +141,6 @@ printf(\"%d %d %d %d %d %d\\n\", before, c1 - c0, attached, c2 - c1, after, c3 -
     constructor() : QUnit::Test("AOT override inlining", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
         fixture = get_script_dir() + "/aot-method-dispatch/AOTOverrideInlining.qr";
         addTestCase("results in every mode", \modes());
         addTestCase("guards in the generated code and results of qcc executables", \executables());
@@ -170,6 +167,7 @@ printf(\"%d %d %d %d %d %d\\n\", before, c1 - c0, attached, c2 - c1, after, c3 -
     #! compiles a source with qcc and returns the LLVM IR that it dumps
     private string compile(string flags, string exe, string source, string prefix = "") {
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s%s QORE_DUMP_LLVM_IR=1 %s %s -o %s %s 2>&1", prefix, env(),
             quote(qcc_bin), flags, quote(exe), quote(source)), \rc);
         assertEq(0, rc, "qcc " + flags + ": " + out);
@@ -348,6 +346,7 @@ printf(\"%d %d %d %d %d %d\\n\", before, c1 - c0, attached, c2 - c1, after, c3 -
         string mod_dir = tmp.path + "/mod";
         mkdir(mod_dir);
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s %s -m --from-objects --context=%s -o %s %s 2>&1", env(), quote(qcc_bin),
             quote(dir), quote(mod_dir + "/" + name + ".qmod"), (map quote($1), objs).join(" ")), \rc);
         assertEq(0, rc, "module from objects: " + out);

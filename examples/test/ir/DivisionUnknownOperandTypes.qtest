@@ -28,17 +28,11 @@ class DivisionUnknownOperandTypesTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("DivisionUnknownOperandTypesTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
         addTestCase("all execution modes agree", \testExecutionModes());
         addTestCase("AOT agrees", \testAot());
@@ -107,15 +101,12 @@ main();
     }
 
     testAot() {
-        if (!is_file(qcc_bin) && !backquote("command -v " + qcc_bin + " 2>/dev/null || true").val()) {
-            testSkip("qcc is not available");
-        }
 
         TmpDir tmp("qore-division-unknown-operand-types-aot-");
         string source = writeSource(tmp.path);
         string exe = tmp.path + "/division-unknown-operand-types";
 
-        string compile = run(sprintf("%s -O3 -o %s %s", qcc_bin, exe, source));
+        string compile = run(sprintf("%s -O3 -o %s %s", TestInterpreter::require_qcc_compiler(), exe, source));
         assertTrue(is_file(exe), "qcc compiled the test program: " + compile);
         assertEq(ExpectedOutput, run(exe), "aot");
     }

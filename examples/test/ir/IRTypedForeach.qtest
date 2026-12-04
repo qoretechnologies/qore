@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string code = "%modern
 
@@ -499,11 +495,12 @@ string sub runAot(bool disabled, string arg, bool virtual_disabled = False) {
     string exe = tmp.path + "/typed-foreach"
         + (disabled ? "-disabled" : "")
         + (virtual_disabled ? "-virtual-disabled" : "");
+    int compile_rc;
     string compile_out = backquote(sprintf("%s%sLD_LIBRARY_PATH=%s %s -O3 -o %s %s 2>&1",
         disabled ? "QORE_DISABLE_IR_TYPED_FOREACH=1 " : "",
         virtual_disabled ? "QORE_DISABLE_IR_FOREACH_VIRTUAL_ELEMENT=1 " : "",
-        libqore_dir, qcc_bin, exe, script_path));
-    if (!is_file(exe)) {
+        libqore_dir, qcc_bin, exe, script_path), \compile_rc);
+    if (compile_rc || !is_file(exe)) {
         printf("AOT compile failed:\n%s", compile_out);
         test_exit(2);
     }
@@ -531,14 +528,19 @@ foreach string mode in (("ir", "tiered", "jit")) {
     }
 }
 
-string aot = runAot(False, "");
-string virtual_disabled_aot = runAot(False, "", True);
-string disabled_aot = runAot(True, "basic");
-if (aot != expected || virtual_disabled_aot != expected
-        || disabled_aot != basic_expected) {
-    printf("AOT mismatch\nexpected:\n%sAOT:\n%svirtual-disabled AOT:\n%sdisabled AOT:\n%s",
-        expected, aot, virtual_disabled_aot, disabled_aot);
-    test_exit(2);
+
+if (qcc_bin) {
+    string aot = runAot(False, "");
+    string virtual_disabled_aot = runAot(False, "", True);
+    string disabled_aot = runAot(True, "basic");
+    if (aot != expected || virtual_disabled_aot != expected
+            || disabled_aot != basic_expected) {
+        printf("AOT mismatch\nexpected:\n%sAOT:\n%svirtual-disabled AOT:\n%sdisabled AOT:\n%s",
+            expected, aot, virtual_disabled_aot, disabled_aot);
+        test_exit(2);
+    }
+} else {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
 }
 
 foreach string sparse_test in (("sparse-int", "sparse-float", "sparse-bool", "sparse-string")) {
@@ -548,6 +550,9 @@ foreach string sparse_test in (("sparse-int", "sparse-float", "sparse-bool", "sp
             printf("missing sparse-list error in %s/%s:\n%s", mode, sparse_test, actual);
             test_exit(2);
         }
+    }
+    if (!qcc_bin) {
+        continue;
     }
     string sparse_aot = runAot(False, sparse_test);
     if (sparse_aot !~ /RUNTIME-TYPE-ERROR/) {

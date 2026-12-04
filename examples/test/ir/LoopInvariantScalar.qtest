@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string sub scriptCode() {
     return "%modern
@@ -214,7 +210,6 @@ checkOutput("ast", "0:407000:7028000:0:450000:0:0:20:2400:1125:100:50:407500:351
 foreach string mode in (("ir", "tiered", "jit")) {
     checkOutput(mode, ast, runMode(script_path, mode));
 }
-checkOutput("aot", ast, runAot(script_path));
 
 string stats = ExecModeHarness::run(sprintf("QORE_IR_OPT_STATS=1 LD_LIBRARY_PATH=%s %s -b --exec-mode=ir %s",
     libqore_dir, qore_bin, script_path));
@@ -225,3 +220,9 @@ if (stats !~ /IR-OPT: invariantShift:.*hoisted=[2-9]/
     printf("missing scalar LICM selection:\n%s", stats);
     test_exit(2);
 }
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
+checkOutput("aot", ast, runAot(script_path));

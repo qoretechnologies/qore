@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string root = tmp.path + "/assigned-hash-guard";
 mkdir(root);
@@ -81,6 +77,24 @@ string env = sprintf(
     libqore_dir);
 string enabled_exe = root + "/enabled";
 string disabled_exe = root + "/disabled";
+# the qore runs that the executables' output is compared with run the same way
+string ast = run_executable(sprintf("%s %s %s", env, qore_bin, source_path));
+string jit = run_executable(sprintf("%s %s --exec-mode=jit %s",
+    env, qore_bin, source_path));
+string jit_disabled = run_executable(sprintf(
+    "%s QORE_DISABLE_IR_ASSIGNED_HASH_GUARD_ELISION=1"
+        " %s --exec-mode=jit %s",
+    env, qore_bin, source_path));
+if (!ast || ast !~ /:True:True\n$/
+        || jit != ast || jit_disabled != ast) {
+    printf("execution mismatch:\nAST:\n%sJIT:\n%sJIT disabled:\n%s", ast, jit, jit_disabled);
+    test_exit(2);
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 string enabled_compile = backquote(sprintf(
     "%s QORE_IR_OPT_STATS=1 %s -O3 --strip-source -o %s %s 2>&1",
     env, qcc_bin, enabled_exe, source_path));
@@ -103,19 +117,9 @@ if (enabled_compile
     test_exit(2);
 }
 
-# the qore runs that the executables' output is compared with run the same way
-string ast = run_executable(sprintf("%s %s %s", env, qore_bin, source_path));
-string jit = run_executable(sprintf("%s %s --exec-mode=jit %s",
-    env, qore_bin, source_path));
-string jit_disabled = run_executable(sprintf(
-    "%s QORE_DISABLE_IR_ASSIGNED_HASH_GUARD_ELISION=1"
-        " %s --exec-mode=jit %s",
-    env, qore_bin, source_path));
 string enabled = run_executable(sprintf("%s %s", env, enabled_exe));
 string disabled = run_executable(sprintf("%s %s", env, disabled_exe));
-if (!ast || ast !~ /:True:True\n$/
-        || jit != ast || jit_disabled != ast
-        || enabled != ast || disabled != ast) {
+if (enabled != ast || disabled != ast) {
     printf("execution mismatch:\nAST:\n%sJIT:\n%sJIT disabled:\n%s"
         "AOT:\n%sAOT disabled:\n%s",
         ast, jit, jit_disabled, enabled, disabled);
