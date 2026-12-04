@@ -215,16 +215,41 @@ class Base64StreamTest inherits QUnit::Test {
     }
 
     edgeTest() {
-        # a NUL character ends the data where a group starts, and is a premature end inside a group
+        # an embedded NUL byte is an invalid base64/base64url character anywhere in the input (qore#8446)
+        binary nul_only = <00>;
         binary nul_start = binary("QUJD") + <00> + binary("QUJD");
+        binary nul_end = binary("QUJD") + <00>;
+        binary nul_after1 = binary("Q") + <00> + binary("UJD");
         binary nul_inside = binary("QU") + <00> + binary("JD");
+        binary nul_after3 = binary("QUJ") + <00> + binary("D");
         binary url_nul = binary("QQ") + <00> + binary("garbage");
+        binary url_nul3 = binary("QUI") + <00> + binary("garbage");
+        foreach binary b in ((nul_only, nul_start, nul_end, nul_after1, nul_inside, nul_after3, url_nul, url_nul3)) {
+            string s = b.toString();
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64 character",
+                \parse_base64_string(), s);
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64 character",
+                \parse_base64_string_to_string(), s);
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64-url character according to RFC-4648",
+                \parse_base64_url_string(), s);
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64-url character according to RFC-4648",
+                \parse_base64_url_string_to_string(), s);
+        }
         foreach int chunk in ((1, 2, 3, 100)) {
-            assertEq(binary("ABC"), writeThrough(get_base64_decoder(), nul_start, chunk), "NUL at a group start");
-            assertThrows("BASE64-PARSE-ERROR", "premature end of base64 string at string byte offset 2",
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64 character",
+                \writeThrough(), (get_base64_decoder(), nul_only, chunk));
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64 character",
+                \writeThrough(), (get_base64_decoder(), nul_start, chunk));
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64 character",
+                \writeThrough(), (get_base64_decoder(), nul_end, chunk));
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64 character",
                 \writeThrough(), (get_base64_decoder(), nul_inside, chunk));
-            # base64url data ends after the second character of a group, also at a NUL character
-            assertEq(binary("A"), writeThrough(get_base64_url_decoder(), url_nul, chunk), "base64url NUL");
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64-url character according to RFC-4648",
+                \writeThrough(), (get_base64_url_decoder(), nul_start, chunk));
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64-url character according to RFC-4648",
+                \writeThrough(), (get_base64_url_decoder(), url_nul, chunk));
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64-url character according to RFC-4648",
+                \writeThrough(), (get_base64_url_decoder(), url_nul3, chunk));
             # base64url data that ends with a line break after the second or third character (qore#8164)
             assertEq(binary("A"), writeThrough(get_base64_url_decoder(), binary("QQ\r\n"), chunk));
             assertEq(binary("AB"), writeThrough(get_base64_url_decoder(), binary("QUI\n"), chunk));

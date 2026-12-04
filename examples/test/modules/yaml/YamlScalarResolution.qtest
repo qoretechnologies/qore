@@ -26,6 +26,7 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         addTestCase("core schema parsing", \testCoreSchema());
         addTestCase("timestamp fractional precision", \testTimestampFraction());
         addTestCase("bounded duration and timestamp parse errors", \testBoundedDateAndDurationErrors());
+        addTestCase("binary embedded NUL rejection", \testBinaryEmbeddedNul());
         set_return_value(main());
     }
 
@@ -490,5 +491,20 @@ class YamlScalarResolutionTest inherits QUnit::Test {
                 oct_ex.desc, "long oct desc");
             assertEq(-1, oct_ex.desc.find(strmul("7", 64)), "long oct does not leak past 64 bytes");
         }
+    }
+
+    testBinaryEmbeddedNul() {
+        # !!binary must reject embedded NUL bytes anywhere in the base64 payload (qore#8446)
+        foreach string yaml in ((
+            "v: !!binary \"QUJD\\0QUJD\"\n",
+            "v: !!binary \"QUJD\\0\"\n",
+            "v: !!binary \"\\0\"\n",
+            "v: !!binary \"QU\\0JD\"\n",
+        )) {
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64 character",
+                \parse_yaml(), yaml);
+        }
+        # valid !!binary still decodes normally
+        assertScalar("!!binary \"QUJD\"", binary("ABC"));
     }
 }
