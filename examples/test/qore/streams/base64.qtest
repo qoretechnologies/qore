@@ -245,7 +245,11 @@ class Base64StreamTest inherits QUnit::Test {
             assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64 character",
                 \writeThrough(), (get_base64_decoder(), nul_inside, chunk));
             assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64-url character according to RFC-4648",
+                \writeThrough(), (get_base64_url_decoder(), nul_only, chunk));
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64-url character according to RFC-4648",
                 \writeThrough(), (get_base64_url_decoder(), nul_start, chunk));
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64-url character according to RFC-4648",
+                \writeThrough(), (get_base64_url_decoder(), nul_end, chunk));
             assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64-url character according to RFC-4648",
                 \writeThrough(), (get_base64_url_decoder(), url_nul, chunk));
             assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64-url character according to RFC-4648",
