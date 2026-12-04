@@ -363,9 +363,16 @@ struct qore_qf_private {
             if (special_file && !owned_special) {
                 rc = -1;
             } else {
+                int old_fd = fd;
                 rc = detach ? 0 : ::close(fd);
                 is_open = false;
                 fd = -1;
+#ifdef DARWIN
+                // a read waiting for the descriptor without the lock checks the file again (qore#8413)
+                qore_fifo_descriptor_closed(old_fd);
+#else
+                (void)old_fd;
+#endif
                 dropDescriptionShare();
                 do_close_event_unlocked();
             }
@@ -524,6 +531,10 @@ struct qore_qf_private {
         int rc = dup2(file.fd, fd);
         // the descriptor may refer to another kind of file now, also after an error (dup2() may have closed it)
         resetReadWait();
+#ifdef DARWIN
+        // a read waiting for the descriptor without the lock checks the file again (qore#8413)
+        qore_fifo_descriptor_closed(fd);
+#endif
         if (rc == -1) {
             xsink->raiseErrnoException("FILE-REDIRECT-ERROR", errno, "error in dup2()");
             return -1;
@@ -766,7 +777,11 @@ struct qore_qf_private {
 #endif
 #ifdef DEBUG
         if (timeout_ms) {
-            qore_dbg_fd_wait(fd);
+            if (read) {
+                qore_dbg_file_read_wait(fd);
+            } else {
+                qore_dbg_fd_wait(fd);
+            }
         }
 #endif
         // the wait ends at once when the thread is cancelled or its Program is interrupted; EINTR is handled by
@@ -810,7 +825,7 @@ struct qore_qf_private {
             // the registration ends with the wait, also with an exception
             QoreFifoWaitHelper wait_helper(wrc == QORE_FIFO_WAIT_REGISTERED);
 #ifdef DEBUG
-            qore_dbg_fd_wait(fd);
+            qore_dbg_file_read_wait(fd);
 #endif
             pollfd fds[2] = {{fd, POLLIN, 0}, {notify_fd, POLLIN, 0}};
             int wait_ms = timeout_ms;
@@ -839,12 +854,19 @@ struct qore_qf_private {
             if (fds[0].revents) {
                 return 1;
             }
-            // signalled: a read of another File of the pipe has returned its end
+            // signalled: the file was closed, or a read of another File of the pipe has returned its end
+            if (!is_open) {
+                // the descriptor's number can belong to another file now
+                xsink->raiseErrnoException("FILE-READ-ERROR", EBADF, "the file was closed while File::%s() waited "
+                    "for data", mname);
+                return -1;
+            }
             adoptFifoEndRead();
             if (fifo_end_read) {
                 return QF_POLL_FIFO_END;
             }
-            // the end was not recorded after this descriptor was set: wait again for the rest of the timeout
+            // the end was not recorded after this descriptor was set, or the descriptor was replaced: wait again for
+            // the rest of the timeout
         }
     }
 
@@ -1060,6 +1082,8 @@ struct qore_qf_private {
         } else if (!rc && limit && !fifo_end_read && qore_fd_poll_misses_hangup(fd)) {
             fifo_end_read = true;
             qore_fifo_end_read_set(fd);
+            // the read returned the end: the other Files of the pipe that were open take it (qore#8413)
+            qore_fifo_pipe_end_read_record(fd);
         }
 #else
         (void)rc;
