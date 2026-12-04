@@ -1023,6 +1023,42 @@ static QoreValue f_dbg_environment_lookups(const QoreListNode* params, RuntimeCo
     return static_cast<int64>(qore_env_lookup_count.load(std::memory_order_relaxed));
 }
 
+#ifdef DEBUG
+namespace {
+//! The record of an lvalue path allocated and released by a thread_local destructor, which runs after the thread's
+//! data was deleted (#5578)
+class DbgLateObjCountRelease {
+public:
+    ~DbgLateObjCountRelease() {
+        if (list) {
+            qore_dbg_objcount_rec_release(list);
+            // an empty list: its release runs no code
+            ExceptionSink xsink;
+            list->deref(&xsink);
+        }
+    }
+
+    QoreListNode* list = nullptr;
+};
+
+thread_local DbgLateObjCountRelease dbg_late_objcount_release;
+}
+
+//! Debug-only (#5578): allocates and releases the record of an lvalue path after freeing the thread's spare block, as
+//! when the thread's data is deleted, and returns true if the thread kept the block; also arms the same for a
+//! thread_local destructor of the thread, which runs after its data was deleted
+static QoreValue f_dbg_objcount_rec_late_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
+    qore_free_objcount_rec_block();
+    bool kept = qore_dbg_objcount_rec_release(*l);
+    if (!dbg_late_objcount_release.list) {
+        dbg_late_objcount_release.list = l.release();
+    }
+    return kept;
+}
+#endif
+
 //! Returns the number of private data lookups of objects that raised an exception so far, as for a deleted object or
 //! one of another class (qore#8116)
 static QoreValue f_dbg_object_raised_private_data_lookups(const QoreListNode* params, RuntimeConfig& rc,
@@ -46315,6 +46351,10 @@ void init_debug_functions(QoreNamespace& qns) {
         "found_dir", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "found_rel");
     qns.addBuiltinVariant("dbg_environment_lookups", f_dbg_environment_lookups, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+#ifdef DEBUG
+    qns.addBuiltinVariant("dbg_objcount_rec_late_release", f_dbg_objcount_rec_late_release, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
+#endif
     qns.addBuiltinVariant("dbg_object_raised_private_data_lookups", f_dbg_object_raised_private_data_lookups,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_stack_guard_gap", f_dbg_stack_guard_gap, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

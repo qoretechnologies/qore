@@ -687,10 +687,27 @@ struct ObjCountRec {
 };
 
 //! The current thread's spare block for one ObjCountRec (#5578): see ObjCountRecAllocator
+/** nullptr: no block; QORE_OBJCOUNT_REC_BLOCK_CLOSED: the thread's data was deleted, no block is kept any more;
+    any other value: the block
+*/
 DLLLOCAL extern constinit thread_local void* qore_objcount_rec_block;
 
-//! Frees the current thread's spare ObjCountRec block (when the thread's data is deleted)
+//! The value of qore_objcount_rec_block after the thread's data was deleted (not a block: blocks are aligned)
+#define QORE_OBJCOUNT_REC_BLOCK_CLOSED (reinterpret_cast<void*>(uintptr_t(1)))
+
+//! Frees the current thread's spare ObjCountRec block and keeps none after it (when the thread's data is deleted)
+/** An lvalue operation that runs in the thread later (ex: in a thread_local destructor) then releases its block
+    instead of keeping it in the slot, where nothing would free it when the thread ends
+*/
 DLLLOCAL void qore_free_objcount_rec_block();
+
+//! Keeps the current thread's spare ObjCountRec block again (when the thread's data is created)
+DLLLOCAL void qore_open_objcount_rec_block();
+
+#ifdef DEBUG
+//! Debug-only: the record of \a l allocated and released as an lvalue path's; returns true if the thread keeps it
+DLLLOCAL bool qore_dbg_objcount_rec_release(const QoreListNode* l);
+#endif
 
 //! The allocator of the object-count records of an lvalue path, which keeps one block for one record per thread
 /** Most lvalue paths have one container (a list, a hash or an object holding the lvalue), whose record took an
@@ -713,7 +730,8 @@ public:
     }
 
     DLLLOCAL T* allocate(size_t n) {
-        if (n == 1 && qore_objcount_rec_block) {
+        // a block, not nullptr or QORE_OBJCOUNT_REC_BLOCK_CLOSED
+        if (n == 1 && reinterpret_cast<uintptr_t>(qore_objcount_rec_block) > 1) {
             void* p = qore_objcount_rec_block;
             qore_objcount_rec_block = nullptr;
             return static_cast<T*>(p);
@@ -722,6 +740,7 @@ public:
     }
 
     DLLLOCAL void deallocate(T* p, size_t n) noexcept {
+        // kept only in an empty slot: a closed slot releases it
         if (n == 1 && !qore_objcount_rec_block) {
             qore_objcount_rec_block = p;
             return;
