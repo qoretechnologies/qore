@@ -16,11 +16,13 @@
     - \c YAML-PARSER-ERROR messages for invalid \c !!timestamp, \c !!float, and \c !!bool scalars now quote at most 64
       input bytes on a UTF-8 character boundary (with control, quote, backslash, and malformed bytes escaped and a
       \c "... (N bytes)" length marker when truncated; they previously quoted the complete scalar)
-    - \c !!null and \c !sqlnull scalars now accept only YAML 1.2 core-schema null forms (empty string, \c ~, \c null,
-      \c Null, \c NULL) and raise \c YAML-PARSER-ERROR otherwise (in 2.x they accepted any content); \c !!bool scalars
-      now accept all YAML 1.2 core-schema forms (\c true, \c True, \c TRUE, \c false, \c False, \c FALSE) so capitalized
-      tagged booleans that raised \c YAML-PARSER-ERROR in 2.x now parse as booleans; and \c !!binary scalars over
-      \c INT_MAX bytes raise \c YAML-PARSER-ERROR instead of narrowing the length to \c int
+    - \c !!null scalars now accept only YAML 1.2 core-schema null forms (empty string, \c ~, \c null, \c Null,
+      \c NULL) and \c !sqlnull scalars accept those forms plus the canonical \c sqlnull value emitted by
+      @ref Qore::YAML::make_yaml() "make_yaml()" with @ref Qore::YAML::EmitSqlNull "YAML::EmitSqlNull", raising
+      \c YAML-PARSER-ERROR otherwise (in 2.x both accepted any content); \c !!bool scalars now accept all YAML 1.2
+      core-schema forms (\c true, \c True, \c TRUE, \c false, \c False, \c FALSE) so capitalized tagged booleans that
+      raised \c YAML-PARSER-ERROR in 2.x now parse as booleans; and \c !!binary scalars over \c INT_MAX bytes raise
+      \c YAML-PARSER-ERROR instead of narrowing the length to \c int
     - \c !!int scalars now parse \c 0x hexadecimal and \c 0o octal integers (previously \c atoll() returned \c 0) and
       reject trailing bytes, leading or trailing whitespace, empty values, embedded NUL bytes, and out-of-range values
       with \c YAML-PARSER-ERROR (untagged plain decimal integers out of 64-bit range still resolve as arbitrary-precision

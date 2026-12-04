@@ -737,7 +737,7 @@ QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag,
     if (!strcmp(tag, QORE_YAML_NUMBER_TAG))
         return yaml_parse_number(val, len, xsink);
     if (!strcmp(tag, QORE_YAML_SQLNULL_TAG)) {
-        if (yaml_is_null_scalar(val, len)) {
+        if (yaml_is_null_scalar(val, len) || (len == 7 && !memcmp(val, "sqlnull", 7))) {
             return &Null;
         }
         QoreString quoted(QCS_UTF8);
