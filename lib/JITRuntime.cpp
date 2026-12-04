@@ -2425,8 +2425,11 @@ static std::unique_ptr<QoreJITObjectLayout> qore_jit_compute_object_layout() {
 }
 
 const QoreJITObjectLayout* qore_jit_object_layout() {
-    static std::unique_ptr<QoreJITObjectLayout> layout = qore_jit_compute_object_layout();
-    return layout.get();
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424); the background
+    // compiler, which reads it, is stopped by an atexit handler
+    // that can run after it would have been destroyed
+    static const QoreJITObjectLayout* layout = qore_jit_compute_object_layout().release();
+    return layout;
 }
 
 static_assert(std::is_same<decltype(qore_list_private::weak_holders), std::atomic<unsigned>>::value
@@ -15645,7 +15648,8 @@ static void qore_rt_push_native_call_frame_aot_impl(void* storage, void* thread_
     const QoreAOTCallTarget& target = ctx->call_targets[target_slot];
     const UserVariantBase* callee = target.uvb ? target.uvb
         : (target.variant ? target.variant->getUserVariantBase() : nullptr);
-    static const std::string unknown_call_name;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::string& unknown_call_name = *new std::string;
     new (storage) QoreAOTNativeCallStackLocation(thread_data, callee ? callee->getCallName() : unknown_call_name,
         callee ? callee->getStatementBlock() : nullptr, call_loc,
         inline_body && callee ? callee->getAOTBodyLocation() : nullptr);
@@ -15693,8 +15697,9 @@ extern "C" DLLEXPORT void qore_rt_push_native_call_frame_aot_named(void* storage
 
 extern "C" DLLEXPORT void qore_rt_push_native_closure_call_frame(void* storage) {
     assert(storage);
-    // the name of the frame of a closure call, as an AST call of a closure names it
-    static const std::string closure_call_name("<anonymous closure>");
+    // the name of the frame of a closure call, as an AST call of a closure names it; never destroyed: code run by
+    // static destructors and atexit handlers can still use it (qore#8424)
+    static const std::string& closure_call_name = *new std::string("<anonymous closure>");
     new (storage) QoreAOTNativeCallStackLocation(get_thread_data_for_native_calls(), closure_call_name, nullptr);
 }
 
@@ -15968,7 +15973,8 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     // instantiation.  Skip body_local pre-instantiation in that case.
     bool skip_body_locals = (!has_aot && !has_ir)
         || (!has_aot && uvb->areAllBodyLocalsIROnly());
-    static const std::vector<LocalVar*> empty_body_locals;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::vector<LocalVar*>& empty_body_locals = *new std::vector<LocalVar*>;
     const std::vector<LocalVar*>& body_locals = has_aot
         ? uvb->getBodyLocals() : (has_ir ? qore_rt_ast_visible_body_locals(uvb) : empty_body_locals);
     // the Program's own options: a call takes them at run time, not the scoped options of a parse (#6207)
@@ -18500,8 +18506,9 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
         (*static_cast<decltype(release_given)*>(rp))();
     };
 
-    // the name of the frame, as an AST call of a closure names it
-    static const std::string call_name("<anonymous closure>");
+    // the name of the frame, as an AST call of a closure names it; never destroyed: code run by static destructors and
+    // atexit handlers can still use it (qore#8424)
+    static const std::string& call_name = *new std::string("<anonymous closure>");
     // the closure is kept on the stack through the check of its return value, which can raise after its body ended,
     // as the AST interpreter checks it in the call's frame (qore#7762, as for qore_rt_call_fast_t())
     std::optional<QoreJITStackLocation> frame;

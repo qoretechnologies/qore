@@ -62,7 +62,8 @@ static bool qore_ir_debug_forced_cancel(const char* operation) {
         size_t n = 0;
     };
     static std::atomic<size_t> seen{0};
-    static const Target target = []() {
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const Target& target = *new Target([]() {
         Target t;
         QoreEnvironmentValue value_holder("QORE_DEBUG_IR_ANALYSIS_CANCEL");
         const char* value = value_holder.c_str();
@@ -75,7 +76,7 @@ static bool qore_ir_debug_forced_cancel(const char* operation) {
             }
         }
         return t;
-    }();
+    }());
     if (!target.n || target.operation != operation) {
         return false;
     }
@@ -22168,7 +22169,8 @@ const std::vector<uint32_t>* qore_ir_exception_catch_returns(const QoreIRFunctio
         }
         for (const auto& inst : block->instructions) {
             if (inst->opcode == QoreIROpcode::CatchException) {
-                static const std::vector<uint32_t> no_returns;
+                // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+                static const std::vector<uint32_t>& no_returns = *new std::vector<uint32_t>;
                 auto r = func.catch_interrupted_returns.find(inst.get());
                 return r == func.catch_interrupted_returns.end() ? &no_returns : &r->second;
             }

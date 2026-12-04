@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - static destructor ordering at exit with a dylib module whose static Program runs code then
+# test-exec-mode: children - every check runs in children started with each execution mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class TeardownStaticsAtExitTest
+
+#! Code run while the static objects of the process are destroyed uses the library's function-local statics (qore#8424)
+/** The module "staticpgmcode" holds a Program in an object with static storage duration; the destructor of an object
+    of that Program runs when the module's object is destroyed at the end of the process, and parses and runs code in a
+    new Program then (late-code.q): IR lowering and verification, closure calls, an exception raised in a closure,
+    arguments bound by name, arithmetic of values typed at run time.  The main script runs the same code first, so that
+    the function-local statics that it needs are first used after the module was loaded: they are destroyed before the
+    module's Program, and the code at exit used destroyed objects (freed buffers of vectors and strings, destroyed
+    locks), which crashed with libc++ (macOS) and appeared to work on glibc; under valgrind, it reports an invalid read.
+    exit() also destroys the thread-local objects of the main thread before the static objects, and the parse of the
+    code at exit used the destroyed stack of the effects of on_exit blocks (StatementBlock.cpp).
+    Each child must end with status 0 and the code at exit must compute what the main script computed.  On glibc this
+    test can pass without the fix (run its children under valgrind to see the invalid reads); test_teardown_statics.py
+    (examples/test/runner) checks the sources for such objects, which is the check that works on every platform.
+*/
+class TeardownStaticsAtExitTest inherits QUnit::Test {
+    public {
+        #! the line that the destructor prints at its end
+        const TeardownMarker = "staticpgmcode: teardown complete";
+
+        #! the execution modes of the children
+        const Modes = ("ast", "ir", "jit", "tiered");
+    }
+
+    private {
+        string qore_exe;
+        string env_prefix = "";
+        #! the directory of the output files of the children, removed with the test object
+        FsUtil::TmpDir tmp_dir("teardown-statics-");
+    }
+
+    constructor() : QUnit::Test("TeardownStaticsAtExitTest", "1.0") {
+        qore_exe = TestInterpreter::qore_interpreter();
+        if (ENV.LD_LIBRARY_PATH) {
+            env_prefix += sprintf("LD_LIBRARY_PATH=%s ", ENV.LD_LIBRARY_PATH);
+        }
+        if (ENV.DYLD_LIBRARY_PATH) {
+            env_prefix += sprintf("DYLD_LIBRARY_PATH=%s ", ENV.DYLD_LIBRARY_PATH);
+        }
+        if (ENV.QORE_MODULE_DIR) {
+            env_prefix += sprintf("QORE_MODULE_DIR=%s ", ENV.QORE_MODULE_DIR);
+        }
+        addTestCase("code run at exit() by a static Program's object uses live library statics", \exitTest());
+        addTestCase("code run at the end of the script by a static Program's object uses live library statics",
+            \normalEndTest());
+        set_return_value(main());
+    }
+
+    exitTest() {
+        checkModes(True);
+    }
+
+    normalEndTest() {
+        checkModes(False);
+    }
+
+    private checkModes(bool call_exit) {
+        if (!requireModule()) {
+            return;
+        }
+        foreach string mode in (Modes) {
+            string what = sprintf("%s, %s", mode, call_exit ? "exit()" : "end of the script");
+            string output;
+            int rc = runChild(mode, call_exit, \output);
+            if (rc) {
+                printf("--- child (%s) exited with status %d; output follows ---\n%s--- end child output ---\n", what,
+                    rc, output);
+            }
+            assertEq(0, rc, what + ": the child ends normally");
+            *list<*string> main_values = (output =~ x/teardown-statics: main code returned ([0-9]+) ([0-9]+)/);
+            *list<*string> late_values = (output =~ x/teardown-statics: late code returned ([0-9]+) ([0-9]+)/);
+            assertEq(2, main_values.size(), what + ": the main script ran the code");
+            assertEq(main_values, late_values, what + ": the code at exit computes what the main script computed");
+            assertRegex(TeardownMarker, output, what + ": the destructor ran to its end");
+        }
+    }
+
+    #! runs a child with the module "staticpgmcode" and this test's code and returns its exit status
+    private int runChild(string mode, bool call_exit, reference<string> output) {
+        string out_file = sprintf("%s/%s-%s.log", tmp_dir.path, mode, call_exit ? "exit" : "end");
+        on_exit unlink(out_file);
+        string env = sprintf("%sQORE_STATICPGM_CODE_FILE=%s/teardown-code.q QORE_TEARDOWN_LATE_CODE=%s/late-code.q ",
+            env_prefix, get_script_dir(), get_script_dir());
+        if (call_exit) {
+            env += "QORE_TEARDOWN_EXIT=1 ";
+        }
+        int rc = system(sprintf("%s%s --exec-mode=%s -l staticpgmcode %s/warmup.q >%s 2>&1", env, qore_exe, mode,
+            get_script_dir(), out_file));
+        output = File::readTextFile(out_file);
+        return rc;
+    }
+
+    #! checks that the test module "staticpgmcode" can be loaded, and fails the test case with the reason if not
+    private bool requireModule() {
+        bool ok = system(sprintf("%s%s -l staticpgmcode -e 'exit(0);' >/dev/null 2>&1", env_prefix, qore_exe)) == 0;
+        assertTrue(ok, "the test module 'staticpgmcode' cannot be loaded: it is not in the module path; build it with: "
+            "cmake --build <build directory> --target staticpgmcode (run_tests.sh puts the modules of the build tree "
+            "in the module path)");
+        return ok;
+    }
+}

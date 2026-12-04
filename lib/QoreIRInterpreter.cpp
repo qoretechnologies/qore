@@ -9003,8 +9003,9 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
         return true;
     }
     // the closure's call stack frame, from the call site, as an AST call of a closure pushes it
-    // the location keeps a pointer to its name, which must outlive it (qore#6623)
-    static const std::string closure_call_name("<anonymous closure>");
+    // the location keeps a pointer to its name, which must outlive it (qore#6623); never destroyed: code run by static
+    // destructors and atexit handlers can still use it (qore#8424)
+    static const std::string& closure_call_name = *new std::string("<anonymous closure>");
     QoreIRInlineCallStackLocation stack_loc(call_loc ? call_loc : sig->getParseLocation(), closure_call_name,
         CT_USER);
     ClosureTlpdEnsureHelper tlpd_helper(xsink, uvb->pgm);
