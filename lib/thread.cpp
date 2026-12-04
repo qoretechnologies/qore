@@ -22043,9 +22043,11 @@ void QoreThreadList::forkChild(int tid) {
     // the threads of the parent other than the forking thread do not exist in the child; their TIDs are never given out
     // again, as the copies of objects can record them as the holders of locks (qore#8345): a thread of the child with
     // such a TID would take the lock as its own, and a scan could not tell a vanished holder from a running one
+    bool vanished = false;
     for (int i = 0; i < MAX_QORE_THREADS; ++i) {
         if (i != tid && !entry[i].available()) {
             entry[i].abandonAfterFork();
+            vanished = true;
             // TID 0 is the signal thread's, which the child starts again with the same TID (a lock that a signal
             // handler held at a fork() that did not stop the signal thread is not recognized; see
             // design/fork-handlers.md)
@@ -22054,6 +22056,13 @@ void QoreThreadList::forkChild(int tid) {
                 qore_tids_vanished = true;
             }
         }
+    }
+    // the counts of shared rsection holds, of waiters and of scan locks in the copies of objects can include those
+    // threads, including the signal thread, whose TID is not marked as vanished: a new generation makes them stale, so
+    // that the first thread of the child to count itself in such a lock drops them (qore#8349;
+    // qore_fork_vanished_generation).  Only threads with an entry here count themselves in these locks
+    if (vanished) {
+        ++qore_fork_vanished_generation;
     }
     num_threads = (tid > 0 && !entry[tid].available()) ? 1 : 0;
     // the main thread ends the process when it ends; a child that another thread created has no main thread and ends
@@ -22075,6 +22084,8 @@ void QoreThreadList::forkChild(int tid) {
 }
 
 bool qore_tids_vanished = false;
+
+unsigned qore_fork_vanished_generation = 0;
 
 bool qore_tid_vanished_intern(int tid) noexcept {
     return thread_list.vanished(tid);

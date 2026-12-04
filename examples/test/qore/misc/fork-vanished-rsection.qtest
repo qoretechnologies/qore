@@ -126,6 +126,8 @@ class ForkVanishedRsectionTest inherits QUnit::Test {
         hash<string, string> results = {
             # a scan reaching X fails at once instead of retrying for ever
             "a scan colliding with the vanished scan fails at once": forkChild(\childScanFails()),
+            # a scan started at X takes over the scan lock of A, which does not exist, and fails at X's rsection
+            "a scan started at the vanished scan's root fails at once": forkChild(\childRootScanFails()),
             # the TID of A is given to no thread of the child, whose scan fails as any other
             "a foreign thread of the child does not get A's TID": forkChild(string sub () {
                 return childForeignThread(a_tid, False, \childScanFails());
@@ -363,6 +365,16 @@ class ForkVanishedRsectionTest inherits QUnit::Test {
         h = call_function("dbg_rset_scan", graph, 2, True);
         if (!h.failed || h.restarts != 1) {
             return sprintf("the second scan did not fail at its first collision: %y", h);
+        }
+        return "ok";
+    }
+
+    #! Runs in the child: a scan of the parent's cycle from X, whose scan lock and rsection the vanished scan holds,
+    #! fails after its first pass instead of waiting for ever for the scan lock
+    private string childRootScanFails() {
+        hash<auto> h = call_function("dbg_rset_scan", graph, 0, True);
+        if (!h.failed || h.skipped || h.deferred || h.restarts != 1) {
+            return sprintf("the scan did not fail at its first collision: %y", h);
         }
         return "ok";
     }

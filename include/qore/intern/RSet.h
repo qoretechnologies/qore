@@ -184,6 +184,16 @@ public:
     // weak references
     QoreReferenceCounter tRefs;
 
+    //! the generation (qore_fork_vanished_generation) in which a thread of this process last counted itself under rlck
+    /** Written under rlck.  A stamp from an earlier generation means that rwaiting, ref_waiting, rref_waiting,
+        rcond's waiters and rref_wait count only threads that do not exist in this child of fork() (forkStale(),
+        repairForkIntern()).  In the padding after tRefs, so that no member of RObject or of its subclasses moves
+        (checked in RSet.cpp).  A new object has no counts, so it starts current: an object created in a child of
+        fork() is never repaired.  qore_fork_vanished_generation is only written in the child handler of fork(),
+        before the child has another thread, so a plain load is enough.
+    */
+    uint32_t fork_gen = qore_fork_vanished_generation;
+
     // ensures atomicity of robject reference counting and notification actions
     mutable QoreThreadLock rlck;
 
@@ -368,6 +378,31 @@ public:
 
     DLLLOCAL virtual ~RObject();
 
+    //! Returns true if the counts under rlck can include threads that do not exist in this child of fork()
+    /** True when no thread of this process has counted itself under rlck since the fork() (see fork_gen); called with
+        rlck held, where a thread is about to count itself, to wait or to wake the waiters.
+    */
+    DLLLOCAL bool forkStale() const {
+        return fork_gen != qore_fork_vanished_generation;
+    }
+
+    //! Makes the counts under rlck current if no thread of this process has counted itself there since fork()
+    DLLLOCAL void checkForkIntern() {
+        if (forkStale()) {
+            repairForkIntern();
+        }
+    }
+
+    //! Drops the waiters, the scan lock and the set invalidations of threads that do not exist in this child of fork()
+    /** Called with rlck held when forkStale() is true: every thread of this process that counted itself under rlck
+        made the stamp current first, so the waiters (rwaiting, ref_waiting, rref_waiting) and the set invalidations in
+        progress (rref_wait) were counted by threads that do not exist; the forking thread is not in a scan while it
+        calls fork() (scan_slots_fork_child()).  The condition is initialized again rather than broadcast to.  The
+        dereferences in progress (ref_inprogress) are not dropped, as the forking thread can be in one; see
+        design/fork-handlers.md, "Counts of vanished threads".  Out of line, as it is only reached in a child of fork().
+    */
+    DLLLOCAL void repairForkIntern() noexcept;
+
     DLLLOCAL void tRef() const {
 #ifdef QORE_DEBUG_OBJ_REFS
         printd(QORE_DEBUG_OBJ_REFS, "RObject::tRef() this: %p tref %d->%d\n", this, tRefs.reference_count(),
@@ -446,6 +481,18 @@ public:
     //! with the lock of the waits held
     typedef void (*dbg_hazard_wait_t)(RObject* o);
     DLLLOCAL static std::atomic<dbg_hazard_wait_t> dbg_hazard_wait;
+
+    //! Test hook run by a thread that waits on rcond, with rlck held, after it has counted itself as a waiter and
+    //! before it waits: a scan waiting for the scan lock (rwaiting, RScanHelper::acquire()), a dereference waiting for
+    //! the dereferences in progress (ref_waiting, derefDone()) and a release of the last real reference waiting for
+    //! the set invalidations in progress (rref_waiting, derefRealIntern())
+    typedef void (*dbg_rcond_wait_t)(RObject* o);
+    DLLLOCAL static std::atomic<dbg_rcond_wait_t> dbg_rcond_wait;
+
+    //! Test hook run by checkDeferScan() once it has counted its set invalidation in rref_wait and released rlck,
+    //! before it marks the set stale
+    typedef void (*dbg_invalidation_t)(RObject* o);
+    DLLLOCAL static std::atomic<dbg_invalidation_t> dbg_invalidation;
 #endif
 
     // wait_only=true means: we do not claim deleter status (so the "deleter vs. waiter" invariant
