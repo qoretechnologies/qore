@@ -19,7 +19,8 @@
     a negative NaN such as a folded \c -@nan@, or a finite negative float whose bits are those of a tag of a value) is
     written as text and read back when the image is loaded.  The text is written without the C library (the C library
     of macOS wrote a negative NaN as \c "nan", qore#8421), but it was read with \c strtod(), and musl's returns a
-    positive NaN for \c "-nan", so the image had a positive NaN where every other execution mode has a negative one.
+    positive NaN for \c "-nan", so the image had a positive NaN where every other execution mode has a negative one
+    (on Alpine: the negative NaN of a constant list and of a constant hash).
 
     The probe (AOTFloatConstantSign.qr) prints the constants in every place a float constant can be written; the test
     checks the output of the interpreter against the values expected and then requires the same output in every
@@ -125,6 +126,12 @@ switch-neg-inf=float:-0.0
             foreach string value in (values.split(",")) {
                 assertRegex("^float:-", value, label + ": " + line);
             }
+        }
+        # the lists and hashes start with a negative NaN (the constants that musl's strtod() made positive)
+        foreach string name in (("const-list", "const-hash", "find-list")) {
+            *list<string> l = select output.split("\n"), $1.equalPartial(name + "=");
+            assertEq(1, l.size(), label + ": " + name);
+            assertTrue(l[0].equalPartial(name + "=float:-nan.0,"), label + ": " + l[0]);
         }
     }
 
