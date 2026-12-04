@@ -28840,6 +28840,12 @@ static QoreValue f_dbg_quic_advance_clock(const QoreListNode* params, RuntimeCon
     return *xsink ? QoreValue() : QoreValue(total);
 }
 
+//! Debug-only: the total advance of the QUIC test clock of the process in milliseconds, without advancing it; see
+//! qore_quic_test_clock_advance_ms() (qore#8472)
+static QoreValue f_dbg_quic_clock_advance_ms(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_quic_test_clock_advance_ms();
+}
+
 //! Debug-only: server QUIC connections closed from now on send nothing to their peer (qore#6930)
 /** See qore_quic_test_silent_server_close()
 */
@@ -48788,6 +48794,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_advance_clock", f_dbg_quic_advance_clock,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
+    qns.addBuiltinVariant("dbg_quic_clock_advance_ms", f_dbg_quic_clock_advance_ms,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_quic_count_datagrams", f_dbg_quic_count_datagrams,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_quic_silent_server_close", f_dbg_quic_silent_server_close,
