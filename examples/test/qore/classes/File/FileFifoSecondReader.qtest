@@ -77,6 +77,8 @@ class FileFifoSecondReaderTest inherits QUnit::Test {
         addTestCase("a nonblocking reader opened after the end without a writer", \nonblockingAfterEndTest());
         addTestCase("a nonblocking reader that found no data when the other one reads the end",
             \nonblockingNoDataAtEndTest());
+        addTestCase("a read that found no data does not forget an end read after it",
+            \noDataKeepsLaterEndTest());
         set_return_value(main());
     }
 
@@ -539,6 +541,61 @@ class FileFifoSecondReaderTest inherits QUnit::Test {
             assertEq(NOTHING, rv.err, i.key + ": the read raised no exception");
             assertEq(NOTHING, rv.hang, i.key + ": the read did not hang");
             assertEq(NOTHING, rv.value, i.key + ": the read returns the end");
+        }
+    }
+
+    #! a nonblocking read that found no data does not forget the end that another reader read after it
+    /** The second reader's read is held by dbg_hold_fd_wait() (a debug build of the library) right after its read
+        found no data (EAGAIN), as the writer is connected, and before it forgets the end of the pipe recorded before
+        that read; the writer closes and the first reader reads the end, and only then is the read released.  The
+        read must keep that end, which was recorded after its read started: it returns the end, and so does a third
+        reader, which was open at the end and reads after it
+    */
+    noDataKeepsLaterEndTest() {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("no FIFOs on this platform");
+        }
+        if (!exists_function("dbg_hold_fd_wait")) {
+            testSkip("the read is held with dbg_hold_fd_wait(), which only a debug build of the library has");
+        }
+        hash<string, code> reads = {
+            "readLine()": auto sub (File f) { return f.readLine(); },
+            "read() with a timeout": auto sub (File f) { return f.read(-1, ReadTimeout); },
+        };
+        foreach hash<auto> i in (reads.pairIterator()) {
+            string path = sprintf("%s%sf-%d", dir, DirSep, ++count);
+            if (mkfifo(path)) {
+                throw "MKFIFO-ERROR", sprintf("%s: %s", path, strerror(errno()));
+            }
+            # the nonblocking opens do not wait for a writer
+            File a();
+            a.open2(path, O_RDONLY | O_NONBLOCK);
+            File b();
+            b.open2(path, O_RDONLY | O_NONBLOCK);
+            File w();
+            w.open2(path, O_WRONLY | O_NONBLOCK);
+            # a third, blocking reader, which was open at the end; its open does not wait, as the pipe has a writer
+            File c();
+            c.open2(path, O_RDONLY);
+            Counter held(1);
+            Counter release(1);
+            call_function("dbg_hold_fd_wait", b.getPollableDescriptor(), held, release);
+            hash<auto> state = startRead(path, b, i.value);
+            # B is held right after its read found no data; if it is not held in time, the test goes on, so that the
+            # read ends and no thread is left, and fails below
+            bool was_held = !held.waitForZero(ReadTimeoutMs);
+            w.close();
+            assertEq(NOTHING, a.readBinary(-1, ReadTimeout), i.key + ": the first reader reads the end");
+            release.dec();
+            hash<auto> rv = waitRead(path, state);
+            assertTrue(was_held, i.key + ": the second reader was held after its read found no data");
+            assertEq(NOTHING, rv.err, i.key + ": the read raised no exception");
+            assertEq(NOTHING, rv.hang, i.key + ": the read did not hang");
+            assertEq(NOTHING, rv.value, i.key + ": the read returns the end");
+            rv = waitRead(path, startRead(path, c, auto sub (File f) { return f.read(-1, ReadTimeout); }));
+            assertEq(NOTHING, rv.err, i.key + ": the third reader raised no exception");
+            assertEq(NOTHING, rv.hang, i.key + ": the third reader did not hang");
+            assertEq(NOTHING, rv.value, i.key + ": the third reader reads the end");
         }
     }
 
