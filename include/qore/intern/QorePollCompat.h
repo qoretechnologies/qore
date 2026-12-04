@@ -47,6 +47,7 @@
 #ifdef HAVE_POLL
 #include <poll.h>
 #include <sys/stat.h>
+#include <cstdint>
 
 //! Returns true if the descriptor is a named pipe on a platform where poll(2) and kqueue miss its hang-up (Darwin)
 /** A named pipe and an anonymous pipe are both S_IFIFO; on Darwin, an anonymous pipe has no device (st_dev == 0),
@@ -117,15 +118,59 @@ DLLLOCAL void qore_fifo_end_read_clear(int fd);
     closes the pipe during that read is lost for every reader.  So the end that a reader in another process has read
     is not seen.
 
+    Only an end recorded while the descriptor existed is taken (see qore_fifo_seq_now()): a descriptor opened after the
+    end, while a new writer may be connected, waits for that writer.  A descriptor that was open at the end, but whose
+    File did not read it, takes it also after a new writer has opened the pipe, as long as the pipe has no data: the
+    same trade-off that the File whose read returned the end makes for its own descriptor (qore#8008).
+
     The pipes are recorded until a read returns data from the pipe (qore_fifo_pipe_end_read_clear()), or until no
-    descriptor of the process refers to the pipe any more (qore_fifo_descriptor_closing()).
+    descriptor of the process refers to the pipe any more (qore_fifo_descriptor_closing()).  A record can outlive the
+    process's use of the pipe when the last descriptor is closed without a File (a standard stream that a File does
+    not own, a descriptor closed by other code); such a record is harmless, as no descriptor of a later pipe matches
+    its device, inode and creation time, and there is at most one per pipe.
+
+    @param fd the descriptor
+    @param since the sequence number noted when the descriptor was set (see qore_fifo_seq_now())
 */
-DLLLOCAL bool qore_fifo_pipe_end_read(int fd);
+DLLLOCAL bool qore_fifo_pipe_end_read(int fd, uint64_t since);
 
 //! Forgets that a read returned the end of the descriptor's named pipe (see qore_fifo_pipe_end_read()) (Darwin only)
 /** Called when a read of the pipe returns data, or a nonblocking read finds that it has a writer
 */
 DLLLOCAL void qore_fifo_pipe_end_read_clear(int fd);
+
+//! Returns the current sequence number of the ends of named pipes recorded (Darwin only)
+/** A File notes it when its descriptor is set; an end recorded later has a higher number (see
+    qore_fifo_pipe_end_read())
+*/
+DLLLOCAL uint64_t qore_fifo_seq_now();
+
+//! qore_fifo_wait_register(): the descriptor is not a named pipe, or the wait cannot be registered; wait as before
+#define QORE_FIFO_WAIT_PLAIN 0
+//! qore_fifo_wait_register(): the wait is registered; wait for @p notify_fd as well, and unregister after the wait
+#define QORE_FIFO_WAIT_REGISTERED 1
+//! qore_fifo_wait_register(): the end of the pipe was recorded while the descriptor existed; do not wait
+#define QORE_FIFO_WAIT_END 2
+
+//! Registers the current thread's wait for a named pipe to be readable (Darwin only)
+/** No wait on a descriptor of a named pipe reports the end that a read of another descriptor has returned, also when
+    the wait had started before (qore#8413): a thread that waits registers, and the recording of an end of the pipe
+    (qore_fifo_end_read_set()) makes the thread's notification descriptor readable, so that the wait ends and the
+    reader takes the end (see qore_fifo_pipe_end_read()).  The check for an end and the registration are made under
+    the lock that the recording takes, so that an end is either found here or signalled.
+
+    @param fd the descriptor
+    @param since the sequence number noted when the descriptor was set (see qore_fifo_seq_now())
+    @param notify_fd set to the descriptor to wait for as well when ::QORE_FIFO_WAIT_REGISTERED is returned; it
+    belongs to the thread and must not be closed
+
+    @return ::QORE_FIFO_WAIT_PLAIN, ::QORE_FIFO_WAIT_REGISTERED (call qore_fifo_wait_unregister() after the wait) or
+    ::QORE_FIFO_WAIT_END
+*/
+DLLLOCAL int qore_fifo_wait_register(int fd, uint64_t since, int& notify_fd);
+
+//! Ends the current thread's wait registered with qore_fifo_wait_register() (Darwin only)
+DLLLOCAL void qore_fifo_wait_unregister();
 
 //! Called before a File closes the descriptor or replaces it (Darwin only)
 /** Forgets the end of the descriptor's named pipe (see qore_fifo_pipe_end_read()) if no other descriptor of the

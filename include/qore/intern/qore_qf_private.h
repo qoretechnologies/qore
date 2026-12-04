@@ -253,6 +253,9 @@ struct qore_qf_private {
         and are read at once.  Reset whenever the descriptor changes (see resetReadWait())
     */
     mutable signed char read_wait = -1;
+    //! the sequence number of the ends of named pipes when the descriptor was set (see qore_fifo_seq_now()): only an
+    //! end that a read of another File of the pipe returned later is taken as this one's (see adoptFifoEndRead())
+    mutable uint64_t fifo_since = 0;
 #endif
     //! keeps the shift state of text in a stateful encoding between reads of characters; protected by the lock
     QoreStatefulTextDecoder decoder;
@@ -755,6 +758,10 @@ struct qore_qf_private {
             if (fifo_end_read) {
                 return 1;
             }
+            // a wait for a named pipe ends when a read of another File of the pipe returns its end (qore#8413)
+            if (timeout_ms && read_wait && needsReadWait()) {
+                return waitFifoReadable(timeout_ms, mname, xsink);
+            }
         }
 #endif
 #ifdef DEBUG
@@ -777,6 +784,89 @@ struct qore_qf_private {
 
         return rc;
     }
+
+#ifdef DARWIN
+    //! poll_intern() returned because a read of another File of the named pipe returned its end, which this File has
+    //! taken as its own (see adoptFifoEndRead())
+    static constexpr int QF_POLL_FIFO_END = 2;
+
+    //! waits for a named pipe or a socket to be readable, or for a read of another File of the named pipe to return
+    //! its end (qore#8413)
+    /** No wait reports the end of a named pipe that a read of another descriptor has returned, also when the wait had
+        started before: the wait is registered (qore_fifo_wait_register()), and the recording of the end ends it.
+
+        @return 1 if the descriptor is readable, ::QF_POLL_FIFO_END if the end of the pipe that another File read is
+        now this one's, 0 for a timeout, -1 for an error or an exception
+    */
+    DLLLOCAL int waitFifoReadable(int timeout_ms, const char* mname, ExceptionSink* xsink) const {
+        int64 deadline_us = timeout_ms > 0 ? q_get_monotonic_us() + static_cast<int64>(timeout_ms) * 1000 : 0;
+        while (true) {
+            int notify_fd;
+            int wrc = qore_fifo_wait_register(fd, fifo_since, notify_fd);
+            if (wrc == QORE_FIFO_WAIT_END) {
+                adoptFifoEndRead();
+                return fifo_end_read ? QF_POLL_FIFO_END : 1;
+            }
+            // the registration ends with the wait, also with an exception
+            QoreFifoWaitHelper wait_helper(wrc == QORE_FIFO_WAIT_REGISTERED);
+#ifdef DEBUG
+            qore_dbg_fd_wait(fd);
+#endif
+            pollfd fds[2] = {{fd, POLLIN, 0}, {notify_fd, POLLIN, 0}};
+            int wait_ms = timeout_ms;
+            if (timeout_ms > 0) {
+                int64 remaining_us = deadline_us - q_get_monotonic_us();
+                if (remaining_us <= 0) {
+                    return 0;
+                }
+                wait_ms = static_cast<int>(std::min<int64>((remaining_us + 999) / 1000, INT_MAX));
+            }
+            int rc = qore_quiescent_cancellable_poll(fds, wrc == QORE_FIFO_WAIT_REGISTERED ? 2 : 1, wait_ms, xsink,
+                "file read");
+            if (rc == QORE_POLL_CANCELLED) {
+                return -1;
+            }
+            if (rc < 0) {
+                if (!*xsink) {
+                    xsink->raiseException("FILE-SELECT-ERROR", "poll(2) returned an error in call to File::%s()",
+                        mname);
+                }
+                return -1;
+            }
+            if (!rc) {
+                return 0;
+            }
+            if (fds[0].revents) {
+                return 1;
+            }
+            // signalled: a read of another File of the pipe has returned its end
+            adoptFifoEndRead();
+            if (fifo_end_read) {
+                return QF_POLL_FIFO_END;
+            }
+            // the end was not recorded after this descriptor was set: wait again for the rest of the timeout
+        }
+    }
+
+    //! ends the wait registered with qore_fifo_wait_register(), if any, when it goes out of scope
+    class QoreFifoWaitHelper {
+    public:
+        DLLLOCAL QoreFifoWaitHelper(bool registered) : registered(registered) {
+        }
+
+        DLLLOCAL ~QoreFifoWaitHelper() {
+            if (registered) {
+                qore_fifo_wait_unregister();
+            }
+        }
+
+        QoreFifoWaitHelper(const QoreFifoWaitHelper&) = delete;
+        QoreFifoWaitHelper& operator=(const QoreFifoWaitHelper&) = delete;
+
+    private:
+        bool registered;
+    };
+#endif
 #elif defined HAVE_SELECT
     DLLLOCAL int select_intern(int timeout_ms, bool read, const char* mname, ExceptionSink* xsink) const {
 #if (defined _WIN32 || defined __WIN32__) && ! defined __CYGWIN__
@@ -987,7 +1077,11 @@ struct qore_qf_private {
             fifo_end_read = false;
             qore_fifo_end_read_clear(fd);
         }
-        qore_fifo_pipe_end_read_clear(fd);
+        // only a named pipe or a socket is checked (see needsReadWait()), so that the reads of other files do not pay
+        // for it
+        if (read_wait && needsReadWait()) {
+            qore_fifo_pipe_end_read_clear(fd);
+        }
 #endif
     }
 
@@ -1018,7 +1112,9 @@ struct qore_qf_private {
     */
     DLLLOCAL void adoptFifoEndRead() const {
 #ifdef DARWIN
-        if (!fifo_end_read && qore_fifo_pipe_end_read(fd)) {
+        // only a named pipe or a socket is checked (see needsReadWait()), so that the reads of other files do not
+        // pay for it
+        if (!fifo_end_read && read_wait && needsReadWait() && qore_fifo_pipe_end_read(fd, fifo_since)) {
             fifo_end_read = true;
             qore_fifo_end_read_set(fd);
         }
@@ -1029,6 +1125,7 @@ struct qore_qf_private {
     DLLLOCAL void resetReadWait() const {
 #ifdef DARWIN
         read_wait = -1;
+        fifo_since = qore_fifo_seq_now();
 #endif
     }
 
@@ -1268,7 +1365,7 @@ struct qore_qf_private {
                 return -1;
             }
 
-            int ready = isDataAvailableIntern(poll_timeout_ms, mname, xsink);
+            int ready = select(poll_timeout_ms, true, mname, xsink);
             if (*xsink) {
                 return -1;
             }
@@ -1279,6 +1376,21 @@ struct qore_qf_private {
                 }
                 continue;
             }
+#ifdef DARWIN
+            if (ready == QF_POLL_FIFO_END) {
+                // a read of another File of the pipe returned its end during the wait: the end is returned unless the
+                // pipe has data at once, as at the end that this File's read returned (see above)
+                int now = fifoEndReadReady();
+                if (now < 0) {
+                    xsink->raiseErrnoException("FILE-SELECT-ERROR", errno, "select(2) returned an error in call to "
+                        "File::%s()", mname);
+                    return -1;
+                }
+                if (!now) {
+                    return 0;
+                }
+            }
+#endif
 
             if (qore_check_cancel(xsink, "file read")) {
                 return -1;

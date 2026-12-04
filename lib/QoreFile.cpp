@@ -1274,7 +1274,47 @@ int qore_qf_private::waitReadable(ExceptionSink* xsink) const {
     if (ready) {
         return ready;
     }
-    return qore_fd_wait_ready(fd, true, xsink, "file read") ? -1 : 1;
+    while (true) {
+        // a wait for a named pipe ends when a read of another File of the pipe returns its end (qore#8413)
+        int notify_fd;
+        int wrc = qore_fifo_wait_register(fd, fifo_since, notify_fd);
+        if (wrc == QORE_FIFO_WAIT_END) {
+            adoptFifoEndRead();
+            if (fifo_end_read) {
+                return fifoEndReadReady();
+            }
+        }
+        if (wrc != QORE_FIFO_WAIT_REGISTERED) {
+            return qore_fd_wait_ready(fd, true, xsink, "file read") ? -1 : 1;
+        }
+        // the registration ends with the wait, also with an exception
+        QoreFifoWaitHelper wait_helper(true);
+#ifdef DEBUG
+        qore_dbg_fd_wait(fd);
+#endif
+        pollfd fds[2] = {{fd, POLLIN, 0}, {notify_fd, POLLIN, 0}};
+        int rc;
+        if (xsink) {
+            rc = qore_quiescent_cancellable_poll(fds, 2, -1, xsink, "file read");
+            if (rc == QORE_POLL_CANCELLED) {
+                return -1;
+            }
+        } else {
+            while ((rc = qore_poll_compat(fds, 2, -1)) < 0 && errno == EINTR) {
+            }
+        }
+        if (rc < 0) {
+            return -1;
+        }
+        if (fds[0].revents) {
+            return 1;
+        }
+        // signalled: a read of another File of the pipe has returned its end
+        adoptFifoEndRead();
+        if (fifo_end_read) {
+            return fifoEndReadReady();
+        }
+    }
 }
 #endif
 
