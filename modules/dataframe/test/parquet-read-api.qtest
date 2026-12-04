@@ -144,12 +144,17 @@ class ParquetReadApiTest inherits QUnit::Test {
             (path, <DataFrame::ParquetReadOptions>{"row_groups": (99,)}),
             "out-of-range row group still raises DATAFRAME-IO-ERROR");
 
-        # Zero-row-group Parquet file
-        string empty_path = tmp_location() + sprintf("/qore-parquet-zero-rg-%d.parquet", getpid());
-        on_exit { unlink(empty_path); }
-        empty_full.writeParquet(empty_path);
-        DataFrame::DataFrame zero_rg = DataFrame::DataFrame::readParquet(empty_path);
+        # Real zero-row-group Parquet file (generated with Arrow's parquet::arrow::FileWriter::Open()
+        # + Close() with schema (id: int64, name: utf8, score: float64) and no WriteTable() call,
+        # so num_row_groups() == 0; writeParquet() on an empty DataFrame writes 1 empty row group).
+        string zero_rg_path = get_script_dir() + DirSep + "data" + DirSep + "zero_row_groups.parquet";
+        DataFrame::DataFrame zero_rg = DataFrame::DataFrame::readParquet(zero_rg_path);
         assertEq(0, zero_rg.numRows(), "0-row-group file returns 0 rows");
         assertEq(("id", "name", "score"), zero_rg.columnNames(), "0-row-group file preserves schema");
+        assertEq(("int64", "string", "float64"), zero_rg.dtypes(), "0-row-group file preserves dtypes");
+        DataFrame::DataFrame zero_rg_proj = DataFrame::DataFrame::readParquet(zero_rg_path,
+            <DataFrame::ParquetReadOptions>{"columns": ("score", "id")});
+        assertEq(0, zero_rg_proj.numRows(), "0-row-group file with projection returns 0 rows");
+        assertEq(("score", "id"), zero_rg_proj.columnNames(), "0-row-group file preserves projected order");
     }
 }

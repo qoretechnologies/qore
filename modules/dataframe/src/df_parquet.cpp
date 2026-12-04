@@ -3155,15 +3155,19 @@ QoreDataFrame* QoreDataFrame::readParquet(const std::string& path,
             return nullptr;
         }
     }
-    // Apache Arrow < 23 (for example 18.1.0) does not handle an empty row-group
-    // list in parquet::arrow::FileReader::ReadRowGroups() and fails with
-    // "requested metadata for row group: -1" (qore#8500).  Build an empty table
-    // directly from the reader's schema whenever no row groups are selected (or
-    // the file has 0 row groups); column projection and reordering still run
-    // below.
+    // Apache Arrow <= 19.0.0 (for example 18.1.0) fails when no row group is read
+    // because parquet::arrow::LeafReader::LoadBatch() unconditionally fetches
+    // column_chunk_metadata() for row_group_index_, which starts at -1 until a
+    // chunk is loaded (Arrow 19.0.1+ only fetches it when num_target_row_groups == 1;
+    // qore#8500).  Build an empty table directly from the reader's schema whenever
+    // no row groups are selected (or the file has 0 row groups); column projection
+    // and reordering still run below.
     if ((read_by_row_group && row_groups_to_read.empty()) || reader->num_row_groups() == 0) {
         std::shared_ptr<arrow::Schema> schema;
         if (has_read_columns && read_columns.empty()) {
+            // qoreParquetReorderTopLevelColumns() returns the table unchanged when
+            // names is empty, so passing the full schema would return all columns
+            // instead of 0 columns for an explicit columns: () projection.
             schema = arrow::schema({});
             status = arrow::Status::OK();
         } else {

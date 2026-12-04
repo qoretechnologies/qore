@@ -1661,7 +1661,7 @@ static list<string> DataFrame::getArrowMemoryBackends() [flags=CONSTANT;dom=EXTE
 /** @param path the Parquet file path
     @param options optional ParquetReadOptions hash:
     - \c columns: top-level column names to read; omitted reads all columns
-    - \c row_groups: row group numbers to read; omitted reads all row groups
+    - \c row_groups: row group numbers to read; omitted reads all row groups; an empty list (or statistics pruning every row group) returns a 0-row DataFrame with the projected columns
     - \c batch_size: Arrow records per read batch
     - \c use_threads: enables Arrow threaded column reads
     - \c filters: ANDed filter hashes with keys \c column, \c op, and optional \c value; \c in and \c not_in use list values
