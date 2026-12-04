@@ -6,7 +6,7 @@
 # the path of a module file), then prints for each module a line with its name, the result of its version() and of
 # its isolated(), whether Qore isolates a module that declares it in this process (isolation_expected() of a module
 # that is not isolated), and the results of its default_encoding() and string_encoding(); a module that cannot be
-# loaded gives a line with its name, "error" and the error code
+# loaded gives a line with its name, "error" and the error code and description
 
 %new-style
 %require-types
@@ -38,7 +38,7 @@ foreach string mod in (ARGV) {
         load_module(mod);
         loaded{name} = True;
     } catch (hash<ExceptionInfo> ex) {
-        errors{name} = ex.err;
+        errors{name} = sprintf("%s: %s", ex.err, replace(ex.desc, "\n", " "));
     }
 }
 

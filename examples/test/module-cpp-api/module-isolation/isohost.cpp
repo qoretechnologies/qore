@@ -4,7 +4,9 @@
    - isohost (ISOHOST_COPY): a position-independent executable without -fPIC that reads QCS_DEFAULT, so that the
      linker gives it a copy of that data of libqore: libqore then writes the copy, and a module isolated with
      RTLD_DEEPBIND that is linked with libqore would see libqore's own object, which libqore never writes.  Qore must
-     therefore not isolate modules in this process.
+     therefore not isolate modules in this process.  Only where the compiler gives position-independent executables
+     copies of data (x86_64): an aarch64 compiler reads the data through the GOT, so that there is no copy.
+   - isohost-copy-nopie (ISOHOST_COPY): the same, position-dependent: it has the copy on every architecture.
    - isohost-std: the same without reading QCS_DEFAULT: its only copy relocation is the one of the C library's
      stdout, which isolation allows.
    - isohost-nopie (ISOHOST_ALLOC_PTRS): a position-dependent executable that takes the addresses of malloc(), free(),
