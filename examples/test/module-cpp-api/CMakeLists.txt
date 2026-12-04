@@ -446,9 +446,9 @@ target_compile_definitions(aotv1ok PRIVATE AOTV1_FAIL=0)
 # (see module-isolation/isomod-module.cpp and module-isolation/module-isolation.qtest): two versions of a test
 # library without versioned symbols (libqoreisodep.so.1 and .so.2, as two libprotobuf versions), and one module
 # source built five times: isomoda with version 1, isomodb with version 2 and QORE_MODULE_ISOLATED_DEPENDENCIES,
-# isomodc with version 2 and without it, isomodd and isomode as isomodb (see below); an allocator that interposes the
-# C library's, to preload, a host program of libqore with copy relocations and a tool that writes modules with
-# malformed notes (Linux)
+# isomodc with version 2 and without it, isomodd and, on ELF platforms, isomode as isomodb (see below); an allocator
+# that interposes the C library's, to preload, a host program of libqore with copy relocations and a tool that writes
+# modules with malformed notes (Linux)
 
 foreach(_isodep_version 1 2)
     add_library(qoreisodep${_isodep_version} SHARED module-isolation/isodep.c module-isolation/isodep_impl.c)
@@ -460,7 +460,12 @@ foreach(_isodep_version 1 2)
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isodep${_isodep_version}")
 endforeach()
 
-foreach(_isomod_module isomoda isomodb isomodc isomodd isomode)
+# isomode adds an ELF note to its note segment, so it is built only where modules are ELF objects
+set(_isomod_modules isomoda isomodb isomodc isomodd)
+if (CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF")
+    list(APPEND _isomod_modules isomode)
+endif()
+foreach(_isomod_module ${_isomod_modules})
     add_library(${_isomod_module} MODULE module-isolation/isomod-module.cpp)
     add_dependencies(${_isomod_module} libqore)
     target_include_directories(${_isomod_module} PRIVATE
@@ -491,10 +496,12 @@ target_link_libraries(isomodc PRIVATE qoreisodep2)
 # that the qore executable may have a copy of (QCS_DEFAULT)
 target_compile_definitions(isomodd PRIVATE ISOMOD_NS="IsoModD" ISOMOD_ISOLATED=1)
 target_link_libraries(isomodd PRIVATE qoreisodep2 libqore)
-# isomode: isomodb with a note of 8 KiB before its module flags note, in the same note segment
-target_sources(isomode PRIVATE module-isolation/isonotepad.c)
-target_compile_definitions(isomode PRIVATE ISOMOD_NS="IsoModE" ISOMOD_ISOLATED=1)
-target_link_libraries(isomode PRIVATE qoreisodep2)
+# isomode: isomodb with a note of 8 KiB before its module flags note, in the same note segment (ELF only)
+if (TARGET isomode)
+    target_sources(isomode PRIVATE module-isolation/isonotepad.c)
+    target_compile_definitions(isomode PRIVATE ISOMOD_NS="IsoModE" ISOMOD_ISOLATED=1)
+    target_link_libraries(isomode PRIVATE qoreisodep2)
+endif()
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(qoreisomalloc SHARED module-isolation/isomalloc.c)
     set_target_properties(qoreisomalloc PROPERTIES
@@ -536,6 +543,6 @@ endif()
 foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
         restrictedbuiltinprobe callsiteprobe
         tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
-        ancestryprobe moddepbase moddepuser isomoda isomodb isomodc isomodd isomode)
+        ancestryprobe moddepbase moddepuser ${_isomod_modules})
     qore_remove_stale_module_api_files(${_cppapi_test_module})
 endforeach()
