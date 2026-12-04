@@ -73,6 +73,10 @@ void qore_dbg_fd_wait(int fd) {
     if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hook.load()) {
         hook(fd);
     }
+}
+
+void qore_dbg_file_read_wait(int fd) {
+    qore_dbg_fd_wait(fd);
     if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hold_hook.load()) {
         hook(fd);
     }
@@ -1294,7 +1298,7 @@ int qore_qf_private::waitReadable(ExceptionSink* xsink) const {
         // the registration ends with the wait, also with an exception
         QoreFifoWaitHelper wait_helper(true);
 #ifdef DEBUG
-        qore_dbg_fd_wait(fd);
+        qore_dbg_file_read_wait(fd);
 #endif
         pollfd fds[2] = {{fd, POLLIN, 0}, {notify_fd, POLLIN, 0}};
         int rc;

@@ -1869,6 +1869,11 @@ DLLLOCAL bool qore_dbg_program_cache_wait_held(int count, int64 timeout_ms);
 //! Debug-only: reports that a read or write of the descriptor starts waiting for it (see dbg_fd_wait_notify())
 DLLLOCAL void qore_dbg_fd_wait(int fd);
 
+//! Debug-only: reports that a read of a File starts waiting for its descriptor (see dbg_fd_wait_notify()), and holds
+//! it there if dbg_hold_fd_wait() is armed for the descriptor; on Darwin, a wait for a named pipe has been registered
+//! then (see qore_fifo_wait_register())
+DLLLOCAL void qore_dbg_file_read_wait(int fd);
+
 //! Debug-only: called by a read of a File that found its descriptor readable, right before the read (see
 //! dbg_hold_file_read_ready())
 DLLLOCAL void qore_dbg_file_read_ready(int fd);
