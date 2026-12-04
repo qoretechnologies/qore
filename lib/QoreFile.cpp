@@ -82,6 +82,12 @@ void qore_dbg_file_read_wait(int fd) {
     }
 }
 
+void qore_dbg_file_read_no_data(int fd) {
+    if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hold_hook.load()) {
+        hook(fd);
+    }
+}
+
 void qore_dbg_file_read_ready(int fd) {
     if (qore_dbg_file_read_ready_hook_t hook = qore_dbg_file_read_ready_hook.load()) {
         hook(fd);
@@ -1290,6 +1296,10 @@ int qore_qf_private::waitReadable(ExceptionSink* xsink) const {
     if (ready) {
         return ready;
     }
+    return waitFifoRegistered(xsink);
+}
+
+int qore_qf_private::waitFifoRegistered(ExceptionSink* xsink) const {
     while (true) {
         // a wait for a named pipe ends when a read of another File of the pipe returns its end (qore#8413)
         int notify_fd;
