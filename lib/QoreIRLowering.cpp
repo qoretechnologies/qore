@@ -16957,6 +16957,8 @@ struct QoreIRFixedSprintfIntFormat {
 
 static bool qore_ir_get_positional_call_args_no_holes(const QoreParseListNode* parse_args,
     const QoreListNode* args, size_t nargs, std::vector<QoreValue>& positional_args);
+static size_t qore_ir_get_call_arg_count(const QoreParseListNode* parse_args, const QoreListNode* args);
+static QoreValue qore_ir_get_call_arg(const QoreParseListNode* parse_args, const QoreListNode* args, size_t i);
 static bool qore_ir_parse_fixed_sprintf_int(
     const QoreValue& format_value, QoreIRFixedSprintfIntFormat& result);
 
@@ -17317,6 +17319,18 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
     // Use getName() which returns "copy" when getRawName() is null, ensuring copy()
     // calls also produce DotEvalMethodDirect instead of falling back to DotEvalAny.
     if (m->getName()) {
+        // a call of a method that the parser did not resolve (a member holding code, a pseudo-method, methodGate())
+        // whose arguments can have side effects chooses the code of a member before them, as the AST interpreter does
+        // (qore#8419): the code is read before the arguments, and the call is made with it if there is one
+        QoreIRValue pinned;
+        if (!m->isPseudo() && !m->getMethod() && callArgsMayHaveSideEffects(m->getParseArgs(), m->getArgs())) {
+            QoreIRValue name_val = builder.createConstString(m->getName(), op->loc)->result;
+            pinned = lowerExprOpOrInvokeNoGuard(QoreIROpcode::PinMemberCallTarget, expr, {base_val, name_val},
+                op->loc, error);
+            if (!pinned.isValid()) {
+                return QoreIRValue();
+            }
+        }
         // Lower arguments
         std::vector<QoreIRValue> lowered_args;
         if (lowerCallArgs(m->getParseArgs(), m->getArgs(), lowered_args, error)) {
@@ -17501,6 +17515,13 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
                     variant = nullptr;
                 }
             }
+            // the base of the call: the pin, which is the code of a member holding code that was read before the
+            // arguments (qore#8419), which the call by name calls in its place, or a reference to the receiver; one
+            // call, so that it uses its arguments as a call that has no pin does (a callee takes over its temporary
+            // arguments); the pin is released when the call returns
+            if (pinned.isValid()) {
+                operands[0] = pinned;
+            }
             // Always set fallback_method_name so consumers (LLVM codegen, IR interpreter,
             // AOT deserialization) don't need to extract it from the AST expr field.
             // The expr is still stored for the LLVM AOT slot system (call target resolution).
@@ -17537,6 +17558,9 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
                 inst->pseudo_arg1_known_assigned_int = pseudo_arg1_known_assigned_int;
                 inst->pseudo_base_safe_value_dispatch = pseudo_base_safe_value_dispatch;
                 result = inst->result;
+            }
+            if (pinned.isValid()) {
+                builder.createReleaseOwnedTemp(pinned, op->loc);
             }
             return finish_call(result);
         }
@@ -17725,6 +17749,25 @@ QoreIRValue QoreIRLowering::lowerExprOpOrInvoke(QoreIROpcode op, const QoreValue
         maybeInsertNotNothingGuard(result, &expr, loc, nullptr);
     }
     return result;
+}
+
+QoreIRValue QoreIRLowering::lowerExprOpOrInvokeNoGuard(QoreIROpcode op, const QoreValue& expr,
+        const std::vector<QoreIRValue>& operands, const QoreProgramLocation* loc, std::string& error) {
+    // an instruction of native code (not a delegation to the AST) whose value is not guarded against NOTHING: the
+    // opcode can give it (PinMemberCallTarget)
+    if (!exception_stack.empty() && expressionCanThrow(expr)) {
+        QoreIRBasicBlock* normal_block = createBlock("invoke.cont");
+        if (!normal_block) {
+            error = "IR builder failed to create invoke continuation block";
+            return QoreIRValue();
+        }
+        QoreIRBasicBlock* handler = exception_stack.back();
+        auto* inst = builder.createInvoke(expr, operands, normal_block, handler, loc);
+        inst->invoke_opcode = op;
+        builder.setBlock(normal_block);
+        return inst->result;
+    }
+    return builder.createExprOp(op, expr, operands, loc)->result;
 }
 
 // Emit LoadLocal → HashKeyAccess → op → HashKeyStore sequence for $hash{key} OP= val.
@@ -19701,6 +19744,17 @@ QoreIRValue QoreIRLowering::lowerCallReference(const QoreValue& expr, std::strin
     if (!dynamic_cast<const QoreClosureParseNode*>(call->getExp().getInternalNode())
             && callArgsMayHaveSideEffects(call->getParseArgs(), call->getArgs())) {
         builder.createCheckCallTarget(expr, callee, getCurrentExceptionTarget(), call->loc);
+        // the code that a reference to a member holding code (\\a.mc()) calls is chosen before the arguments, which
+        // can remove or replace the member, as the AST interpreter chooses it (qore#8409); any other callee is its
+        // own result
+        callee = lowerExprOpOrInvoke(QoreIROpcode::PinCallTarget, expr, {callee}, call->loc, error);
+        if (!callee.isValid()) {
+            return QoreIRValue();
+        }
+        if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_NATIVE_CALLREF_IMPLICIT_CONTEXT")) {
+            // the pin is native code, not a delegation to the AST
+            --ast_delegate_count;
+        }
     }
     std::vector<QoreIRValue> operands;
     operands.push_back(callee);

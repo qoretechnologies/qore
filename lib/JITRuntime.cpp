@@ -27188,6 +27188,17 @@ static uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method_n
             explicit_type_param_instantiation));
     }
 
+    // the code of a member that a direct call chose before its arguments is called in place of the call by name
+    // (qore#8419)
+    if (const QorePinnedDirectMemberNode* pinned = qore_get_pinned_direct_member(base)) {
+#ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
+        if (arg_cleanups) {
+            return toBits(qore_rt_invoke_call_ref_given_list(pinned, *arg_list, xsink));
+        }
+#endif
+        return toBits(pinned->invoke(*arg_list, xsink));
+    }
+
     // Check for hash member closures/call references (e.g. h.f() where h.f is a closure)
     if (base.getType() == NT_HASH) {
         const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), method_name);

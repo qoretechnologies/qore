@@ -453,6 +453,8 @@ static const char* opcodeName(QoreIROpcode op) {
         case QoreIROpcode::SetImplicitLoopElement: return "set.implicit.loop.element";
         case QoreIROpcode::ClearImplicitLoopElement: return "clear.implicit.loop.element";
         case QoreIROpcode::PopImplicitLoopContext: return "pop.implicit.loop";
+        case QoreIROpcode::PinCallTarget: return "pin.call.target";
+        case QoreIROpcode::PinMemberCallTarget: return "pin.member.call.target";
         case QoreIROpcode::ReleaseOwnedTemp: return "release.owned.temp";
         case QoreIROpcode::PushTempMark: return "push.temp.mark";
         case QoreIROpcode::PushTempMarkPair: return "push.temp.mark.pair";

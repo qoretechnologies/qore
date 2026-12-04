@@ -9,6 +9,7 @@
 
 #include "qore/intern/QoreRuntimeDiagnostic.h"
 #include "qore/intern/AssertStatement.h"
+#include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/QoreJITIncludes.h"
 #include <qore/intern/QoreIRInterpreter.h>
 #include <qore/intern/QoreHashKeyHelper.h>
@@ -92,7 +93,7 @@
 // Compile-time guard: forces review of interpreter dispatch when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 451,
+static_assert(QORE_IR_MAX_OPCODE == 453,
     "New IR opcode added — review QoreIRInterpreter.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRToLLVM.cpp.");
 #include <qore/intern/QoreJIT.h>
@@ -4775,6 +4776,11 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                 for (size_t i = 1; i < inst->operands.size(); ++i) {
                     markIRValueUse(non_dot_eval_uses, inst->operands[i]);
                 }
+            } else if (inst->opcode == QoreIROpcode::PinMemberCallTarget && inst->operands.size() == 2) {
+                // the pin reads its receiver and gives the call a reference of its own to it (or to the code of the
+                // member), so that the receiver stays borrowed as for a call that has no pin (qore#8419)
+                markIRValueUse(dot_eval_base_candidates, inst->operands[0]);
+                markIRValueUse(non_dot_eval_uses, inst->operands[1]);
             } else if (inst->opcode == QoreIROpcode::CheckCallTarget) {
                 // the check of a call's target before or after its arguments only reads the base of the call and
                 // keeps no reference to it: the base stays borrowed (issue #5824)
@@ -5548,6 +5554,11 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
                         || (next->opcode == QoreIROpcode::Invoke && isDotEvalInvokeOpcode(
                             static_cast<const QoreIRInvokeInstruction*>(next)->invoke_opcode));
                     if (dot_eval && !next->operands.empty()) {
+                        uint32_t id = next->operands[0].id;
+                        first_use.try_emplace(id, FirstUse{j, id < bases.size() && bases[id]});
+                    }
+                    if (next->opcode == QoreIROpcode::PinMemberCallTarget && next->operands.size() == 2) {
+                        // the pin takes the receiver's reference of its own (qore#8419)
                         uint32_t id = next->operands[0].id;
                         first_use.try_emplace(id, FirstUse{j, id < bases.size() && bases[id]});
                     }
@@ -9508,6 +9519,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
         case QoreIROpcode::UnaryMinusInt:
         case QoreIROpcode::UnaryMinusFloat:
         case QoreIROpcode::UnaryMinusAny:
+        case QoreIROpcode::PinCallTarget:
         case QoreIROpcode::ExistsAny:
         case QoreIROpcode::ExistsBool:
         case QoreIROpcode::IsCollectionType:
@@ -9587,6 +9599,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
         case QoreIROpcode::XorAny:
         case QoreIROpcode::ShlInt:
         case QoreIROpcode::ShlAny:
+        case QoreIROpcode::PinMemberCallTarget:
         case QoreIROpcode::ShrInt:
         case QoreIROpcode::ShrAny:
         case QoreIROpcode::ShlAssignInt:
@@ -21591,6 +21604,7 @@ load_local_done:
             case QoreIROpcode::UnaryMinusInt:
             case QoreIROpcode::UnaryMinusFloat:
             case QoreIROpcode::UnaryMinusAny:
+            case QoreIROpcode::PinCallTarget:
             case QoreIROpcode::ExistsAny:
             case QoreIROpcode::ExistsBool:
             case QoreIROpcode::IsCollectionType: {
@@ -21809,6 +21823,7 @@ load_local_done:
             case QoreIROpcode::XorAny:
             case QoreIROpcode::ShlInt:
             case QoreIROpcode::ShlAny:
+            case QoreIROpcode::PinMemberCallTarget:
             case QoreIROpcode::ShrInt:
             case QoreIROpcode::ShrAny:
             case QoreIROpcode::ShlAssignInt:
@@ -25477,6 +25492,8 @@ QoreValue QoreIRInterpreter::evalUnary(QoreIROpcode op, const QoreValue& value, 
                 ir_operator_operand(value));
             return evalAndRef(&node, xsink);
         }
+        case QoreIROpcode::PinCallTarget:
+            return qore_pin_call_target(value, xsink);
         case QoreIROpcode::ExistsAny:
         case QoreIROpcode::ExistsBool:
             return QoreValue(!value.isNothing());
@@ -25795,6 +25812,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             return qore_compound_assign_value(LVCompoundOp::XorAssign, left, right, xsink);
         case QoreIROpcode::ShlInt:
             return QoreValue(left.getAsBigInt() << right.getAsBigInt());
+        case QoreIROpcode::PinMemberCallTarget:
+            return qore_pin_member_call_target(left, right, xsink);
         case QoreIROpcode::ShlAny: {
             ValueHolder node(QoreValue(new QoreShiftLeftOperatorNode(get_runtime_location(), ir_operator_operand(left),
                 ir_operator_operand(right))), xsink);
