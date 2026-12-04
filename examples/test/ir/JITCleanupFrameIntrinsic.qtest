@@ -40,14 +40,15 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
         string qore_bin;
         string qore;
         string libdir;
-        string qcc;
+        #! qcc for the selected interpreter, if there is one
+        *string qcc;
     }
 
     constructor() : QUnit::Test("JIT cleanup frame intrinsic", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         qore = realpath(qore_bin);
         libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        qcc = TestInterpreter::qcc_compiler();
         addTestCase("JIT: the frame of a function is lowered at each optimization level", \testJitSingle());
         addTestCase("JIT: the frames of a batch are lowered at each optimization level", \testJitBatch());
         addTestCase("AOT: the frames of a module are lowered at each optimization level", \testAot());
@@ -350,12 +351,21 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
         return {"stdout": r.stdout, "stderr": r.stderr};
     }
 
+    #! returns qcc for the selected interpreter (TestInterpreter::qcc_compiler()); skips the test case without one
+    private string requireQcc() {
+        if (!qcc) {
+            testSkip("qcc is unavailable for the selected interpreter %s", qore_bin);
+        }
+        return qcc ?? "";
+    }
+
     #! compiles \a source with qcc at \a level with the dumps and statistics on; returns its output
     private hash<auto> runQcc(int level, string exe, string source, string env) {
+        string qcc_bin = requireQcc();
         int status;
         string out = backquote(sprintf("%sQORE_DUMP_IR_BEFORE_OPT=1 QORE_DUMP_IR_AFTER_OPT=1 QORE_IR_OPT_STATS=1 "
             "LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -O%d --strip-source -o %s %s 2>&1", env, quote(libdir),
-            quote(libdir), quote(qcc), level, quote(exe), quote(source)), \status);
+            quote(libdir), quote(qcc_bin), level, quote(exe), quote(source)), \status);
         assertEq(0, status, out.substr(-2000));
         return {"out": out};
     }
