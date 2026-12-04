@@ -14542,6 +14542,29 @@ QoreSandboxManager* qore_find_thread_sandbox_policy_manager_ref() {
     return QoreSandboxComposition::combine(managers);
 }
 
+QoreSandboxManager* qore_find_thread_sandbox_raw_policy_manager_ref(QoreSandboxManager* policy) noexcept {
+    ThreadData* td = thread_data.get();
+    // no confinement: the policy manager of the code is its raw datasource policy
+    if (!td || td->fs_confinements.empty()) {
+        if (policy) {
+            policy->ref();
+        }
+        return policy;
+    }
+    // a confinement (SandboxManager::callWithFilesystemRoot()) restricts the file system of the code only and allows
+    // raw datasources itself; combined with the policy of the code, its file rules would count as a restriction class
+    // that refuses uncontrolled APIs (QoreSandboxManager::getRawDatasourcePolicy()), which the code inside it can
+    // still use (the uncontrolled-API walks do not visit the confinements): the policy of the code without them,
+    // failing closed as the policy does (issue #6942)
+    try {
+        return qore_sandbox_policy_fail_closed(find_thread_base_policy_ref());
+    } catch (const std::bad_alloc&) {
+        // no manager to read at each open: the decision of the walk when the record was made applies
+        // (qore_ds_option_setter::allows_raw), which leaves out the confinements as well
+        return nullptr;
+    }
+}
+
 int qore_push_fs_confinement(QoreSandboxManager* sm) {
     assert(sm);
     ThreadData* td = thread_data.get();

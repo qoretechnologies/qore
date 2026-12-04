@@ -1575,7 +1575,9 @@ nothing SandboxManager::setUncontrolledApiPolicy(bool allow) [flags=NAMED_ARGS] 
     value (user, password, database, host, port) or an option that chooses the target.  A sandbox that denies it (the
     default) refuses such a connection when it is opened, also when trusted code opens it later
     (\c DATASOURCE-ACCESS-DENIED), and refuses the setters of such code at once.  A sandbox that allows uncontrolled
-    APIs (setUncontrolledApiPolicy()) allows raw datasources effectively, as uncontrolled APIs reach any database.
+    APIs (setUncontrolledApiPolicy()) and restricts neither the file system nor the network allows raw datasources
+    effectively, as uncontrolled APIs reach any database; one that restricts either refuses the code the uncontrolled
+    APIs that do not enforce that restriction (see @ref uncontrolled-api-restriction-classes), so its setting applies.
     When more than one sandbox governs the code, raw datasources are allowed only if every one of them allows them.
     See @ref sandbox_raw_datasources.
 
@@ -1607,8 +1609,10 @@ nothing SandboxManager::setRawDatasourcePolicy(bool allow) [flags=NAMED_ARGS] {
 }
 
 //! Returns whether code that the sandbox governs may choose the connection target of a datasource
-/** @return @ref Qore::True "True" if the stored setting allows it (setRawDatasourcePolicy()) or the sandbox allows
-    uncontrolled APIs; for a composition, @ref Qore::True "True" only if every member does
+/** @return @ref Qore::True "True" if the stored setting allows it (setRawDatasourcePolicy(); for a composition, the
+    setting of every member), or if the sandbox allows uncontrolled APIs and restricts neither the file system nor the
+    network (for a composition, every member allows them and none restricts either); see
+    @ref uncontrolled-api-restriction-classes
 
     @since %Qore 3.0
 */
@@ -4209,7 +4213,10 @@ static bool SandboxManager::isUncontrolledApiAllowed() [flags=RET_VALUE_ONLY] {
 
 //! Returns @ref Qore::True "True" if the current thread's code may choose the connection target of a datasource
 /** Resolves the sandboxes that govern the code as isUncontrolledApiAllowed() does; raw datasources are allowed if no
-    sandbox governs the code or every governing sandbox allows them (setRawDatasourcePolicy()), and the code is not
+    sandbox governs the code, every governing sandbox allows them (setRawDatasourcePolicy()), or the code may use
+    uncontrolled APIs (isUncontrolledApiAllowed()) and no governing sandbox restricts the file system or the network
+    (see @ref uncontrolled-api-restriction-classes); the confinements of SandboxManager::callWithFilesystemRoot() do
+    not count as such a restriction, as the code inside them may still use uncontrolled APIs; and the code is not
     restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" (see isCallerRestricted()).  Library code uses it for an
     early, clear error before it creates a datasource from a target that its caller gave; the check when the
     datasource connects is the boundary.

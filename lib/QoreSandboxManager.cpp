@@ -1735,9 +1735,10 @@ bool QoreSandboxManager::trustsUncontrolledApis() const {
 }
 
 void QoreSandboxManager::setRawDatasourcePolicy(bool allow) {
-    // a raw datasource denial changes no restriction of the code: a manager that denies it effectively also denies
-    // uncontrolled APIs or restricts files or the network (getRawDatasourcePolicy()), which makes the code restricted
-    // already
+    // a raw datasource denial changes no restriction of the code: whether the code is restricted
+    // (trustsUncontrolledApis(), restricts()) never reads this setting, and a manager that denies raw datasources
+    // effectively (getRawDatasourcePolicy()) either denies uncontrolled APIs or restricts files or the network, so it
+    // is restricted already
     fs_mgr.priv->raw_datasource_allowed.store(allow, std::memory_order_release);
 }
 

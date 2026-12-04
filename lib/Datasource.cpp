@@ -548,9 +548,10 @@ qore_ds_option_setter::qore_ds_option_setter(const qore_ds_option_setter* source
         // fails closed (issue #6942): code that a policy governs whose policy cannot be resolved gets a policy that
         // denies every access
         policy(qore_sandbox_policy_fail_closed(qore_find_thread_sandbox_policy_manager_ref())),
-        // the raw policy of the code that chose (qore#8320); taking a reference cannot fail
-        raw_policy(source ? source->raw_policy : policy) {
-    if (raw_policy) {
+        // the raw policy of the code that chose (qore#8320), without the confinements of its calls (qore#7832); cannot
+        // throw
+        raw_policy(source ? source->raw_policy : qore_find_thread_sandbox_raw_policy_manager_ref(policy)) {
+    if (source && raw_policy) {
         raw_policy->ref();
     }
     // the policy resolution allows code that no manager governs (under a barrier, or with no sandbox); not compared

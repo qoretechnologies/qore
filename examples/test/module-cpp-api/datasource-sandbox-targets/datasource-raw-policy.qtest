@@ -86,6 +86,18 @@ DatasourceCreatorSnapshot sub make_snapshot() {
 bool sub creation_allowed() {
     return SandboxManager::isRawDatasourceCreationAllowed();
 }
+
+auto sub confined(string root, code c) {
+    return SandboxManager::callWithFilesystemRoot(root, QSEC_READ, c);
+}
+
+auto sub confined_open(string root) {
+    return confined(root, \\make_open());
+}
+
+bool sub confined_creation_allowed(string root) {
+    return confined(root, \\creation_allowed());
+}
 ";
     }
 
@@ -317,6 +329,23 @@ bool sub creation_allowed() {
         # and the policy is read at each open: a denial set again holds again
         fs.setRawDatasourcePolicy(False);
         assertEq("DATASOURCE-ACCESS-DENIED", call(pfs, "make_open"), "files restricted, denied again");
+        assertEq(1, DbiTargetProbe::opens(), "files restricted, denied again: the driver did not connect");
+
+        # a confinement of a call (SandboxManager::callWithFilesystemRoot()) restricts only the file system of the code
+        # inside it, which may still use uncontrolled APIs: it is not a restriction class for raw datasources, at
+        # creation or at the open
+        string root = realpath(get_script_dir());
+        Program pc = sandboxed(sm);
+        DbiTargetProbe::reset();
+        assertTrue(call(pc, "confined_creation_allowed", root), "confined: creation allowed");
+        auto rv = call(pc, "confined_open", root);
+        assertNeq("DATASOURCE-ACCESS-DENIED", rv, "confined: allowed");
+        assertEq(1, DbiTargetProbe::opens(), "confined: the driver connected");
+        # the sandbox of the code still decides: restricting a class denies again in the confinement
+        sm.setFilesystemDefaultPolicy(False);
+        assertFalse(call(pc, "confined_creation_allowed", root), "confined, files restricted: creation not allowed");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(pc, "confined_open", root), "confined, files restricted: refused");
+        assertEq(1, DbiTargetProbe::opens(), "confined, files restricted: the driver did not connect");
 
         # several sandboxes govern the code: a member whose own uncontrolled APIs would allow raw datasources does not
         # lift its denial where another member restricts a class (the code cannot use uncontrolled APIs) or refuses

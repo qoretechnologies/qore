@@ -51,11 +51,14 @@ Gaps that this design closes:
   or an option hash; deserialize one; change its target with a value setter or a destination option).  Allowing goes
   through `qore_sandbox_manager_check_change()`; denying is always allowed; the setter takes a
   `QoreRestrictionChangeHelper` like `setUncontrolledApiPolicy()`.
-- `bool getRawDatasourcePolicy()`: the **effective** policy: true if the manager allows raw datasources **or** allows
-  uncontrolled APIs (which reach any database through JDBC or Python, so a raw denial would be incoherent there:
-  the uncontrolled-API rule).  For a composition, true only if every member's effective policy is true and there is at least one
-  member (as `getUncontrolledApiPolicy()`).  `getConfiguration()` reports the stored setting
-  (`raw_datasource_policy`) and the effective one is documented.
+- `bool getRawDatasourcePolicy()`: the **effective** policy: true if the stored setting allows raw datasources, **or**
+  if the manager allows uncontrolled APIs and restricts neither files nor the network (uncontrolled APIs reach any
+  database through JDBC or Python, so a raw denial would be incoherent where the code can use them: the
+  uncontrolled-API rule).  A manager that restricts files or the network refuses the code the uncontrolled APIs that do
+  not enforce that class (qore#7832; "Restriction Classes of Uncontrolled APIs" in `222_sandboxing`), so its raw
+  denial holds (fail-closed, decided for qore#7832).  For a composition: the setting of every member, or every member
+  allows uncontrolled APIs and none restricts a class; an empty composition denies.  `getConfiguration()` reports the
+  stored setting (`raw_datasource_policy`) and the effective one is documented.
 - `static bool isRawDatasourceCreationAllowed()`: whether the calling code may choose a datasource target: every
   sandbox that governs it (as `isUncontrolledApiAllowed()` resolves them, including the sandbox of the objects whose
   methods are on the call stack) has an effective allow, **and** the calling code is not restricted by
@@ -69,8 +72,14 @@ Gaps that this design closes:
 **Default: deny**, as for the filesystem, network and uncontrolled-API policies of a new manager.  Managers
 that Qore builds internally set it explicitly: the confinement manager of `callWithFilesystemRoot()` (which sets only
 the uncontrolled policy today) allows raw datasources, so trusted code inside a confinement keeps them.
-`restricts()`, `trustsUncontrolledApis()` and the trusted-sandbox examples are unchanged: a manager that allows
-uncontrolled APIs allows raw datasources effectively, and one that denies them is already restricted.
+`restricts()`, `trustsUncontrolledApis()` and the trusted-sandbox examples are unchanged: they never read the raw
+setting, and a manager that denies raw datasources effectively denies uncontrolled APIs or restricts files or the
+network, so it is already restricted.  The thread walk (`qore_thread_sandbox_allows_raw_datasources()`) reads the
+stored settings; if one denies, it allows only if `qore_thread_sandbox_uncontrolled_api_state()` reports the
+uncontrolled APIs usable with no class restricted.  A datasource records the policy without the confinements of
+`callWithFilesystemRoot()` (`qore_find_thread_sandbox_raw_policy_manager_ref()`): a confinement restricts only the file
+system of the code inside it, which may still use uncontrolled APIs, so its file rules are not a restriction class
+for raw datasources.
 
 ### The choosers that the raw check counts
 

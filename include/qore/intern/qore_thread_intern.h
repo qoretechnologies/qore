@@ -1677,8 +1677,9 @@ DLLLOCAL QoreStringNode* qore_get_caller_temp_dir();
     @since Qore 3.0
 */
 DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found = nullptr);
-//! returns true if every sandbox that governs the code of the thread allows raw datasources (qore#8320); see
-//! qore_thread_sandbox_allows_uncontrolled_apis()
+//! returns true if every sandbox that governs the code of the thread allows raw datasources in its setting (qore#8320),
+//! or if the code may use uncontrolled APIs with no restriction class restricted (qore#7832,
+//! qore_thread_sandbox_uncontrolled_api_state()); see qore_thread_sandbox_allows_uncontrolled_apis()
 DLLLOCAL bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found = nullptr);
 
 //! Applies the fail-closed rule of the policy lookup to \a sm, a policy manager (referenced) that a walk resolved
@@ -1697,6 +1698,18 @@ DLLLOCAL QoreSandboxManager* qore_sandbox_policy_fail_closed(QoreSandboxManager*
     (SandboxManager::callWithFilesystemRoot()) are combined with its result
 */
 DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_base_policy_manager_ref();
+
+//! Returns the manager (referenced) whose raw datasource policy applies to the code, or nullptr (qore#8320, qore#7832)
+/** \a policy (referenced again) if the thread has no confinement of a call (SandboxManager::callWithFilesystemRoot()),
+    otherwise the policy of the code without the confinements, failing closed as the policy does: the file rules of a
+    confinement are not a restriction class for raw datasources (QoreSandboxManager::getRawDatasourcePolicy()), as the
+    code inside it may still use uncontrolled APIs.  Returns nullptr if the lookup cannot allocate, so that the caller
+    applies the decision of the walk (qore_thread_sandbox_allows_raw_datasources()), which leaves out the confinements
+    too
+
+    @param policy the policy manager of the code (qore_find_thread_sandbox_policy_manager_ref()), or nullptr
+*/
+DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_raw_policy_manager_ref(QoreSandboxManager* policy) noexcept;
 
 #ifdef DEBUG
 //! Returns \a sm, or nullptr with its reference released while a debug hook drops the policy of the thread

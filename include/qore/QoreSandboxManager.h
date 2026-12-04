@@ -1217,7 +1217,9 @@ DLLEXPORT bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::P
 
 //! Returns true if the code running on the current thread may choose the connection target of a datasource
 /** Every sandbox that governs the code, resolved as for qore_sandbox_allows_uncontrolled_apis(), must allow raw
-    datasources (QoreSandboxManager::getRawDatasourcePolicy()); fails closed as that function does
+    datasources (QoreSandboxManager::getRawDatasourcePolicySetting()), or the code must be able to use uncontrolled APIs
+    with no restriction class restricted (qore#7832; the confinements of calls are not one, see
+    QoreSandboxManager::getRawDatasourcePolicy()); fails closed as qore_sandbox_allows_uncontrolled_apis() does
 
     @since %Qore 3.0 (qore#8320)
 */
