@@ -1144,13 +1144,16 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
 #ifdef DEBUG
             // a test runs code here, after the merge decided whether the object is shared or registered, and before it
             // takes the object's lock (qore#7882)
-            qore_dbg_run_registration_mark_hook(xsink);
+            bool hook_ran = qore_dbg_run_registration_mark_hook(xsink);
             if (*xsink) {
                 bound.release(xsink);
                 return;
             }
-            // the hook's code can have compared the watches of a watched member before the merge
-            noteWatchedWriteAfterWalk();
+            // the hook's code can have compared the watches of a watched member before the merge; only when it ran,
+            // so that a debug build notes no write that a release build does not
+            if (hook_ran) {
+                noteWatchedWriteAfterWalk();
+            }
 #endif
             QoreAutoVarRWWriteLocker al(rml);
 
@@ -1313,13 +1316,16 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
 #ifdef DEBUG
             // a test runs code here, after the merge decided whether the object is shared or registered, and before it
             // takes the object's lock (qore#7882)
-            qore_dbg_run_registration_mark_hook(xsink);
+            bool hook_ran = qore_dbg_run_registration_mark_hook(xsink);
             if (*xsink) {
                 bound.release(xsink);
                 return;
             }
-            // the hook's code can have compared the watches of a watched member before the merge
-            noteWatchedWriteAfterWalk();
+            // the hook's code can have compared the watches of a watched member before the merge; only when it ran,
+            // so that a debug build notes no write that a release build does not
+            if (hook_ran) {
+                noteWatchedWriteAfterWalk();
+            }
 #endif
             QoreAutoVarRWWriteLocker al(rml);
 
@@ -1409,6 +1415,9 @@ int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, Exception
             if (completePendingForGoverned(obj, "merge members into", xsink)) {
                 return -1;
             }
+            // the read ran with no lock held between the note of a watched merge and the store: code that it ran
+            // can have compared the watches before the store (qore#5565)
+            noteWatchedWriteAfterWalk();
         }
     }
     // a member held in external storage or by a member write gate: the value that the merge replaces is the

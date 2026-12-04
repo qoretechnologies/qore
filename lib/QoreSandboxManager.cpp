@@ -6207,12 +6207,14 @@ void qore_dbg_set_registration_mark_hook(ResolvedCallReferenceNode* hook) {
     qore_dbg_registration_mark_hook = hook;
 }
 
-void qore_dbg_run_registration_mark_hook(ExceptionSink* xsink) {
-    if (qore_dbg_registration_mark_hook) {
-        ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_registration_mark_hook, xsink);
-        qore_dbg_registration_mark_hook = nullptr;
-        hook->execValue(nullptr, xsink).discard(xsink);
+bool qore_dbg_run_registration_mark_hook(ExceptionSink* xsink) {
+    if (!qore_dbg_registration_mark_hook) {
+        return false;
     }
+    ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_registration_mark_hook, xsink);
+    qore_dbg_registration_mark_hook = nullptr;
+    hook->execValue(nullptr, xsink).discard(xsink);
+    return true;
 }
 
 namespace {

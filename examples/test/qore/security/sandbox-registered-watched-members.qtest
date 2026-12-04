@@ -136,6 +136,27 @@ string sub merge_obj(string key, auto v) {
     return run(sub () { object o = get_app_registry(key); TenantBox t(); t.v = v; o += t; return 'merged'; });
 }
 
+our *object watched_obj;
+
+string sub watch_obj(object o) {
+    watched_obj = o;
+    return 'watched';
+}
+
+string sub set_watched_n(int v) {
+    return run(sub () { object o = watched_obj; o.n = v; return 'changed'; });
+}
+
+string sub merge_watched_n(int v) {
+    return run(sub () { object o = watched_obj; o += {'n': v}; return 'merged'; });
+}
+
+int sub tenant_steps() {
+    int n = 1;
+    n++;
+    return n;
+}
+
 string sub remove_slice(string key) {
     return run(sub () { object o = get_app_registry(key); remove o{'v',}; return 'removed'; });
 }
@@ -158,6 +179,10 @@ string sub remove_slice(string key) {
         addTestCase("a debugger event in the marking walk of a hash merge", \markWalkHashMergeTest());
         addTestCase("a debugger event in the marking walk of an object merge", \markWalkObjectMergeTest());
         addTestCase("a debugger event after the marking walk of a merge", \markHookHashMergeTest());
+        addTestCase("a debugger event in the read of a pending object for a governed write",
+            \governedPendingWriteTest());
+        addTestCase("a debugger event in the read of a pending object for a governed merge",
+            \governedPendingMergeTest());
         set_return_value(main());
     }
 
@@ -462,6 +487,64 @@ string sub remove_slice(string key) {
         assertEq(("stop w_mark.v: null -> <HostBox>",), events(), "noted after the store");
 %else
         testSkip("debug builds only (dbg_registration_contents_hook(), dbg_registration_mark_hook())");
+%endif
+    }
+
+    #! a governed write of an object whose contents are still to be read (marked pending by a host store's walk that
+    #! has not read it yet) reads it first with no lock held, between the note and the store; a debugger event of the
+    #! writing tenant there consumes its note before the value is stored, so the write is noted again after the read
+    governedPendingWriteTest() {
+        governedPendingCase("set_watched_n", "\"changed\"");
+    }
+
+    governedPendingMergeTest() {
+        governedPendingCase("merge_watched_n", "\"merged\"");
+    }
+
+    private governedPendingCase(string func, string expected) {
+%ifdef QoreDebug
+        Program trusted = tenant(True);
+        ProgramControl tpgm = ProgramControl::resolveProgramId(trusted.getProgramId());
+        dbg.addProgram(tpgm);
+        on_exit dbg.removeProgram(tpgm);
+        HostHolder h();
+        set_app_registry(key("pending-" + func), h);
+        HostHolder parent();
+        # the tenant watches the member of the object that it will write
+        assertEq("watched", trusted.callFunction("watch_obj", parent));
+        int id = dbg.addDataBreakpoint(tpgm, <DataBreakpointTarget>{"var": "watched_obj", "path": ("n",)});
+        on_exit dbg.removeDataBreakpoint(tpgm, id);
+        dbg.take();
+
+        string result;
+        int reads;
+        bool pending;
+        call_function("dbg_registration_contents_hook", bool sub (object o) {
+            if (o != parent) {
+                return False;
+            }
+            if (!reads++) {
+                # the host's walk marked parent with its contents pending: the tenant writes it now, which reads it
+                # on demand first
+                pending = call_function("dbg_registered_pending", parent);
+                result = trusted.callFunction(func, 5);
+            } else {
+                # the read for the tenant's write: code of the tenant with debugger events
+                trusted.callFunction("tenant_steps");
+            }
+            return False;
+        });
+        on_exit call_function("dbg_registration_contents_hook");
+        h.v = parent;
+        call_function("dbg_registration_contents_hook");
+
+        assertTrue(pending, "pending when the tenant writes it");
+        assertEq(expected, result, "the governed change is allowed");
+        assertEq(2, reads, "the read for the tenant's write ran the code");
+        assertEq(5, parent.n);
+        assertEq(("stop watched_obj.n: 0 -> 5",), events(), "the tenant's stop after the store");
+%else
+        testSkip("debug builds only (dbg_registration_contents_hook())");
 %endif
     }
 }

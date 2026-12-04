@@ -234,8 +234,8 @@ DLLLOCAL int64 qore_dbg_registered_change_check_count_get();
 //! marked, before it reads what the object holds (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_registration_contents_hook(ResolvedCallReferenceNode* hook);
 //! Runs the code set with qore_dbg_set_registration_mark_hook(), if any, once: a merge runs it before it takes the
-//! lock of the object that it merges into (DEBUG builds; qore#7882)
-DLLLOCAL void qore_dbg_run_registration_mark_hook(ExceptionSink* xsink);
+//! lock of the object that it merges into (DEBUG builds; qore#7882); returns true if it ran code
+DLLLOCAL bool qore_dbg_run_registration_mark_hook(ExceptionSink* xsink);
 //! Makes the next store of the C++ member-write API of a registered object by code that no sandbox governs fail after
 //! the walk that marked its value (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_registered_store_fails();

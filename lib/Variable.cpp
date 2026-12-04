@@ -4149,6 +4149,9 @@ int LValueHelper::completeRegisteredWriteTarget(RegisteredMemberWrite& rw) {
     if (rc) {
         return -1;
     }
+    // the read ran with the object's lock released between the note of a watched write and the store: code that it
+    // ran can have compared the watches before the store (qore#5565)
+    rw.obj->noteWatchedWriteAfterWalk();
     if (rw.obj->status == OS_DELETED) {
         qore_raise_deleted_object(vl.xsink, "write attempted to member \"%s\" in an already-deleted object",
             rw.member.c_str());
