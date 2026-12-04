@@ -2459,7 +2459,13 @@ public class HttpAsyncSocketIoController {
         @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()", which runs the queued tasks) does not run
         \a body either.  Code that must run once is submitted with submitToHandlerPoolOrGiveBack() instead, whose
         code runs in both cases; the controller's own HTTP/2 and HTTP/3 requests then cancel their preparation and
-        release their stream without running their handler (qore#7011).
+        release their stream without running their handler, and the drainer of a WebSocket connection drops the
+        connection's received frames and finishes the connection's operation if it has ended (qore#7011).
+
+        The controller and the WebSocket operations submit their own work of these kinds with this method too: the
+        kind is given to the first submission made in the calling thread during the call.  So an override of this
+        method calls the base method once for the code that it is given (it can wrap it), before it submits anything
+        else; other work that it submits first would take the kind, and the code would run as ordinary work.
 
         The controller submits the requests that it dispatches to the handler pool itself: an HTTP/1.1 request with
         a private submission of its own, which ends the request's dispatch if its target's saveDispatchContext()
@@ -2511,9 +2517,7 @@ public class HttpAsyncSocketIoController {
         @throw any exception raised by submitToHandlerPool()
     */
     private:internal submitTaskOfKind(Priv::HttpHandlerTaskKind kind, HttpAsyncTarget target, code<nothing()> body) {
-        Priv::submitting_task_kind = kind;
-        on_exit Priv::submitting_task_kind = NOTHING;
-        submitToHandlerPool(target, remove body);
+        Priv::HttpHandlerHandoff::submitOfKind(self, kind, target, remove body);
     }
 
     #! Submits code to the handler pool with submitToHandlerPool() and hands it over; gives it back if it fails
@@ -2530,8 +2534,10 @@ public class HttpAsyncSocketIoController {
         \\unsubmitted)</tt>), so that it keeps no reference of its own.  The code is submitted with
         submitToHandlerPool(), and so with an override of it, as a closure of this module that runs it.
 
-        The code is code that must run once (the result of a response's transmission, the end of a stream, the close
-        of a WebSocket connection): unlike the code of submitToHandlerPool(), it also runs when its task cannot call
+        The code is code that must run once (the result of a response's transmission, the end of a stream, the end of
+        a WebSocket connection, which releases its handler thread: not the connection's
+        @ref HttpServerAsyncIo::HttpAsyncTarget::onWebSocketClose() "onWebSocketClose()" callback, which is ordinary
+        work): unlike the code of submitToHandlerPool(), it also runs when its task cannot call
         the controller, which was deleted, and when the pool cancels its task, without the controller (qore#7011), and
         when the target's saveDispatchContext() raises an exception, without the dispatch context (the exception is
         raised then when the code has run).
@@ -2794,12 +2800,16 @@ public class HttpAsyncSocketIoController {
         };
     }
 
-    #! Ends an HTTP/2 or HTTP/3 request whose task could not call the controller, which was deleted (qore#7011)
-    /** Called by the body of the request's task when it runs without the controller (Priv::aborting_task, see
-        Priv::HttpHandlerHandoff::runAborted()): the request's handler does not run; the target's preparation of the
-        request is canceled, and the connection of an HTTP/2 request is closed, as no controller serves it any more
-        (that of an HTTP/3 request is the listener's socket, which all its sessions share).  The body's cleanup block
-        releases the request's stream.  Static: it refers to no controller.
+    #! Ends an HTTP/2 or HTTP/3 request whose task cannot run it (qore#7011)
+    /** Called by the body of the request's task when it runs only to end the request (Priv::aborting_task): its
+        controller was deleted before the task could call it, the pool canceled the task (see
+        Priv::HttpHandlerHandoff::runAborted()), or the target's dispatch context could not be saved (see
+        Priv::HttpHandlerHandoff::runWithoutContext(), also with a controller).  The request's handler does not run;
+        the target's preparation of the request is canceled, and the connection of an HTTP/2 request is closed, with
+        its other streams: no controller serves it any more, or, for a failed save, the connection's requests run with
+        a context that the target cannot give, as an HTTP/1.1 connection is closed when its dispatch context cannot be
+        saved (qore#7769).  That of an HTTP/3 request is the listener's socket, which all its sessions share, and stays
+        open.  The body's cleanup block releases the request's stream.  Static: it refers to no controller.
 
         @param target the request's target
         @param info the information that the target was given in its preparation of the request
@@ -2886,7 +2896,7 @@ public class HttpAsyncSocketIoController {
                 exists target ? "body" : (exists body ? "target" : "target and body"));
             # the body that ends the dispatch is called, if there is one
             if (exists body) {
-                endAbortedDispatchBody(body, NOTHING);
+                logAbortedDispatchBodyError(endAbortedDispatchBody(body, NOTHING));
             }
             return;
         }
@@ -2895,7 +2905,16 @@ public class HttpAsyncSocketIoController {
         try {
             save = target.saveDispatchContext();
         } catch (hash<ExceptionInfo> ex) {
-            endAbortedDispatchBody(body, ex);
+            # static: the controller can have been deleted since the work item was taken, and the dispatch must still
+            # end (its work item is not in the handoff any more, so no abort ends it)
+            *hash<ExceptionInfo> body_ex = endAbortedDispatchBody(body, ex);
+            if (body_ex) {
+                try {
+                    logAbortedDispatchBodyError(body_ex);
+                } catch () {
+                    # the controller was deleted: nothing logs the error
+                }
+            }
             rethrow;
         }
         on_exit {
@@ -2909,21 +2928,35 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Calls the body of an HTTP/1.1 dispatch that cannot run, so that it ends its dispatch (qore#7769)
-    /** The body ends the dispatch with endAbortedDispatch(), whose steps do not depend on each other; an exception
-        that it raises nevertheless is logged here, as the error of the task is the one that is raised
+    /** The body ends the dispatch with endAbortedDispatch(), whose steps do not depend on each other.  Static: it
+        refers to no controller, so the dispatch ends also when the controller was deleted after its work item was
+        taken (qore#7011).
+
+        @return the exception that the body raised nevertheless, if any, which the caller logs with
+        logAbortedDispatchBodyError(), as the error of the task is the one that is raised
     */
-    private endAbortedDispatchBody(code<nothing()> body, *hash<ExceptionInfo> ex) {
+    private static *hash<ExceptionInfo> endAbortedDispatchBody(code<nothing()> body, *hash<ExceptionInfo> ex) {
         Priv::aborting_dispatch = ex ?? <ExceptionInfo>{"err": "HTTP-DISPATCH-ERROR",
             "desc": "the handler-pool task has no target"};
         on_exit Priv::aborting_dispatch = NOTHING;
         try {
             body();
         } catch (hash<ExceptionInfo> body_ex) {
-            try {
-                log(LoggerLevel::ERROR, "Error ending an HTTP/1.1 dispatch that cannot run: %s: %s: %s",
-                    get_ex_pos(body_ex), body_ex.err, body_ex.desc);
-            } catch () {
-            }
+            return body_ex;
+        }
+    }
+
+    #! Logs the error of the body of an HTTP/1.1 dispatch that could not end its dispatch, if any
+    /** A caller whose controller can have been deleted calls it in a \c try block
+    */
+    private logAbortedDispatchBodyError(*hash<ExceptionInfo> body_ex) {
+        if (!body_ex) {
+            return;
+        }
+        try {
+            log(LoggerLevel::ERROR, "Error ending an HTTP/1.1 dispatch that cannot run: %s: %s: %s",
+                get_ex_pos(body_ex), body_ex.err, body_ex.desc);
+        } catch () {
         }
     }
 
@@ -5562,7 +5595,7 @@ public class HttpAsyncSocketIoController {
         try {
             # a request of the controller: a task that cannot run it cancels its preparation and releases its stream
             # (qore#7011)
-            submitTaskOfKind(Priv::HttpHandlerTaskKind::Request, target, sub () {
+            submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, target, sub () {
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
                 Priv::running_stream_conn = uh;
@@ -9134,7 +9167,7 @@ public class HttpAsyncSocketIoController {
         try {
             # a request of the controller: a task that cannot run it cancels its preparation and releases its stream
             # (qore#7011)
-            submitTaskOfKind(Priv::HttpHandlerTaskKind::Request, dispatch_target, sub () {
+            submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, dispatch_target, sub () {
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
                 Priv::running_stream_conn = dispatch_uh;
@@ -9439,7 +9472,7 @@ public class HttpAsyncSocketIoController {
         try {
             # a request of the controller: a task that cannot run it cancels its preparation and releases its stream
             # (qore#7011)
-            submitTaskOfKind(Priv::HttpHandlerTaskKind::Request, dispatch_target, sub () {
+            submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, dispatch_target, sub () {
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
                 Priv::running_stream_conn = dispatch_uh;
@@ -10006,6 +10039,28 @@ class HttpHandlerHandoff {
     }
 
 
+    #! Submits code of the given kind with HttpAsyncSocketIoController::submitToHandlerPool() of \a c (and so with an
+    #! override of it), qore#7011
+    /** The kind is passed to the handoff of the submission in the thread-local variable \c submitting_task_kind,
+        which the first handoff made in this thread takes, and which is cleared when this call returns: an override of
+        submitToHandlerPool() calls the base method once for the code that it is given (it can wrap it), before it
+        submits anything else (see HttpAsyncSocketIoController::submitToHandlerPool()).
+
+        @param c the controller whose handler pool runs the code
+        @param kind the kind of the work: never HttpHandlerTaskKind::Ordinary, which plain submitToHandlerPool() calls
+        give
+        @param target the async target whose dispatch hooks should wrap the call
+        @param body the code; handed over (<tt>remove</tt>) by the caller
+
+        @throw any exception raised by submitToHandlerPool()
+    */
+    static submitOfKind(HttpAsyncSocketIoController c, HttpHandlerTaskKind kind, HttpAsyncTarget target,
+            code<nothing()> body) {
+        submitting_task_kind = kind;
+        on_exit submitting_task_kind = NOTHING;
+        c.submitToHandlerPool(target, remove body);
+    }
+
     #! Returns the work item and releases the handoff's reference to it; the worker calls it once
     *hash<auto> take() {
         *hash<auto> rv = remove task;
@@ -10019,15 +10074,16 @@ class HttpHandlerHandoff {
         it).  A work item that a run took is not here any more, and nothing is done.
 
         The work item is ended as its kind says (HttpHandlerTaskKind): ordinary work is dropped, without calling it
-        (qore#8088); code that must run once runs as it is; the body of an HTTP/2 or HTTP/3 request runs with
-        \c aborting_task set, in this thread only, and does not run the request's handler (it cancels the request's
-        preparation and releases its stream, see @ref HttpServerAsyncIo::HttpAsyncTarget::cancelPreparedHttpRequest()
-        "HttpAsyncTarget::cancelPreparedHttpRequest()").  A body that is called runs as the runner would run it, with
-        the pool's active count and the target's dispatch context, but without the controller; if the target's
-        saveDispatchContext() raises an exception, it runs without the context (runWithoutContext()), and the
-        exception is raised when it has run.  An exception of the body is raised.  As in the runner, the work item
-        (the target, the body and what they hold) is released before the pool's active count drops
-        (runAbortedItem()).
+        (qore#8088); code that must run once runs as it is; work that ends itself runs with \c aborting_task set, in
+        this thread only, and only ends its work: the body of an HTTP/2 or HTTP/3 request does not run the request's
+        handler (it cancels the request's preparation and releases its stream, see
+        @ref HttpServerAsyncIo::HttpAsyncTarget::cancelPreparedHttpRequest()
+        "HttpAsyncTarget::cancelPreparedHttpRequest()"), and the drainer of a WebSocket connection processes no
+        frame.  A body that is called runs as the runner would run it, with the pool's active count and the target's
+        dispatch context, but without the controller; if the target's saveDispatchContext() raises an exception, it
+        runs without the context (runWithoutContext()), and the exception is raised when it has run.  An exception
+        of the body is raised.  As in the runner, the work item (the target, the body and what they hold) is released
+        before the pool's active count drops (runAbortedItem()).
 
         Also called by the pool's task cancel callback (HttpHandlerPool::cancelTask()) for a task that the pool
         canceled, in the pool's own thread, without the pool: the work item is ended without the pool's active count
@@ -10059,11 +10115,11 @@ class HttpHandlerHandoff {
         return True;
     }
 
-    #! Code that must run once and the body of a request whose target's saveDispatchContext() raised an exception
+    #! Code that must run once and work that ends itself whose target's saveDispatchContext() raised an exception
     #! run without the dispatch context; ordinary work is dropped (qore#7011)
-    /** The body of a request runs with \c aborting_task set, in this thread only: it cancels the request's
-        preparation and releases its stream without running the request's handler.  An exception of the body is
-        raised.
+    /** Work that ends itself runs with \c aborting_task set, in this thread only: the body of a request cancels the
+        request's preparation and releases its stream without running the request's handler, and the drainer of a
+        WebSocket connection processes no frame.  An exception of the body is raised.
 
         @param body the body, handed over (<tt>remove</tt>)
         @param kind the kind of the work item
@@ -10072,7 +10128,7 @@ class HttpHandlerHandoff {
         if (kind == HttpHandlerTaskKind::Ordinary) {
             return;
         }
-        if (kind == HttpHandlerTaskKind::Request) {
+        if (kind == HttpHandlerTaskKind::SelfEnding) {
             aborting_task = True;
         }
         on_exit aborting_task = NOTHING;
@@ -10111,7 +10167,7 @@ class HttpHandlerHandoff {
                 target.restoreDispatchContext(save);
             }
         }
-        if (kind == HttpHandlerTaskKind::Request) {
+        if (kind == HttpHandlerTaskKind::SelfEnding) {
             aborting_task = True;
         }
         on_exit aborting_task = NOTHING;
@@ -10227,11 +10283,11 @@ thread_local *list<Counter> submitting_conn_counts;
 #! HttpAsyncSocketIoController::releaseThreadSubmissions()): a submission whose count was released while code that it
 #! called ran checks the controller again (HttpAsyncSocketIoController::submitCountedConnectionOp(), qore#8097)
 thread_local *int submission_releases;
-#! Set while the body of an HTTP/2 or HTTP/3 request that the controller submitted to the handler pool is called only
-#! to end the request, as its task cannot run it: its controller was deleted before the task could call it, the pool
-#! canceled the task, or the target's dispatch context could not be saved (see HttpHandlerHandoff::runAborted() and
-#! HttpHandlerHandoff::runWithoutContext(), qore#7011): the body does not run the request's handler then; set in the
-#! calling thread only around that call
+#! Set while work that ends itself (HttpHandlerTaskKind::SelfEnding: the body of an HTTP/2 or HTTP/3 request of the
+#! controller, the drainer of a WebSocket connection) is called only to end its work, as its task cannot run it: its
+#! controller was deleted before the task could call it, the pool canceled the task, or the target's dispatch context
+#! could not be saved (see HttpHandlerHandoff::runAborted() and HttpHandlerHandoff::runWithoutContext(), qore#7011):
+#! the body runs no user code then (no request handler, no frame); set in the calling thread only around that call
 thread_local *bool aborting_task;
 
 #! What a task of HttpAsyncSocketIoController::submitToHandlerPool() does with its work item when it cannot run it
@@ -10245,12 +10301,15 @@ enum HttpHandlerTaskKind : int {
     #! and when the dispatch context cannot be saved
     Ordinary = 0,
     #! code given to HttpAsyncSocketIoController::submitToHandlerPoolOrGiveBack(), which must run once (the result of
-    #! a response's transmission, the end of a stream, the close of a WebSocket connection): it runs, without the
+    #! a response's transmission, the end of a stream, the end of a WebSocket connection): it runs, without the
     #! controller, or without the dispatch context
     Terminal = 1,
-    #! the body of an HTTP/2 or HTTP/3 request of the controller: it runs with \c aborting_task set, which cancels the
-    #! request's preparation and releases its stream without running its handler
-    Request = 2,
+    #! work that ends itself: its body runs with \c aborting_task set, in which it only ends its work, without user
+    #! code: the body of an HTTP/2 or HTTP/3 request of the controller (it cancels the request's preparation and
+    #! releases its stream without running its handler) and the drainer of a WebSocket connection (it drops the
+    #! connection's received frames, releases its claim and finishes the operation if its result was handed to it,
+    #! see HttpWebSocketPollOperation::handlerPoolDrain())
+    SelfEnding = 2,
 }
 
 #! The kind of the work that HttpAsyncSocketIoController::submitTaskOfKind() submits, for the handoff that

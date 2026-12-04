@@ -471,12 +471,17 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   failed `saveDispatchContext()` (the request is not handled and its connection is closed). `submitToHandlerPool()`
   gives its handoff as the cancel data too (qore#7011), with the kind of its work: ordinary (`submitToHandlerPool()`
   called by the server or a handler), terminal (`submitToHandlerPoolOrGiveBack()`: the result of a response's
-  transmission, the end of a stream, a WebSocket's close) or a request (the internal body of an HTTP/2 or HTTP/3
-  request, submitted with `submitTaskOfKind()`, which passes the kind in the thread-local `submitting_task_kind`). The
-  callback runs its work item with `HttpHandlerHandoff::runAborted()`, without the pool (whose object can have been
-  deleted, so without its active count), as for a task whose controller was deleted (below): ordinary work is dropped
-  (qore#8088), terminal work runs once, and a request cancels its preparation and releases its stream without running
-  its handler. The callback calls no task: a task that a subclass of the controller submitted itself, with no
+  transmission, the end of a stream, the end of a WebSocket connection) or work that ends itself (the internal body
+  of an HTTP/2 or HTTP/3 request, and the drainer of a WebSocket connection, submitted with
+  `HttpHandlerHandoff::submitOfKind()`, which passes the kind in the thread-local `submitting_task_kind` to the first
+  handoff made in the thread: an override of `submitToHandlerPool()` calls the base method once for its code, before
+  anything else it submits). The callback runs its work item with `HttpHandlerHandoff::runAborted()`, without the pool
+  (whose object can have been deleted, so without its active count), as for a task whose controller was deleted
+  (below): ordinary work is dropped (qore#8088), terminal work runs once, and work that ends itself runs with
+  `aborting_task` set and only ends its work: a request cancels its preparation and releases its stream without
+  running its handler, and a WebSocket drainer drops the received frames, releases its claim and finishes the
+  operation with a result handed over to it, so the connection's end (the done counter and callback) is signaled
+  once. The callback calls no task: a task that a subclass of the controller submitted itself, with no
   handoff, is released with nothing
   done. The controller's own stops never cancel: they stop the pool with `stopWait()`, which runs the queued tasks.
   The runner of a dispatch whose run raises an exception calls `abortDispatch()` too:
@@ -487,18 +492,20 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   (`handlerTaskRunner()`) does the same with `HttpHandlerHandoff::runAborted()` (qore#7011): a work item that the run
   did not take is taken and run in a frame of its own (`runAbortedItem()`), so its body, its target and any value
   they hold are released there, while the worker is still counted as active by the pool. Ordinary work is dropped;
-  terminal work and a request run without the controller, with the target's dispatch context, which is restored
-  afterwards only if the target still exists (a body can delete it); a request runs with the thread-local
-  `aborting_task` set in that thread only. If the target cannot save its dispatch context, the work runs without it
-  (`runWithoutContext()`) before the exception is raised again, as the normal runner does: a request whose save fails
-  still cancels its preparation and releases its stream, and terminal work still runs once. The body of an HTTP/2 or
+  terminal work and work that ends itself run without the controller, with the target's dispatch context, which is
+  restored afterwards only if the target still exists (a body can delete it); work that ends itself runs with the
+  thread-local `aborting_task` set in that thread only. If the target cannot save its dispatch context, the work runs
+  without it (`runWithoutContext()`) before the exception is raised again, as the normal runner does: a request whose
+  save fails still cancels its preparation and releases its stream, a WebSocket drainer still ends its work, and
+  terminal work still runs once. The body of an HTTP/2 or
   HTTP/3 request reads `aborting_task` after its cleanup block is armed and calls the static
   `abortMultiplexedRequest()`: the request's handler does not run,
   the target's preparation of the request is canceled (`cancelPreparedHttpRequest()`, which every successful
   preparation is paired with), the connection of an HTTP/2 request is closed (no controller serves it any more), and
-  the cleanup block releases the stream. Any other body is code that must run once (the end of a stream, the result of
-  a response's transmission, a WebSocket drainer) and runs as it is; dropped, it left its stream's end unreported,
-  which is why such work is submitted as terminal.
+  the cleanup block releases the stream. Code that must run once (the end of a stream, the result of a response's
+  transmission, the done callback of a WebSocket connection) is submitted as terminal and runs as it is; dropped, it
+  left its stream's end unreported. The user callbacks of a connection's end (`onWebSocketClose()`,
+  `onSseDisconnect()`) are ordinary work, dropped without the controller, as #8088 decided.
   The abort takes no lock of
   the controller, so a stop of the listener that waits for the count never blocks it. A task costs nothing more for
   this than the cancel data given to `ThreadPool::submit()` and the dispatch runner's `try` (+3.2k Ir per call,

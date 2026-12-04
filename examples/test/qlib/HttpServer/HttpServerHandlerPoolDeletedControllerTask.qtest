@@ -27,8 +27,9 @@
     qore#7011: a queued task that runs on a handler pool that outlived its controller, after the controller was
     deleted, cannot call the controller: the task of an HTTP/1.1 request ends the request's dispatch, that of an
     HTTP/2 or HTTP/3 request cancels the request's preparation, the terminal work of the server (submitted with
-    submitToHandlerPoolOrGiveBack()) runs without the controller, and other code submitted with submitToHandlerPool()
-    is dropped (qore#8088).  The end of such a task is not an unhandled exception of the pool's thread, which the
+    submitToHandlerPoolOrGiveBack()) runs without the controller, the drainer of a WebSocket connection finishes the
+    connection's operation without processing its frames, and other code submitted with submitToHandlerPool() is
+    dropped (qore#8088).  The end of such a task is not an unhandled exception of the pool's thread, which the
     process reported on stderr.
 
     Each case of HttpServerHandlerPoolOutlivesController.qtest that runs such a task is run in a child process in each
@@ -66,6 +67,10 @@ class HttpServerHandlerPoolDeletedControllerTaskTest inherits QUnit::Test {
             "a queued task of submitToHandlerPool() that the pool cancels after the controller was deleted is dropped",
             "a queued task of submitToHandlerPoolOrGiveBack() that the pool cancels after the controller was deleted "
                 "runs once",
+            "a queued WebSocket drainer that runs after the controller was deleted finishes its operation once "
+                "without processing its frames",
+            "a queued WebSocket drainer that the pool cancels after the controller was deleted finishes its operation "
+                "once without processing its frames",
         );
 
         #! the execution modes of the children
