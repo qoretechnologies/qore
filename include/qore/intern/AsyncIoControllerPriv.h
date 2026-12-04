@@ -1317,7 +1317,7 @@ public:
 
         @return true if the threads are parking or parked; false if no park started within \a timeout_ms
     */
-    DLLLOCAL bool dbgWaitParkPending(int timeout_ms);
+    DLLLOCAL bool dbgWaitParkPending(int64 timeout_ms);
 
     //! Debug-only: sets or clears the shutdown mark of an owner, as flushCallbacksByOwner() does around its wait
     /** For tests of the work of an owner that is shutting down, which cannot otherwise hold the mark at a given point
