@@ -403,7 +403,7 @@ class PoolController inherits HttpAsyncSocketIoController {
 
     #! Handles a request's result in the thread of its dispatch, which uses the controller and takes its lock; the
     #! result that holdNextResult() armed waits for the test first (qore#8079)
-    private handleRequestResult(Socket sock, auto linfo, hash<auto> cx, hash<HttpRequestResultInfo> result,
+    private handleRequestResult(Socket sock, string uh, auto linfo, hash<auto> cx, hash<HttpRequestResultInfo> result,
             HttpAsyncTarget target) {
         # a local reference: the controller can be deleted while the result is handled
         Counter handling = handling_results;
@@ -416,7 +416,7 @@ class PoolController inherits HttpAsyncSocketIoController {
             # assertions fail
             hold.go.waitForZero(HangTimeout);
         }
-        HttpAsyncSocketIoController::handleRequestResult(sock, linfo, cx, result, target);
+        HttpAsyncSocketIoController::handleRequestResult(sock, uh, linfo, cx, result, target);
     }
 
     private submitHandlerTask(ThreadPool pool, code task, *object cancel_data) {
