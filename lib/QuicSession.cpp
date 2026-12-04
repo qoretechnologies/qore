@@ -5534,6 +5534,24 @@ uint64_t QuicSession::getBytesInFlight() const {
     return cinfo.bytes_in_flight;
 }
 
+bool QuicSession::isSendIdle() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (!conn_) {
+        return true;
+    }
+    if (pending_write_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    for (const auto& [sid, sbd] : streaming_body_data_) {
+        if (!sbd.data.empty() || !sbd.sent_bufs.empty()) {
+            return false;
+        }
+    }
+    ngtcp2_conn_info cinfo;
+    ngtcp2_conn_get_conn_info(conn_, &cinfo);
+    return cinfo.bytes_in_flight == 0;
+}
+
 #ifdef DEBUG
 bool QuicSession::getPacketCounts(uint64_t& sent, uint64_t& lost) const {
     std::lock_guard<std::recursive_mutex> lock(mtx_);

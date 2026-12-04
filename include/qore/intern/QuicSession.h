@@ -884,6 +884,10 @@ public:
     */
     DLLLOCAL uint64_t getBytesInFlight() const;
 
+    //! Returns true when the session has no pending writes, no unsent/unacked streaming body data,
+    //! and no bytes in flight (for dbg_quic_wait_idle(); qore#8513)
+    DLLLOCAL bool isSendIdle() const;
+
     //! true for a server session, false for a client session
     DLLLOCAL bool isServer() const {
         return is_server_;
