@@ -19757,6 +19757,15 @@ llvm::Value* QoreIRToLLVM::emitJitMethodFastEntryOrFallback(llvm::Module& module
         llvm::Value* fits = emitFastEntryNativeTypeGuard(callee_info, i, boxed);
         args_fit = args_fit ? builder->CreateAnd(args_fit, fits) : fits;
     }
+    // a deleted object, or a list or hash freed under a weak reference, is no value for a parameter that refuses it
+    // (qore#7760): the call takes the runtime path, which raises the parameter's error, as every other fast entry does
+    {
+        llvm::Value* no_guard = llvm::ConstantInt::getTrue(ctx);
+        llvm::Value* live = emitFastEntryLiveGuards(module, no_guard, callee_info, raw_args, raw_arg_ids, boxed_args);
+        if (live != no_guard) {
+            args_fit = args_fit ? builder->CreateAnd(args_fit, live) : live;
+        }
+    }
     if (args_fit) {
         llvm::BasicBlock* enter_bb = llvm::BasicBlock::Create(ctx, "jit_method_args_fit", llvm_func);
         builder->CreateCondBr(args_fit, enter_bb, fallback_bb,
