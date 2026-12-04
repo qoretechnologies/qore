@@ -241,8 +241,8 @@ as its own Program (the release-note compatibility item covers the library code)
   every option setter).  A binary module that creates a datasource through the C++ API records its calling code as the
   creator.
 - Code that reaches a database without a `Datasource` (JDBC from Java code, Python database APIs) is an uncontrolled
-  API: refused by the uncontrolled-API policy, and a manager that allows uncontrolled APIs allows raw datasources
-  effectively (above).
+  API: refused by the uncontrolled-API policy, and a manager that allows uncontrolled APIs and restricts neither files
+  nor the network allows raw datasources effectively (above).
 - REST/HTTP database services are network I/O, governed by the network policy.
 
 ### Composition and interaction

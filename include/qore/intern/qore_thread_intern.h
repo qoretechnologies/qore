@@ -1703,9 +1703,9 @@ DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_base_policy_manager_ref();
 /** \a policy (referenced again) if the thread has no confinement of a call (SandboxManager::callWithFilesystemRoot()),
     otherwise the policy of the code without the confinements, failing closed as the policy does: the file rules of a
     confinement are not a restriction class for raw datasources (QoreSandboxManager::getRawDatasourcePolicy()), as the
-    code inside it may still use uncontrolled APIs.  Returns nullptr if the lookup cannot allocate, so that the caller
-    applies the decision of the walk (qore_thread_sandbox_allows_raw_datasources()), which leaves out the confinements
-    too
+    code inside it may still use uncontrolled APIs.  Returns nullptr if no policy governs the code (with or without a
+    confinement), or if the lookup cannot allocate; the caller then applies the decision of the walk
+    (qore_thread_sandbox_allows_raw_datasources()), which leaves out the confinements too
 
     @param policy the policy manager of the code (qore_find_thread_sandbox_policy_manager_ref()), or nullptr
 */

@@ -317,7 +317,9 @@ bool sub confined_creation_allowed(string root) {
         net.setUncontrolledApiPolicy(True);
         net.setNetworkDefaultPolicy(False);
         assertFalse(net.getRawDatasourcePolicy(), "network restricted");
-        assertEq("DATASOURCE-ACCESS-DENIED", call(sandboxed(net), "make_open"), "network restricted: refused");
+        Program pnet = sandboxed(net);
+        assertEq("DATASOURCE-ACCESS-DENIED", call(pnet, "make_open"), "network restricted: refused");
+        assertFalse(call(pnet, "creation_allowed"), "network restricted: creation not allowed");
         assertEq(0, DbiTargetProbe::opens(), "network restricted: the driver did not connect");
 
         # an explicit allowance holds whatever the classes
@@ -338,8 +340,8 @@ bool sub confined_creation_allowed(string root) {
         Program pc = sandboxed(sm);
         DbiTargetProbe::reset();
         assertTrue(call(pc, "confined_creation_allowed", root), "confined: creation allowed");
-        auto rv = call(pc, "confined_open", root);
-        assertNeq("DATASOURCE-ACCESS-DENIED", rv, "confined: allowed");
+        # the open succeeds: the probe returns the destinations that the file rules of the confinement checked
+        assertEq(Type::List, call(pc, "confined_open", root).type(), "confined: allowed");
         assertEq(1, DbiTargetProbe::opens(), "confined: the driver connected");
         # the sandbox of the code still decides: restricting a class denies again in the confinement
         sm.setFilesystemDefaultPolicy(False);
@@ -377,6 +379,23 @@ bool sub confined_creation_allowed(string root) {
         d.setUncontrolledApiPolicy(True);
         composed(a, d);
         assertEq(1, DbiTargetProbe::opens(), "the driver connected when uncontrolled APIs are usable");
+
+        # the restriction classes of the members are read at each open: a datasource made under (a, d) is refused once
+        # d restricts files, and allowed again when it no longer does
+        Program pa = sandboxed(a);
+        Program pd = sandboxed(d);
+        Datasource ds = SandboxManager::callGovernedComposed(auto sub () {
+            return SandboxManager::callGovernedComposed(Datasource sub () {
+                return new Datasource({"type": "dbitargetprobe", "db": "db", "host": "127.0.0.1"});
+            }, pd);
+        }, pa);
+        d.setFilesystemDefaultPolicy(False);
+        assertThrows("DATASOURCE-ACCESS-DENIED", \ds.open(), (), "composed, a member restricts files later");
+        assertEq(1, DbiTargetProbe::opens(), "composed, a member restricts files later: the driver did not connect");
+        d.setFilesystemDefaultPolicy(True);
+        ds.open();
+        ds.close();
+        assertEq(2, DbiTargetProbe::opens(), "composed, the restriction lifted again: the driver connected");
     }
 
     testNewPoolOwn() {

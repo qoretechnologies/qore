@@ -980,7 +980,9 @@ authenticate();
     network refuses the uncontrolled APIs that do not enforce that class (see
     @ref uncontrolled-api-restriction-classes), so its raw datasource policy applies; where several sandboxes govern
     the code, uncontrolled APIs allow raw datasources only if every one of them allows uncontrolled APIs and none
-    restricts files or the network.
+    restricts files or the network.  The confinement of a call
+    (@ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()") is not such a
+    restriction: the code inside it keeps the raw datasources of its sandbox.
 
     The value setters and the option setters of code that may not choose a target are refused at once with
     \c DATASOURCE-ACCESS-DENIED, so that the error does not wait for the next connection: an option is refused only
