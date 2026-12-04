@@ -40,7 +40,7 @@ public class ZohoInventoryGetItemAdjustmentDataProvider inherits ZohoInventoryDa
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "inventory_adjustment_id": <DataProviderOptionInfo>{
-                "display_name": "Inventory Adjustment ID",
+                "display_name": "Inventory adjustment ID",
                 "short_desc": "The inventory adjustment to retrieve",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the inventory adjustment to retrieve",
@@ -52,7 +52,7 @@ public class ZohoInventoryGetItemAdjustmentDataProvider inherits ZohoInventoryDa
         const RequestType = new HashDataType("ZohoInventoryGetItemAdjustmentRequest",
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "inventory_adjustment_id": {
-                "display_name": "Inventory Adjustment ID",
+                "display_name": "Inventory adjustment ID",
                 "type": SoftStringType,
                 "desc": "The ID of the inventory adjustment to retrieve",
             },

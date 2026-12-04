@@ -31,12 +31,12 @@ public class KatanaVariantsDataProvider inherits KatanaDataProviderBase {
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Filter by parent material ID", "ref_data": "materials"},
             "internal_barcode": <DataProviderOptionInfo>{
-                "display_name": "Internal Barcode",
+                "display_name": "Internal barcode",
                 "short_desc": "Filter by internal barcode",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by internal barcode"},
             "registered_barcode": <DataProviderOptionInfo>{
-                "display_name": "Registered Barcode",
+                "display_name": "Registered barcode",
                 "short_desc": "Filter by registered barcode",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by registered barcode"},

@@ -9,7 +9,7 @@ public class EasyPostGetCarrierAccountRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "carrier_account_id": {
-                "display_name": "Carrier Account ID",
+                "display_name": "Carrier account ID",
                 "short_desc": "Carrier account ID (ca_xxx)",
                 "desc": "Carrier account to retrieve",
                 "type": SoftStringType,

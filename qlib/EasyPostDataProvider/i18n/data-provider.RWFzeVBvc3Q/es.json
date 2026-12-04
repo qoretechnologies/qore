@@ -28,7 +28,7 @@
           "message": "Realice una llamada personalizada a la API HTTP / REST a **EasyPost** utilizando la autenticación de la conexión configurada.\n\nEspecifique el método HTTP, la ruta del URI (relativa a la URL base de la API de la conexión), los parámetros de consulta opcionales, los encabezados y el cuerpo de la solicitud. La respuesta se devuelve como un hash que contiene el código de estado, los encabezados de respuesta y el cuerpo de la respuesta.\n\nUtilice esta acción para los extremos que aún no están expuestos como acciones de primera clase en esta aplicación."
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Método HTTP"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "Ruta URI"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "La ruta URI relativa a la URL base de la API de la conexión. Puede contener marcadores de posición `{name}` que se reemplazan desde `path_vars`. Ejemplo: `/users/{id}/comments`."
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "Tipo de cuerpo"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "Cómo se serializa el cuerpo y qué Content-Type se envía"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "Selecciona el modo de serialización del cuerpo y el encabezado `Content-Type` correspondiente. Cambiar este campo modifica la forma del editor `body`: seleccionar JSON expone un editor JSON, seleccionar Formulario multipart expone un selector de archivos, y así sucesivamente."
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "Serializa un hash de campos de formulario como `application/x-www-form-urlencoded`. El cuerpo debe ser un hash cuyos valores sean escalares (cadenas/números/booleanos)."
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Formulario multipart"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Envía el cuerpo como YAML. Si el cuerpo es un hash, se serializa a YAML; si es una cadena, se envía textualmente. Establece `Content-Type: application/x-yaml`."
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Texto plano"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Envía el cuerpo como texto plano. El cuerpo debe ser una cadena. Establece `Content-Type: text/plain`."
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "Binario sin procesar"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "El cuerpo de la solicitud. El tipo efectivo depende de `body_type`: JSON/formulario/YAML esperan un hash, XML/texto esperan una cadena, multipart espera una estructura de archivo y binario espera bytes sin procesar."
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "Variables de ruta"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Hash de valores sustituidos en los marcadores de posición `{name}` en la ruta URI. Ejemplo: con `path = /users/{id}` y `path_vars = {id: 123}`, el framework envía `/users/123`. Los valores están codificados en URL."
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "Argumentos de consulta"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Hash de parámetros de cadena de consulta para adjuntar a la ruta URI. Los valores están codificados en URL; los valores de lista se unen con `,`."
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Encabezados personalizados"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Hash de encabezados personalizados agregados a la solicitud. Estos anulan cualquier encabezado predeterminado establecido por `body_type` (por ejemplo, proporcionar `Content-Type` aquí prevalece sobre el valor predeterminado según el tipo de cuerpo)."
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "Códigos de estado esperados"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Lista opcional de códigos de estado HTTP tratados como éxito. Si se establece y el estado de la respuesta no está en esta lista, la acción lanza `REST-STATUS-ERROR`. Cuando no se establece, se aplica el comportamiento predeterminado del cliente REST (típicamente: 2xx es éxito, no 2xx lanza una excepción)."
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "Devolver errores como datos"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Si es `True`, las respuestas HTTP que no sean 2xx se devuelven como el hash de respuesta normal (con el código de estado real) en lugar de generar `REST-RESPONSE-ERROR`. Útil para manejar 4xx/5xx como datos, por ejemplo, para comprobar si un recurso existe. Anula la configuración `error_passthru` de la conexión solo para esta llamada."
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "Incluir información de depuración"
         },
         "app.RWFzeVBvc3Q.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.emlw.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Nombre del destinatario"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.dmVyaWZ5X2NhcnJpZXI.display_name": {
-          "source": "Verify Carrier",
+          "source": "Verify carrier",
           "message": "Verificar transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.dmVyaWZ5X2NhcnJpZXI.short_desc": {
@@ -516,7 +516,7 @@
           "message": "Establecer en `True` si la dirección es residencial"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -528,7 +528,7 @@
           "message": "Identificador opcional de las instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -540,7 +540,7 @@
           "message": "Identificador fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.c3RhdGVfdGF4X2lk.short_desc": {
@@ -572,7 +572,7 @@
           "message": "Verificación ZIP+4 (USPS)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.dmVyaWZ5X3N0cmljdA.display_name": {
-          "source": "Verify Strict",
+          "source": "Verify strict",
           "message": "Verificación estricta"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.dmVyaWZ5X3N0cmljdA.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.emlw.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Nombre del destinatario"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.dmVyaWZ5X2NhcnJpZXI.display_name": {
-          "source": "Verify Carrier",
+          "source": "Verify carrier",
           "message": "Verificar transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.dmVyaWZ5X2NhcnJpZXI.short_desc": {
@@ -804,7 +804,7 @@
           "message": "Establecer en `True` si la dirección es residencial"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -816,7 +816,7 @@
           "message": "Identificador opcional de las instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -828,7 +828,7 @@
           "message": "Identificador fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.c3RhdGVfdGF4X2lk.short_desc": {
@@ -860,7 +860,7 @@
           "message": "Verificación ZIP+4 (USPS)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.dmVyaWZ5X3N0cmljdA.display_name": {
-          "source": "Verify Strict",
+          "source": "Verify strict",
           "message": "Verificación estricta"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.dmVyaWZ5X3N0cmljdA.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Peso del paquete en onzas"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBhcmNlbA.option.cHJlZGVmaW5lZF9wYWNrYWdl.display_name": {
-          "source": "Predefined Package",
+          "source": "Predefined package",
           "message": "Paquete predefinido"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBhcmNlbA.option.cHJlZGVmaW5lZF9wYWNrYWdl.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Crea un nuevo envío. La respuesta contiene una lista de tarifas disponibles que se pueden usar para comprar una etiqueta a través de `buy-shipment`."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.display_name": {
-          "source": "To Address",
+          "source": "To address",
           "message": "Dirección de destino"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Dirección de destino: ya sea un objeto de dirección completo o una referencia mediante `id`"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Dirección de correo electrónico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "La segunda línea de la dirección de calle (apartamento, suite, etc.)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.emlw.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.display_name": {
-          "source": "From Address",
+          "source": "From address",
           "message": "Dirección de origen"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Dirección de origen: ya sea un objeto de dirección completo o una referencia mediante `id`"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Dirección de correo electrónico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "La segunda línea de la dirección de calle (apartamento, suite, etc.)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.emlw.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "Longitud del paquete en pulgadas"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vs.field.cHJlZGVmaW5lZF9wYWNrYWdl.display_name": {
-          "source": "Predefined Package",
+          "source": "Predefined package",
           "message": "Paquete predefinido"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vs.field.cHJlZGVmaW5lZF9wYWNrYWdl.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Importe del seguro como una cadena (p. ej., `\"100.00\"`). Utilizado por el flujo de compra de una sola llamada."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.display_name": {
-          "source": "Return Address",
+          "source": "Return address",
           "message": "Dirección de devolución"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Dirección de devolución (usada para envíos de devolución)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Dirección de correo electrónico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "La segunda línea de la dirección de calle (apartamento, suite, etc.)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.emlw.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.display_name": {
-          "source": "Buyer Address",
+          "source": "Buyer address",
           "message": "Dirección del comprador"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.short_desc": {
@@ -1996,7 +1996,7 @@
           "message": "Dirección del comprador (cuando sea diferente de `to_address`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Dirección de correo electrónico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -2164,7 +2164,7 @@
           "message": "La segunda línea de la dirección de calle (apartamento, suite, etc.)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.emlw.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.display_name": {
-          "source": "Customs Info",
+          "source": "Customs info",
           "message": "Información aduanera"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "Información aduanera para envíos internacionales"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y29udGVudHNfZXhwbGFuYXRpb24.display_name": {
-          "source": "Contents Explanation",
+          "source": "Contents explanation",
           "message": "Explicación del contenido"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y29udGVudHNfZXhwbGFuYXRpb24.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "Explicación en texto libre del contenido (obligatorio cuando `contents_type` es `other`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y29udGVudHNfdHlwZQ.display_name": {
-          "source": "Contents Type",
+          "source": "Contents type",
           "message": "Tipo de contenido"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y29udGVudHNfdHlwZQ.short_desc": {
@@ -2244,7 +2244,7 @@
           "message": "Otro (requiere `contents_explanation`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19jZXJ0aWZ5.display_name": {
-          "source": "Customs Certify",
+          "source": "Customs certify",
           "message": "Certificar aduanas"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19jZXJ0aWZ5.short_desc": {
@@ -2256,7 +2256,7 @@
           "message": "Establezca en `True` para certificar las declaraciones de aduana"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19pdGVtcw.display_name": {
-          "source": "Customs Items",
+          "source": "Customs items",
           "message": "Artículos de aduana"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19pdGVtcw.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "Número de Clasificación para el Control de Exportaciones"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.aHNfdGFyaWZmX251bWJlcg.display_name": {
-          "source": "HS Tariff Number",
+          "source": "HS tariff number",
           "message": "Número de arancel HS"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.aHNfdGFyaWZmX251bWJlcg.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "Número arancelario del Sistema Armonizado (código de seis dígitos)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.aWQ.display_name": {
-          "source": "Customs Item ID",
+          "source": "Customs item ID",
           "message": "ID de artículo de aduana"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.aWQ.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "Fabricante del artículo"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "País de origen"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -2364,7 +2364,7 @@
           "message": "Código de país de 2 letras ISO del país de origen del artículo"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.display_name": {
-          "source": "Printed Commodity Identifier",
+          "source": "Printed commodity identifier",
           "message": "Identificador de mercancía impreso"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.short_desc": {
@@ -2412,7 +2412,7 @@
           "message": "Peso total de los artículos en onzas"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19zaWduZXI.display_name": {
-          "source": "Customs Signer",
+          "source": "Customs signer",
           "message": "Firmante de aduanas"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19zaWduZXI.short_desc": {
@@ -2448,7 +2448,7 @@
           "message": "Ya sea una cita de presentación de Información Electrónica de Exportación (EEI), un código de Leyenda de Exención y Exclusión (EEL) o un número de Citación de Presentación (PFC). Utilice `NOEEI 30.37(a)` para envíos menores a 2.500 USD."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.aWQ.display_name": {
-          "source": "Customs Info ID",
+          "source": "Customs info ID",
           "message": "ID de información aduanera"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.aWQ.short_desc": {
@@ -2460,7 +2460,7 @@
           "message": "Si se proporciona, hace referencia a un objeto de información aduanera existente."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.bm9uX2RlbGl2ZXJ5X29wdGlvbg.display_name": {
-          "source": "Non-Delivery Option",
+          "source": "Non-delivery option",
           "message": "Opción de no entrega"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.bm9uX2RlbGl2ZXJ5X29wdGlvbg.short_desc": {
@@ -2480,7 +2480,7 @@
           "message": "Abandonar"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.cmVzdHJpY3Rpb25fY29tbWVudHM.display_name": {
-          "source": "Restriction Comments",
+          "source": "Restriction comments",
           "message": "Comentarios sobre la restricción"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.cmVzdHJpY3Rpb25fY29tbWVudHM.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "Comentarios de texto libre sobre la restricción (cuando corresponda)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.cmVzdHJpY3Rpb25fdHlwZQ.display_name": {
-          "source": "Restriction Type",
+          "source": "Restriction type",
           "message": "Tipo de restricción"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.cmVzdHJpY3Rpb25fdHlwZQ.short_desc": {
@@ -2532,7 +2532,7 @@
           "message": "Opciones de envío (p. ej., `delivery_confirmation`, `label_format`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YWRkaXRpb25hbF9oYW5kbGluZw.display_name": {
-          "source": "Additional Handling",
+          "source": "Additional handling",
           "message": "Manipulación adicional"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YWRkaXRpb25hbF9oYW5kbGluZw.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "Establezca en `True` para cargos adicionales por manejo"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YWRkcmVzc192YWxpZGF0aW9uX2xldmVs.display_name": {
-          "source": "Address Validation Level",
+          "source": "Address validation level",
           "message": "Nivel de validación de la dirección"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YWRkcmVzc192YWxpZGF0aW9uX2xldmVs.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "Establezca en `True` si el envío contiene alcohol"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YmlsbGluZ19yZWY.display_name": {
-          "source": "Billing Reference",
+          "source": "Billing reference",
           "message": "Referencia de facturación"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YmlsbGluZ19yZWY.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "Referencia de facturación para el envío"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YnlfZHJvbmU.display_name": {
-          "source": "By Drone",
+          "source": "By drone",
           "message": "Por dron"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YnlfZHJvbmU.short_desc": {
@@ -2592,7 +2592,7 @@
           "message": "Establezca en `True` si el envío se realiza por dron"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2FyYm9uX25ldXRyYWw.display_name": {
-          "source": "Carbon Neutral",
+          "source": "Carbon neutral",
           "message": "Neutralidad de carbono"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2FyYm9uX25ldXRyYWw.short_desc": {
@@ -2604,7 +2604,7 @@
           "message": "Establezca en `True` para envío con neutralidad de carbono"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2Fycmllcl9ub3RpZmljYXRpb25fZW1haWw.display_name": {
-          "source": "Carrier Notification Email",
+          "source": "Carrier notification email",
           "message": "Correo electrónico de notificación del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2Fycmllcl9ub3RpZmljYXRpb25fZW1haWw.short_desc": {
@@ -2616,7 +2616,7 @@
           "message": "Dirección de correo electrónico para notificaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2Fycmllcl9ub3RpZmljYXRpb25fc21z.display_name": {
-          "source": "Carrier Notification SMS",
+          "source": "Carrier notification SMS",
           "message": "SMS de notificación del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2Fycmllcl9ub3RpZmljYXRpb25fc21z.short_desc": {
@@ -2640,7 +2640,7 @@
           "message": "Establezca en `True` para correo certificado"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX2FkZHJlc3NfaWQ.display_name": {
-          "source": "COD Address ID",
+          "source": "COD address ID",
           "message": "ID de dirección COD"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX2FkZHJlc3NfaWQ.short_desc": {
@@ -2652,7 +2652,7 @@
           "message": "ID de dirección para devolución contra reembolso"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX2Ftb3VudA.display_name": {
-          "source": "COD Amount",
+          "source": "COD amount",
           "message": "Monto COD"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX2Ftb3VudA.short_desc": {
@@ -2664,7 +2664,7 @@
           "message": "Monto de pago contra entrega (cadena, por ejemplo, `\"100.00\"`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX21ldGhvZA.display_name": {
-          "source": "COD Method",
+          "source": "COD method",
           "message": "Método COD"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX21ldGhvZA.short_desc": {
@@ -2688,7 +2688,7 @@
           "message": "Cheque al portador"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29udGVudF9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Content Description",
+          "source": "Content description",
           "message": "Descripción del contenido"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29udGVudF9kZXNjcmlwdGlvbg.short_desc": {
@@ -2712,7 +2712,7 @@
           "message": "Código de moneda ISO 4217"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfY29uZmlybWF0aW9u.display_name": {
-          "source": "Delivery Confirmation",
+          "source": "Delivery confirmation",
           "message": "Confirmación de entrega"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfY29uZmlybWF0aW9u.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "No realizar caída segura"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfbWF4X2RhdGV0aW1l.display_name": {
-          "source": "Delivery Max Datetime",
+          "source": "Delivery max datetime",
           "message": "Fecha y hora máxima de entrega"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfbWF4X2RhdGV0aW1l.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "Fecha y hora de entrega más tardía aceptable"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfbWluX2RhdGV0aW1l.display_name": {
-          "source": "Delivery Min Datetime",
+          "source": "Delivery min datetime",
           "message": "Fecha y hora mínima de entrega"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfbWluX2RhdGV0aW1l.short_desc": {
@@ -2788,7 +2788,7 @@
           "message": "Fecha y hora de entrega más temprana aceptable"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJvcG9mZl90eXBl.display_name": {
-          "source": "Dropoff Type",
+          "source": "Dropoff type",
           "message": "Tipo de entrega"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJvcG9mZl90eXBl.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "Dejar en caja de entrega"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZQ.display_name": {
-          "source": "Dry Ice",
+          "source": "Dry ice",
           "message": "Hielo seco"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZQ.short_desc": {
@@ -2832,7 +2832,7 @@
           "message": "Establezca en `True` si el envío contiene hielo seco"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZV9tZWRpY2Fs.display_name": {
-          "source": "Dry Ice Medical",
+          "source": "Dry ice medical",
           "message": "Hielo seco médico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZV9tZWRpY2Fs.short_desc": {
@@ -2844,7 +2844,7 @@
           "message": "Establezca en `True` si el hielo seco es médico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZV93ZWlnaHQ.display_name": {
-          "source": "Dry Ice Weight",
+          "source": "Dry ice weight",
           "message": "Peso de hielo seco"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZV93ZWlnaHQ.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "Peso de hielo seco en onzas (cadena)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHV0eV9wYXltZW50.display_name": {
-          "source": "Duty Payment",
+          "source": "Duty payment",
           "message": "Pago de derechos"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHV0eV9wYXltZW50.short_desc": {
@@ -2892,7 +2892,7 @@
           "message": "Código de país de 2 letras ISO (requerido si `type` es `THIRD_PARTY`)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0UGF5bWVudFR5cGU6Kmhhc2g8YXV0bz4jMTBjNjFlMzk4MzI4YTJhY2ZlZTM2NThlMzMzMGM1MTJjOWQ1ODI4NDIxZWQ1NWMyNzM0ZjZmZjU3MDhlNDM0OQ.field.cG9zdGFsX2NvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0UGF5bWVudFR5cGU6Kmhhc2g8YXV0bz4jMTBjNjFlMzk4MzI4YTJhY2ZlZTM2NThlMzMzMGM1MTJjOWQ1ODI4NDIxZWQ1NWMyNzM0ZjZmZjU3MDhlNDM0OQ.field.cG9zdGFsX2NvZGU.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "Recoger al recibir (solo FedEx)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZW5kX3NoaXBwZXJfaWQ.display_name": {
-          "source": "End Shipper ID",
+          "source": "End shipper ID",
           "message": "ID de remitente final"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZW5kX3NoaXBwZXJfaWQ.short_desc": {
@@ -2976,7 +2976,7 @@
           "message": "Dejar si no hay respuesta"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZnJlaWdodF9jaGFyZ2U.display_name": {
-          "source": "Freight Charge",
+          "source": "Freight charge",
           "message": "Cargo de flete"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZnJlaWdodF9jaGFyZ2U.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "Cargo de flete"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aGFuZGxpbmdfaW5zdHJ1Y3Rpb25z.display_name": {
-          "source": "Handling Instructions",
+          "source": "Handling instructions",
           "message": "Instrucciones de manejo"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aGFuZGxpbmdfaW5zdHJ1Y3Rpb25z.short_desc": {
@@ -3124,7 +3124,7 @@
           "message": "Encendedores"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aG9sZF9mb3JfcGlja3Vw.display_name": {
-          "source": "Hold For Pickup",
+          "source": "Hold for pickup",
           "message": "Mantener para recoger"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aG9sZF9mb3JfcGlja3Vw.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "Libre a bordo"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aW52b2ljZV9udW1iZXI.display_name": {
-          "source": "Invoice Number",
+          "source": "Invoice number",
           "message": "Número de factura"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aW52b2ljZV9udW1iZXI.short_desc": {
@@ -3204,7 +3204,7 @@
           "message": "Número de factura impreso en formularios aduaneros"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfZGF0ZQ.display_name": {
-          "source": "Label Date",
+          "source": "Label date",
           "message": "Fecha de etiqueta"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfZGF0ZQ.short_desc": {
@@ -3216,7 +3216,7 @@
           "message": "Fecha para imprimir en la etiqueta"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfZm9ybWF0.display_name": {
-          "source": "Label Format",
+          "source": "Label format",
           "message": "Formato de etiqueta"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfZm9ybWF0.short_desc": {
@@ -3244,7 +3244,7 @@
           "message": "Eltron EPL2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfc2l6ZQ.display_name": {
-          "source": "Label Size",
+          "source": "Label size",
           "message": "Tamaño de etiqueta"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfc2l6ZQ.short_desc": {
@@ -3268,7 +3268,7 @@
           "message": "4 por 5 pulgadas"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGl2ZV9hbmltYWw.display_name": {
-          "source": "Live Animal",
+          "source": "Live animal",
           "message": "Animal vivo"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGl2ZV9hbmltYWw.short_desc": {
@@ -3328,7 +3328,7 @@
           "message": "Establezca en `True` para mercancías perecederas"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cGlja3VwX21heF9kYXRldGltZQ.display_name": {
-          "source": "Pickup Max Datetime",
+          "source": "Pickup max datetime",
           "message": "Fecha y hora máxima de recogida"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cGlja3VwX21heF9kYXRldGltZQ.short_desc": {
@@ -3340,7 +3340,7 @@
           "message": "Fecha y hora límite de recogida"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cGlja3VwX21pbl9kYXRldGltZQ.display_name": {
-          "source": "Pickup Min Datetime",
+          "source": "Pickup min datetime",
           "message": "Fecha y hora mínima de recogida"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cGlja3VwX21pbl9kYXRldGltZQ.short_desc": {
@@ -3352,7 +3352,7 @@
           "message": "Fecha y hora más temprana de recogida"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzE.display_name": {
-          "source": "Print Custom 1",
+          "source": "Print custom 1",
           "message": "Impresión campo personalizado 1"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzE.short_desc": {
@@ -3364,7 +3364,7 @@
           "message": "Campo personalizado 1 impreso en la etiqueta"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzFfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 1 Barcode",
+          "source": "Print custom 1 barcode",
           "message": "Código de barras del campo personalizado 1"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzFfYmFyY29kZQ.short_desc": {
@@ -3376,7 +3376,7 @@
           "message": "Imprimir el campo personalizado 1 como código de barras"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzFfY29kZQ.display_name": {
-          "source": "Print Custom 1 Code",
+          "source": "Print custom 1 code",
           "message": "Código del campo personalizado 1"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzFfY29kZQ.short_desc": {
@@ -3388,7 +3388,7 @@
           "message": "Código personalizado 1"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzI.display_name": {
-          "source": "Print Custom 2",
+          "source": "Print custom 2",
           "message": "Impresión campo personalizado 2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzI.short_desc": {
@@ -3400,7 +3400,7 @@
           "message": "Campo personalizado 2 impreso en la etiqueta"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzJfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 2 Barcode",
+          "source": "Print custom 2 barcode",
           "message": "Código de barras del campo personalizado 2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzJfYmFyY29kZQ.short_desc": {
@@ -3412,7 +3412,7 @@
           "message": "Imprimir el campo personalizado 2 como código de barras"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzJfY29kZQ.display_name": {
-          "source": "Print Custom 2 Code",
+          "source": "Print custom 2 code",
           "message": "Código del campo personalizado 2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzJfY29kZQ.short_desc": {
@@ -3424,7 +3424,7 @@
           "message": "Código personalizado 2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzM.display_name": {
-          "source": "Print Custom 3",
+          "source": "Print custom 3",
           "message": "Impresión campo personalizado 3"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzM.short_desc": {
@@ -3436,7 +3436,7 @@
           "message": "Campo personalizado 3 impreso en la etiqueta"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzNfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 3 Barcode",
+          "source": "Print custom 3 barcode",
           "message": "Código de barras del campo personalizado 3"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzNfYmFyY29kZQ.short_desc": {
@@ -3448,7 +3448,7 @@
           "message": "Imprimir el campo personalizado 3 como código de barras"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzNfY29kZQ.display_name": {
-          "source": "Print Custom 3 Code",
+          "source": "Print custom 3 code",
           "message": "Código del campo personalizado 3"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzNfY29kZQ.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": "Establezca en `True` para correo registrado"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.display_name": {
-          "source": "Registered Mail Amount",
+          "source": "Registered Mail amount",
           "message": "Monto de correo registrado"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.short_desc": {
@@ -3496,7 +3496,7 @@
           "message": "Establezca en `True` para solicitar recibo de devolución"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c2F0dXJkYXlfZGVsaXZlcnk.display_name": {
-          "source": "Saturday Delivery",
+          "source": "Saturday delivery",
           "message": "Entrega los sábados"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c2F0dXJkYXlfZGVsaXZlcnk.short_desc": {
@@ -3508,7 +3508,7 @@
           "message": "Establezca en `True` para entrega los sábados"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c21hcnRwb3N0X2h1Yg.display_name": {
-          "source": "Smartpost Hub",
+          "source": "SmartPost hub",
           "message": "Hub Smartpost"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c21hcnRwb3N0X2h1Yg.short_desc": {
@@ -3520,7 +3520,7 @@
           "message": "ID del centro de FedEx SmartPost"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c21hcnRwb3N0X21hbmlmZXN0.display_name": {
-          "source": "Smartpost Manifest",
+          "source": "SmartPost manifest",
           "message": "Manifesto Smartpost"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c21hcnRwb3N0X21hbmlmZXN0.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "ID del manifiesto de FedEx SmartPost"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c3BlY2lhbF9yYXRlc19lbGlnaWJpbGl0eQ.display_name": {
-          "source": "Special Rates Eligibility",
+          "source": "Special rates eligibility",
           "message": "Elegibilidad para tarifas especiales"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c3BlY2lhbF9yYXRlc19lbGlnaWJpbGl0eQ.short_desc": {
@@ -3556,7 +3556,7 @@
           "message": "Establezca en `True` para suprimir documentos comerciales electrónicos"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.aXNfcmV0dXJu.display_name": {
-          "source": "Is Return",
+          "source": "Is return",
           "message": "Es devolución"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.aXNfcmV0dXJu.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "Referencia proporcionada por el emisor"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.display_name": {
-          "source": "Tax Identifiers",
+          "source": "Tax identifiers",
           "message": "Identificadores fiscales"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "Destinatario"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.field.aXNzdWluZ19jb3VudHJ5.display_name": {
-          "source": "Issuing Country",
+          "source": "Issuing country",
           "message": "País emisor"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.field.aXNzdWluZ19jb3VudHJ5.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "El valor del identificador de impuesto"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.field.dGF4X2lkX3R5cGU.display_name": {
-          "source": "Tax ID Type",
+          "source": "Tax ID type",
           "message": "Tipo de número fiscal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.field.dGF4X2lkX3R5cGU.short_desc": {
@@ -3664,7 +3664,7 @@
           "message": "IVA en comercio electrónico (Noruega)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y2Fycmllcl9hY2NvdW50cw.display_name": {
-          "source": "Carrier Accounts",
+          "source": "Carrier accounts",
           "message": "Cuentas de transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y2Fycmllcl9hY2NvdW50cw.short_desc": {
@@ -3784,7 +3784,7 @@
           "message": "Asegurar el envío por este importe (cadena, p. ej. `\"100.00\"`)"
         },
         "app.RWFzeVBvc3Q.action.YnV5LXNoaXBtZW50.option.Y2FyYm9uX29mZnNldA.display_name": {
-          "source": "Carbon Offset",
+          "source": "Carbon offset",
           "message": "Compensación de carbono"
         },
         "app.RWFzeVBvc3Q.action.YnV5LXNoaXBtZW50.option.Y2FyYm9uX29mZnNldA.short_desc": {
@@ -3796,7 +3796,7 @@
           "message": "Establecer en `True` para aplicar el recargo de compensación de carbono de EasyPost"
         },
         "app.RWFzeVBvc3Q.action.YnV5LXNoaXBtZW50.option.ZW5kX3NoaXBwZXJfaWQ.display_name": {
-          "source": "End Shipper ID",
+          "source": "End shipper ID",
           "message": "ID de remitente final"
         },
         "app.RWFzeVBvc3Q.action.YnV5LXNoaXBtZW50.option.ZW5kX3NoaXBwZXJfaWQ.short_desc": {
@@ -3856,7 +3856,7 @@
           "message": "Envío para el que obtener la etiqueta"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LXNoaXBtZW50LWxhYmVs.option.ZmlsZV9mb3JtYXQ.display_name": {
-          "source": "File Format",
+          "source": "File format",
           "message": "Formato de archivo"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LXNoaXBtZW50LWxhYmVs.option.ZmlsZV9mb3JtYXQ.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "Crear un nuevo rastreador para un código de seguimiento de transportista."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXRyYWNrZXI.option.dHJhY2tpbmdfY29kZQ.display_name": {
-          "source": "Tracking Code",
+          "source": "Tracking code",
           "message": "Código de seguimiento"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXRyYWNrZXI.option.dHJhY2tpbmdfY29kZQ.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "Nombre del transportista (por ejemplo, `USPS`, `UPS`)"
         },
         "app.RWFzeVBvc3Q.action.YnVsay1jcmVhdGUtdHJhY2tlcnM.option.dHJhY2tlcnM.field.dHJhY2tpbmdfY29kZQ.display_name": {
-          "source": "Tracking Code",
+          "source": "Tracking code",
           "message": "Código de seguimiento"
         },
         "app.RWFzeVBvc3Q.action.YnVsay1jcmVhdGUtdHJhY2tlcnM.option.dHJhY2tlcnM.field.dHJhY2tpbmdfY29kZQ.short_desc": {
@@ -4136,7 +4136,7 @@
           "message": "Crear un registro de seguro independiente para un código de seguimiento."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.display_name": {
-          "source": "To Address",
+          "source": "To address",
           "message": "Dirección de destino"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.short_desc": {
@@ -4148,7 +4148,7 @@
           "message": "Dirección de destino (o `{id: adr_xxx}`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -4208,7 +4208,7 @@
           "message": "Dirección de correo electrónico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -4280,7 +4280,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -4316,7 +4316,7 @@
           "message": "La segunda línea de la dirección de calle (apartamento, suite, etc.)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.emlw.short_desc": {
@@ -4328,7 +4328,7 @@
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.display_name": {
-          "source": "From Address",
+          "source": "From address",
           "message": "Dirección de origen"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.short_desc": {
@@ -4340,7 +4340,7 @@
           "message": "Dirección de origen (o `{id: adr_xxx}`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -4400,7 +4400,7 @@
           "message": "Dirección de correo electrónico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -4508,7 +4508,7 @@
           "message": "La segunda línea de la dirección de calle (apartamento, suite, etc.)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.emlw.short_desc": {
@@ -4520,7 +4520,7 @@
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dHJhY2tpbmdfY29kZQ.display_name": {
-          "source": "Tracking Code",
+          "source": "Tracking code",
           "message": "Código de seguimiento"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dHJhY2tpbmdfY29kZQ.short_desc": {
@@ -4640,7 +4640,7 @@
           "message": "Programar una nueva recogida para un envío."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.display_name": {
-          "source": "Pickup Address",
+          "source": "Pickup address",
           "message": "Dirección de recogida"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.short_desc": {
@@ -4652,7 +4652,7 @@
           "message": "Dirección de recogida: dirección completa o referencia de dirección"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -4712,7 +4712,7 @@
           "message": "Dirección de correo electrónico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -4784,7 +4784,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -4820,7 +4820,7 @@
           "message": "La segunda línea de la dirección de calle (apartamento, suite, etc.)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.emlw.short_desc": {
@@ -4880,7 +4880,7 @@
           "message": "ID del objeto referenciado"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.bWluX2RhdGV0aW1l.display_name": {
-          "source": "Min Datetime",
+          "source": "Min datetime",
           "message": "Fecha y hora mínima"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.bWluX2RhdGV0aW1l.short_desc": {
@@ -4892,7 +4892,7 @@
           "message": "Fecha y hora más temprana aceptable de recogida (ISO 8601)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.bWF4X2RhdGV0aW1l.display_name": {
-          "source": "Max Datetime",
+          "source": "Max datetime",
           "message": "Fecha y hora máxima"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.bWF4X2RhdGV0aW1l.short_desc": {
@@ -4904,7 +4904,7 @@
           "message": "Fecha y hora límite aceptable de recogida (ISO 8601)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.aXNfYWNjb3VudF9hZGRyZXNz.display_name": {
-          "source": "Is Account Address",
+          "source": "Is account address",
           "message": "Es dirección de cuenta"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.aXNfYWNjb3VudF9hZGRyZXNz.short_desc": {
@@ -4940,7 +4940,7 @@
           "message": "Referencia proporcionada por el emisor"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.Y2Fycmllcl9hY2NvdW50cw.display_name": {
-          "source": "Carrier Accounts",
+          "source": "Carrier accounts",
           "message": "Cuentas de transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.Y2Fycmllcl9hY2NvdW50cw.short_desc": {
@@ -5084,7 +5084,7 @@
           "message": "Crear un nuevo pedido con múltiples envíos."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.display_name": {
-          "source": "To Address",
+          "source": "To address",
           "message": "Dirección de destino"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.short_desc": {
@@ -5096,7 +5096,7 @@
           "message": "Dirección de destino (o `{id: adr_xxx}`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -5156,7 +5156,7 @@
           "message": "Dirección de correo electrónico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -5228,7 +5228,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -5264,7 +5264,7 @@
           "message": "La segunda línea de la dirección de calle (apartamento, suite, etc.)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.emlw.short_desc": {
@@ -5276,7 +5276,7 @@
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.display_name": {
-          "source": "From Address",
+          "source": "From address",
           "message": "Dirección de origen"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.short_desc": {
@@ -5288,7 +5288,7 @@
           "message": "Dirección de origen (o `{id: adr_xxx}`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -5348,7 +5348,7 @@
           "message": "Dirección de correo electrónico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -5420,7 +5420,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -5456,7 +5456,7 @@
           "message": "La segunda línea de la dirección de calle (apartamento, suite, etc.)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.emlw.short_desc": {
@@ -5492,7 +5492,7 @@
           "message": "Nombre del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.c2hpcG1lbnRz.field.Y3VzdG9tc19pbmZv.display_name": {
-          "source": "Customs Info",
+          "source": "Customs info",
           "message": "Información aduanera"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.c2hpcG1lbnRz.field.Y3VzdG9tc19pbmZv.short_desc": {
@@ -5504,7 +5504,7 @@
           "message": "Información aduanera para este envío"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y29udGVudHNfZXhwbGFuYXRpb24.display_name": {
-          "source": "Contents Explanation",
+          "source": "Contents explanation",
           "message": "Explicación del contenido"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y29udGVudHNfZXhwbGFuYXRpb24.short_desc": {
@@ -5516,7 +5516,7 @@
           "message": "Explicación en texto libre del contenido (obligatorio cuando `contents_type` es `other`)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y29udGVudHNfdHlwZQ.display_name": {
-          "source": "Contents Type",
+          "source": "Contents type",
           "message": "Tipo de contenido"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y29udGVudHNfdHlwZQ.short_desc": {
@@ -5560,7 +5560,7 @@
           "message": "Otro (requiere `contents_explanation`)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19jZXJ0aWZ5.display_name": {
-          "source": "Customs Certify",
+          "source": "Customs certify",
           "message": "Certificar aduanas"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19jZXJ0aWZ5.short_desc": {
@@ -5572,7 +5572,7 @@
           "message": "Establezca en `True` para certificar las declaraciones de aduana"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19pdGVtcw.display_name": {
-          "source": "Customs Items",
+          "source": "Customs items",
           "message": "Artículos de aduana"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19pdGVtcw.short_desc": {
@@ -5632,7 +5632,7 @@
           "message": "Número de Clasificación para el Control de Exportaciones"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.aHNfdGFyaWZmX251bWJlcg.display_name": {
-          "source": "HS Tariff Number",
+          "source": "HS tariff number",
           "message": "Número de arancel HS"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.aHNfdGFyaWZmX251bWJlcg.short_desc": {
@@ -5644,7 +5644,7 @@
           "message": "Número arancelario del Sistema Armonizado (código de seis dígitos)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.aWQ.display_name": {
-          "source": "Customs Item ID",
+          "source": "Customs item ID",
           "message": "ID de artículo de aduana"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.aWQ.short_desc": {
@@ -5668,7 +5668,7 @@
           "message": "Fabricante del artículo"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "País de origen"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -5680,7 +5680,7 @@
           "message": "Código de país de 2 letras ISO del país de origen del artículo"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.display_name": {
-          "source": "Printed Commodity Identifier",
+          "source": "Printed commodity identifier",
           "message": "Identificador de mercancía impreso"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.short_desc": {
@@ -5728,7 +5728,7 @@
           "message": "Peso total de los artículos en onzas"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19zaWduZXI.display_name": {
-          "source": "Customs Signer",
+          "source": "Customs signer",
           "message": "Firmante de aduanas"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19zaWduZXI.short_desc": {
@@ -5764,7 +5764,7 @@
           "message": "Ya sea una cita de presentación de Información Electrónica de Exportación (EEI), un código de Leyenda de Exención y Exclusión (EEL) o un número de Citación de Presentación (PFC). Utilice `NOEEI 30.37(a)` para envíos menores a 2.500 USD."
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.aWQ.display_name": {
-          "source": "Customs Info ID",
+          "source": "Customs info ID",
           "message": "ID de información aduanera"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.aWQ.short_desc": {
@@ -5776,7 +5776,7 @@
           "message": "Si se proporciona, hace referencia a un objeto de información aduanera existente."
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.bm9uX2RlbGl2ZXJ5X29wdGlvbg.display_name": {
-          "source": "Non-Delivery Option",
+          "source": "Non-delivery option",
           "message": "Opción de no entrega"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.bm9uX2RlbGl2ZXJ5X29wdGlvbg.short_desc": {
@@ -5796,7 +5796,7 @@
           "message": "Abandonar"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.cmVzdHJpY3Rpb25fY29tbWVudHM.display_name": {
-          "source": "Restriction Comments",
+          "source": "Restriction comments",
           "message": "Comentarios sobre la restricción"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.cmVzdHJpY3Rpb25fY29tbWVudHM.short_desc": {
@@ -5808,7 +5808,7 @@
           "message": "Comentarios de texto libre sobre la restricción (cuando corresponda)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.cmVzdHJpY3Rpb25fdHlwZQ.display_name": {
-          "source": "Restriction Type",
+          "source": "Restriction type",
           "message": "Tipo de restricción"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.cmVzdHJpY3Rpb25fdHlwZQ.short_desc": {
@@ -5848,7 +5848,7 @@
           "message": "Opciones por envío"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YWRkaXRpb25hbF9oYW5kbGluZw.display_name": {
-          "source": "Additional Handling",
+          "source": "Additional handling",
           "message": "Manipulación adicional"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YWRkaXRpb25hbF9oYW5kbGluZw.short_desc": {
@@ -5860,7 +5860,7 @@
           "message": "Establezca en `True` para cargos adicionales por manejo"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YWRkcmVzc192YWxpZGF0aW9uX2xldmVs.display_name": {
-          "source": "Address Validation Level",
+          "source": "Address validation level",
           "message": "Nivel de validación de la dirección"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YWRkcmVzc192YWxpZGF0aW9uX2xldmVs.short_desc": {
@@ -5884,7 +5884,7 @@
           "message": "Establezca en `True` si el envío contiene alcohol"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YmlsbGluZ19yZWY.display_name": {
-          "source": "Billing Reference",
+          "source": "Billing reference",
           "message": "Referencia de facturación"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YmlsbGluZ19yZWY.short_desc": {
@@ -5896,7 +5896,7 @@
           "message": "Referencia de facturación para el envío"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YnlfZHJvbmU.display_name": {
-          "source": "By Drone",
+          "source": "By drone",
           "message": "Por dron"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YnlfZHJvbmU.short_desc": {
@@ -5908,7 +5908,7 @@
           "message": "Establezca en `True` si el envío se realiza por dron"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2FyYm9uX25ldXRyYWw.display_name": {
-          "source": "Carbon Neutral",
+          "source": "Carbon neutral",
           "message": "Neutralidad de carbono"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2FyYm9uX25ldXRyYWw.short_desc": {
@@ -5920,7 +5920,7 @@
           "message": "Establezca en `True` para envío con neutralidad de carbono"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2Fycmllcl9ub3RpZmljYXRpb25fZW1haWw.display_name": {
-          "source": "Carrier Notification Email",
+          "source": "Carrier notification email",
           "message": "Correo electrónico de notificación del transportista"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2Fycmllcl9ub3RpZmljYXRpb25fZW1haWw.short_desc": {
@@ -5932,7 +5932,7 @@
           "message": "Dirección de correo electrónico para notificaciones del transportista"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2Fycmllcl9ub3RpZmljYXRpb25fc21z.display_name": {
-          "source": "Carrier Notification SMS",
+          "source": "Carrier notification SMS",
           "message": "SMS de notificación del transportista"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2Fycmllcl9ub3RpZmljYXRpb25fc21z.short_desc": {
@@ -5956,7 +5956,7 @@
           "message": "Establezca en `True` para correo certificado"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX2FkZHJlc3NfaWQ.display_name": {
-          "source": "COD Address ID",
+          "source": "COD address ID",
           "message": "ID de dirección COD"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX2FkZHJlc3NfaWQ.short_desc": {
@@ -5968,7 +5968,7 @@
           "message": "ID de dirección para devolución contra reembolso"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX2Ftb3VudA.display_name": {
-          "source": "COD Amount",
+          "source": "COD amount",
           "message": "Monto COD"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX2Ftb3VudA.short_desc": {
@@ -5980,7 +5980,7 @@
           "message": "Monto de pago contra entrega (cadena, por ejemplo, `\"100.00\"`)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX21ldGhvZA.display_name": {
-          "source": "COD Method",
+          "source": "COD method",
           "message": "Método COD"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX21ldGhvZA.short_desc": {
@@ -6004,7 +6004,7 @@
           "message": "Cheque al portador"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29udGVudF9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Content Description",
+          "source": "Content description",
           "message": "Descripción del contenido"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29udGVudF9kZXNjcmlwdGlvbg.short_desc": {
@@ -6028,7 +6028,7 @@
           "message": "Código de moneda ISO 4217"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfY29uZmlybWF0aW9u.display_name": {
-          "source": "Delivery Confirmation",
+          "source": "Delivery confirmation",
           "message": "Confirmación de entrega"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfY29uZmlybWF0aW9u.short_desc": {
@@ -6080,7 +6080,7 @@
           "message": "No realizar caída segura"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfbWF4X2RhdGV0aW1l.display_name": {
-          "source": "Delivery Max Datetime",
+          "source": "Delivery max datetime",
           "message": "Fecha y hora máxima de entrega"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfbWF4X2RhdGV0aW1l.short_desc": {
@@ -6092,7 +6092,7 @@
           "message": "Fecha y hora de entrega más tardía aceptable"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfbWluX2RhdGV0aW1l.display_name": {
-          "source": "Delivery Min Datetime",
+          "source": "Delivery min datetime",
           "message": "Fecha y hora mínima de entrega"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfbWluX2RhdGV0aW1l.short_desc": {
@@ -6104,7 +6104,7 @@
           "message": "Fecha y hora de entrega más temprana aceptable"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJvcG9mZl90eXBl.display_name": {
-          "source": "Dropoff Type",
+          "source": "Dropoff type",
           "message": "Tipo de entrega"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJvcG9mZl90eXBl.short_desc": {
@@ -6136,7 +6136,7 @@
           "message": "Dejar en caja de entrega"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZQ.display_name": {
-          "source": "Dry Ice",
+          "source": "Dry ice",
           "message": "Hielo seco"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZQ.short_desc": {
@@ -6148,7 +6148,7 @@
           "message": "Establezca en `True` si el envío contiene hielo seco"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZV9tZWRpY2Fs.display_name": {
-          "source": "Dry Ice Medical",
+          "source": "Dry ice medical",
           "message": "Hielo seco médico"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZV9tZWRpY2Fs.short_desc": {
@@ -6160,7 +6160,7 @@
           "message": "Establezca en `True` si el hielo seco es médico"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZV93ZWlnaHQ.display_name": {
-          "source": "Dry Ice Weight",
+          "source": "Dry ice weight",
           "message": "Peso de hielo seco"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZV93ZWlnaHQ.short_desc": {
@@ -6172,7 +6172,7 @@
           "message": "Peso de hielo seco en onzas (cadena)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHV0eV9wYXltZW50.display_name": {
-          "source": "Duty Payment",
+          "source": "Duty payment",
           "message": "Pago de derechos"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHV0eV9wYXltZW50.short_desc": {
@@ -6208,7 +6208,7 @@
           "message": "Código de país de 2 letras ISO (requerido si `type` es `THIRD_PARTY`)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RQYXltZW50VHlwZToqaGFzaDxhdXRvPiMxMGM2MWUzOTgzMjhhMmFjZmVlMzY1OGUzMzMwYzUxMmM5ZDU4Mjg0MjFlZDU1YzI3MzRmNmZmNTcwOGU0MzQ5.field.cG9zdGFsX2NvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RQYXltZW50VHlwZToqaGFzaDxhdXRvPiMxMGM2MWUzOTgzMjhhMmFjZmVlMzY1OGUzMzMwYzUxMmM5ZDU4Mjg0MjFlZDU1YzI3MzRmNmZmNTcwOGU0MzQ5.field.cG9zdGFsX2NvZGU.short_desc": {
@@ -6248,7 +6248,7 @@
           "message": "Recoger al recibir (solo FedEx)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZW5kX3NoaXBwZXJfaWQ.display_name": {
-          "source": "End Shipper ID",
+          "source": "End shipper ID",
           "message": "ID de remitente final"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZW5kX3NoaXBwZXJfaWQ.short_desc": {
@@ -6292,7 +6292,7 @@
           "message": "Dejar si no hay respuesta"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZnJlaWdodF9jaGFyZ2U.display_name": {
-          "source": "Freight Charge",
+          "source": "Freight charge",
           "message": "Cargo de flete"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZnJlaWdodF9jaGFyZ2U.short_desc": {
@@ -6304,7 +6304,7 @@
           "message": "Cargo de flete"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aGFuZGxpbmdfaW5zdHJ1Y3Rpb25z.display_name": {
-          "source": "Handling Instructions",
+          "source": "Handling instructions",
           "message": "Instrucciones de manejo"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aGFuZGxpbmdfaW5zdHJ1Y3Rpb25z.short_desc": {
@@ -6440,7 +6440,7 @@
           "message": "Encendedores"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aG9sZF9mb3JfcGlja3Vw.display_name": {
-          "source": "Hold For Pickup",
+          "source": "Hold for pickup",
           "message": "Mantener para recoger"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aG9sZF9mb3JfcGlja3Vw.short_desc": {
@@ -6508,7 +6508,7 @@
           "message": "Libre a bordo"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aW52b2ljZV9udW1iZXI.display_name": {
-          "source": "Invoice Number",
+          "source": "Invoice number",
           "message": "Número de factura"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aW52b2ljZV9udW1iZXI.short_desc": {
@@ -6520,7 +6520,7 @@
           "message": "Número de factura impreso en formularios aduaneros"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfZGF0ZQ.display_name": {
-          "source": "Label Date",
+          "source": "Label date",
           "message": "Fecha de etiqueta"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfZGF0ZQ.short_desc": {
@@ -6532,7 +6532,7 @@
           "message": "Fecha para imprimir en la etiqueta"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfZm9ybWF0.display_name": {
-          "source": "Label Format",
+          "source": "Label format",
           "message": "Formato de etiqueta"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfZm9ybWF0.short_desc": {
@@ -6560,7 +6560,7 @@
           "message": "Eltron EPL2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfc2l6ZQ.display_name": {
-          "source": "Label Size",
+          "source": "Label size",
           "message": "Tamaño de etiqueta"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfc2l6ZQ.short_desc": {
@@ -6584,7 +6584,7 @@
           "message": "4 por 5 pulgadas"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGl2ZV9hbmltYWw.display_name": {
-          "source": "Live Animal",
+          "source": "Live animal",
           "message": "Animal vivo"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGl2ZV9hbmltYWw.short_desc": {
@@ -6644,7 +6644,7 @@
           "message": "Establezca en `True` para mercancías perecederas"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cGlja3VwX21heF9kYXRldGltZQ.display_name": {
-          "source": "Pickup Max Datetime",
+          "source": "Pickup max datetime",
           "message": "Fecha y hora máxima de recogida"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cGlja3VwX21heF9kYXRldGltZQ.short_desc": {
@@ -6656,7 +6656,7 @@
           "message": "Fecha y hora límite de recogida"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cGlja3VwX21pbl9kYXRldGltZQ.display_name": {
-          "source": "Pickup Min Datetime",
+          "source": "Pickup min datetime",
           "message": "Fecha y hora mínima de recogida"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cGlja3VwX21pbl9kYXRldGltZQ.short_desc": {
@@ -6668,7 +6668,7 @@
           "message": "Fecha y hora más temprana de recogida"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzE.display_name": {
-          "source": "Print Custom 1",
+          "source": "Print custom 1",
           "message": "Impresión campo personalizado 1"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzE.short_desc": {
@@ -6680,7 +6680,7 @@
           "message": "Campo personalizado 1 impreso en la etiqueta"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzFfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 1 Barcode",
+          "source": "Print custom 1 barcode",
           "message": "Código de barras del campo personalizado 1"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzFfYmFyY29kZQ.short_desc": {
@@ -6692,7 +6692,7 @@
           "message": "Imprimir el campo personalizado 1 como código de barras"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzFfY29kZQ.display_name": {
-          "source": "Print Custom 1 Code",
+          "source": "Print custom 1 code",
           "message": "Código del campo personalizado 1"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzFfY29kZQ.short_desc": {
@@ -6704,7 +6704,7 @@
           "message": "Código personalizado 1"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzI.display_name": {
-          "source": "Print Custom 2",
+          "source": "Print custom 2",
           "message": "Impresión campo personalizado 2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzI.short_desc": {
@@ -6716,7 +6716,7 @@
           "message": "Campo personalizado 2 impreso en la etiqueta"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzJfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 2 Barcode",
+          "source": "Print custom 2 barcode",
           "message": "Código de barras del campo personalizado 2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzJfYmFyY29kZQ.short_desc": {
@@ -6728,7 +6728,7 @@
           "message": "Imprimir el campo personalizado 2 como código de barras"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzJfY29kZQ.display_name": {
-          "source": "Print Custom 2 Code",
+          "source": "Print custom 2 code",
           "message": "Código del campo personalizado 2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzJfY29kZQ.short_desc": {
@@ -6740,7 +6740,7 @@
           "message": "Código personalizado 2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzM.display_name": {
-          "source": "Print Custom 3",
+          "source": "Print custom 3",
           "message": "Impresión campo personalizado 3"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzM.short_desc": {
@@ -6752,7 +6752,7 @@
           "message": "Campo personalizado 3 impreso en la etiqueta"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzNfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 3 Barcode",
+          "source": "Print custom 3 barcode",
           "message": "Código de barras del campo personalizado 3"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzNfYmFyY29kZQ.short_desc": {
@@ -6764,7 +6764,7 @@
           "message": "Imprimir el campo personalizado 3 como código de barras"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzNfY29kZQ.display_name": {
-          "source": "Print Custom 3 Code",
+          "source": "Print custom 3 code",
           "message": "Código del campo personalizado 3"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzNfY29kZQ.short_desc": {
@@ -6788,7 +6788,7 @@
           "message": "Establezca en `True` para correo registrado"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.display_name": {
-          "source": "Registered Mail Amount",
+          "source": "Registered Mail amount",
           "message": "Monto de correo registrado"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.short_desc": {
@@ -6812,7 +6812,7 @@
           "message": "Establezca en `True` para solicitar recibo de devolución"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c2F0dXJkYXlfZGVsaXZlcnk.display_name": {
-          "source": "Saturday Delivery",
+          "source": "Saturday delivery",
           "message": "Entrega los sábados"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c2F0dXJkYXlfZGVsaXZlcnk.short_desc": {
@@ -6824,7 +6824,7 @@
           "message": "Establezca en `True` para entrega los sábados"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c21hcnRwb3N0X2h1Yg.display_name": {
-          "source": "Smartpost Hub",
+          "source": "SmartPost hub",
           "message": "Hub Smartpost"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c21hcnRwb3N0X2h1Yg.short_desc": {
@@ -6836,7 +6836,7 @@
           "message": "ID del centro de FedEx SmartPost"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c21hcnRwb3N0X21hbmlmZXN0.display_name": {
-          "source": "Smartpost Manifest",
+          "source": "SmartPost manifest",
           "message": "Manifesto Smartpost"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c21hcnRwb3N0X21hbmlmZXN0.short_desc": {
@@ -6848,7 +6848,7 @@
           "message": "ID del manifiesto de FedEx SmartPost"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c3BlY2lhbF9yYXRlc19lbGlnaWJpbGl0eQ.display_name": {
-          "source": "Special Rates Eligibility",
+          "source": "Special rates eligibility",
           "message": "Elegibilidad para tarifas especiales"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c3BlY2lhbF9yYXRlc19lbGlnaWJpbGl0eQ.short_desc": {
@@ -6920,7 +6920,7 @@
           "message": "Longitud del paquete en pulgadas"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RQYXJjZWxJbnB1dFR5cGU6aGFzaDxhdXRvPiMwMTZmOWYwZTgwMmFlNTkyYTQ2NjE4MjhlM2UzMDNmN2EyZjE3YTA1NmI4ZmJhM2UzYTg4YzE5MzNiZTJhNzJl.field.cHJlZGVmaW5lZF9wYWNrYWdl.display_name": {
-          "source": "Predefined Package",
+          "source": "Predefined package",
           "message": "Paquete predefinido"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RQYXJjZWxJbnB1dFR5cGU6aGFzaDxhdXRvPiMwMTZmOWYwZTgwMmFlNTkyYTQ2NjE4MjhlM2UzMDNmN2EyZjE3YTA1NmI4ZmJhM2UzYTg4YzE5MzNiZTJhNzJl.field.cHJlZGVmaW5lZF9wYWNrYWdl.short_desc": {
@@ -7124,7 +7124,7 @@
           "message": "Código de servicio del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.display_name": {
-          "source": "Buyer Address",
+          "source": "Buyer address",
           "message": "Dirección del comprador"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.short_desc": {
@@ -7136,7 +7136,7 @@
           "message": "Dirección del comprador (cuando sea diferente de `to_address`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -7196,7 +7196,7 @@
           "message": "Dirección de correo electrónico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -7268,7 +7268,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -7304,7 +7304,7 @@
           "message": "La segunda línea de la dirección de calle (apartamento, suite, etc.)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.emlw.short_desc": {
@@ -7316,7 +7316,7 @@
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.display_name": {
-          "source": "Return Address",
+          "source": "Return address",
           "message": "Dirección de devolución"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.short_desc": {
@@ -7328,7 +7328,7 @@
           "message": "Dirección de devolución"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Instalaciones del transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -7388,7 +7388,7 @@
           "message": "Dirección de correo electrónico"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "ID fiscal federal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -7460,7 +7460,7 @@
           "message": "Código de estado o provincia (por ej., `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "ID fiscal estatal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -7496,7 +7496,7 @@
           "message": "La segunda línea de la dirección de calle (apartamento, suite, etc.)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "Código postal"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.emlw.short_desc": {
@@ -7520,7 +7520,7 @@
           "message": "Referencia proporcionada por el emisor"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.aXNfcmV0dXJu.display_name": {
-          "source": "Is Return",
+          "source": "Is return",
           "message": "Es devolución"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.aXNfcmV0dXJu.short_desc": {
@@ -7532,7 +7532,7 @@
           "message": "Establecer en `True` si este es un pedido de devolución"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.Y2Fycmllcl9hY2NvdW50cw.display_name": {
-          "source": "Carrier Accounts",
+          "source": "Carrier accounts",
           "message": "Cuentas de transportista"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.Y2Fycmllcl9hY2NvdW50cw.short_desc": {
@@ -7628,7 +7628,7 @@
           "message": "Recuperar un objeto de información aduanera por ID."
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pbmZvX2lk.display_name": {
-          "source": "Customs Info ID",
+          "source": "Customs info ID",
           "message": "ID de información aduanera"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pbmZvX2lk.short_desc": {
@@ -7664,7 +7664,7 @@
           "message": "Un código EEL o una Proof of Filing Citation. Utilice `NOEEI 30.37(a)` para envíos inferiores a USD $2,500."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y29udGVudHNfdHlwZQ.display_name": {
-          "source": "Contents Type",
+          "source": "Contents type",
           "message": "Tipo de contenido"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y29udGVudHNfdHlwZQ.short_desc": {
@@ -7708,7 +7708,7 @@
           "message": "Otro (requiere `contents_explanation`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19jZXJ0aWZ5.display_name": {
-          "source": "Customs Certify",
+          "source": "Customs certify",
           "message": "Certificar aduanas"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19jZXJ0aWZ5.short_desc": {
@@ -7720,7 +7720,7 @@
           "message": "Establezca en `True` para certificar las declaraciones de aduana"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19zaWduZXI.display_name": {
-          "source": "Customs Signer",
+          "source": "Customs signer",
           "message": "Firmante de aduanas"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19zaWduZXI.short_desc": {
@@ -7732,7 +7732,7 @@
           "message": "Nombre de la persona que certifica las declaraciones de aduana"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.bm9uX2RlbGl2ZXJ5X29wdGlvbg.display_name": {
-          "source": "Non-Delivery Option",
+          "source": "Non-delivery option",
           "message": "Opción de no entrega"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.bm9uX2RlbGl2ZXJ5X29wdGlvbg.short_desc": {
@@ -7752,7 +7752,7 @@
           "message": "Abandonar"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.cmVzdHJpY3Rpb25fdHlwZQ.display_name": {
-          "source": "Restriction Type",
+          "source": "Restriction type",
           "message": "Tipo de restricción"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.cmVzdHJpY3Rpb25fdHlwZQ.short_desc": {
@@ -7780,7 +7780,7 @@
           "message": "Inspección sanitaria / fitosanitaria"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.display_name": {
-          "source": "Customs Items",
+          "source": "Customs items",
           "message": "Artículos de aduana"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.short_desc": {
@@ -7840,7 +7840,7 @@
           "message": "Número de Clasificación para el Control de Exportaciones"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.aHNfdGFyaWZmX251bWJlcg.display_name": {
-          "source": "HS Tariff Number",
+          "source": "HS tariff number",
           "message": "Número de arancel HS"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.aHNfdGFyaWZmX251bWJlcg.short_desc": {
@@ -7852,7 +7852,7 @@
           "message": "Número arancelario del Sistema Armonizado (código de seis dígitos)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.aWQ.display_name": {
-          "source": "Customs Item ID",
+          "source": "Customs item ID",
           "message": "ID de artículo de aduana"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.aWQ.short_desc": {
@@ -7876,7 +7876,7 @@
           "message": "Fabricante del artículo"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "País de origen"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -7888,7 +7888,7 @@
           "message": "Código de país de 2 letras ISO del país de origen del artículo"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.display_name": {
-          "source": "Printed Commodity Identifier",
+          "source": "Printed commodity identifier",
           "message": "Identificador de mercancía impreso"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.short_desc": {
@@ -7936,7 +7936,7 @@
           "message": "Peso total de los artículos en onzas"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y29udGVudHNfZXhwbGFuYXRpb24.display_name": {
-          "source": "Contents Explanation",
+          "source": "Contents explanation",
           "message": "Explicación del contenido"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y29udGVudHNfZXhwbGFuYXRpb24.short_desc": {
@@ -7948,7 +7948,7 @@
           "message": "Explicación en texto libre del contenido (obligatorio cuando `contents_type` es `other`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.cmVzdHJpY3Rpb25fY29tbWVudHM.display_name": {
-          "source": "Restriction Comments",
+          "source": "Restriction comments",
           "message": "Comentarios sobre la restricción"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.cmVzdHJpY3Rpb25fY29tbWVudHM.short_desc": {
@@ -7984,7 +7984,7 @@
           "message": "Recuperar un artículo de aduana por ID."
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWN1c3RvbXMtaXRlbQ.option.Y3VzdG9tc19pdGVtX2lk.display_name": {
-          "source": "Customs Item ID",
+          "source": "Customs item ID",
           "message": "ID de artículo de aduana"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWN1c3RvbXMtaXRlbQ.option.Y3VzdG9tc19pdGVtX2lk.short_desc": {
@@ -8056,7 +8056,7 @@
           "message": "Peso total en onzas"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.aHNfdGFyaWZmX251bWJlcg.display_name": {
-          "source": "HS Tariff Number",
+          "source": "HS tariff number",
           "message": "Número de arancel HS"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.aHNfdGFyaWZmX251bWJlcg.short_desc": {
@@ -8068,7 +8068,7 @@
           "message": "Número de arancel del Sistema Armonizado de seis dígitos"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "País de origen"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -8128,7 +8128,7 @@
           "message": "Número de Clasificación para el Control de Exportaciones"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.display_name": {
-          "source": "Printed Commodity Identifier",
+          "source": "Printed commodity identifier",
           "message": "Identificador de mercancía impreso"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.short_desc": {
@@ -8176,7 +8176,7 @@
           "message": "Nombre del transportista (p. ej., `USPS`, `UPS`, `FedEx`) de las etiquetas que se van a reembolsar"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXJlZnVuZA.option.dHJhY2tpbmdfY29kZXM.display_name": {
-          "source": "Tracking Codes",
+          "source": "Tracking codes",
           "message": "Códigos de seguimiento"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXJlZnVuZA.option.dHJhY2tpbmdfY29kZXM.short_desc": {
@@ -8440,7 +8440,7 @@
           "message": "Lote para el que generar etiquetas combinadas"
         },
         "app.RWFzeVBvc3Q.action.YmF0Y2gtbGFiZWw.option.ZmlsZV9mb3JtYXQ.display_name": {
-          "source": "File Format",
+          "source": "File format",
           "message": "Formato de archivo"
         },
         "app.RWFzeVBvc3Q.action.YmF0Y2gtbGFiZWw.option.ZmlsZV9mb3JtYXQ.short_desc": {
@@ -8548,7 +8548,7 @@
           "message": "URL para recibir devoluciones de llamada de webhook"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXdlYmhvb2s.option.d2ViaG9va19zZWNyZXQ.display_name": {
-          "source": "Webhook Secret",
+          "source": "Webhook secret",
           "message": "Secreto de webhook"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXdlYmhvb2s.option.d2ViaG9va19zZWNyZXQ.short_desc": {
@@ -8560,7 +8560,7 @@
           "message": "Secreto compartido opcional utilizado para firmar cargas útiles de webhook (HMAC-SHA-256)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXdlYmhvb2s.option.Y3VzdG9tX2hlYWRlcnM.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Encabezados personalizados"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXdlYmhvb2s.option.Y3VzdG9tX2hlYWRlcnM.short_desc": {
@@ -8620,7 +8620,7 @@
           "message": "Webhook a actualizar"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLXdlYmhvb2s.option.d2ViaG9va19zZWNyZXQ.display_name": {
-          "source": "Webhook Secret",
+          "source": "Webhook secret",
           "message": "Secreto de webhook"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLXdlYmhvb2s.option.d2ViaG9va19zZWNyZXQ.short_desc": {
@@ -8632,7 +8632,7 @@
           "message": "Secreto compartido opcional utilizado para firmar cargas útiles de webhook"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLXdlYmhvb2s.option.Y3VzdG9tX2hlYWRlcnM.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Encabezados personalizados"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLXdlYmhvb2s.option.Y3VzdG9tX2hlYWRlcnM.short_desc": {
@@ -8812,7 +8812,7 @@
           "message": "Recuperar una cuenta de transportista por ID."
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.display_name": {
-          "source": "Carrier Account ID",
+          "source": "Carrier account ID",
           "message": "ID de cuenta de transportista"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.short_desc": {
@@ -8884,7 +8884,7 @@
           "message": "Hash de credenciales específicas del transportista para producción. Obligatorio para la mayoría de los tipos de transportistas (excepto `custom_workflow`). La estructura varía según el transportista: seleccione un `type` para completar este campo con el esquema específico del transportista.\n\n**Ejemplo (UPS)**: `{\"account_number\": \"...\", \"user_id\": \"...\", \"password\": \"...\"}`"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWNhcnJpZXItYWNjb3VudA.option.dGVzdF9jcmVkZW50aWFscw.display_name": {
-          "source": "Test Credentials",
+          "source": "Test credentials",
           "message": "Credenciales de prueba"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWNhcnJpZXItYWNjb3VudA.option.dGVzdF9jcmVkZW50aWFscw.short_desc": {
@@ -8908,7 +8908,7 @@
           "message": "Actualiza una cuenta de transportista existente. Al seleccionar una cuenta de transportista, se completan los campos `credentials` y `test_credentials` con el esquema específico de ese transportista."
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.display_name": {
-          "source": "Carrier Account ID",
+          "source": "Carrier account ID",
           "message": "ID de cuenta de transportista"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.short_desc": {
@@ -8956,7 +8956,7 @@
           "message": "Nuevas credenciales de producción. Esquema específico del transportista; consulte [carrier types](https://docs.easypost.com/docs/carrier-types).\n\n**Ejemplo (UPS)**: `{\"account_number\": \"...\", \"user_id\": \"...\"}`"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLWNhcnJpZXItYWNjb3VudA.option.dGVzdF9jcmVkZW50aWFscw.display_name": {
-          "source": "Test Credentials",
+          "source": "Test credentials",
           "message": "Credenciales de prueba"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLWNhcnJpZXItYWNjb3VudA.option.dGVzdF9jcmVkZW50aWFscw.short_desc": {
@@ -8980,7 +8980,7 @@
           "message": "Elimina una cuenta de transportista."
         },
         "app.RWFzeVBvc3Q.action.ZGVsZXRlLWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.display_name": {
-          "source": "Carrier Account ID",
+          "source": "Carrier account ID",
           "message": "ID de cuenta de transportista"
         },
         "app.RWFzeVBvc3Q.action.ZGVsZXRlLWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.short_desc": {

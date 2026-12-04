@@ -34,13 +34,13 @@ public class ShipStationOrderItemDataType inherits HashDataType {
         const Fields = {
             "orderItemId": {
                 "type": IntOrNothingType,
-                "display_name": "Order Item ID",
+                "display_name": "Order item ID",
                 "short_desc": "Unique item identifier",
                 "desc": "The unique identifier for this order item (assigned by ShipStation)",
             },
             "lineItemKey": {
                 "type": StringOrNothingType,
-                "display_name": "Line Item Key",
+                "display_name": "Line item key",
                 "short_desc": "External line item identifier",
                 "desc": "An identifier for the line item in the source system",
             },
@@ -79,26 +79,26 @@ public class ShipStationOrderItemDataType inherits HashDataType {
             },
             "unitPrice": {
                 "type": FloatOrNothingType,
-                "display_name": "Unit Price",
+                "display_name": "Unit price",
                 "short_desc": "Price per unit",
                 "desc": "The price per unit of this item",
                 "example_value": 19.99,
             },
             "taxAmount": {
                 "type": FloatOrNothingType,
-                "display_name": "Tax Amount",
+                "display_name": "Tax amount",
                 "short_desc": "Tax for this item",
                 "desc": "The tax amount for this item",
             },
             "shippingAmount": {
                 "type": FloatOrNothingType,
-                "display_name": "Shipping Amount",
+                "display_name": "Shipping amount",
                 "short_desc": "Shipping for this item",
                 "desc": "The shipping amount allocated to this item",
             },
             "warehouseLocation": {
                 "type": StringOrNothingType,
-                "display_name": "Warehouse Location",
+                "display_name": "Warehouse location",
                 "short_desc": "Location in warehouse",
                 "desc": "The location of this item in the warehouse",
             },
@@ -128,13 +128,13 @@ public class ShipStationOrderItemDataType inherits HashDataType {
             },
             "createDate": {
                 "type": DateOrNothingType,
-                "display_name": "Create Date",
+                "display_name": "Create date",
                 "short_desc": "When item was created",
                 "desc": "The date this item was created in ShipStation",
             },
             "modifyDate": {
                 "type": DateOrNothingType,
-                "display_name": "Modify Date",
+                "display_name": "Modify date",
                 "short_desc": "When item was modified",
                 "desc": "The date this item was last modified",
             },

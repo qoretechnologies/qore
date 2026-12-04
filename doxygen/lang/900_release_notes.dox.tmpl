@@ -1628,6 +1628,12 @@
     selecting those variants as a call in that code does, instead of the public variant of the object's class's method
     (<a href="https://github.com/qoretechnologies/qore/issues/7456">issue 7456</a>).
 
+    @par Datasources Chosen for Code Restricted from Databases Are Refused at Open
+    A datasource whose connection target was chosen for code restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE",
+    also by library code that it calls, raises \c DATASOURCE-ACCESS-DENIED when it opens; hosts create the datasources
+    that they serve to such code beforehand (see @ref sandbox_raw_datasource_host_duties;
+    <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Strict List and Hash Element Reads
     @ref <list>::at() "<list>::at()" and @ref <hash>::at() "<hash>::at()" raise \c LIST-INDEX-ERROR or
@@ -3393,7 +3399,8 @@
     - @ref unleashedrestclientintro "UnleashedRestClient": REST client for the Unleashed API
     - @ref unstructureddataproviderintro "UnstructuredDataProvider": Unstructured.io document, workflow and
       @ref unstructureddataproviderextract "structured data extraction" actions with processing
-      locality and billing metadata (issue #8146)
+      locality and billing metadata (issue #8146), including optional @ref unstructureddataproviderpartition
+      "expansion of typographic ligatures in partitioned text" (issue #8370)
     - @ref unstructuredrestclientintro "UnstructuredRestClient": REST client for the Unstructured.io APIs
     - @ref urldownloaderintro "UrlDownloader": URL downloads with progress, time limits and cancellation; the
       engine of \c qget
@@ -3424,6 +3431,11 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - integer arithmetic and shifts @ref integer_overflow "wrap" in every execution mode, a @ref range_operator "range"
+      (<tt>..</tt>), @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" and a list slice can end at the smallest or
+      the largest integer instead of running out of memory, and @ref <int>::toBase() "<int>::toBase()" converts the
+      smallest integer instead of crashing (<a href="https://github.com/qoretechnologies/qore/issues/8330">issue 8330</a>)
 
     - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
       \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)

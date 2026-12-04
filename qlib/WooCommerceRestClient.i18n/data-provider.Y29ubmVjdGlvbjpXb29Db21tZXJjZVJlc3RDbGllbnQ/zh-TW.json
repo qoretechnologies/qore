@@ -8,7 +8,7 @@
           "message": "連線至 WooCommerce REST API v3，用於電子商務管理。\n\nWooCommerce 是基於 WordPress 建立的最流行的開源電子商務平台。此整合功能可管理訂單、產品、客戶、優惠券、Webhook、報表、運送、稅金及商店設定。\n\n**驗證：**\n- 使用 HTTP Basic Auth 搭配使用者金鑰與使用者密碼\n- 在 WordPress 管理介面中產生 API 憑證：WooCommerce > 設定 > 進階 > REST API\n\n**分頁：**\n- 使用 `page` 和 `per_page` 參數進行頁面導向（每頁最多 `100` 筆）\n- 總筆數可於 `X-WP-Total` 和 `X-WP-TotalPages` 回應標頭中取得"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "WooCommerce REST Connection",
+          "source": "WooCommerce REST connection",
           "message": "WooCommerce REST 連接"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

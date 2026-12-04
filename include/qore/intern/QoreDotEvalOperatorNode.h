@@ -52,12 +52,15 @@ static inline const AbstractQoreNode* check_call_ref(const AbstractQoreNode* op,
 
     @param cache the cache of the call site, if any: a lookup by name that found a method for the object's class from
     the current class context is not made again
+    @param self_call_ctx for an unqualified self call, the class context that it looks the method up from, as it is
+    (SelfFunctionCallNode::evalImpl()); for a call on another object (nullptr), the method is looked up from the current
+    class context if it has private access to the object's class, else from none
 
     @return -1 if the error was raised, 0 if the call can be made
 */
 DLLLOCAL int qore_check_object_method_call(QoreObject* obj, const char* name, const QoreClass* qc,
         const QoreMethod* method, const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink,
-        const QoreCallTargetCheckCache* cache = nullptr);
+        const QoreCallTargetCheckCache* cache = nullptr, const qore_class_private* self_call_ctx = nullptr);
 
 //! Raises the exception that a method call raises for its receiver @a base before it evaluates its arguments, if any
 /** As QoreDotEvalOperatorNode::evalWithBase() dispatches the call: an object that has been deleted (also through a

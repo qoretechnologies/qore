@@ -441,6 +441,13 @@ const HAVE_SANDBOX_CALL_GOVERNED = bool(true);
 */
 const HAVE_SANDBOX_CALL_GOVERNED_COMPOSED = bool(true);
 
+//! Indicates that @ref Qore::SandboxManager::setRawDatasourcePolicy() "SandboxManager::setRawDatasourcePolicy()" is available
+/** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
+
+    @since %Qore 3.0 (qore#8320)
+*/
+const HAVE_SANDBOX_RAW_DATASOURCE_POLICY = bool(true);
+
 //! Indicates that the HttpServer module isolates the listeners that serve their own handlers (qore#7690)
 /** When this option is available:
     - a listener with @ref HttpServer::HttpListenerOptionInfo::own_handlers_only "own_handlers_only" never serves the

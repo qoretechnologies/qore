@@ -474,6 +474,12 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - fixed a race where deleting an @ref HttpServer::HttpServer "HttpServer", @ref HttpServer::HttpListener "HttpListener",
+      or internal helper object while another thread held a member lock or waited on a member \c Condition or \c WaitGroup
+      raised \c LOCK-ERROR or \c WAITGROUP-ERROR in the deleting thread; member synchronization primitives are now pinned
+      in local variables for the duration of each lock or wait so the deleting thread succeeds cleanly and a thread still
+      using the deleted object gets \c OBJECT-ALREADY-DELETED on its next member access
+      (<a href="https://github.com/qoretechnologies/qore/issues/8244">issue 8244</a>)
     - the state of a server that only the class uses (its listeners' routing, Alt-Svc and stop state, its handler
       lists, its log mask) and its internal helper methods are \c private:internal, so a subclass, which sandboxed code
       can declare, no longer reaches them (see @ref sandbox_privileged_class_members;
@@ -1578,7 +1584,26 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         # map of listener names to listener IDs
         hash<string, int> nmap;
 
-        # listener Gate
+        #! Gate protecting listener map and listener lifecycle operations
+        /** @anchor httpserver_lock_pin
+            Every method of \c HttpServer, \c HttpListener, \c DynamicHttpHandlerList, \c ResponseAfterSendNotifier,
+            \c SseEventSourceRun, \c DedicatedConnectionHolder, and \c ExternalConnectionKeeper that takes a member
+            lock (\c lm, \c fast_routes_lock, \c stop_m, \c m, \c dhl) or waits/broadcasts on a member \c Condition
+            (\c stop_cond, \c cond) or \c WaitGroup (\c c, \c cThreads, \c dThreads) pins the synchronization object
+            in a local variable first and releases through a scope guard (\c AutoGate, \c AutoLock, \c AutoReadLock,
+            \c AutoWriteLock) or through the local pin:
+            @code
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
+            @endcode
+
+            %Qore frees an object's members only @b after its destructor returns, and lock guards reference only the
+            lock's private data, not the lock object. Without a local pin, another thread that holds a member lock
+            or blocks on a member \c WaitGroup when \c delete frees the object's members causes member cleanup to
+            delete the primitive while held or waited on (\c LOCK-ERROR / \c WAITGROUP-ERROR, qore#8244; follow-up to
+            qore#8166). With the pin, the synchronization object stays alive until the thread finishes its lock/wait
+            and returns.
+        */
         Gate lm();
 
         # running listener WaitGroup
@@ -1797,8 +1822,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         # while calling handler.stop(), which could block or re-enter server state
         *hash<string, HttpListener> llist;
         {
-            lm.enter();
-            on_exit lm.exit();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
             llist = listeners;
         }
         map $1.signalHandlersToStop(), llist.iterator();
@@ -2571,24 +2597,28 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         http_listener.setQuicListener();
         # Increment listener counter; decremented by HttpListener::listenerStopped()
         # when the listener is stopped/deleted (on_error handles setup failures)
-        c.add();
-        on_error c.done();
-        http_listener.setServerStopWaitGroup(c);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        WaitGroup c_pin = c;
+        c_pin.add();
+        on_error c_pin.done();
+        http_listener.setServerStopWaitGroup(c_pin);
 
         # the fast routes of the server, if any, are answered for the HTTP/3 requests of the listener's sessions; the
         # socket is kept so that routes created later are attached to it as well; a listener that serves only its
         # own handlers never answers the server's routes (qore#7690)
         if (!opts.own_handlers_only) {
-            fast_routes_lock.lock();
-            on_exit fast_routes_lock.unlock();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex fast_routes_lock_pin = fast_routes_lock;
+            AutoLock al(fast_routes_lock_pin);
             quic_udp_sockets{string(lid)} = udp_sock;
             if (fast_routes) {
                 udp_sock.setHttpFastRoutes(fast_routes);
             }
         }
         on_error {
-            fast_routes_lock.lock();
-            on_exit fast_routes_lock.unlock();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex fast_routes_lock_pin = fast_routes_lock;
+            AutoLock al(fast_routes_lock_pin);
             remove quic_udp_sockets{string(lid)};
         }
 
@@ -2652,8 +2682,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @throw INVALID-LISTENER-ERROR invalid listener ID
      */
     hash<auto> getListenerInfo(softint id) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         if (!listeners.hasKey(id)) {
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
@@ -2686,8 +2717,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @throw INVALID-LISTENER-ERROR invalid listener name or bind ID
      */
     hash<auto> getListenerInfoName(string name) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         softstring id = getListenerIdFromBindUnlocked(name);
         return listeners{id}.getInfo();
@@ -2705,8 +2737,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @since HttpServer 1.1
     */
     reloadListenerCertificate(int id) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         if (!listeners.hasKey(id)) {
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
@@ -2747,8 +2780,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @since HttpServer 1.1
     */
     reloadListenerCertificateName(string name) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         softstring id = getListenerIdFromBindUnlocked(name);
         listeners{id}.reloadCertificate();
@@ -2794,9 +2828,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 # no thread could be started: the stop is not claimed any more; the lock is pinned, as its release can
                 # let a destructor that waits for the stop return and free the members (qore#8166)
                 Mutex stop_m_pin = stop_m;
+                Condition stop_cond_pin = stop_cond;
                 AutoLock al(stop_m_pin);
                 stopping = False;
-                stop_cond.broadcast();
+                stop_cond_pin.broadcast();
                 rethrow;
             }
         }
@@ -2820,7 +2855,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         - stopNoWait()
     */
     int waitStop(timeout timeout_ms = 0) {
-        return c.wait(timeout_ms);
+        # pinned for the wait: see @ref httpserver_lock_pin
+        WaitGroup c_pin = c;
+        return c_pin.wait(timeout_ms);
     }
 
     #! returns the number of listeners that have not stopped yet
@@ -2881,8 +2918,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         string lid = string(l.getID());
         *HttpListener quic_l;
         {
-            lm.enter();
-            on_exit lm.exit();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
 
             # every stop of a listener is reserved, however it started, so that a blocking stop of the listener waits
             # for it (see reserveListenerStopUnlocked()); the reservation ends in listenerStopped() (qore#7692)
@@ -2914,8 +2952,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         }
         {
-            fast_routes_lock.lock();
-            on_exit fast_routes_lock.unlock();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex fast_routes_lock_pin = fast_routes_lock;
+            AutoLock al(fast_routes_lock_pin);
             remove alt_svc_targets{lid};
         }
         if (asyncIo) {
@@ -2939,10 +2978,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     # only called from the listeners - do not call externally
     listenerStopped(HttpListener l) {
+        # pinned for the on_exit: see @ref httpserver_lock_pin
+        WaitGroup c_pin = c;
         # decrement listener count (guard against double-call from async cleanup + stop)
         on_exit {
             try {
-                c.done();
+                c_pin.done();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "WAITGROUP-ERROR") {
                     rethrow;
@@ -2950,9 +2991,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         }
 
-        lm.enter();
+        # pinned for the method: see @ref httpserver_lock_pin (uses on_exit on the pin rather than AutoGate so the
+        # outer on_exit { c.done(); } declared above still runs after lm_pin.exit())
+        Gate lm_pin = lm;
+        lm_pin.enter();
         on_exit {
-            lm.exit();
+            lm_pin.exit();
         }
         # the reservation of the stop (see reserveListenerStopUnlocked()) ends, and the calls that wait for the stop
         # return, also when an exception is raised below; the listener no longer drains (qore#7692)
@@ -2981,8 +3025,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
         string lid = string(l.getID());
         {
-            fast_routes_lock.lock();
-            on_exit fast_routes_lock.unlock();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex fast_routes_lock_pin = fast_routes_lock;
+            AutoLock al(fast_routes_lock_pin);
             remove alt_svc_targets{lid};
         }
 
@@ -2996,8 +3041,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             remove quic_port_map{lid};
             remove quic_alt_svc_max_age{lid};
             {
-                fast_routes_lock.lock();
-                on_exit fast_routes_lock.unlock();
+                # pinned for the scope: see @ref httpserver_lock_pin
+                Mutex fast_routes_lock_pin = fast_routes_lock;
+                AutoLock al(fast_routes_lock_pin);
                 remove quic_udp_sockets{string(quic_lid)};
             }
             updateAltSvcHeader();
@@ -3115,21 +3161,22 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     private:internal bool beginStop(bool wait_in_progress) {
         # pinned: a caller in another thread that waits for the lock while the destructor finishes takes it after the
-        # destructor's stop released it, before the members are freed (qore#8166)
+        # destructor's stop released it, before the members are freed (qore#8166, qore#8244)
         Mutex stop_m_pin = stop_m;
-        stop_m_pin.lock();
-        on_exit stop_m_pin.unlock();
-        while (stopping && wait_in_progress) {
+        while (True) {
+            {
+                AutoLock al(stop_m_pin);
+                if (!stopping || !wait_in_progress) {
+                    if (stopped || stopping) {
+                        return False;
+                    }
+                    stopping = True;
+                    return True;
+                }
+            }
             # the stop in progress is waited for without the lock, which it takes when it ends
-            stop_m_pin.unlock();
-            on_exit stop_m_pin.lock();
             waitForStopInProgress();
         }
-        if (stopped || stopping) {
-            return False;
-        }
-        stopping = True;
-        return True;
     }
 
     #! Waits for a stop of the server that is in progress in another thread (see beginStop())
@@ -3153,10 +3200,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 } catch (hash<ExceptionInfo> ex) {
                 }
             }
-            stop_m.lock();
-            on_exit stop_m.unlock();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex stop_m_pin = stop_m;
+            Condition stop_cond_pin = stop_cond;
+            AutoLock al(stop_m_pin);
             while (stopping) {
-                stop_cond.wait(stop_m);
+                stop_cond_pin.wait(stop_m_pin);
             }
         };
         # in a callback of the async I/O controller (an inline request), the destructor waits as well, as the server's
@@ -3167,10 +3216,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         if (asyncIo) {
             *int flusher_tid;
             {
-                stop_m.lock();
-                on_exit stop_m.unlock();
+                # pinned for the scope: see @ref httpserver_lock_pin
+                Mutex stop_m_pin = stop_m;
+                Condition stop_cond_pin = stop_cond;
+                AutoLock al(stop_m_pin);
                 while (stopping && !exists stop_tid) {
-                    stop_cond.wait(stop_m);
+                    stop_cond_pin.wait(stop_m_pin);
                 }
                 flusher_tid = stop_tid;
             }
@@ -3183,14 +3234,15 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     #! Runs a stop claimed with beginStop()
     private runStop(bool drain) {
         # pinned: the release of the lock in the last on_exit block below lets a destructor that waits for the stop
-        # return and free the members, also the lock (qore#8166)
+        # return and free the members, also the lock (qore#8166, qore#8244)
         Mutex stop_m_pin = stop_m;
+        Condition stop_cond_pin = stop_cond;
         # the thread of the stop, whose flushes of the callbacks do not wait for a destructor in a callback that waits
         # for the stop (see waitForStopInProgress(), qore#8182)
         {
             AutoLock al(stop_m_pin);
             stop_tid = gettid();
-            stop_cond.broadcast();
+            stop_cond_pin.broadcast();
         }
         # the stop is ended (and waiting destructors woken) whatever happens below; declared first, so that it runs
         # last, after the other on_exit blocks, and after it nothing accesses the server, which a waiting destructor
@@ -3199,7 +3251,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             AutoLock al(stop_m_pin);
             stopping = False;
             remove stop_tid;
-            stop_cond.broadcast();
+            stop_cond_pin.broadcast();
         }
         # the global controller logs through this server's logger until the server has stopped
         on_exit restoreControllerLogger();
@@ -3276,10 +3328,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
         # Shutdown all listeners - stop accepting new connections
         {
-            lm.enter();
-            on_exit {
-                lm.exit();
-            }
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
 
             map $1.stop(), listeners.iterator();
         }
@@ -3287,15 +3338,20 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # Wait for all listener stopped callbacks outside of lm scope to avoid deadlock
         # with background listener stop threads from stopNoWait() that need lm to call
         # listenerStopped() -> c.done()
-        c.wait();
+        {
+            # pinned for the wait: see @ref httpserver_lock_pin
+            WaitGroup c_pin = c;
+            c_pin.wait();
+        }
 
         # Flush any remaining async callbacks (from listener stops)
         ctrl.flushCallbacks();
 
         # no listener drains any more (qore#7692)
         {
-            lm.enter();
-            on_exit lm.exit();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
             draining_lids = {};
             listeners_draining = False;
         }
@@ -3327,8 +3383,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     private:internal closeDedicatedConnections() {
         hash<string, AbstractHttpSocketHandlerInterface> handlers = {};
         {
-            lm.enter();
-            on_exit lm.exit();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
             foreach HttpListener l in (listeners.iterator()) {
                 handlers += l.getDedicatedSocketHandlers();
             }
@@ -3351,8 +3408,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         *HttpListener l;
         *Counter in_progress;
         {
-            lm.enter();
-            on_exit lm.exit();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
 
             # the ID of the first listener is 0: it is tested for existence, not for truth (qore#8055)
             id = smap{bind} ?? nmap{bind};
@@ -3432,8 +3490,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         *HttpListener l;
         *Counter in_progress;
         {
-            lm.enter();
-            on_exit lm.exit();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
             l = reserveListenerStopUnlocked(id, \in_progress);
         }
         if (in_progress) {
@@ -3460,8 +3519,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         *HttpListener l;
         *Counter in_progress;
         {
-            lm.enter();
-            on_exit lm.exit();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
             l = reserveListenerStopUnlocked(id, \in_progress);
         }
         # the background thread does not hold the server (a request can release its last reference meanwhile); the
@@ -3626,8 +3686,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     #! Ends the reservation of the stop of a listener whose stop did not run
     private:internal endListenerStopReservation(softint id) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
         if (*Counter reserved = remove stop_reserved{id}) {
             Priv::StopReservation::end(reserved);
         }
@@ -3738,8 +3799,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         here, not when a request is matched
     */
     addHandlerToListener(softstring bind, string name, hash<HttpHandlerConfigInfo> info) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         addHandlerToListenerID(getListenerIdFromBindUnlocked(bind), name, info);
     }
@@ -3757,8 +3819,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         here, not when a request is matched
     */
     addHandlerToListenerID(softint id, string name, hash<HttpHandlerConfigInfo> info) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         if (!listeners.hasKey(id)) {
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
@@ -3803,8 +3866,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         \c "-h3" suffix on the name, as with addHandlerToListenerID() (qore#7690)
     */
     addHandlerToListener(softstring bind, string name, HttpServer::AbstractUrlHandler obj) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         addHandlerToListenerID(getListenerIdFromBindUnlocked(bind), name, obj);
     }
@@ -3817,8 +3881,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @throw INVALID-LISTENER-ERROR invalid listener id passed
     */
     addHandlerToListenerID(softint id, string name, HttpServer::AbstractUrlHandler obj) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         if (!listeners.hasKey(id)) {
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
@@ -3859,8 +3924,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         bool reserved = False;
         bool quic_reserved = False;
         {
-            lm.enter();
-            on_exit lm.exit();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
 
             if (!listeners.hasKey(id)) {
                 throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
@@ -3926,8 +3992,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         bool reserved = False;
         bool quic_reserved = False;
         {
-            lm.enter();
-            on_exit lm.exit();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
 
             if (!listeners.hasKey(id)) {
                 throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
@@ -3987,8 +4054,9 @@ http.setListenerLogOptions("app", LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         @since HttpServer 0.3.11
      */
     setListenerLogOptions(softstring bind, softint code) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         setListenerLogOptionsUnlocked(getListenerIdFromBindUnlocked(bind), code);
     }
@@ -4007,8 +4075,9 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         @since HttpServer 0.3.11
      */
     setListenerLogOptionsID(softint id, softint code) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         if (!listeners.hasKey(id))
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
@@ -4023,8 +4092,9 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         @since HttpServer 0.3.11
     */
     int getListenerLogOptions(softstring bind) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         return getListenerLogOptionsUnlocked(getListenerIdFromBindUnlocked(bind));
     }
@@ -4036,8 +4106,9 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         @since HttpServer 0.3.11
     */
     int getListenerLogOptionsID(softint id) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         if (!listeners.hasKey(id))
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
@@ -4207,8 +4278,9 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
     /** @throw INVALID-LISTENER-ERROR the object is not that of one of this server's listeners
     */
     private:internal HttpListener getListenerOfHandlerView(HttpServer::HttpListenerInterface view) {
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         foreach HttpListener l in (listeners.iterator()) {
             if (l.getHandlerView() === view) {
@@ -4661,8 +4733,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** The listeners of the server (the existing ones and those added later) have them attached to their sockets.
     */
     private:internal *HttpFastRoutes getFastRoutes() {
-        fast_routes_lock.lock();
-        on_exit fast_routes_lock.unlock();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex fast_routes_lock_pin = fast_routes_lock;
+        AutoLock al(fast_routes_lock_pin);
         return fast_routes;
     }
 
@@ -4671,8 +4744,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         bool created = False;
         HttpFastRoutes routes;
         {
-            fast_routes_lock.lock();
-            on_exit fast_routes_lock.unlock();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex fast_routes_lock_pin = fast_routes_lock;
+            AutoLock al(fast_routes_lock_pin);
             if (!fast_routes) {
                 fast_routes = new HttpFastRoutes();
                 created = True;
@@ -4684,16 +4758,18 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # are attached here, except those that serve only their own handlers (qore#7690)
             *hash<string, HttpListener> llist;
             {
-                lm.enter();
-                on_exit lm.exit();
+                # pinned for the scope: see @ref httpserver_lock_pin
+                Gate lm_pin = lm;
+                AutoGate ag(lm_pin);
                 llist = listeners;
             }
             map $1.setHttpFastRoutes(routes), llist.iterator(), !$1.ownHandlersOnly();
             # the sockets of the QUIC listeners (their sessions are created from them)
             list<Socket> usocks;
             {
-                fast_routes_lock.lock();
-                on_exit fast_routes_lock.unlock();
+                # pinned for the scope: see @ref httpserver_lock_pin
+                Mutex fast_routes_lock_pin = fast_routes_lock;
+                AutoLock al(fast_routes_lock_pin);
                 usocks = quic_udp_sockets.values();
             }
             foreach Socket usock in (usocks) {
@@ -5044,8 +5120,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # the responses of the fast routes carry the listener's Alt-Svc header too
         list<HttpListener> targets;
         {
-            fast_routes_lock.lock();
-            on_exit fast_routes_lock.unlock();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex fast_routes_lock_pin = fast_routes_lock;
+            AutoLock al(fast_routes_lock_pin);
             targets = alt_svc_targets.values();
         }
         foreach HttpListener l in (targets) {
@@ -5234,8 +5311,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         string sock = (exists info.service ? sprintf("%s:%s", info.node ?? "*", info.service) : info.node);
 
-        lm.enter();
-        on_exit lm.exit();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
 
         if (exists smap{sock}) {
             throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("cannot add listener on %y; there is already an existing listener with this bind address", sock);
@@ -5275,20 +5353,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         list<string> h3_failures = ();
         for (int attempt = 1; attempt <= max_attempts; ++attempt) {
 
-            c.add();
-            #printf("HttpServer::addListenerIntern() %y c=%y\n", sock, c.getCount());
+            # pinned for the scope: see @ref httpserver_lock_pin
+            WaitGroup c_pin = c;
+            c_pin.add();
+            #printf("HttpServer::addListenerIntern() %y c=%y\n", sock, c_pin.getCount());
 
             HttpListener l;
             try {
                 l = getListener(self, id, info);
             } catch (hash<ExceptionInfo> ex) {
-                c.done();
+                c_pin.done();
                 rethrow;
             }
             # the requests read from the sockets accepted from the listener give their fields as the server's option
             # says (qore#6851)
             l.setHttpFieldsAtTopLevel(http_fields_at_top_level);
-            l.setServerStopWaitGroup(c);
+            l.setServerStopWaitGroup(c_pin);
 
             # Register listener in maps BEFORE adding to async I/O controller
             # This prevents a race where an accept could arrive before registration is complete
@@ -5428,8 +5508,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # the fast routes of the server, if any, are answered for the connections accepted from the listener, with
             # the listener's Alt-Svc header
             {
-                fast_routes_lock.lock();
-                on_exit fast_routes_lock.unlock();
+                # pinned for the scope: see @ref httpserver_lock_pin
+                Mutex fast_routes_lock_pin = fast_routes_lock;
+                AutoLock al(fast_routes_lock_pin);
                 alt_svc_targets{string(l.getID())} = l;
             }
             applyAltSvcToFastRoutes(l);
@@ -5644,8 +5725,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         foreach hash<auto> h in (added) {
             *HttpListener l;
             {
-                lm.enter();
-                on_exit lm.exit();
+                # pinned for the scope: see @ref httpserver_lock_pin
+                Gate lm_pin = lm;
+                AutoGate ag(lm_pin);
                 l = listeners{h.id};
             }
             if (!l) {
@@ -8884,7 +8966,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
     #! add handlers to the listener
     addHandlers(hash<string, hash<HttpHandlerConfigInfo>> handler_info) {
-        AutoLock al(m);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
         #printf("HttpListener::addHandlers() hi: %y\n", hi);
         bool def = handlers.empty();
         map handlers.setHandler($1.key, $1.value), handler_info.pairIterator();
@@ -8898,7 +8982,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         @throw INVALID-HANDLER-ERROR handler is not present in the listener's handler list
     */
     removeHandler(string handler_name) {
-        AutoLock al(m);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
         --handler_ref_cnt;
 
         if (defaultHandler && defaultHandler.name == handler_name) {
@@ -8911,7 +8997,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         @throw INVALID-HANDLER-ERROR handler is not present in the listener's handler list
     */
     removeHandler(HttpServer::AbstractHttpRequestHandler handler) {
-        AutoLock al(m);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
         --handler_ref_cnt;
 
         if (defaultHandler && defaultHandler.obj == handler) {
@@ -9113,7 +9201,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         {
             # the lock is released once, before the stop: an error that the stop raises is not hidden by a second
             # release (LOCK-ERROR)
-            AutoLock al(listener.m);
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex m_pin = listener.m;
+            AutoLock al(m_pin);
             if (listener.handler_ref_cnt) {
                 return False;
             }
@@ -9812,8 +9902,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
 
         {
-            m.lock();
-            on_exit m.unlock();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex m_pin = m;
+            AutoLock al(m_pin);
 
             if (stopped) {
                 return;
@@ -9915,7 +10006,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
 
         # wait for all connection threads to terminate
-        cThreads.wait();
+        {
+            # pinned for the wait: see @ref httpserver_lock_pin
+            WaitGroup cThreads_pin = cThreads;
+            cThreads_pin.wait();
+        }
 
         # Cancel async accept operations BEFORE closing the listener socket.
         #
@@ -9959,8 +10054,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
             *hash<string, AbstractHttpSocketHandlerInterface> shh_copy;
             {
-                m.lock();
-                on_exit m.unlock();
+                # pinned for the scope: see @ref httpserver_lock_pin
+                Mutex m_pin = m;
+                AutoLock al(m_pin);
 
                 shh_copy = remove shh;
             }
@@ -9977,7 +10073,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
 
         # wait for all dedicated connection threads to terminate
-        dThreads.wait();
+        {
+            # pinned for the wait: see @ref httpserver_lock_pin
+            WaitGroup dThreads_pin = dThreads;
+            dThreads_pin.wait();
+        }
     }
 
     #! Ends the stop of the listener: marks it as stopped and notifies the server and the stop notification closure
@@ -10377,8 +10477,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     #! Returns the dedicated socket handlers of the listener's connections, keyed by their unique hashes
     hash<string, AbstractHttpSocketHandlerInterface> getDedicatedSocketHandlers() {
         hash<string, AbstractHttpSocketHandlerInterface> rv = {};
-        m.lock();
-        on_exit m.unlock();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
         foreach AbstractHttpSocketHandlerInterface h in (shh.iterator()) {
             rv{h.uniqueHash()} = h;
         }
@@ -10424,8 +10525,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
     bool registerDedicatedSocket(RequestHelper request_helper, softstring id,
             HttpServer::AbstractHttpSocketHandlerInterface h) {
-        m.lock();
-        on_exit m.unlock();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
 
         # a socket registered after the handlers have been signalled would never be told to stop
         if (exit || no_new_dedicated) {
@@ -10452,8 +10554,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         @since HttpServer 1.7
     */
     removeExternalDedicatedSocket(softstring id, HttpServer::AbstractHttpSocketHandlerInterface handler) {
-        m.lock();
-        on_exit m.unlock();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
 
         if (shh{id} === handler) {
             remove shh{id};
@@ -10501,8 +10604,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     removeDedicatedSocket(softstring id, *bool managed_externally) {
-        m.lock();
-        on_exit m.unlock();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
 
         remove shh{id};
     }
@@ -10519,8 +10623,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     signalHandlersToStop() {
         *hash<string, AbstractHttpSocketHandlerInterface> shh_copy;
         {
-            m.lock();
-            on_exit m.unlock();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex m_pin = m;
+            AutoLock al(m_pin);
             # refuse new dedicated sockets before snapshotting, so that nothing can be registered
             # after this point and therefore miss the stop signal below; the handler pool is stopped
             # immediately afterwards and waits for every handler task to exit
@@ -15206,8 +15311,9 @@ class DynamicHttpHandlerList inherits HttpHandlerList {
         DynamicHandlerInfo dhi(name, info);
 
         {
-            dhl.writeLock();
-            on_exit dhl.writeUnlock();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            RWLock dhl_pin = dhl;
+            AutoWriteLock awl(dhl_pin);
 
             if (handlers{name}) {
                 throw "SETHANDLER-ERROR", sprintf("dynamic HTTP request handler %y already exists (dynamic "
@@ -15229,8 +15335,9 @@ class DynamicHttpHandlerList inherits HttpHandlerList {
         WaitGroup c;
         {
             # grab exclusive lock
-            dhl.writeLock();
-            on_exit dhl.writeUnlock();
+            # pinned for the scope: see @ref httpserver_lock_pin
+            RWLock dhl_pin = dhl;
+            AutoWriteLock awl(dhl_pin);
 
             # if no such handler exists, throw an exception
             if (!handlers{name}) {
@@ -15265,8 +15372,9 @@ class DynamicHttpHandlerList inherits HttpHandlerList {
     */
     disableHandler(string name) {
         # grab exclusive lock
-        dhl.writeLock();
-        on_exit dhl.writeUnlock();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        RWLock dhl_pin = dhl;
+        AutoWriteLock awl(dhl_pin);
 
         # if no such handler exists, throw an exception
         if (!handlers{name}) {
@@ -15278,8 +15386,9 @@ class DynamicHttpHandlerList inherits HttpHandlerList {
 
     *DynamicHandlerInfo findHandler(hash<auto> hdr, reference<int> score, reference<DynamicHandlerHelper> dhh,
             *reference<string> root_path) {
-        dhl.readLock();
-        on_exit dhl.readUnlock();
+        # pinned for the scope: see @ref httpserver_lock_pin
+        RWLock dhl_pin = dhl;
+        AutoReadLock arl(dhl_pin);
 
         *DynamicHandlerInfo h = HttpHandlerList::findHandler(hdr, \score, False, \root_path);
         if (!h || disable_map{h.name}) {
@@ -15654,7 +15763,9 @@ class ResponseAfterSendNotifier {
     */
     notify(bool sent) {
         {
-            AutoLock al(m);
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex m_pin = m;
+            AutoLock al(m_pin);
             if (called) {
                 return;
             }
@@ -15753,7 +15864,9 @@ class SseEventSourceRun {
 
     #! Returns @ref True once @ref start() has been called
     bool isStarted() {
-        AutoLock al(m);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
         return started;
     }
 
@@ -15762,12 +15875,16 @@ class SseEventSourceRun {
     */
     start(HttpServerAsyncIo::AbstractSseConnection conn) {
         {
-            AutoLock al(m);
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex m_pin = m;
+            AutoLock al(m_pin);
             started = True;
         }
         *HttpServerAsyncIo::AbstractSseEventSource src;
         {
-            AutoLock al(m);
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex m_pin = m;
+            AutoLock al(m_pin);
             src = source;
         }
         # stopped already (the stream ended before it was started)
@@ -15813,7 +15930,9 @@ class SseEventSourceRun {
     }
 
     private bool claim() {
-        AutoLock al(m);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
         if (stopped) {
             return False;
         }
@@ -15824,7 +15943,9 @@ class SseEventSourceRun {
     private stopIntern() {
         *HttpServerAsyncIo::AbstractSseEventSource src;
         {
-            AutoLock al(m);
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex m_pin = m;
+            AutoLock al(m_pin);
             src = remove source;
         }
         if (!src) {
@@ -15943,7 +16064,9 @@ class DedicatedConnectionHolder {
         @ref ExternalConnectionKeeper)
     */
     accept() {
-        AutoLock al(m);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
         if (accepted || !rh) {
             return;
         }
@@ -15953,13 +16076,17 @@ class DedicatedConnectionHolder {
 
     #! Returns @ref True if the handler took over the end of the connection
     bool isAccepted() {
-        AutoLock al(m);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
         return accepted;
     }
 
     #! Claims the end of the connection; returns @ref True for the first call only
     bool claim() {
-        AutoLock al(m);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
         if (claimed) {
             return False;
         }
@@ -15972,7 +16099,9 @@ class DedicatedConnectionHolder {
         *RequestHelper r;
         bool counted;
         {
-            AutoLock al(m);
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex m_pin = m;
+            AutoLock al(m_pin);
             r = remove rh;
             counted = r && accepted;
         }
@@ -16011,7 +16140,9 @@ class ExternalConnectionKeeper {
 
     #! Counts an open connection; starts the waiting thread if it does not run
     connectionOpened() {
-        AutoLock al(m);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
         ++count;
         if (waiting) {
             return;
@@ -16026,10 +16157,13 @@ class ExternalConnectionKeeper {
 
     #! Ends the count of a connection that has ended
     connectionEnded() {
-        AutoLock al(m);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        Condition cond_pin = cond;
+        AutoLock al(m_pin);
         @assert(count > 0, "ExternalConnectionKeeper::connectionEnded() without connectionOpened()");
         if (!--count) {
-            cond.broadcast();
+            cond_pin.broadcast();
         }
     }
 
@@ -16037,12 +16171,15 @@ class ExternalConnectionKeeper {
     private waitForConnections() {
         # a cancellation of this thread while it takes the lock leaves waiting set, so that no thread waits for the
         # server's connections any more; the Program then ends as it did without this class
-        AutoLock al(m);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex m_pin = m;
+        Condition cond_pin = cond;
+        AutoLock al(m_pin);
         # a later connection starts a new thread (the lock is still held when this runs)
         on_exit waiting = False;
         try {
             while (count) {
-                cond.wait(m);
+                cond_pin.wait(m_pin);
             }
         } catch (hash<ExceptionInfo> ex) {
             # the thread was cancelled: the Program no longer waits for the connections

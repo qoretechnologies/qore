@@ -46,7 +46,7 @@ public class QoreClassificationMetricsProcessor inherits AbstractDataProviderMLP
         #! Constructor options
         const ConstructorOptions = {
             "predicted_field": <DataProviderOptionInfo>{
-                "display_name": "Predicted Category Field",
+                "display_name": "Predicted category field",
                 "short_desc": "Which field has the model's predicted category",
                 "desc": "The field in each record that contains what your model predicted. "
                     "For example, if your spam filter writes its prediction to a field called "
@@ -56,7 +56,7 @@ public class QoreClassificationMetricsProcessor inherits AbstractDataProviderMLP
                 "required": True,
             },
             "true_field": <DataProviderOptionInfo>{
-                "display_name": "Correct Answer Field",
+                "display_name": "Correct answer field",
                 "short_desc": "Which field has the actual correct category",
                 "desc": "The field in each record that contains the correct answer — what the "
                     "category actually was. For example, if a human reviewer labeled each email "
@@ -65,7 +65,7 @@ public class QoreClassificationMetricsProcessor inherits AbstractDataProviderMLP
                 "required": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "How many records to collect before scoring",
                 "desc": "How many records to collect before computing a quality score. All "
                     "records in the batch are evaluated together.\n\n"

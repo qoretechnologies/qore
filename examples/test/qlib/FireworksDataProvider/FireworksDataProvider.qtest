@@ -318,6 +318,10 @@ public class FireworksDataProviderTest inherits QUnit::Test {
         foreach string name in ("messages", "model", "tools", "response_format", "max_tokens") {
             assertTrue(exists fields{name}, name);
         }
+        hash<string, AbstractDataField> account_fields = FireworksSchema::getActionSet("list-accounts")
+            .getOperationEx("list-accounts").getRequestType().getFields();
+        assertEq("Page size", account_fields.pageSize.getDisplayName());
+        assertEq("Order by", account_fields.orderBy.getDisplayName());
         assertFalse(exists fields.stream);
         assertEq("inference-models", fields.model.getAttributes().ref_data);
         hash<string, AbstractDataField> deployment_fields = FireworksSchema::getActionSet("create-deployment")

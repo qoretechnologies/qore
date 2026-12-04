@@ -8,7 +8,7 @@
           "message": "用於電子郵件行銷、聯絡人、清單、活動與群組的 Constant Contact REST API 連線"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Constant Contact REST Connection",
+          "source": "Constant Contact REST connection",
           "message": "Constant Contact REST 連線"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

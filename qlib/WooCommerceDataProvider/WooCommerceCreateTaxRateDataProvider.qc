@@ -81,7 +81,7 @@ public class WooCommerceCreateTaxRateRequestDataType inherits HashDataType {
                 "example_value": 1,
             },
             "order": {
-                "display_name": "Display Order",
+                "display_name": "Display order",
                 "type": IntOrNothingType,
                 "desc": "Display order of this tax rate",
                 "example_value": 0,
@@ -99,7 +99,7 @@ public class WooCommerceCreateTaxRateRequestDataType inherits HashDataType {
                 "example_value": True,
             },
             "tax_class": {
-                "display_name": "Tax Class",
+                "display_name": "Tax class",
                 "type": StringOrNothingType,
                 "desc": "The tax class this rate belongs to",
                 "example_value": "standard",

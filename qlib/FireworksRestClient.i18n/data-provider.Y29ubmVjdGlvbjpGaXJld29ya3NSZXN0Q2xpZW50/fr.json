@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST [Fireworks AI](https://fireworks.ai).\n\nFireworks propose des modèles de conversation open source (Llama 3.1/3.3, Qwen, DeepSeek, Mixtral) et des modèles d’encodage via une API compatible OpenAI.\n\nUne clé API est requise pour l’authentification par jeton Bearer. Obtenez votre clé API depuis le [Tableau de bord Fireworks](https://fireworks.ai/account/api-keys).\n\nLes vérifications par ping confirment l’authentification en listant les comptes sans générer de jetons."
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Fireworks AI REST Connection",
+          "source": "Fireworks AI REST connection",
           "message": "Connexion REST Fireworks AI"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

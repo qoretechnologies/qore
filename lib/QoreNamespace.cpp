@@ -2532,6 +2532,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     sqlns->addSystemClass(initDatasourceClass(*sqlns));
     sqlns->addSystemClass(initDatasourceCreatorSnapshotClass(*sqlns));
     sqlns->addSystemClass(initDatasourcePoolClass(*sqlns));
+    sqlns->addSystemClass(initDatasourceCreatorProofClass(*sqlns));
     sqlns->addSystemClass(initSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initSqlMutationDeclarationClass(*sqlns));
 

@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/DatasourcePool.h"
 #include "qore/intern/qore_ds_private.h"
+#include "qore/intern/ManagedDatasource.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include <algorithm>
@@ -47,15 +48,89 @@ DatasourcePoolActionHelper::~DatasourcePoolActionHelper() {
 
 DatasourceConfig::DatasourceConfig(DBIDriver* n_driver, const char* n_user, const char* n_pass, const char* n_db,
         const char* n_encoding, const char* n_host, int n_port, const QoreHashNode* n_opts, Queue* n_q,
-        QoreValue n_arg) :
+        QoreValue n_arg, const qore_ds_option_setter* source) :
         driver(n_driver), user(n_user ? n_user : ""), pass(n_pass ? n_pass : ""), db(n_db ? n_db : ""),
         encoding(n_encoding ? n_encoding : ""), host(n_host ? n_host : ""), port(n_port),
         // the code that creates the pool configures the options of all of its connections (qore#5741); created
         // before the reference to the options is taken, as it can fail
-        opt_setter(qore_ds_option_setter::getCaller()),
+        opt_setter(qore_ds_option_setter::getCaller(source)),
         // the code that creates the pool is its creator, and the creator of each of its connections (qore#6142)
         creators(qore_ds_make_creators(opt_setter)),
         opts(n_opts ? n_opts->hashRefSelf() : nullptr), q(n_q), arg(n_arg) {
+}
+
+// returns the first creator that is not a copier, or the first creator if all of them are copiers (qore#8320)
+static qore_ds_setter_t qore_ds_first_chooser(const std::vector<qore_ds_setter_t>& creators) {
+    assert(!creators.empty());
+    for (const qore_ds_setter_t& c : creators) {
+        if (!c->isCopier()) {
+            return c;
+        }
+    }
+    return creators.front();
+}
+
+DatasourceConfig::DatasourceConfig(DBIDriver* n_driver, qore_ds_copy_snapshot&& snap) :
+        driver(n_driver), user(snap.pending.username), pass(snap.pending.password), db(snap.pending.dbname),
+        encoding(snap.pending.db_encoding), host(snap.pending.hostname), port(snap.pending.port),
+        // a value or option without a setter of its own was chosen by the creators of the original, not by the
+        // copier, which the raw datasource check skips (qore#8320)
+        opt_setter(qore_ds_first_chooser(*snap.creators)),
+        creators(std::move(snap.creators)),
+        opt_setters(std::move(snap.opts.getSetters())),
+        opts(snap.opts.releaseOptions()), q(nullptr) {
+    assert(opt_setter);
+    for (unsigned i = 0; i < QDCP_COUNT; ++i) {
+        param_setters[i] = std::move(snap.pending.setter[i]);
+    }
+}
+
+ManagedDatasource* DatasourceConfig::newDatasource(const qore_ds_setter_t& copier, ExceptionSink* xsink) const {
+    qore_ds_creators_t cr = qore_ds_merge_creators(copier, creators);
+    ReferenceHolder<ManagedDatasource> ds(new ManagedDatasource(driver), xsink);
+    qore_ds_private* dspriv = qore_ds_private::get(**ds);
+    {
+        // the object is not shared yet; the creator that the constructor recorded for the calling code is replaced,
+        // and released with cr after the lock
+        QoreDsLock al(dspriv->m);
+        qore_ds_pending_params::View v(dspriv->pending, al);
+        v.creators().swap(cr);
+    }
+    // the values and options keep their setters, as for a connection of the pool (get())
+    qore_ds_setter_t setter;
+    if (!user.empty()) {
+        setter = getValueSetter(QDCP_USER);
+        dspriv->setPendingParam(QDCP_USER, user.c_str(), setter);
+    }
+    if (!pass.empty()) {
+        setter = getValueSetter(QDCP_PASS);
+        dspriv->setPendingParam(QDCP_PASS, pass.c_str(), setter);
+    }
+    if (!db.empty()) {
+        setter = getValueSetter(QDCP_DB);
+        dspriv->setPendingParam(QDCP_DB, db.c_str(), setter);
+    }
+    if (!encoding.empty()) {
+        dspriv->setPendingString(&qore_ds_pending_params::Values::db_encoding, encoding.c_str());
+    }
+    if (!host.empty()) {
+        setter = getValueSetter(QDCP_HOST);
+        dspriv->setPendingParam(QDCP_HOST, host.c_str(), setter);
+    }
+    if (port) {
+        setter = getValueSetter(QDCP_PORT);
+        dspriv->setPendingPort(port, setter);
+    }
+    ConstHashIterator hi(opts);
+    while (hi.next()) {
+        if (!strcmp(hi.getKey(), "min") || !strcmp(hi.getKey(), "max")) {
+            continue;
+        }
+        if (dspriv->setOption(hi.getKey(), hi.get(), getOptionSetter(hi.getKey()), xsink)) {
+            return nullptr;
+        }
+    }
+    return ds.release();
 }
 
 QoreString DatasourceConfig::getMaskedDesc() const {
@@ -65,15 +140,19 @@ QoreString DatasourceConfig::getMaskedDesc() const {
 }
 
 DatasourceConfig::DatasourceConfig(const DatasourceConfig& old,
-        const std::shared_ptr<const qore_ds_option_setter>& copier) :
+        const std::shared_ptr<const qore_ds_option_setter>& copier, bool events) :
         driver(old.driver), user(old.user), pass(old.pass), db(old.db), encoding(old.encoding), host(old.host),
         port(old.port), opt_setter(old.opt_setter),
         // the code that copies the pool and the creators of the original (qore#6142); created before the references
         // are taken, as it can fail
         creators(qore_ds_merge_creators(copier, old.creators)),
+        opt_setters(old.opt_setters),
         opts(old.opts ? old.opts->hashRefSelf() : nullptr),
-        q(old.q ? old.q->queueRefSelf() : nullptr), arg(old.arg.refSelf()),
+        q(events && old.q ? old.q->queueRefSelf() : nullptr), arg(events ? old.arg.refSelf() : QoreValue()),
         mctx(old.mctx ? old.mctx->refSelf() : nullptr) {
+    for (unsigned i = 0; i < QDCP_COUNT; ++i) {
+        param_setters[i] = old.param_setters[i];
+    }
 }
 
 // the first connection (opened in the DatasourcePool constructor) is passed with an xsink obj
@@ -91,26 +170,26 @@ Datasource* DatasourceConfig::get(DatasourceStatementHelper* dsh, ExceptionSink*
     {
         std::shared_ptr<const qore_ds_option_setter> setter;
         if (!user.empty()) {
-            setter = opt_setter;
+            setter = getValueSetter(QDCP_USER);
             dspriv->setPendingParam(QDCP_USER, user.c_str(), setter);
         }
         if (!pass.empty()) {
-            setter = opt_setter;
+            setter = getValueSetter(QDCP_PASS);
             dspriv->setPendingParam(QDCP_PASS, pass.c_str(), setter);
         }
         if (!db.empty()) {
-            setter = opt_setter;
+            setter = getValueSetter(QDCP_DB);
             dspriv->setPendingParam(QDCP_DB, db.c_str(), setter);
         }
         if (!encoding.empty()) {
             dspriv->setPendingString(&qore_ds_pending_params::Values::db_encoding, encoding.c_str());
         }
         if (!host.empty()) {
-            setter = opt_setter;
+            setter = getValueSetter(QDCP_HOST);
             dspriv->setPendingParam(QDCP_HOST, host.c_str(), setter);
         }
         if (port) {
-            setter = opt_setter;
+            setter = getValueSetter(QDCP_PORT);
             dspriv->setPendingPort(port, setter);
         }
     }
@@ -136,7 +215,7 @@ Datasource* DatasourceConfig::get(DatasourceStatementHelper* dsh, ExceptionSink*
             continue;
         }
 
-        if (dspriv->setOption(hi.getKey(), hi.get(), opt_setter, xsink)) {
+        if (dspriv->setOption(hi.getKey(), hi.get(), getOptionSetter(hi.getKey()), xsink)) {
             break;
         }
     }
@@ -149,7 +228,7 @@ Datasource* DatasourceConfig::get(DatasourceStatementHelper* dsh, ExceptionSink*
 
 DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char* user, const char* pass,
                                const char* db, const char* charset, const char* hostname, unsigned mn, unsigned mx, int port, const QoreHashNode* opts,
-                               Queue* q, QoreValue a) :
+                               Queue* q, QoreValue a, const qore_ds_option_setter* source) :
     min(mn),
     max(mx),
     cmax(0),
@@ -161,7 +240,7 @@ DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char
     stats_reqs(0),
     stats_hits(0),
     warning_callback(nullptr),
-    config(ndsl, user, pass, db, charset, hostname, port, opts, q, a),
+    config(ndsl, user, pass, db, charset, hostname, port, opts, q, a, source),
     valid(false) {
     //assert(db != 0 && db[0]);
 
@@ -178,7 +257,7 @@ DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char
 
 // the code that copies the pool is recorded in a step of its own, before the lock of the original is taken (qore#6142)
 DatasourcePool::DatasourcePool(const DatasourcePool& old, ExceptionSink* xsink) :
-    DatasourcePool(old, qore_ds_option_setter::getCaller(), xsink) {
+    DatasourcePool(old, qore_ds_option_setter::getCopier(), xsink) {
 }
 
 DatasourcePool::DatasourcePool(const DatasourcePool& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
@@ -189,9 +268,9 @@ DatasourcePool::DatasourcePool(const DatasourcePool& old, const std::shared_ptr<
 // the configuration, the timeouts and the warning callback of the pool that is copied are changed with its lock held,
 // so they are copied with it held as well
 DatasourcePool::DatasourcePool(const DatasourcePool& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
-        CopyLock&& lock, ExceptionSink* xsink) :
-    min(old.min),
-    max(old.max),
+        CopyLock&& lock, ExceptionSink* xsink, unsigned mn, unsigned mx) :
+    min(mx ? mn : old.min),
+    max(mx ? mx : old.max),
     cmax(0),
     capacity(0),
     wait_count(0),
@@ -201,16 +280,54 @@ DatasourcePool::DatasourcePool(const DatasourcePool& old, const std::shared_ptr<
     stats_reqs(0),
     stats_hits(0),
     warning_callback(nullptr),
-    config(old.config, copier),
+    // a pool of its own (newPool()) keeps no event queue (qore#8320)
+    config(old.config, copier, !mx),
     connection_name(old.connection_name),
     valid(false) {
-    // the references are taken once the members that can fail are created, so that they cannot leak
-    warning_callback = old.warning_callback ? old.warning_callback->refRefSelf() : nullptr;
-    callback_arg = old.callback_arg.refSelf();
+    // the references are taken once the members that can fail are created, so that they cannot leak; a pool of its
+    // own (newPool()) keeps no warning callback (qore#8320)
+    if (!mx) {
+        warning_callback = old.warning_callback ? old.warning_callback->refRefSelf() : nullptr;
+        callback_arg = old.callback_arg.refSelf();
+    } else {
+        tl_warning_ms = 0;
+    }
     // the connections of the copy are opened without the lock of the pool that was copied
     lock.unlock();
     init(xsink);
     forkRegister();
+}
+
+DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, qore_ds_copy_snapshot&& snap, unsigned mn,
+        unsigned mx) :
+    min(mn),
+    max(mx),
+    cmax(0),
+    capacity(0),
+    wait_count(0),
+    wait_max(0),
+    tl_warning_ms(0),
+    tl_timeout_ms(120000),
+    stats_reqs(0),
+    stats_hits(0),
+    warning_callback(nullptr),
+    config(ndsl, std::move(snap)),
+    valid(false) {
+    assert(mn > 0 && mx >= mn);
+    init(xsink);
+    forkRegister();
+}
+
+DatasourcePool* DatasourcePool::newPool(unsigned mn, unsigned mx, ExceptionSink* xsink) const {
+    // the copier is recorded before the lock of this pool is taken (qore#6142)
+    qore_ds_setter_t copier = qore_ds_option_setter::getCopier();
+    return new DatasourcePool(*this, copier, CopyLock(*this), xsink, mn, mx);
+}
+
+ManagedDatasource* DatasourcePool::newDatasource(ExceptionSink* xsink) const {
+    qore_ds_setter_t copier = qore_ds_option_setter::getCopier();
+    // the configuration is immutable apart from the queue, which is not read
+    return config.newDatasource(copier, xsink);
 }
 
 DatasourcePool::~DatasourcePool() {

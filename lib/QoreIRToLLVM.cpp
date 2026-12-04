@@ -938,7 +938,11 @@ size_t QoreIRToLLVM::expandFloatToIntForTarget(llvm::Module& module, const llvm:
         b.CreateCondBr(sentinel, cold, tail, llvm::MDBuilder(c).createBranchWeights(1, 1 << 20));
         head_br->eraseFromParent();
         // the saturating conversion in the cold block, also for -2^63, which gives the sentinel as its result
-#if LLVM_VERSION_MAJOR >= 19
+#ifdef QORE_LLVM_HAVE_UNCONDBRINST
+        call->moveBefore(*cold, cold->end());
+        llvm::UncondBrInst::Create(tail, cold);
+        llvm::PHINode* phi = llvm::PHINode::Create(i64, 2, "f2i.res", tail->begin());
+#elif LLVM_VERSION_MAJOR >= 19
         call->moveBefore(*cold, cold->end());
         llvm::BranchInst::Create(tail, cold);
         llvm::PHINode* phi = llvm::PHINode::Create(i64, 2, "f2i.res", tail->begin());
@@ -19743,8 +19747,13 @@ void QoreIRToLLVM::removeRedundantRuntimeLocationStores(llvm::Function* llvm_fun
                 continue;
             }
             // an unconditional branch to the block (every block has its terminator here)
+#ifdef QORE_LLVM_HAVE_UNCONDBRINST
+            auto* br = llvm::dyn_cast_or_null<llvm::UncondBrInst>(qoreGetTerminator(pred));
+            if (pred == &bb || !br || br->getSuccessor(0) != &bb) {
+#else
             auto* br = llvm::dyn_cast_or_null<llvm::BranchInst>(qoreGetTerminator(pred));
             if (pred == &bb || !br || !br->isUnconditional() || br->getSuccessor(0) != &bb) {
+#endif
                 ok = false;
                 break;
             }
@@ -21063,7 +21072,11 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
 
         // Parameter cache setup runs once, before local instantiation, on the admitted native path.
         locals_entry = llvm::BasicBlock::Create(ctx, "locals_entry", llvm_func, first_ir_bb);
+#ifdef QORE_LLVM_HAVE_UNCONDBRINST
+        llvm::UncondBrInst::Create(first_ir_bb, locals_entry);
+#else
         llvm::BranchInst::Create(first_ir_bb, locals_entry);
+#endif
 
         builder->SetInsertPoint(stack_check_bb);
         const BatchCalleeInfo* debug_callee = nullptr;
@@ -47713,6 +47726,11 @@ llvm::Value* QoreIRToLLVM::emitLValueCompoundAssignFastPath(
         builder->SetInsertPoint(fast_int_bb);
         llvm::Value* l_int = unboxInt(current);
         llvm::Value* r_int = unboxInt(val_boxed);
+        // a shift uses the low six bits of its count, as ShlInt and ShrInt do: LLVM gives poison for a count that is
+        // negative or not less than 64 (qore#8330)
+        if (int_op == llvm::Instruction::Shl || int_op == llvm::Instruction::AShr) {
+            r_int = builder->CreateAnd(r_int, llvm::ConstantInt::get(i64_type, 63));
+        }
         llvm::Value* native_result = builder->CreateBinOp(
                 static_cast<llvm::Instruction::BinaryOps>(int_op), l_int, r_int);
         llvm::Value* result_boxed = boxIntInline(native_result);
@@ -47825,6 +47843,11 @@ llvm::Value* QoreIRToLLVM::emitAnyBitwiseFastPath(llvm::Instruction::BinaryOps i
     builder->SetInsertPoint(fast_int_bb);
     llvm::Value* l_int = unboxInt(lhs);
     llvm::Value* r_int = unboxInt(rhs);
+    // a shift uses the low six bits of its count, as ShlInt and ShrInt do: LLVM gives poison for a count that is
+    // negative or not less than 64 (qore#8330)
+    if (int_op == llvm::Instruction::Shl || int_op == llvm::Instruction::AShr) {
+        r_int = builder->CreateAnd(r_int, llvm::ConstantInt::get(i64_type, 63));
+    }
     llvm::Value* int_result = builder->CreateBinOp(int_op, l_int, r_int);
     llvm::Value* int_boxed = boxIntInline(int_result);
     builder->CreateBr(merge_bb);

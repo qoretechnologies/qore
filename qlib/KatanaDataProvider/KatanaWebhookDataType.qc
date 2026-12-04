@@ -16,16 +16,16 @@ public class KatanaWebhookDataType inherits HashDataType {
                 "short_desc": "Enabled", "desc": "If `True`, the webhook is active"},
             "subscribed_events": {"type": new ListDataType("KatanaWebhookSubsEventsList",
                     SoftStringType, True),
-                "display_name": "Subscribed Events",
+                "display_name": "Subscribed events",
                 "short_desc": "Subscribed events",
                 "desc": "List of Katana event names this webhook subscribes to",
                 "element_allowed_values": WebhookEventAllowed},
             "token": {"type": SoftStringOrNothingType, "display_name": "Token",
                 "short_desc": "Verification token",
                 "desc": "Token used to verify webhook deliveries"},
-            "created_at": {"type": SoftDateOrNothingType, "display_name": "Created At",
+            "created_at": {"type": SoftDateOrNothingType, "display_name": "Created at",
                 "short_desc": "Created", "desc": "UTC creation timestamp"},
-            "updated_at": {"type": SoftDateOrNothingType, "display_name": "Updated At",
+            "updated_at": {"type": SoftDateOrNothingType, "display_name": "Updated at",
                 "short_desc": "Updated", "desc": "UTC update timestamp"},
         };
     }
@@ -41,7 +41,7 @@ public class KatanaCreateWebhookRequestDataType inherits HashDataType {
                 "example_value": "https://example.com/katana/webhook"},
             "subscribed_events": {"type": new ListDataType(
                     "KatanaCreateWebhookSubsEventsList", SoftStringType, False),
-                "required": True, "display_name": "Subscribed Events",
+                "required": True, "display_name": "Subscribed events",
                 "short_desc": "Subscribed events",
                 "desc": "List of Katana event names to subscribe to (required)",
                 "element_allowed_values": WebhookEventAllowed},

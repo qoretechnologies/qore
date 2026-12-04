@@ -44,13 +44,13 @@ public class WooCommerceUpdateCustomerRequestDataType inherits HashDataType {
                 "example_value": "john.doe@example.com",
             },
             "first_name": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "type": StringOrNothingType,
                 "desc": "The customer's first name",
                 "example_value": "John",
             },
             "last_name": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "type": StringOrNothingType,
                 "desc": "The customer's last name",
                 "example_value": "Doe",
@@ -77,7 +77,7 @@ public class WooCommerceUpdateCustomerRequestDataType inherits HashDataType {
                 "desc": "The customer's password",
             },
             "meta_data": {
-                "display_name": "Meta Data",
+                "display_name": "Meta data",
                 "type": new ListDataType("MetaData", new WooCommerceMetaDataType(), True),
                 "desc": "List of metadata key-value pairs",
             },

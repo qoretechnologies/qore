@@ -40,7 +40,7 @@ public class ZohoInvoiceMarkRecurringInvoiceDataProvider inherits ZohoInvoiceDat
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "recurring_invoice_id": <DataProviderOptionInfo>{
-                "display_name": "Recurring Invoice ID",
+                "display_name": "Recurring invoice ID",
                 "short_desc": "The recurring invoice to mark",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the recurring invoice to mark",
@@ -51,7 +51,7 @@ public class ZohoInvoiceMarkRecurringInvoiceDataProvider inherits ZohoInvoiceDat
         #! Request type
         const RequestType = new HashDataType("MarkRecurringInvoiceRequest", {
             "recurring_invoice_id": {
-                "display_name": "Recurring Invoice ID",
+                "display_name": "Recurring invoice ID",
                 "type": SoftStringType,
                 "desc": "The ID of the recurring invoice to mark",
             },

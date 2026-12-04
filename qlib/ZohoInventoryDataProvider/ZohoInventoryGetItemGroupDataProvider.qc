@@ -40,7 +40,7 @@ public class ZohoInventoryGetItemGroupDataProvider inherits ZohoInventoryDataPro
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "group_id": <DataProviderOptionInfo>{
-                "display_name": "Item Group ID",
+                "display_name": "Item group ID",
                 "short_desc": "The item group to retrieve",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the item group to retrieve",
@@ -52,7 +52,7 @@ public class ZohoInventoryGetItemGroupDataProvider inherits ZohoInventoryDataPro
         const RequestType = new HashDataType("ZohoInventoryGetItemGroupRequest",
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "group_id": {
-                "display_name": "Item Group ID",
+                "display_name": "Item group ID",
                 "type": SoftStringType,
                 "desc": "The ID of the item group to retrieve",
             },

@@ -4037,7 +4037,7 @@ static bool incrementClosureVarIntFast(LocalVar* var, int64_t delta, int64_t& re
     if (cv->isReadOnly() || cv->finalized || !cv->val.assigned || cv->val.type != QV_Int) {
         return false;
     }
-    result = cv->val.getAsBigInt() + delta;
+    result = qore_int_add(cv->val.getAsBigInt(), delta);
     discard(cv->val.assign(static_cast<int64>(result)), xsink);
     return !(xsink && *xsink);
 }
@@ -6835,24 +6835,6 @@ static bool irFunctionDebuggerAttached(const QoreIRFunction* func) {
             std::memory_order_relaxed);
 }
 
-//! returns the sum of two integers; integer arithmetic wraps (see "Undefined Arithmetic" in the operators' docs)
-/** The native leaves compute in unsigned arithmetic, whose overflow is defined, as the result of a signed operation
-    that overflows is undefined in C++ (qore#5578)
-*/
-static inline int64_t ir_leaf_int_add(int64_t lhs, int64_t rhs) {
-    return static_cast<int64_t>(static_cast<uint64_t>(lhs) + static_cast<uint64_t>(rhs));
-}
-
-//! returns the difference of two integers; integer arithmetic wraps (see ir_leaf_int_add())
-static inline int64_t ir_leaf_int_sub(int64_t lhs, int64_t rhs) {
-    return static_cast<int64_t>(static_cast<uint64_t>(lhs) - static_cast<uint64_t>(rhs));
-}
-
-//! returns the product of two integers; integer arithmetic wraps (see ir_leaf_int_add())
-static inline int64_t ir_leaf_int_mul(int64_t lhs, int64_t rhs) {
-    return static_cast<int64_t>(static_cast<uint64_t>(lhs) * static_cast<uint64_t>(rhs));
-}
-
 static bool tryExecuteSimpleClosureIncrement(const QoreClosureBase* cb,
         const LocalVar* local, int64_t delta, QoreValue& result, ExceptionSink* xsink) {
     if (!cb || !local) {
@@ -6869,7 +6851,7 @@ static bool tryExecuteSimpleClosureIncrement(const QoreClosureBase* cb,
     if (cv->isReadOnly() || cv->finalized || cv->val.getType() != NT_INT) {
         return false;
     }
-    int64_t result_val = ir_leaf_int_add(cv->val.getAsBigInt(), delta);
+    int64_t result_val = qore_int_add(cv->val.getAsBigInt(), delta);
     discard(cv->val.assign(static_cast<int64>(result_val)), xsink);
     result = QoreValue();
     return !(xsink && *xsink);
@@ -7463,9 +7445,9 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
         int64_t lhs = inst->native_leaf_lhs_param == -2 ? captured : argument;
         int64_t rhs = inst->native_leaf_rhs_param == -2 ? captured : argument;
         switch (inst->native_leaf_opcode) {
-            case QoreIROpcode::AddInt: result = QoreValue(ir_leaf_int_add(lhs, rhs)); break;
-            case QoreIROpcode::SubInt: result = QoreValue(ir_leaf_int_sub(lhs, rhs)); break;
-            case QoreIROpcode::MulInt: result = QoreValue(ir_leaf_int_mul(lhs, rhs)); break;
+            case QoreIROpcode::AddInt: result = QoreValue(qore_int_add(lhs, rhs)); break;
+            case QoreIROpcode::SubInt: result = QoreValue(qore_int_sub(lhs, rhs)); break;
+            case QoreIROpcode::MulInt: result = QoreValue(qore_int_mul(lhs, rhs)); break;
             case QoreIROpcode::AndInt: result = QoreValue(lhs & rhs); break;
             case QoreIROpcode::OrInt: result = QoreValue(lhs | rhs); break;
             case QoreIROpcode::XorInt: result = QoreValue(lhs ^ rhs); break;
@@ -7655,7 +7637,7 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
                         if (index < 0 || !local_assigned[index]) {
                             return false;
                         }
-                        local_values[index] = ir_leaf_int_add(local_values[index], increment->delta);
+                        local_values[index] = qore_int_add(local_values[index], increment->delta);
                         writeResult(local_values[index]);
                         break;
                     }
@@ -7687,10 +7669,10 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
                             return false;
                         }
                         switch (operation->opcode) {
-                            case QoreIROpcode::AddInt: writeResult(ir_leaf_int_add(lhs, rhs)); break;
-                            case QoreIROpcode::SubInt: writeResult(ir_leaf_int_sub(lhs, rhs)); break;
+                            case QoreIROpcode::AddInt: writeResult(qore_int_add(lhs, rhs)); break;
+                            case QoreIROpcode::SubInt: writeResult(qore_int_sub(lhs, rhs)); break;
                             case QoreIROpcode::MulInt:
-                            case QoreIROpcode::MulAssignAny: writeResult(ir_leaf_int_mul(lhs, rhs)); break;
+                            case QoreIROpcode::MulAssignAny: writeResult(qore_int_mul(lhs, rhs)); break;
                             case QoreIROpcode::ModInt:
                                 if (!rhs || (lhs == INT64_MIN && rhs == -1)) { return false; }
                                 writeResult(lhs % rhs);
@@ -7776,13 +7758,13 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
             int64_t rhs = rhs_value.getAsBigInt();
             switch (inst->native_leaf_opcode) {
                 case QoreIROpcode::AddAny:
-                    result = QoreValue(ir_leaf_int_add(lhs, rhs));
+                    result = QoreValue(qore_int_add(lhs, rhs));
                     return true;
                 case QoreIROpcode::SubAny:
-                    result = QoreValue(ir_leaf_int_sub(lhs, rhs));
+                    result = QoreValue(qore_int_sub(lhs, rhs));
                     return true;
                 case QoreIROpcode::MulAny:
-                    result = QoreValue(ir_leaf_int_mul(lhs, rhs));
+                    result = QoreValue(qore_int_mul(lhs, rhs));
                     return true;
                 case QoreIROpcode::AndAny:
                     result = QoreValue(lhs & rhs);
@@ -7905,13 +7887,13 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
         ? arg_values[inst->native_leaf_rhs_param].getAsBigInt() : inst->native_leaf_rhs_int;
     switch (inst->native_leaf_opcode) {
         case QoreIROpcode::AddInt:
-            result = QoreValue(ir_leaf_int_add(lhs, rhs));
+            result = QoreValue(qore_int_add(lhs, rhs));
             return true;
         case QoreIROpcode::SubInt:
-            result = QoreValue(ir_leaf_int_sub(lhs, rhs));
+            result = QoreValue(qore_int_sub(lhs, rhs));
             return true;
         case QoreIROpcode::MulInt:
-            result = QoreValue(ir_leaf_int_mul(lhs, rhs));
+            result = QoreValue(qore_int_mul(lhs, rhs));
             return true;
         case QoreIROpcode::AndInt:
             result = QoreValue(lhs & rhs);
@@ -17833,7 +17815,7 @@ load_local_done:
                         sv.discard(xsink);
                     }
                 }
-                int64 result_val = target_val + source_val;
+                int64 result_val = qore_int_add(target_val, source_val);
                 // Update slot cache (always); a result outside the immediate int range is a heap
                 // value, so the slot must release the value it replaces
                 if (fused_inst->target_slot_id < locals_slot_cache.size()) {
@@ -17953,7 +17935,7 @@ load_local_done:
                         lv.discard(xsink);
                     }
                 }
-                int64 result_val = local_val + fused_inst->delta;
+                int64 result_val = qore_int_add(local_val, fused_inst->delta);
                 // Update slot cache (always); a result outside the immediate int range is a heap
                 // value, so the slot must release the value it replaces
                 if (fused_inst->slot_id < locals_slot_cache.size()) {
@@ -18145,8 +18127,8 @@ load_local_done:
                             // statically a hash with int values, so a hashdecl-typed element
                             // cannot reach it; the non-checking accessor cannot raise here
                             qore_list_private::pushCanonical(**result,
-                                elem.get<const QoreHashNode>()->getKeyValue(mhk->key1.c_str()).getAsBigInt()
-                                    + offset,
+                                qore_int_add(elem.get<const QoreHashNode>()->getKeyValue(mhk->key1.c_str()).getAsBigInt(),
+                                    offset),
                                 xsink);
                         } else {
                             qore_list_private::pushCanonical(**result, offset, xsink);
@@ -18199,8 +18181,8 @@ load_local_done:
                             // statically a hash with int values, so a hashdecl-typed element
                             // cannot reach it; the non-checking accessor cannot raise here
                             qore_list_private::pushCanonical(**result,
-                                elem.get<const QoreHashNode>()->getKeyValue(mhk->key1.c_str()).getAsBigInt()
-                                    * scale,
+                                qore_int_mul(elem.get<const QoreHashNode>()->getKeyValue(mhk->key1.c_str()).getAsBigInt(),
+                                    scale),
                                 xsink);
                         } else {
                             qore_list_private::pushCanonical(**result, 0ll, xsink);
@@ -25436,7 +25418,7 @@ QoreValue QoreIRInterpreter::evalUnary(QoreIROpcode op, const QoreValue& value, 
             return evalAndRef(&node, xsink);
         }
         case QoreIROpcode::UnaryMinusInt:
-            return QoreValue(-value.getAsBigInt());
+            return QoreValue(qore_int_neg(value.getAsBigInt()));
         case QoreIROpcode::UnaryMinusFloat:
             return QoreValue(-value.getAsFloat());
         case QoreIROpcode::UnaryMinusAny: {
@@ -25654,7 +25636,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         ExceptionSink* xsink) {
     switch (op) {
         case QoreIROpcode::AddInt:
-            return QoreValue(left.getAsBigInt() + right.getAsBigInt());
+            return QoreValue(qore_int_add(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::AddFloat:
             return QoreValue(left.getAsFloat() + right.getAsFloat());
         case QoreIROpcode::AddAny: {
@@ -25723,7 +25705,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         case QoreIROpcode::AppendStringCow:
             return fromBits(qore_rt_string_append_cow(toBits(left), toBits(right), xsink));
         case QoreIROpcode::SubInt:
-            return QoreValue(left.getAsBigInt() - right.getAsBigInt());
+            return QoreValue(qore_int_sub(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::SubFloat:
             return QoreValue(left.getAsFloat() - right.getAsFloat());
         case QoreIROpcode::SubAny: {
@@ -25765,7 +25747,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             return evalAndRef(&node, xsink);
         }
         case QoreIROpcode::MulInt:
-            return QoreValue(left.getAsBigInt() * right.getAsBigInt());
+            return QoreValue(qore_int_mul(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::MulFloat:
             return QoreValue(left.getAsFloat() * right.getAsFloat());
         case QoreIROpcode::MulAny: {
@@ -25874,20 +25856,20 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         }
         case QoreIROpcode::AddAssignInt:
             // a char operand is added as its one-character string is (qore_plus_equals_int_operand())
-            return QoreValue(left.getAsBigInt() + qore_plus_equals_int_operand(right));
+            return QoreValue(qore_int_add(left.getAsBigInt(), qore_plus_equals_int_operand(right)));
         case QoreIROpcode::AddAssignFloat:
             return QoreValue(left.getAsFloat() + right.getAsFloat());
         case QoreIROpcode::AddAssignAny:
             // the value the AST interpreter gives the lvalue (see qore_compound_assign_value())
             return qore_compound_assign_value(LVCompoundOp::AddAssign, left, right, xsink);
         case QoreIROpcode::SubAssignInt:
-            return QoreValue(left.getAsBigInt() - right.getAsBigInt());
+            return QoreValue(qore_int_sub(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::SubAssignFloat:
             return QoreValue(left.getAsFloat() - right.getAsFloat());
         case QoreIROpcode::SubAssignAny:
             return qore_compound_assign_value(LVCompoundOp::SubAssign, left, right, xsink);
         case QoreIROpcode::MulAssignInt:
-            return QoreValue(left.getAsBigInt() * right.getAsBigInt());
+            return QoreValue(qore_int_mul(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::MulAssignFloat:
             return QoreValue(left.getAsFloat() * right.getAsFloat());
         case QoreIROpcode::MulAssignAny:
@@ -25940,25 +25922,25 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         case QoreIROpcode::XorAssignAny:
             return qore_compound_assign_value(LVCompoundOp::XorAssign, left, right, xsink);
         case QoreIROpcode::ShlInt:
-            return QoreValue(left.getAsBigInt() << right.getAsBigInt());
+            return QoreValue(qore_int_shl(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::ShlAny: {
             ValueHolder node(QoreValue(new QoreShiftLeftOperatorNode(get_runtime_location(), ir_operator_operand(left),
                 ir_operator_operand(right))), xsink);
             return evalAndRef(*node, xsink);
         }
         case QoreIROpcode::ShrInt:
-            return QoreValue(left.getAsBigInt() >> right.getAsBigInt());
+            return QoreValue(qore_int_shr(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::ShrAny: {
             ValueHolder node(QoreValue(new QoreShiftRightOperatorNode(get_runtime_location(), ir_operator_operand(left),
                 ir_operator_operand(right))), xsink);
             return evalAndRef(*node, xsink);
         }
         case QoreIROpcode::ShlAssignInt:
-            return QoreValue(left.getAsBigInt() << right.getAsBigInt());
+            return QoreValue(qore_int_shl(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::ShlAssignAny:
             return qore_compound_assign_value(LVCompoundOp::ShlAssign, left, right, xsink);
         case QoreIROpcode::ShrAssignInt:
-            return QoreValue(left.getAsBigInt() >> right.getAsBigInt());
+            return QoreValue(qore_int_shr(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::ShrAssignAny:
             return qore_compound_assign_value(LVCompoundOp::ShrAssign, left, right, xsink);
         case QoreIROpcode::FoldlAny:
@@ -25989,7 +25971,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 result = right.getAsBigInt();
             }
             for (size_t i = start_idx; i < sz; ++i) {
-                result += lp->entry[i].getAsBigInt();
+                result = qore_int_add(result, lp->entry[i].getAsBigInt());
             }
             return QoreValue(result);
         }
@@ -26037,7 +26019,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 result = right.getAsBigInt();
             }
             for (size_t i = start_idx; i < sz; ++i) {
-                result *= lp->entry[i].getAsBigInt();
+                result = qore_int_mul(result, lp->entry[i].getAsBigInt());
             }
             return QoreValue(result);
         }
@@ -26085,7 +26067,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 result = right.getAsBigInt();
             }
             for (size_t i = start_idx; i < sz; ++i) {
-                result -= lp->entry[i].getAsBigInt();
+                result = qore_int_sub(result, lp->entry[i].getAsBigInt());
             }
             return QoreValue(result);
         }
@@ -26235,7 +26217,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const qore_list_private* lp = qore_list_private::get(*l);
             int64_t result = right.isNothing() ? 0ll : right.getAsBigInt();
             for (size_t i = 0; i < sz; ++i) {
-                result += lp->entry[i].getAsBigInt();
+                result = qore_int_add(result, lp->entry[i].getAsBigInt());
             }
             return QoreValue(result);
         }
@@ -26267,7 +26249,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const qore_list_private* lp = qore_list_private::get(*l);
             int64_t result = right.isNothing() ? 1ll : right.getAsBigInt();
             for (size_t i = 0; i < sz; ++i) {
-                result *= lp->entry[i].getAsBigInt();
+                result = qore_int_mul(result, lp->entry[i].getAsBigInt());
             }
             return QoreValue(result);
         }
@@ -26301,7 +26283,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const qore_list_private* lp = qore_list_private::get(*l);
             int64_t result = lp->entry[sz - 1].getAsBigInt();
             for (size_t i = sz - 1; i > 0; --i) {
-                result -= lp->entry[i - 1].getAsBigInt();
+                result = qore_int_sub(result, lp->entry[i - 1].getAsBigInt());
             }
             return QoreValue(result);
         }
@@ -26434,7 +26416,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                             if (!has_next) break;
                             ValueHolder iv(h.getValue(xsink), xsink);
                             if (*xsink) return QoreValue();
-                            qore_list_private::pushCanonical(**result, iv->getAsBigInt() * scale, xsink);
+                            qore_list_private::pushCanonical(**result, qore_int_mul(iv->getAsBigInt(), scale), xsink);
                         }
                         return result.release();
                     }
@@ -26443,14 +26425,14 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 // Handle single-value input: apply operation and return directly
                 int64_t val = left.getAsBigInt();
                 int64_t scale = right.getAsBigInt();
-                return val * scale;
+                return qore_int_mul(val, scale);
             }
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             int64_t scale = right.getAsBigInt();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
             for (size_t i = 0; i < sz; ++i) {
-                qore_list_private::pushCanonical(**result, l->retrieveEntry(i).getAsBigInt() * scale, xsink);
+                qore_list_private::pushCanonical(**result, qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale), xsink);
             }
             return result.release();
         }
@@ -26513,7 +26495,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                             if (!has_next) break;
                             ValueHolder iv(h.getValue(xsink), xsink);
                             if (*xsink) return QoreValue();
-                            qore_list_private::pushCanonical(**result, iv->getAsBigInt() + offset, xsink);
+                            qore_list_private::pushCanonical(**result, qore_int_add(iv->getAsBigInt(), offset), xsink);
                         }
                         return result.release();
                     }
@@ -26522,14 +26504,14 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 // Handle single-value input: apply operation and return directly
                 int64_t val = left.getAsBigInt();
                 int64_t offset = right.getAsBigInt();
-                return val + offset;
+                return qore_int_add(val, offset);
             }
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             int64_t offset = right.getAsBigInt();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
             for (size_t i = 0; i < sz; ++i) {
-                qore_list_private::pushCanonical(**result, l->retrieveEntry(i).getAsBigInt() + offset, xsink);
+                qore_list_private::pushCanonical(**result, qore_int_add(l->retrieveEntry(i).getAsBigInt(), offset), xsink);
             }
             return result.release();
         }
@@ -26592,7 +26574,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                             ValueHolder iv(h.getValue(xsink), xsink);
                             if (*xsink) return QoreValue();
                             int64_t val = iv->getAsBigInt();
-                            qore_list_private::pushCanonical(**result, val * val, xsink);
+                            qore_list_private::pushCanonical(**result, qore_int_mul(val, val), xsink);
                         }
                         return result.release();
                     }
@@ -26600,14 +26582,14 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 }
                 // Handle single-value input: apply operation and return directly
                 int64_t val = left.getAsBigInt();
-                return val * val;
+                return qore_int_mul(val, val);
             }
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
             for (size_t i = 0; i < sz; ++i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
-                qore_list_private::pushCanonical(**result, val * val, xsink);
+                qore_list_private::pushCanonical(**result, qore_int_mul(val, val), xsink);
             }
             return result.release();
         }
@@ -26733,7 +26715,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             for (size_t i = 0; i < sz; ++i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 if (val > 0) {
-                    qore_list_private::pushCanonical(**result, val * scale, xsink);
+                    qore_list_private::pushCanonical(**result, qore_int_mul(val, scale), xsink);
                 }
             }
             return result.release();
@@ -26767,7 +26749,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             for (size_t i = 0; i < sz; ++i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 if (val > 0) {
-                    qore_list_private::pushCanonical(**result, val + offset, xsink);
+                    qore_list_private::pushCanonical(**result, qore_int_add(val, offset), xsink);
                 }
             }
             return result.release();
@@ -26800,7 +26782,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             for (size_t i = 0; i < sz; ++i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 if (val > 0) {
-                    qore_list_private::pushCanonical(**result, val * val, xsink);
+                    qore_list_private::pushCanonical(**result, qore_int_mul(val, val), xsink);
                 }
             }
             return result.release();
@@ -26833,9 +26815,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 return QoreValue();
             }
             int64_t scale = right.getAsBigInt();
-            int64_t result = l->retrieveEntry(0).getAsBigInt() * scale;
+            int64_t result = qore_int_mul(l->retrieveEntry(0).getAsBigInt(), scale);
             for (size_t i = 1; i < sz; ++i) {
-                result += l->retrieveEntry(i).getAsBigInt() * scale;
+                result = qore_int_add(result, qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale));
             }
             return QoreValue(result);
         }
@@ -26867,10 +26849,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 return QoreValue();
             }
             int64_t first = l->retrieveEntry(0).getAsBigInt();
-            int64_t result = first * first;
+            int64_t result = qore_int_mul(first, first);
             for (size_t i = 1; i < sz; ++i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
-                result += val * val;
+                result = qore_int_add(result, qore_int_mul(val, val));
             }
             return QoreValue(result);
         }
@@ -26903,9 +26885,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 return QoreValue();
             }
             int64_t scale = right.getAsBigInt();
-            int64_t result = l->retrieveEntry(0).getAsBigInt() * scale;
+            int64_t result = qore_int_mul(l->retrieveEntry(0).getAsBigInt(), scale);
             for (size_t i = 1; i < sz; ++i) {
-                result *= l->retrieveEntry(i).getAsBigInt() * scale;
+                result = qore_int_mul(result, qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale));
             }
             return QoreValue(result);
         }
@@ -26935,9 +26917,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 return QoreValue();
             }
             int64_t offset = right.getAsBigInt();
-            int64_t result = l->retrieveEntry(0).getAsBigInt() + offset;
+            int64_t result = qore_int_add(l->retrieveEntry(0).getAsBigInt(), offset);
             for (size_t i = 1; i < sz; ++i) {
-                result += l->retrieveEntry(i).getAsBigInt() + offset;
+                result = qore_int_add(result, qore_int_add(l->retrieveEntry(i).getAsBigInt(), offset));
             }
             return QoreValue(result);
         }
@@ -28039,7 +28021,7 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
                     const QoreNumberNode* num = right.get<const QoreNumberNode>();
                     v.assign(num->negate());
                 } else {
-                    v.assign(-right.getAsBigInt());
+                    v.assign(qore_int_neg(right.getAsBigInt()));
                 }
                 if (*xsink) {
                     return QoreValue();

@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST [Mistral AI](https://mistral.ai) pour le chat (Mistral Large/Small/Nemo), les embeddings (mistral-embed) et la reconnaissance optique de caractères (OCR) (`mistral-ocr`).\n\nNécessite une clé d'API pour l'authentification Bearer. Obtenez votre clé d'API depuis la [console Mistral](https://console.mistral.ai/api-keys/)."
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mistral AI REST Connection",
+          "source": "Mistral AI REST connection",
           "message": "Connexion REST Mistral AI"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {
@@ -24,11 +24,11 @@
           "message": "Nom du modèle de chat Mistral"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
+          "source": "v1",
           "message": "V1"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYy.display_name": {
-          "source": "V2",
+          "source": "v2",
           "message": "V2"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.desc": {

@@ -1,0 +1,510 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8244: a thread inside HttpServer, HttpListener, or one of HttpServer's internal helper classes can hold a
+    member lock (HttpServer::lm Gate, HttpServer::fast_routes_lock Mutex, HttpServer::stop_m Mutex, HttpListener::m
+    Mutex, DynamicHttpHandlerList::dhl RWLock, etc.) or block on a member Condition / WaitGroup (HttpServer::stop_cond,
+    HttpServer::c, HttpListener::cThreads / dThreads) while another thread deletes the object. Qore frees an object's
+    members only after its destructor returns, and lock guards reference only the lock's private data, so member cleanup
+    deleted the lock / Condition / WaitGroup while the other thread held or waited on it (LOCK-ERROR / CONDITION-ERROR /
+    WAITGROUP-ERROR). Every method that locks or waits on a member synchronization primitive now pins it in a local
+    variable first and releases through a scope guard or local pin.
+
+    This test holds that window open deterministically with Counters and cancellable-wait registration (no sleeps for
+    synchronization): a last base class's destructor runs after HttpServer's / HttpListener's own destructor has
+    returned and before members are freed. Timeouts bound a failing run only.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpServerLockLifetimeTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+const HangTimeoutMs = 30000;
+
+#! Last base class: its destructor runs after the derived class's destructor has returned and before members are freed
+class AfterDestructor {
+    public {
+        #! the waiting thread proceeds into the lock-taking method when this reaches zero
+        Counter go(1);
+        #! reaches zero when the thread holds the member lock
+        Counter locked(1);
+    }
+
+    destructor() {
+        go.dec();
+        # members are freed when this returns, with the lock held by the other thread
+        locked.waitForZero(HangTimeout);
+    }
+}
+
+#! Last base class for cancellable-wait tests (WaitGroup / Condition): prepares server state, starts the waiter, and
+#! waits deterministically for the waiter thread to register its cancellable wait before returning to member cleanup
+class AfterDestructorWaiter {
+    public {
+        Counter go(1);
+        Counter tid_ready(1);
+        int waiter_tid = 0;
+        bool wait_registered = False;
+        *code<nothing()> before_go;
+    }
+
+    destructor() {
+        if (before_go) {
+            before_go();
+        }
+        go.dec();
+        if (tid_ready.waitForZero(HangTimeout) == 0 && waiter_tid > 0 && Option::HAVE_LIBRARY_DEBUGGING) {
+            wait_registered = call_function("dbg_wait_for_cancellable_wait", waiter_tid, HangTimeoutMs);
+        }
+    }
+}
+
+#! HttpListener subclass whose getID() pauses while HttpServer::listenerStopped() holds lm or addListenerIntern() holds
+#! fast_routes_lock
+class GetIdHoldingListener inherits HttpListener {
+    private {
+        Counter locked;
+        Counter release;
+        bool hold = True;
+    }
+
+    constructor(HttpServer srv, int id, hash<HttpListenerOptionInfo> info, Counter locked, Counter release)
+            : HttpListener(srv, sub () {}, id, new Sequence(), info) {
+        self.locked = locked;
+        self.release = release;
+    }
+
+    int getID() {
+        if (hold) {
+            hold = False;
+            locked.dec();
+            release.waitForZero(HangTimeout);
+        }
+        return HttpListener::getID();
+    }
+}
+
+#! HttpServer subclass whose Gate (lm) or Mutex (fast_routes_lock) is held while delete srv frees members
+class LockHoldingHttpServer inherits AfterDestructor, HttpServer {
+    public {
+        Counter entered(1);
+        Counter release(1);
+    }
+
+    private {
+        bool hold_fast_routes;
+    }
+
+    constructor(bool hold_fast_routes = False) : HttpServer(<HttpServerOptionInfo>{
+        "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+        "name": "lock-lifetime-test",
+    }) {
+        self.hold_fast_routes = hold_fast_routes;
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        if (hold_fast_routes) {
+            # addListenerIntern() calls l.getID() once, inside fast_routes_lock (alt_svc_targets{string(l.getID())})
+            return new GetIdHoldingListener(server, id, info, locked, release);
+        }
+        return HttpServer::getListener(server, id, info);
+    }
+
+    #! Waits until AfterDestructor::destructor() opens the window, then calls listenerStopped() (takes Gate lm)
+    *string callListenerStoppedAfterDestructor(HttpListener l) {
+        Counter g = go;
+        entered.dec();
+        g.waitForZero(HangTimeout);
+        try {
+            listenerStopped(l);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Waits until AfterDestructor::destructor() opens the window, then calls addListener() (takes fast_routes_lock)
+    *string callAddListenerAfterDestructor() {
+        Counter g = go;
+        entered.dec();
+        g.waitForZero(HangTimeout);
+        try {
+            addListener(<HttpListenerOptionInfo>{
+                "name": "fast-routes-lock-listener",
+                "node": "127.0.0.1",
+                "service": 0,
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+#! HttpServer subclass for deterministic Condition (stop_m/stop_cond) and WaitGroup (c) lifetime tests
+class WaitHoldingHttpServer inherits AfterDestructorWaiter, HttpServer {
+    public {
+        Counter entered(1);
+    }
+
+    constructor() : HttpServer(<HttpServerOptionInfo>{
+        "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+        "name": "wait-lifetime-test",
+    }) {
+    }
+
+    prepareStopInProgress() {
+        before_go = sub () {
+            # called inside AfterDestructorWaiter::destructor() after HttpServer::destructor() returned:
+            # mark stopping = True so the waiter's stop() enters waitForStopInProgress() -> stop_cond.wait(stop_m)
+            stopping = True;
+        };
+    }
+
+    prepareWaitGroupBlocked() {
+        before_go = sub () {
+            # called inside AfterDestructorWaiter::destructor() after HttpServer::destructor() returned:
+            # increment WaitGroup c so the waiter's waitStop() blocks in c.wait()
+            c.add();
+        };
+    }
+
+    *hash<ExceptionInfo> stopAfterDestructor() {
+        Counter g = go;
+        Counter tr = tid_ready;
+        waiter_tid = gettid();
+        entered.dec();
+        g.waitForZero(HangTimeout);
+        tr.dec();
+        try {
+            stopIntern(True, True);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    *string waitStopAfterDestructor() {
+        Counter g = go;
+        Counter tr = tid_ready;
+        waiter_tid = gettid();
+        entered.dec();
+        g.waitForZero(HangTimeout);
+        tr.dec();
+        try {
+            waitStop();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+#! HttpListener subclass whose Mutex (m) is held by another thread while delete listener frees members
+class LockHoldingListener inherits AfterDestructor, HttpListener {
+    public {
+        Counter entered(1);
+        Counter release(1);
+    }
+
+    private {
+        bool hold;
+    }
+
+    constructor(HttpServer srv) : HttpListener(srv, sub () {}, 1, new Sequence(), <HttpListenerOptionInfo>{
+        "name": "lock-lifetime-listener",
+        "node": "127.0.0.1",
+        "service": 0,
+    }) {
+    }
+
+    #! Called by addHandlers() while holding HttpListener::m
+    setDefaultHandler(string name) {
+        if (hold) {
+            hold = False;
+            Counter rel = release;
+            locked.dec();
+            rel.waitForZero(HangTimeout);
+        }
+        HttpListener::setDefaultHandler(name);
+    }
+
+    #! Waits until AfterDestructor::destructor() opens the window, then calls addHandlers()
+    *string addHandlersAfterDestructor(AbstractHttpRequestHandler h) {
+        Counter g = go;
+        hold = True;
+        entered.dec();
+        g.waitForZero(HangTimeout);
+        try {
+            addHandlers({
+                "h": <HttpHandlerConfigInfo>{
+                    "path": "/h",
+                    "isregex": False,
+                    "handler": h,
+                },
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+class SimpleRequestHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        return makeResponse(200, "ok");
+    }
+}
+
+class HttpServerLockLifetimeTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServer: member locks, conditions and waitgroups of deleted objects", "1.0", \ARGV) {
+        addTestCase("HttpServer deleted while another thread holds Gate lm", \serverGateDeletedWhileHeldTest());
+        addTestCase("HttpListener deleted while another thread holds Mutex m", \listenerMutexDeletedWhileHeldTest());
+        addTestCase("HttpServer deleted while another thread holds Mutex fast_routes_lock",
+            \serverFastRoutesLockDeletedWhileHeldTest());
+        addTestCase("HttpServer deleted while another thread waits on stop_cond/stop_m",
+            \serverStopMutexCondDeletedWhileWaitingTest());
+        addTestCase("HttpServer deleted while another thread waits on WaitGroup c",
+            \serverWaitGroupDeletedWhileWaitingTest());
+        set_return_value(main());
+    }
+
+    serverGateDeletedWhileHeldTest() {
+        HttpServer owner(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+            "name": "gate-listener-owner",
+        });
+        on_exit delete owner;
+        LockHoldingHttpServer srv();
+        Counter release = srv.release;
+        Counter entered = srv.entered;
+        Counter locked = srv.locked;
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+        }
+        GetIdHoldingListener l(owner, 1, <HttpListenerOptionInfo>{
+            "name": "gate-holding-listener",
+            "node": "127.0.0.1",
+            "service": 0,
+        }, locked, release);
+        on_exit delete l;
+
+        Queue result();
+        background sub () {
+            try {
+                result.push(srv.callListenerStoppedAfterDestructor(l) ?? "returned");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push("ERROR: " + ex.err);
+            }
+        }();
+        assertEq(0, entered.waitForZero(HangTimeout), "worker thread waits inside HttpServer");
+
+        *hash<ExceptionInfo> err;
+        try {
+            delete srv;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(0, locked.getCount(), "worker thread held HttpServer::lm when HttpServer was deleted");
+        assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+            "deleting HttpServer while Gate lm is held raises no LOCK-ERROR");
+
+        release.dec();
+        assertEq("OBJECT-ALREADY-DELETED", result.get(HangTimeout),
+            "worker thread exits Gate lm cleanly and fails on next member access with OBJECT-ALREADY-DELETED");
+    }
+
+    listenerMutexDeletedWhileHeldTest() {
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+            "name": "listener-owner",
+        });
+        on_exit delete srv;
+        LockHoldingListener l(srv);
+        Counter release = l.release;
+        Counter entered = l.entered;
+        Counter locked = l.locked;
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+        }
+
+        SimpleRequestHandler h();
+        Queue result();
+        background sub () {
+            try {
+                result.push(l.addHandlersAfterDestructor(h) ?? "returned");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push("ERROR: " + ex.err);
+            }
+        }();
+        assertEq(0, entered.waitForZero(HangTimeout), "worker thread waits inside HttpListener");
+
+        *hash<ExceptionInfo> err;
+        try {
+            delete l;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(0, locked.getCount(), "worker thread held HttpListener::m when HttpListener was deleted");
+        assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+            "deleting HttpListener while Mutex m is held raises no LOCK-ERROR");
+
+        release.dec();
+        assertEq("OBJECT-ALREADY-DELETED", result.get(HangTimeout),
+            "worker thread unlocks Mutex m cleanly and fails on next member access with OBJECT-ALREADY-DELETED");
+    }
+
+    serverFastRoutesLockDeletedWhileHeldTest() {
+        LockHoldingHttpServer srv(True);
+        Counter release = srv.release;
+        Counter entered = srv.entered;
+        Counter locked = srv.locked;
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+        }
+
+        Queue result();
+        background sub () {
+            try {
+                result.push(srv.callAddListenerAfterDestructor() ?? "returned");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push("ERROR: " + ex.err);
+            }
+        }();
+        assertEq(0, entered.waitForZero(HangTimeout), "worker thread waits inside HttpServer for addListener");
+
+        *hash<ExceptionInfo> err;
+        try {
+            delete srv;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(0, locked.getCount(), "worker thread held HttpServer::fast_routes_lock when HttpServer was deleted");
+        assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+            "deleting HttpServer while Mutex fast_routes_lock is held raises no LOCK-ERROR");
+
+        release.dec();
+        assertEq("OBJECT-ALREADY-DELETED", result.get(HangTimeout),
+            "worker thread releases fast_routes_lock cleanly and fails on next member access with OBJECT-ALREADY-DELETED");
+    }
+
+    serverStopMutexCondDeletedWhileWaitingTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for dbg_wait_for_cancellable_wait()");
+        }
+        WaitHoldingHttpServer srv();
+        srv.prepareStopInProgress();
+        Counter entered = srv.entered;
+
+        Queue result();
+        background sub () {
+            try {
+                result.push(srv.stopAfterDestructor());
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex);
+            }
+        }();
+        assertEq(0, entered.waitForZero(HangTimeout), "worker thread waits inside HttpServer for stop");
+
+        int wtid = srv.waiter_tid;
+        *hash<ExceptionInfo> err;
+        try {
+            delete srv;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        # cancel the blocked waiter so it unwinds cleanly (also if delete srv threw)
+        on_exit if (wtid > 0) {
+            try {
+                call_function("dbg_cancel_in_cancellable_wait", wtid, "stop_cond lifetime test cleanup", 1000);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+            "deleting HttpServer while another thread waits on stop_cond/stop_m raises no error");
+
+        assertTrue(call_function("dbg_cancel_in_cancellable_wait", wtid, "stop_cond lifetime test done", HangTimeoutMs),
+            "blocked waiter thread was still registered in stop_cond.wait(stop_m) and cancelled cleanly");
+        *hash<ExceptionInfo> wex = result.get(HangTimeout);
+        assertTrue(exists wex, "waiter thread ended with exception");
+        string bad_err = "";
+        for (*hash<ExceptionInfo> e = wex; e; e = e.next) {
+            if (e.err != "THREAD-CANCELLED") {
+                bad_err = e.err;
+                break;
+            }
+        }
+        assertEq("", bad_err,
+            sprintf("waiter unwinds stop_cond.wait(stop_m) and unlocks stop_m_pin cleanly without %y", bad_err));
+    }
+
+    serverWaitGroupDeletedWhileWaitingTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for dbg_wait_for_cancellable_wait()");
+        }
+        WaitHoldingHttpServer srv();
+        srv.prepareWaitGroupBlocked();
+        Counter entered = srv.entered;
+
+        Queue result();
+        background sub () {
+            try {
+                result.push(srv.waitStopAfterDestructor() ?? "returned");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push("ERROR: " + ex.err);
+            }
+        }();
+        assertEq(0, entered.waitForZero(HangTimeout), "worker thread waits inside HttpServer for waitStop");
+
+        int wtid = srv.waiter_tid;
+        *hash<ExceptionInfo> err;
+        try {
+            delete srv;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        on_exit if (wtid > 0) {
+            try {
+                call_function("dbg_cancel_in_cancellable_wait", wtid, "WaitGroup lifetime test cleanup", 1000);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+            "deleting HttpServer while another thread waits on WaitGroup c raises no WAITGROUP-ERROR");
+
+        assertTrue(call_function("dbg_cancel_in_cancellable_wait", wtid, "WaitGroup lifetime test done", HangTimeoutMs),
+            "blocked waiter thread was still registered in WaitGroup::wait() and cancelled cleanly");
+        assertEq("THREAD-CANCELLED", result.get(HangTimeout),
+            "waiter unwinds WaitGroup::wait() cleanly after HttpServer deletion");
+    }
+}

@@ -128,6 +128,9 @@ struct qore_fs_security_private {
     //! state of the whole manager, kept here as the composition is, so that the layout of QoreSandboxManager, which is
     //! part of the C++ API, does not change
     std::atomic<bool> uncontrolled_api_allowed{false};
+    //! the raw datasource policy of the QoreSandboxManager (see QoreSandboxManager::setRawDatasourcePolicy()); kept
+    //! here for the same reason (qore#8320)
+    std::atomic<bool> raw_datasource_allowed{false};
     //! the enforcement level of the QoreSandboxManager (see QoreSandboxManager::setEnforcementLevel()); kept here for
     //! the same reason
     std::atomic<int> enforcement_level{QSEL_TENANT_ISOLATION};
@@ -1731,6 +1734,40 @@ bool QoreSandboxManager::trustsUncontrolledApis() const {
     return getUncontrolledApiPolicy();
 }
 
+void QoreSandboxManager::setRawDatasourcePolicy(bool allow) {
+    // a raw datasource denial changes no restriction of the code: a manager that denies it effectively also denies
+    // uncontrolled APIs (getRawDatasourcePolicy()), which makes the code restricted already
+    fs_mgr.priv->raw_datasource_allowed.store(allow, std::memory_order_release);
+}
+
+bool QoreSandboxManager::getRawDatasourcePolicySetting() const {
+    // a composition's setting allows them only if every member's does
+    if (const auto* members = QoreSandboxComposition::members(this)) {
+        for (const auto* member : *members) {
+            if (!member->getRawDatasourcePolicySetting()) {
+                return false;
+            }
+        }
+        return !members->empty();
+    }
+    return fs_mgr.priv->raw_datasource_allowed.load(std::memory_order_acquire);
+}
+
+bool QoreSandboxManager::getRawDatasourcePolicy() const {
+    // the effective policy: a manager that allows uncontrolled APIs allows raw datasources, as the uncontrolled APIs
+    // reach any database (JDBC, Python); a composition allows them only if every member does, and an empty one denies
+    if (const auto* members = QoreSandboxComposition::members(this)) {
+        for (const auto* member : *members) {
+            if (!member->getRawDatasourcePolicy()) {
+                return false;
+            }
+        }
+        return !members->empty();
+    }
+    return fs_mgr.priv->raw_datasource_allowed.load(std::memory_order_acquire)
+        || fs_mgr.priv->uncontrolled_api_allowed.load(std::memory_order_acquire);
+}
+
 namespace {
 //! serializes the changes of the enforcement level of the managers, which are rare, so that a lowering that found the
 //! level not fixed cannot be stored after a concurrent raise fixed it
@@ -2424,6 +2461,8 @@ QoreHashNode* QoreSandboxManager::getConfiguration(ExceptionSink* xsink) const {
     config->setKeyValue("interrupt_requested", static_cast<bool>(interrupt_flags.load() & QSB_INTR_REQUESTED),
         xsink);
     config->setKeyValue("uncontrolled_api_policy", getUncontrolledApiPolicy(), xsink);
+    // the stored setting, not the effective policy (qore#8320)
+    config->setKeyValue("raw_datasource_policy", getRawDatasourcePolicySetting(), xsink);
     config->setKeyValue("enforcement_level", static_cast<int64>(getEnforcementLevel()), xsink);
 
     return config.release();
@@ -2536,6 +2575,9 @@ QoreSandboxManager* QoreSandboxManager::copy() const {
     result->mem_account->limit.store(mem_account->limit.load());
     // the effective policy: a copy of a composition allows them only if every member does
     result->setUncontrolledApiPolicy(getUncontrolledApiPolicy());
+    // the stored setting, never the effective policy: a manager that allows uncontrolled APIs and denies raw
+    // datasources copies as denying them (qore#8320)
+    result->setRawDatasourcePolicy(getRawDatasourcePolicySetting());
     // the effective enforcement level, fixed if this manager's is: a copy is never looser
     result->fs_mgr.priv->enforcement_level.store(getEnforcementLevel(), std::memory_order_release);
     result->fs_mgr.priv->enforcement_level_fixed.store(isEnforcementLevelFixed(), std::memory_order_release);
@@ -3610,6 +3652,21 @@ bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose pur
     // cannot be resolved is refused uncontrolled APIs
     if (allows && !found && qore_sandbox_owner_rules_active() && qore_policy_governed_program()) {
         printd(1, "qore_sandbox_allows_uncontrolled_apis() policy unresolved; refused\n");
+        return false;
+    }
+    return allows;
+}
+
+bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose) {
+    // resolved as qore_sandbox_allows_uncontrolled_apis() resolves the governing managers (qore#8320)
+    assert(purpose == QoreSandboxManagerHelper::Policy || purpose == QoreSandboxManagerHelper::All);
+    if (purpose != QoreSandboxManagerHelper::Policy) {
+        return qore_thread_sandbox_allows_raw_datasources(false);
+    }
+    bool found = false;
+    bool allows = qore_thread_sandbox_allows_raw_datasources(true, &found);
+    // fails closed as the policy lookup does (issue #6942)
+    if (allows && !found && qore_sandbox_owner_rules_active() && qore_policy_governed_program()) {
         return false;
     }
     return allows;

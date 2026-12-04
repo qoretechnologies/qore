@@ -311,6 +311,13 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
             throw "PERMISSION-DENIED", "code that is restricted from the DATABASE domain cannot create a database "
                 "connection from a URL, a configuration or serialized data; use a connection that the host provides";
         }
+        # code that a sandbox governs chooses a connection target only if its sandbox allows raw datasources: an early,
+        # clear error; the check when the datasource connects is the boundary (qore#8320)
+        if (!SandboxManager::isRawDatasourceCreationAllowed()) {
+            throw "DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of a "
+                "datasource (its sandbox does not allow raw datasources), so it cannot create a database connection "
+                "from a URL, a configuration or serialized data; use a connection that the host provides";
+        }
     }
 
     #! Assigns the members of the class after deserialization: serialized data gives the connection its URL as well

@@ -40,7 +40,7 @@ public class ZohoInvoiceUpdateRecurringExpenseDataProvider inherits ZohoInvoiceD
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "recurring_expense_id": <DataProviderOptionInfo>{
-                "display_name": "Recurring Expense ID",
+                "display_name": "Recurring expense ID",
                 "short_desc": "The recurring expense to update",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the recurring expense to update",

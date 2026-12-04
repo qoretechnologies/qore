@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Together AI REST Connection",
-          "message": "Together AI REST Connection"
+          "source": "Together AI REST connection",
+          "message": "Together AI REST connection"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Together AI REST API",
@@ -28,8 +28,8 @@
           "message": "The API version to use."
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
-          "message": "V1"
+          "source": "v1",
+          "message": "v1"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
           "source": "API key",

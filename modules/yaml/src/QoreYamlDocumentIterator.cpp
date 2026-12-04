@@ -354,6 +354,7 @@ QoreHashNode* QoreYamlDocumentIterator::parseMapping(ExceptionSink* xsink) {
             return nullptr;
         }
 
+        bool merge_key = yaml_is_merge_key(event);
         std::string key((const char*)event.data.scalar.value, event.data.scalar.length);
         // a key with a NUL character cannot be a hash key; the document cannot be parsed to a hash
         if (QoreHashNode::checkKey(key.c_str(), key.size(), QY_PARSE_ERR, "YAML mapping key", xsink)) {
@@ -367,7 +368,7 @@ QoreHashNode* QoreYamlDocumentIterator::parseMapping(ExceptionSink* xsink) {
         if (*xsink) return nullptr;
 
         // Check for merge key
-        if (key == "<<") {
+        if (merge_key) {
             // Handle merge key - collect values to merge later
             if (!merge_values) {
                 merge_values = new QoreListNode(autoTypeInfo);

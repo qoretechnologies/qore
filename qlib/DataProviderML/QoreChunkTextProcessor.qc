@@ -57,7 +57,7 @@ public class QoreChunkTextProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "text_field": <DataProviderOptionInfo>{
-                "display_name": "Text Field",
+                "display_name": "Text field",
                 "short_desc": "Which text field to chunk",
                 "desc": "The name of the text field in each record to split into chunks. "
                     "Each output record will contain the original record fields plus "
@@ -67,7 +67,7 @@ public class QoreChunkTextProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "chunk_size": <DataProviderOptionInfo>{
-                "display_name": "Chunk Size",
+                "display_name": "Chunk size",
                 "short_desc": "Maximum tokens per chunk",
                 "desc": "The maximum number of tokens in each output chunk. Smaller chunks "
                     "improve search precision (finding the exact relevant passage), while larger "
@@ -97,7 +97,7 @@ public class QoreChunkTextProcessor inherits AbstractDataProviderMLProcessor {
                 ),
             },
             "chunk_overlap": <DataProviderOptionInfo>{
-                "display_name": "Chunk Overlap",
+                "display_name": "Chunk overlap",
                 "short_desc": "Shared tokens between consecutive chunks",
                 "desc": "The number of tokens shared between consecutive chunks to prevent "
                     "information loss at chunk boundaries. A sentence that spans a boundary "
@@ -132,7 +132,7 @@ public class QoreChunkTextProcessor inherits AbstractDataProviderMLProcessor {
                 ),
             },
             "tokenizer_config_path": <DataProviderOptionInfo>{
-                "display_name": "Tokenizer Config Location",
+                "display_name": "Tokenizer config location",
                 "short_desc": "Location of a HuggingFace tokenizer.json file",
                 "desc": "The location of a HuggingFace `tokenizer.json` configuration "
                     "file, read with `FileLocationHandler::getTextFileFromLocation()` (a "
@@ -146,21 +146,21 @@ public class QoreChunkTextProcessor inherits AbstractDataProviderMLProcessor {
                 }),
             },
             "tokenizer_model_name": <DataProviderOptionInfo>{
-                "display_name": "Tokenizer Model Name",
+                "display_name": "Tokenizer model name",
                 "short_desc": "Registry model containing tokenizer.json",
                 "desc": "The QoreModelRegistry model/package name that contains a "
                     "`tokenizer.json` artifact.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "tokenizer_model_version": <DataProviderOptionInfo>{
-                "display_name": "Tokenizer Model Version",
+                "display_name": "Tokenizer model version",
                 "short_desc": "Registry model version or latest",
                 "desc": "Optional model version ID. Omit or use `latest` to load the most "
                     "recent registered tokenizer package.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "tokenizer_artifact_name": <DataProviderOptionInfo>{
-                "display_name": "Tokenizer Artifact Name",
+                "display_name": "Tokenizer artifact name",
                 "short_desc": "Named tokenizer artifact in the registry package",
                 "desc": "Optional named artifact to load. Defaults to the package manifest's "
                     "`tokenizer.json` artifact.",

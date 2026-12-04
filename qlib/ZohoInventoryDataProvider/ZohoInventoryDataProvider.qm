@@ -94,7 +94,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "contact_name": <ActionOptionInfo>{
-                    "display_name": "Contact Name",
+                    "display_name": "Contact name",
                     "short_desc": "Filter by contact name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -119,7 +119,7 @@ module ZohoInventoryDataProvider {
                     ),
                 },
                 "contact_type": <ActionOptionInfo>{
-                    "display_name": "Contact Type",
+                    "display_name": "Contact type",
                     "short_desc": "Filter by contact type",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
@@ -150,18 +150,18 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "contact_name": <ActionOptionInfo>{
-                    "display_name": "Contact Name",
+                    "display_name": "Contact name",
                     "short_desc": "Name of the contact",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                 },
                 "company_name": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Company name for the contact",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "contact_type": <ActionOptionInfo>{
-                    "display_name": "Contact Type",
+                    "display_name": "Contact type",
                     "short_desc": "Type of contact",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The type of contact",
@@ -171,7 +171,7 @@ module ZohoInventoryDataProvider {
                     ),
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Payment terms in days",
                     "type": AbstractDataProviderTypeMap."*int",
                 },
@@ -255,17 +255,17 @@ module ZohoInventoryDataProvider {
                     "ref_data": "contacts",
                 },
                 "contact_name": <ActionOptionInfo>{
-                    "display_name": "Contact Name",
+                    "display_name": "Contact name",
                     "short_desc": "Name of the contact",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "company_name": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Company name for the contact",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "contact_type": <ActionOptionInfo>{
-                    "display_name": "Contact Type",
+                    "display_name": "Contact type",
                     "short_desc": "Type of contact",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The type of contact",
@@ -275,7 +275,7 @@ module ZohoInventoryDataProvider {
                     ),
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Payment terms in days",
                     "type": AbstractDataProviderTypeMap."*int",
                 },
@@ -422,13 +422,13 @@ module ZohoInventoryDataProvider {
                     "ref_data": "contacts",
                 },
                 "first_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "First name of the contact person",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                 },
                 "last_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Last name of the contact person",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -472,7 +472,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "contact_person_id": <ActionOptionInfo>{
-                    "display_name": "Contact Person",
+                    "display_name": "Contact person",
                     "short_desc": "The contact person to retrieve",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -502,19 +502,19 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "contact_person_id": <ActionOptionInfo>{
-                    "display_name": "Contact Person",
+                    "display_name": "Contact person",
                     "short_desc": "The contact person to update",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "ref_data": "contact_persons",
                 },
                 "first_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "First name of the contact person",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "last_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Last name of the contact person",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -557,7 +557,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "contact_person_id": <ActionOptionInfo>{
-                    "display_name": "Contact Person",
+                    "display_name": "Contact person",
                     "short_desc": "The contact person to delete",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -587,7 +587,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "contact_person_id": <ActionOptionInfo>{
-                    "display_name": "Contact Person",
+                    "display_name": "Contact person",
                     "short_desc": "The contact person to mark as primary",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -629,7 +629,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "item_type": <ActionOptionInfo>{
-                    "display_name": "Item Type",
+                    "display_name": "Item type",
                     "short_desc": "Filter by item type",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -690,7 +690,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "item_type": <ActionOptionInfo>{
-                    "display_name": "Item Type",
+                    "display_name": "Item type",
                     "short_desc": "Type of item",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The type of the item",
@@ -702,22 +702,22 @@ module ZohoInventoryDataProvider {
                     ),
                 },
                 "purchase_rate": <ActionOptionInfo>{
-                    "display_name": "Purchase Rate",
+                    "display_name": "Purchase rate",
                     "short_desc": "Cost price of the item",
                     "type": AbstractDataProviderTypeMap."*float",
                 },
                 "account_id": <ActionOptionInfo>{
-                    "display_name": "Sales Account",
+                    "display_name": "Sales account",
                     "short_desc": "Sales account",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "purchase_account_id": <ActionOptionInfo>{
-                    "display_name": "Purchase Account",
+                    "display_name": "Purchase account",
                     "short_desc": "Purchase account",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "inventory_account_id": <ActionOptionInfo>{
-                    "display_name": "Inventory Account",
+                    "display_name": "Inventory account",
                     "short_desc": "Inventory account",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -810,7 +810,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "purchase_rate": <ActionOptionInfo>{
-                    "display_name": "Purchase Rate",
+                    "display_name": "Purchase rate",
                     "short_desc": "Cost price of the item",
                     "type": AbstractDataProviderTypeMap."*float",
                 },
@@ -908,7 +908,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "group_name": <ActionOptionInfo>{
-                    "display_name": "Group Name",
+                    "display_name": "Group name",
                     "short_desc": "Filter by group name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -935,7 +935,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "group_name": <ActionOptionInfo>{
-                    "display_name": "Group Name",
+                    "display_name": "Group name",
                     "short_desc": "Name of the item group",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -992,7 +992,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "group_id": <ActionOptionInfo>{
-                    "display_name": "Item Group",
+                    "display_name": "Item group",
                     "short_desc": "The item group to retrieve",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1023,7 +1023,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "group_id": <ActionOptionInfo>{
-                    "display_name": "Item Group",
+                    "display_name": "Item group",
                     "short_desc": "The item group to update",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1031,7 +1031,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "item_groups",
                 },
                 "group_name": <ActionOptionInfo>{
-                    "display_name": "Group Name",
+                    "display_name": "Group name",
                     "short_desc": "Name of the item group",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1084,7 +1084,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "group_id": <ActionOptionInfo>{
-                    "display_name": "Item Group",
+                    "display_name": "Item group",
                     "short_desc": "The item group to delete",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1151,7 +1151,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                 },
                 "adjustment_type": <ActionOptionInfo>{
-                    "display_name": "Adjustment Type",
+                    "display_name": "Adjustment type",
                     "short_desc": "Type of adjustment",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1162,7 +1162,7 @@ module ZohoInventoryDataProvider {
                     ),
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Adjustment line items",
                     "type": AbstractDataProviderTypeMap."list",
                     "required": True,
@@ -1174,7 +1174,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number for the adjustment",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1203,7 +1203,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "inventory_adjustment_id": <ActionOptionInfo>{
-                    "display_name": "Inventory Adjustment",
+                    "display_name": "Inventory adjustment",
                     "short_desc": "The inventory adjustment to retrieve",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1234,7 +1234,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "inventory_adjustment_id": <ActionOptionInfo>{
-                    "display_name": "Inventory Adjustment",
+                    "display_name": "Inventory adjustment",
                     "short_desc": "The inventory adjustment to delete",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1267,13 +1267,13 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order",
+                    "display_name": "Sales order",
                     "short_desc": "Filter by sales order",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "salesorders",
                 },
                 "package_number": <ActionOptionInfo>{
-                    "display_name": "Package Number",
+                    "display_name": "Package number",
                     "short_desc": "Filter by package number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1300,7 +1300,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order",
+                    "display_name": "Sales order",
                     "short_desc": "The sales order for this package",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1314,7 +1314,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Package line items",
                     "type": AbstractDataProviderTypeMap."list",
                     "required": True,
@@ -1326,7 +1326,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "package_number": <ActionOptionInfo>{
-                    "display_name": "Package Number",
+                    "display_name": "Package number",
                     "short_desc": "Custom package number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1399,7 +1399,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Package line items",
                     "type": AbstractDataProviderTypeMap."*list",
                 },
@@ -1515,13 +1515,13 @@ module ZohoInventoryDataProvider {
                     "ref_data": "vendors",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Purchase order line items",
                     "type": AbstractDataProviderTypeMap."list",
                     "required": True,
                 },
                 "purchaseorder_number": <ActionOptionInfo>{
-                    "display_name": "Purchase Order Number",
+                    "display_name": "Purchase order number",
                     "short_desc": "Custom purchase order number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1531,12 +1531,12 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "delivery_date": <ActionOptionInfo>{
-                    "display_name": "Delivery Date",
+                    "display_name": "Delivery date",
                     "short_desc": "Expected delivery date",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1570,7 +1570,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "purchaseorder_id": <ActionOptionInfo>{
-                    "display_name": "Purchase Order",
+                    "display_name": "Purchase order",
                     "short_desc": "The purchase order to retrieve",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1601,7 +1601,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "purchaseorder_id": <ActionOptionInfo>{
-                    "display_name": "Purchase Order",
+                    "display_name": "Purchase order",
                     "short_desc": "The purchase order to update",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1615,7 +1615,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "vendors",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Purchase order line items",
                     "type": AbstractDataProviderTypeMap."*list",
                 },
@@ -1625,12 +1625,12 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "delivery_date": <ActionOptionInfo>{
-                    "display_name": "Delivery Date",
+                    "display_name": "Delivery date",
                     "short_desc": "Expected delivery date",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1663,7 +1663,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "purchaseorder_id": <ActionOptionInfo>{
-                    "display_name": "Purchase Order",
+                    "display_name": "Purchase order",
                     "short_desc": "The purchase order to delete",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1745,13 +1745,13 @@ module ZohoInventoryDataProvider {
                     "ref_data": "customers",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Sales order line items",
                     "type": AbstractDataProviderTypeMap."list",
                     "required": True,
                 },
                 "salesorder_number": <ActionOptionInfo>{
-                    "display_name": "Sales Order Number",
+                    "display_name": "Sales order number",
                     "short_desc": "Custom sales order number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1761,12 +1761,12 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "shipment_date": <ActionOptionInfo>{
-                    "display_name": "Shipment Date",
+                    "display_name": "Shipment date",
                     "short_desc": "Expected shipment date",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1805,7 +1805,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order",
+                    "display_name": "Sales order",
                     "short_desc": "The sales order to retrieve",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1836,7 +1836,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order",
+                    "display_name": "Sales order",
                     "short_desc": "The sales order to update",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1850,7 +1850,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "customers",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Sales order line items",
                     "type": AbstractDataProviderTypeMap."*list",
                 },
@@ -1860,12 +1860,12 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "shipment_date": <ActionOptionInfo>{
-                    "display_name": "Shipment Date",
+                    "display_name": "Shipment date",
                     "short_desc": "Expected shipment date",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1903,7 +1903,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order",
+                    "display_name": "Sales order",
                     "short_desc": "The sales order to delete",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1994,14 +1994,14 @@ module ZohoInventoryDataProvider {
                     "ref_data": "customers",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Invoice line items",
                     "type": AbstractDataProviderTypeMap."list",
                     "required": True,
                     "desc": "List of line items with item_id, rate, quantity, etc.",
                 },
                 "invoice_number": <ActionOptionInfo>{
-                    "display_name": "Invoice Number",
+                    "display_name": "Invoice number",
                     "short_desc": "Custom invoice number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -2011,12 +2011,12 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "due_date": <ActionOptionInfo>{
-                    "display_name": "Due Date",
+                    "display_name": "Due date",
                     "short_desc": "Payment due date",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Payment terms in days",
                     "type": AbstractDataProviderTypeMap."*int",
                 },
@@ -2036,12 +2036,12 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order",
+                    "display_name": "Sales order",
                     "short_desc": "Associated sales order",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "salesorders",
@@ -2116,7 +2116,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "customers",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Invoice line items",
                     "type": AbstractDataProviderTypeMap."*list",
                 },
@@ -2126,12 +2126,12 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "due_date": <ActionOptionInfo>{
-                    "display_name": "Due Date",
+                    "display_name": "Due date",
                     "short_desc": "Payment due date",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Payment terms in days",
                     "type": AbstractDataProviderTypeMap."*int",
                 },
@@ -2151,7 +2151,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -2212,7 +2212,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order",
+                    "display_name": "Sales order",
                     "short_desc": "Filter by sales order",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -2247,7 +2247,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "shipment_number": <ActionOptionInfo>{
-                    "display_name": "Shipment Number",
+                    "display_name": "Shipment number",
                     "short_desc": "Shipment order number",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -2259,13 +2259,13 @@ module ZohoInventoryDataProvider {
                     "required": True,
                 },
                 "delivery_method": <ActionOptionInfo>{
-                    "display_name": "Delivery Method",
+                    "display_name": "Delivery method",
                     "short_desc": "Method of delivery",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                 },
                 "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order",
+                    "display_name": "Sales order",
                     "short_desc": "The sales order for this shipment",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -2280,12 +2280,12 @@ module ZohoInventoryDataProvider {
                     "desc": "List of package IDs to include",
                 },
                 "tracking_number": <ActionOptionInfo>{
-                    "display_name": "Tracking Number",
+                    "display_name": "Tracking number",
                     "short_desc": "Shipment tracking number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "shipping_charge": <ActionOptionInfo>{
-                    "display_name": "Shipping Charge",
+                    "display_name": "Shipping charge",
                     "short_desc": "Shipping charge amount",
                     "type": AbstractDataProviderTypeMap."*float",
                 },
@@ -2319,7 +2319,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "shipment_id": <ActionOptionInfo>{
-                    "display_name": "Shipment Order",
+                    "display_name": "Shipment order",
                     "short_desc": "The shipment order to retrieve",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -2350,7 +2350,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "shipment_id": <ActionOptionInfo>{
-                    "display_name": "Shipment Order",
+                    "display_name": "Shipment order",
                     "short_desc": "The shipment order to update",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -2358,7 +2358,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "shipmentorders",
                 },
                 "shipment_number": <ActionOptionInfo>{
-                    "display_name": "Shipment Number",
+                    "display_name": "Shipment number",
                     "short_desc": "Shipment order number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -2368,17 +2368,17 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "delivery_method": <ActionOptionInfo>{
-                    "display_name": "Delivery Method",
+                    "display_name": "Delivery method",
                     "short_desc": "Method of delivery",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "tracking_number": <ActionOptionInfo>{
-                    "display_name": "Tracking Number",
+                    "display_name": "Tracking number",
                     "short_desc": "Shipment tracking number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "shipping_charge": <ActionOptionInfo>{
-                    "display_name": "Shipping Charge",
+                    "display_name": "Shipping charge",
                     "short_desc": "Shipping charge amount",
                     "type": AbstractDataProviderTypeMap."*float",
                 },
@@ -2411,7 +2411,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "shipment_id": <ActionOptionInfo>{
-                    "display_name": "Shipment Order",
+                    "display_name": "Shipment order",
                     "short_desc": "The shipment order to delete",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -2442,7 +2442,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "shipment_id": <ActionOptionInfo>{
-                    "display_name": "Shipment Order",
+                    "display_name": "Shipment order",
                     "short_desc": "The shipment order to mark as delivered",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -2476,7 +2476,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new contacts (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -2505,7 +2505,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new invoices (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -2534,7 +2534,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new item adjustments (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -2563,7 +2563,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new item groups (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -2592,7 +2592,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new items (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -2621,7 +2621,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new packages (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -2650,7 +2650,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new purchase orders (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -2679,7 +2679,7 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new sales orders (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,

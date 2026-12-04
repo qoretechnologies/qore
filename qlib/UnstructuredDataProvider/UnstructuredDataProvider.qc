@@ -24,11 +24,18 @@
 
 public namespace UnstructuredDataProvider {
 #! Partition options shared by every Unstructured partitioning action
-/** These map one-to-one onto the form fields of Unstructured's
-    <tt>POST /general/v0/general</tt> endpoint and are sent unchanged; the request types add only
-    the fields that describe *what* is being partitioned.
+/** The endpoint options are sent as form fields of <tt>POST /general/v0/general</tt>.
+    @c expand_text_ligatures controls local processing of the response.
 */
 public const UnstructuredPartitionOptionFields = {
+    "expand_text_ligatures": {
+        "display_name": "Expand text ligatures",
+        "short_desc": "Expand alphabetic presentation ligatures in element text",
+        "desc": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. "
+            "Use this for searchable prose. The default preserves the original text. "
+            "Element IDs, metadata and source documents are always preserved.",
+        "type": AbstractDataProviderTypeMap."*softbool",
+    },
     "strategy": {
         "display_name": "Strategy",
         "short_desc": "Partitioning strategy",
@@ -311,6 +318,12 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
     }
 
     private {
+        # Compatibility decompositions of ligatures in Unicode's Alphabetic Presentation Forms block.
+        const Ligatures = {
+            "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st",
+            "ﬓ": "մն", "ﬔ": "մե", "ﬕ": "մի", "ﬖ": "վն", "ﬗ": "մխ", "ﭏ": "אל",
+        };
+
         *UnstructuredRestClient::UnstructuredRestClientIo rest;
 
         #! The Platform API client, built on demand from the same credentials
@@ -348,6 +361,20 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
                 "platform_url": copts.platform_url,
             };
         }
+    }
+
+    #! Formats the partition result for both file and text requests
+    private static hash<auto> partitionResult(list<hash<auto>> elt_list, *bool expand_text_ligatures) {
+        if (expand_text_ligatures) {
+            foreach hash<auto> element in (\elt_list) {
+                if (element.text.typeCode() == NT_STRING && element.text =~ /[ﬀ-ﬆﬓ-ﬗﭏ]/) {
+                    foreach hash<auto> pair in (Ligatures.pairIterator()) {
+                        element.text = replace(element.text, pair.key, pair.value);
+                    }
+                }
+            }
+        }
+        return {"elt_list": elt_list};
     }
 
     #! Returns the Platform API client, building it on first use
@@ -708,9 +735,9 @@ public class UnstructuredPartitionTextDataProvider inherits UnstructuredDataProv
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string text = req.text;
-        hash<auto> opts = req - "text";
+        hash<auto> opts = req - ("text", "expand_text_ligatures");
         list<hash<auto>> elt_list = rest.partitionText(text, opts);
-        return {"elt_list": elt_list};
+        return partitionResult(elt_list, req.expand_text_ligatures);
     }
 }
 
@@ -784,9 +811,9 @@ public class UnstructuredPartitionFileDataProvider inherits UnstructuredDataProv
         # NOTE the content type is both the multipart part's type and Unstructured's own
         # "content_type" hint, so it stays in the options as well
         string content_type = req.content_type ?? MimeTypeUnknown;
-        hash<auto> opts = req - ("file_data", "file_path", "filename");
+        hash<auto> opts = req - ("file_data", "file_path", "filename", "expand_text_ligatures");
         list<hash<auto>> elt_list = rest.partition(filename, content_type, body, opts);
-        return {"elt_list": elt_list};
+        return partitionResult(elt_list, req.expand_text_ligatures);
     }
 }
 

@@ -46,7 +46,7 @@ public class ShipStationUsersDataProvider inherits ShipStationDataProviderBase {
         #! Search options
         const SearchOptions = {
             "showInactive": <DataProviderOptionInfo>{
-                "display_name": "Show Inactive",
+                "display_name": "Show inactive",
                 "short_desc": "Include inactive users",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "Include inactive users in results",

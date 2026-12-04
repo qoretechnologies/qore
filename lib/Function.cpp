@@ -8775,7 +8775,7 @@ void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const 
         }
         // else: another thread published first; ir_holder deletes our unpublished body
     }
-    std::call_once(ir_lower_once, []{});  // consume the flag safely
+    ir_lower_once.call([] () { return true; });  // consume the flag safely
     if (promote_to_ir) {
         current_tier.store(TIER_IR, std::memory_order_release);
     }
@@ -9213,12 +9213,33 @@ void UserVariantBase::buildCallName() const {
     call_name_ready.store(true, std::memory_order_release);
 }
 
+bool UserVariantBase::irLoweringStopped(unsigned found_count, bool raise_on_failure, bool* stopped) const {
+    // a lowering that a request stopped is not a gap of the lowering: the request is raised as the parse's exception
+    // (as by an interrupted constant initializer) if it is still pending, or by the next cancellation point of the
+    // code that runs; the lowering is not deferred, so that a parse stays bounded by the limits of its sandbox
+    ExceptionSink xsink;
+    if (!qore_cancel_stopped(found_count, raise_on_failure ? &xsink : nullptr, "IR lowering")) {
+        return false;
+    }
+    printd(2, "UserVariantBase::lowerIRFunction() lowering stopped by a request pending for the thread\n");
+    if (xsink) {
+        qore_program_private::addParseException(getProgram(), xsink, signature.getParseLocation());
+    }
+    if (stopped) {
+        *stopped = true;
+    }
+    return true;
+}
+
 QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::string& unique_name,
         const QoreTypeInfo* specialization_receiver_type_info,
         const QoreTypeParamInstantiation* specialization_type_param_instantiation,
-        bool mark_failure, bool raise_on_failure, bool native_throw_terminates, bool enable_licm) const {
+        bool mark_failure, bool raise_on_failure, bool native_throw_terminates, bool enable_licm, bool* stopped) const {
     assert(pgm);
     assert(statements);
+    // a failure after one of the lowering's cancellation checks found a request is not a failure of the lowering
+    // (qore#8321)
+    const unsigned found_count = qore_get_cancel_found_count();
 
     // the display name is the name of the call stack frames of the code, as an AST call names them
     // (CodeEvaluationHelper::setCallName()): a method is qualified with its class
@@ -9329,10 +9350,13 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     lowering.setSelfLocal(signature.selfid);
     std::string error;
     if (!lowering.lowerStatementBlock(statements, error)) {
+        delete func;
+        if (irLoweringStopped(found_count, raise_on_failure, stopped)) {
+            return nullptr;
+        }
         if (mark_failure) {
             ir_lower_failed = true;
         }
-        delete func;
         printd(2, "UserVariantBase::attemptIRLowering() '%s' failed: %s\n", name, error.c_str());
         if (pgm) {
             pgm->recordIRFallback((std::string("lowering: ") + error).c_str());
@@ -9350,10 +9374,13 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         builder.createReturnNothing();
     }
     if (!QoreIRVerifier::verify(*func, error)) {
+        delete func;
+        if (irLoweringStopped(found_count, raise_on_failure, stopped)) {
+            return nullptr;
+        }
         if (mark_failure) {
             ir_lower_failed = true;
         }
-        delete func;
         printd(2, "UserVariantBase::attemptIRLowering() '%s' verification failed: %s\n", name, error.c_str());
         if (pgm) {
             pgm->recordIRFallback((std::string("verification: ") + error).c_str());
@@ -9389,10 +9416,13 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     std::string handler_compile_error;
     int handlers_compiled = lowering.compileAllHandlerIRs(handler_compile_error);
     if (handlers_compiled < 0) {
+        delete func;
+        if (irLoweringStopped(found_count, raise_on_failure, stopped)) {
+            return nullptr;
+        }
         if (mark_failure) {
             ir_lower_failed = true;
         }
-        delete func;
         printd(2, "UserVariantBase::attemptIRLowering() '%s' handler compilation failed: %s\n",
             name, handler_compile_error.c_str());
         if (pgm) {
@@ -9467,10 +9497,13 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     fold_context.pgm = func->pgm;
     qore_ir_optimize(*func, &optimization_stats, enable_licm, fold_context);
     if (!QoreIRVerifier::verify(*func, error)) {
+        delete func;
+        if (irLoweringStopped(found_count, raise_on_failure, stopped)) {
+            return nullptr;
+        }
         if (mark_failure) {
             ir_lower_failed = true;
         }
-        delete func;
         printd(2, "UserVariantBase::attemptIRLowering() '%s' post-optimization verification failed: %s\n",
             name, error.c_str());
         if (pgm) {
@@ -9601,7 +9634,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
 
     if (func->has_throw_dismissal) {
         func->native_throw_body.reset(lowerIRFunction(name, unique_name, specialization_receiver_type_info,
-            specialization_type_param_instantiation, mark_failure, raise_on_failure, true, enable_licm));
+            specialization_type_param_instantiation, mark_failure, raise_on_failure, true, enable_licm, stopped));
         if (!func->native_throw_body) {
             delete func;
             return nullptr;
@@ -9611,7 +9644,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     return func;
 }
 
-void UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
+bool UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
         bool promote_to_ir) const {
     // A mixed body is AST-only even when its first statement and its Program's final options are modern.
     // This is a cold compilation decision; ordinary call dispatch and promotion keep their existing checks.
@@ -9626,7 +9659,7 @@ void UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
         if (raise_on_failure && info.has_modern && pgm && pgm->getExecMode() != QEM_TIERED) {
             parseException(*info.legacy_location, "IR-COMPILATION-ERROR", "%s: %s", name, reason.c_str());
         }
-        return;
+        return true;
     }
     // Only %modern functions may be IR-lowered.  The eager-compile path
     // (eagerlyCompileAllFunctions()) and threshold-promotion path both gate on
@@ -9646,7 +9679,7 @@ void UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
         && !qore_parse_options_support_ir(getParseOptions(pgm->getParseOptions()))) {
         ir_lower_failed = true;
         pgm->recordIRFallback("lowering: non-%modern function requires the AST tier");
-        return;
+        return true;
     }
 
     // Make the IR function name unique per variant to avoid name collisions in the
@@ -9659,10 +9692,12 @@ void UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
     static std::atomic<uint64_t> variant_counter{0};
     std::string unique_name = std::string(name) + "@" + std::to_string(reinterpret_cast<uintptr_t>(this))
         + "_" + std::to_string(variant_counter.fetch_add(1));
+    bool stopped = false;
     std::unique_ptr<QoreIRFunction> func(
-        lowerIRFunction(name, unique_name, nullptr, nullptr, true, raise_on_failure));
+        lowerIRFunction(name, unique_name, nullptr, nullptr, true, raise_on_failure, false, true, &stopped));
     if (!func) {
-        return;
+        // a lowering stopped by a request pending for the thread is tried again by a later call (qore#8321)
+        return !stopped;
     }
     // Claim-then-publish; see setCachedIR() for why the winner's body is never replaced.
     // The ir_lower_once flag serialises lowerings against each other but gives no edge to
@@ -9680,6 +9715,7 @@ void UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
     }
     printd(3, "UserVariantBase::attemptIRLowering() '%s' cached IR%s (%d guards)\n",
         name, promote_to_ir ? " and promoted to IR tier" : "", num_guards);
+    return true;
 }
 
 // Check if a callee is eligible for Approach B (direct LLVM arg passing).
@@ -10141,7 +10177,7 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                         continue;
                     }
                     // Force IR lowering for the callee — must go through forceIRLowering
-                    // which handles the call_once flag properly
+                    // which handles the once flag properly
                     uvb->forceIRLowering(callee_name, false, !batch_only);
                     callee_ir = uvb->getCachedIR();
                     if (!callee_ir) {
@@ -10271,6 +10307,8 @@ void UserVariantBase::attemptJITCompilation() const {
     // the split when it is compiled (QoreJIT::compileFunctionInternal()).  By default the functions that the budgets
     // below keep on the IR tier are split: those over the IR budget, and those over the handler budget (qore#6104)
     std::shared_ptr<QoreIRFunction> split_ir;
+    // true if a request pending for the thread stopped the lowering of the split's copy (qore#8321)
+    bool split_stopped = false;
     // released for a split by a compile over QORE_JIT_MAX_LLVM_INSTRUCTIONS (retryJITCompilationSplit(), qore#7994): the
     // flag was set before the claim was released, so the compare-exchange above sees it
     const bool split_next = jit_split_next.load(std::memory_order_acquire);
@@ -10280,7 +10318,7 @@ void UserVariantBase::attemptJITCompilation() const {
         // native body of a function with a throw-dismissal fallthrough), so that the copy has no native body of its
         // own, which QoreJIT::compileFunctionInternal() would compile instead of the split copy
         split_ir.reset(lowerIRFunction(ir->getDisplayName().c_str(), ir->name, nullptr, nullptr, false, false,
-            /*native_throw_terminates=*/ir->native_throw_terminates, /*enable_licm=*/false));
+            /*native_throw_terminates=*/ir->native_throw_terminates, /*enable_licm=*/false, &split_stopped));
         assert(!split_ir || !split_ir->native_throw_body);
         if (split_ir) {
             // the body locals that the wrapper of the native code instantiates: those of the published IR's list,
@@ -10288,6 +10326,12 @@ void UserVariantBase::attemptJITCompilation() const {
             // (qore#7994)
             split_ir->jit_wrapper_body_locals = cached_ir.load(std::memory_order_acquire)->ast_visible_body_locals;
         }
+    }
+    if (split_stopped) {
+        // a request pending for the thread stopped the lowering of the copy: the claim is released, and a later
+        // promotion tries again (qore#8321)
+        jit_compile_state.store(0, std::memory_order_release);
+        return;
     }
     if (split_next && !split_ir) {
         // the function was released for a split, which cannot be lowered: it is not compiled whole again
@@ -10384,9 +10428,16 @@ void UserVariantBase::attemptJITCompilation() const {
     if (!callees.empty()) {
         std::shared_ptr<QoreIRFunction> compile_ir;
         if (statements && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_INTERPROCEDURAL_REWRITES")) {
+            bool compile_stopped = false;
             compile_ir.reset(lowerIRFunction(
                 ir->getDisplayName().c_str(), ir->name,
-                nullptr, nullptr, false, false, true));
+                nullptr, nullptr, false, false, true, true, &compile_stopped));
+            if (compile_stopped) {
+                // a request pending for the thread stopped the lowering of the body that the batch is compiled from:
+                // nothing is queued, the claim is released, and a later promotion tries again (qore#8321)
+                jit_compile_state.store(0, std::memory_order_release);
+                return;
+            }
         }
         if (QORE_ENV_IS_SET("QORE_BATCH_DEBUG")) {
             printd(5, "BATCH: '%s' enqueued with %d callees:",
@@ -10421,12 +10472,12 @@ void UserVariantBase::eagerlyCompileForExecMode(const char* name, qore_exec_mode
         return;
     }
 
-    // Attempt IR lowering (bypasses threshold check via call_once).
+    // Attempt IR lowering (bypasses threshold check via ir_lower_once).
     // raise_on_failure=true: the user explicitly requested IR/JIT/tiered
     // execution, so any IR lowering gap must surface as a parse error
     // rather than silently falling back to AST.
-    std::call_once(ir_lower_once, [this, name]() {
-        attemptIRLowering(name, /*raise_on_failure=*/true);
+    ir_lower_once.call([this, name]() {
+        return attemptIRLowering(name, /*raise_on_failure=*/true);
     });
 
     // For JIT mode, set IR tier so function executes immediately, then enqueue
@@ -10574,7 +10625,7 @@ std::string qore_make_generic_specialization_dispatch_key(
 
 QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
         const QoreTypeInfo* receiver_type_info, const QoreTypeParamInstantiation* type_param_instantiation,
-        bool raise_on_failure) const {
+        bool raise_on_failure, bool* stopped) const {
     if (!statements || !qore_has_generic_specialization_context(receiver_type_info, type_param_instantiation,
             generic_hashdecl_code)) {
         return QoreSpecializedIRRef();
@@ -10595,7 +10646,7 @@ QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
         + std::to_string(reinterpret_cast<uintptr_t>(this))
         + "_" + std::to_string(specialization_counter.fetch_add(1));
     std::unique_ptr<QoreIRFunction> ir(lowerIRFunction(name, unique_name, receiver_type_info,
-        type_param_instantiation, false, raise_on_failure));
+        type_param_instantiation, false, raise_on_failure, false, true, stopped));
     if (!ir) {
         return QoreSpecializedIRRef();
     }
@@ -10912,7 +10963,7 @@ static bool qore_ir_test_promote_in_call() {
 //! The test hook of the first-call lowering of module code (qore#5719): QORE_IR_TEST_LAZY_LOWER_PAIR=<name>
 /** The lowering of the module variant named <name> on its first call waits until two calls of it have entered the
     lowering, so that a test can make two threads' first calls of a function lower it at the same time
-    deterministically: the second call then waits for the first one's lowering (std::call_once) and runs the IR that
+    deterministically: the second call then waits for the first one's lowering (ir_lower_once) and runs the IR that
     it published.  The wait has a bound of 60 seconds, which only a broken test reaches (it reports it on stderr).
 */
 // not in an anonymous namespace: the lambda of promoteToIRTier(), a member of a class with external linkage, captures a
@@ -10956,10 +11007,15 @@ private:
 };
 
 //! Reports a first-call lowering of module code if QORE_IR_TRACE_LAZY_LOWERING is set (qore#5719)
-static void qore_trace_lazy_lowering(const char* name, bool lowered) {
+/** @param lowered true if the code was lowered
+    @param done false if its lowering was stopped by a request pending for the thread, and is made again by a later
+    call (qore#8321)
+*/
+static void qore_trace_lazy_lowering(const char* name, bool lowered, bool done) {
     static constinit QoreEnvFlag trace_lazy_lowering("QORE_IR_TRACE_LAZY_LOWERING");
     if (trace_lazy_lowering.get()) {
-        fprintf(stderr, "[ir-lazy-lower] %s %s\n", name ? name : "<unknown>", lowered ? "lowered" : "failed");
+        fprintf(stderr, "[ir-lazy-lower] %s %s\n", name ? name : "<unknown>",
+            lowered ? "lowered" : (done ? "failed" : "stopped"));
         fflush(stderr);
     }
 }
@@ -10974,20 +11030,22 @@ QORE_INTERN_NOINLINE void UserVariantBase::promoteToIRTier(const char* name, boo
         // independently reaches the normal IR threshold.
         current_tier.store(TIER_IR, std::memory_order_release);
     } else {
-        // one call lowers the function; the calls made at the same time wait in std::call_once() until it has
-        // published the IR (or failed), and then run on the tier that it left
+        // one call lowers the function; the calls made at the same time wait in ir_lower_once until it has published
+        // the IR (or failed), and then run on the tier that it left; a lowering that a request pending for its thread
+        // stopped is made again by a later call (qore#8321)
         QoreIRLazyLowerPairHook* pair_hook = lazy_module_code ? QoreIRLazyLowerPairHook::get(name) : nullptr;
         if (pair_hook) {
             pair_hook->enter();
         }
-        std::call_once(ir_lower_once, [this, name, lazy_module_code, pair_hook]() {
+        ir_lower_once.call([this, name, lazy_module_code, pair_hook]() {
             if (pair_hook) {
                 pair_hook->waitForPair();
             }
-            attemptIRLowering(name);
+            bool done = attemptIRLowering(name);
             if (lazy_module_code) {
-                qore_trace_lazy_lowering(name, getCachedIR() != nullptr);
+                qore_trace_lazy_lowering(name, getCachedIR() != nullptr, done);
             }
+            return done;
         });
     }
 }
@@ -11046,12 +11104,15 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
         if (qore_has_generic_specialization_context(specialization_receiver_type_info,
                 specialization_type_param_instantiation, generic_hashdecl_code)) {
             // the call holds the specialization while it runs (issue #5765)
+            // a specialization whose lowering a request pending for the thread stopped is no IR fallback: it is not
+            // cached, and a later call lowers it again (qore#8321)
+            bool specialization_stopped = false;
             QoreSpecializedIRRef specialized_ir = getOrCreateSpecializedIR(name, specialization_receiver_type_info,
-                specialization_type_param_instantiation, false);
+                specialization_type_param_instantiation, false, &specialization_stopped);
             if (specialized_ir) {
                 return evalSpecializedIR(name, specialized_ir.get(), argv, self, xsink, caller_has_frame_boundary, completion);
             }
-            if (pgm) {
+            if (pgm && !specialization_stopped) {
                 pgm->recordIRFallback("generic specialization unavailable");
             }
             tier = TIER_AST;

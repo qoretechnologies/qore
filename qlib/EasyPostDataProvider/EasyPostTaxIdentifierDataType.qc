@@ -20,7 +20,7 @@ public class EasyPostTaxIdentifierType inherits HashDataType {
                 ),
             },
             "tax_id_type": {
-                "display_name": "Tax ID Type",
+                "display_name": "Tax ID type",
                 "short_desc": "Type of tax identifier",
                 "desc": "Type of tax identifier",
                 "type": SoftStringOrNothingType,
@@ -38,7 +38,7 @@ public class EasyPostTaxIdentifierType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "issuing_country": {
-                "display_name": "Issuing Country",
+                "display_name": "Issuing country",
                 "short_desc": "ISO 2-letter issuing country code",
                 "desc": "ISO 2-letter country code of the tax authority",
                 "type": SoftStringOrNothingType,

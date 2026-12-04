@@ -1,0 +1,15 @@
+factorymap:
+  ? 'alpha
+
+    beta'
+  : "QoreTestRoutingChecksumModule"
+appmap:
+  App:
+    QoreTestRoutingChecksumModule: true
+schememap: {}
+version: 4
+altmap: {}
+canonical_yaml: false
+metadata_cache_version: 10
+metadata_cache_sha256: "f1cbdf3608718eb09f38151dbd922824195ed8c96b2bb65c39bbcbe110798b83"
+routing_sha256: "57b2fef7078e0f161e95a4bbb68a11b7e8743fea1f91d432fc29b7427514393d"

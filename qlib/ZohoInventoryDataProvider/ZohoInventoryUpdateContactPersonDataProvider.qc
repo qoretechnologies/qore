@@ -40,7 +40,7 @@ public class ZohoInventoryUpdateContactPersonDataProvider inherits ZohoInventory
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "contact_person_id": <DataProviderOptionInfo>{
-                "display_name": "Contact Person ID",
+                "display_name": "Contact person ID",
                 "short_desc": "The contact person to update",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the contact person to update",

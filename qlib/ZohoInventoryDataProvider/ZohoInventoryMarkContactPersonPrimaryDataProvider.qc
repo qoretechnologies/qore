@@ -40,7 +40,7 @@ public class ZohoInventoryMarkContactPersonPrimaryDataProvider inherits ZohoInve
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "contact_person_id": <DataProviderOptionInfo>{
-                "display_name": "Contact Person ID",
+                "display_name": "Contact person ID",
                 "short_desc": "The contact person to mark as primary",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the contact person to mark as primary",
@@ -52,7 +52,7 @@ public class ZohoInventoryMarkContactPersonPrimaryDataProvider inherits ZohoInve
         const RequestType = new HashDataType("ZohoInventoryMarkContactPersonPrimaryRequest",
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "contact_person_id": {
-                "display_name": "Contact Person ID",
+                "display_name": "Contact person ID",
                 "type": SoftStringType,
                 "desc": "The ID of the contact person to mark as primary",
                 "required": True,

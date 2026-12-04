@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, which runs in a child process of its own
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class AOTDumpInfoAmbientDateTest
+
+#! qore#8387: `qcc --dump-info` must decode and skip VT_AMBIENT_DATE (tag 23, 11 bytes) in serialized defaults
+class AOTDumpInfoAmbientDateTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string libqore_dir;
+        string env;
+    }
+
+    constructor() : QUnit::Test("AOTDumpInfoAmbientDateTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+        string module_dir = libqore_dir + "/modules/reflection";
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s", libqore_dir,
+            libqore_dir, libqore_dir, module_dir);
+
+        addTestCase("module with VT_AMBIENT_DATE defaults and following INT64 default", \testAmbientDateDefaults());
+        addTestCase("negative: missing artifact fails --dump-info", \testMissingArtifact());
+        set_return_value(main());
+    }
+
+    private checkQcc() {
+        if (system(sprintf("%s %s --version >/dev/null 2>&1", env, qcc_bin))) {
+            testSkip("qcc is not available: " + qcc_bin);
+        }
+    }
+
+    testAmbientDateDefaults() {
+        checkQcc();
+        TmpDir tmp("qore-aot-dump-ambient-date-");
+        string src = tmp.path + "/AmbientDateDumpMod.qm";
+        string out = tmp.path + "/AmbientDateDumpMod.qmod";
+        {
+            File f();
+            f.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(
+                "%modern\n"
+                "module AmbientDateDumpMod {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"qore#8387 ambient date dump-info test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"https://qore.org\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "public const D = 2026-01-02T03:04:05;\n"
+                "public const int X = 42;\n"
+                "public class C {\n"
+                "    public {\n"
+                "        const date CD = 2026-01-02T03:04:05;\n"
+                "        const int CX = 7;\n"
+                "    }\n"
+                "}\n"
+                "public sub f(date d = 2026-01-02T03:04:05, int x = 42) {\n"
+                "    printf(\"%y %d\\n\", d, x);\n"
+                "}\n"
+            );
+        }
+        int status;
+        string compile_out = backquote(sprintf("%s %s --module -o %s %s 2>&1", env, qcc_bin, out, src), \status);
+        assertEq(0, status, "qcc compiles module: " + compile_out);
+        assertTrue(is_file(out), "qcc wrote qmod: " + compile_out);
+
+        string dump = backquote(sprintf("%s %s --dump-info --dump-sections %s 2>&1", env, qcc_bin, out), \status);
+        assertEq(0, status, "qcc --dump-info succeeded: " + dump);
+        assertNRegex("serialized defaults: error", dump, "no serialized defaults error: " + dump);
+        assertNRegex("UNKNOWN", dump, "no UNKNOWN value tag: " + dump);
+        assertRegex("serialized defaults: total=4", dump, "all 4 constants decoded: " + dump);
+        assertRegex("AMBIENT_DATE\\s+\\(\\s*23\\):\\s+2", dump, "AMBIENT_DATE tag 23 reported (ns + class): " + dump);
+        assertRegex("INT64\\s+\\(\\s*3\\):\\s+2", dump, "following INT64 constants decoded cleanly: " + dump);
+    }
+
+    testMissingArtifact() {
+        checkQcc();
+        TmpDir tmp("qore-aot-dump-ambient-date-neg-");
+        int status;
+        string dump = backquote(sprintf("%s %s --dump-info %s/does-not-exist.qmod 2>&1", env, qcc_bin, tmp.path),
+            \status);
+        assertNeq(0, status, "qcc --dump-info fails on missing file: " + dump);
+    }
+}

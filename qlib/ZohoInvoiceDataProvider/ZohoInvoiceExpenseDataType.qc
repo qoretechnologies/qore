@@ -37,7 +37,7 @@ public class ZohoInvoiceExpenseDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "date": {
-                "display_name": "Expense Date",
+                "display_name": "Expense date",
                 "short_desc": "Date of the expense",
                 "desc": "The date of the expense (`YYYY-MM-DD` format)",
                 "type": SoftStringOrNothingType,
@@ -49,7 +49,7 @@ public class ZohoInvoiceExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "account_name": {
-                "display_name": "Account Name",
+                "display_name": "Account name",
                 "short_desc": "Account name",
                 "desc": "The name of the expense account",
                 "type": SoftStringOrNothingType,
@@ -61,7 +61,7 @@ public class ZohoInvoiceExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "customer_name": {
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "The name of the customer",
                 "type": SoftStringOrNothingType,
@@ -79,25 +79,25 @@ public class ZohoInvoiceExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "currency_code": {
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency code",
                 "desc": "The currency code (e.g., USD, EUR)",
                 "type": SoftStringOrNothingType,
             },
             "is_billable": {
-                "display_name": "Is Billable",
+                "display_name": "Is billable",
                 "short_desc": "Billable expense",
                 "desc": "Whether this expense is billable to a customer",
                 "type": SoftBoolOrNothingType,
             },
             "is_invoiced": {
-                "display_name": "Is Invoiced",
+                "display_name": "Is invoiced",
                 "short_desc": "Already invoiced",
                 "desc": "Whether this expense has been invoiced",
                 "type": SoftBoolOrNothingType,
             },
             "reference_number": {
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "An optional reference number",
                 "type": SoftStringOrNothingType,
@@ -115,7 +115,7 @@ public class ZohoInvoiceExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "project_name": {
-                "display_name": "Project Name",
+                "display_name": "Project name",
                 "short_desc": "Project name",
                 "desc": "The name of the associated project",
                 "type": SoftStringOrNothingType,
@@ -127,19 +127,19 @@ public class ZohoInvoiceExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "tax_name": {
-                "display_name": "Tax Name",
+                "display_name": "Tax name",
                 "short_desc": "Tax name",
                 "desc": "The name of the tax applied",
                 "type": SoftStringOrNothingType,
             },
             "tax_percentage": {
-                "display_name": "Tax Percentage",
+                "display_name": "Tax percentage",
                 "short_desc": "Tax rate percentage",
                 "desc": "The tax percentage applied",
                 "type": SoftFloatOrNothingType,
             },
             "tax_amount": {
-                "display_name": "Tax Amount",
+                "display_name": "Tax amount",
                 "short_desc": "Tax amount",
                 "desc": "The tax amount",
                 "type": SoftFloatOrNothingType,
@@ -162,13 +162,13 @@ public class ZohoInvoiceExpenseDataType inherits HashDataType {
                 ),
             },
             "created_time": {
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "When the expense was created",
                 "desc": "The timestamp when the expense was created",
                 "type": SoftStringOrNothingType,
             },
             "last_modified_time": {
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "When the expense was last modified",
                 "desc": "The timestamp when the expense was last modified",
                 "type": SoftStringOrNothingType,
@@ -195,7 +195,7 @@ public class ZohoInvoiceCreateExpenseRequestDataType inherits HashDataType {
                 "required": True,
             },
             "date": {
-                "display_name": "Expense Date",
+                "display_name": "Expense date",
                 "short_desc": "Date of the expense",
                 "desc": "The date of the expense (`YYYY-MM-DD` format)",
                 "type": SoftStringOrNothingType,
@@ -214,13 +214,13 @@ public class ZohoInvoiceCreateExpenseRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "is_billable": {
-                "display_name": "Is Billable",
+                "display_name": "Is billable",
                 "short_desc": "Billable expense",
                 "desc": "Whether this expense is billable to a customer",
                 "type": SoftBoolOrNothingType,
             },
             "reference_number": {
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "An optional reference number",
                 "type": SoftStringOrNothingType,
@@ -250,7 +250,7 @@ public class ZohoInvoiceCreateExpenseRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "custom_fields": {
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "Custom field values for the expense",
                 "type": AutoHashOrNothingType,

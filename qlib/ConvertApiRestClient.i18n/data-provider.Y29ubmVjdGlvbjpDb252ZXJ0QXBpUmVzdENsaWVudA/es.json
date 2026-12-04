@@ -4,7 +4,7 @@
     "es": {
       "messages": {
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ConvertAPI REST Connection",
+          "source": "ConvertAPI REST connection",
           "message": "Conexión REST de ConvertAPI"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.short_desc": {
