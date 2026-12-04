@@ -4280,6 +4280,9 @@ public:
     }
 
     //! marks the class as reachable by code in other threads (issue #6422)
+    /** Marked under the lock of the registry of the data (qore#7702): a completion of the class that found it not
+        reachable, and so changes its methods, is done before the class is reachable (completeBuiltinData())
+    */
     DLLLOCAL void markReachable();
 
     //! called when a builtin class is committed into a namespace: marks it reachable now, or when the module whose
@@ -4953,7 +4956,7 @@ public:
         (QoreMemberMap::publishGeneration(), member_init_cur).
 
         The abstract methods of the parent classes that the class did not merge (abstract_deferred) are merged for the
-        first time (qore#7702).  A class that is not published yet (isReachable()) resolves them again as it resolved
+        first time (qore#7702).  A class that is not published yet (methodsShared()) resolves them again as it resolved
         them (AbstractMethodMap::runtimeInit() if QoreClass::runtimeResolveAbstractMethods() resolved it, otherwise
         as parseResolveAbstract() does), which can add methods to the class and build the inheritance lists of its
         methods again.  A published class changes only its map of abstract methods: they are merged and resolved in a
@@ -5018,6 +5021,15 @@ public:
     //! a parent class: through the class's own method of the name or, if it has none, the method that the lookup by
     //! name finds in the parent classes, and its inheritance list (qore#7702)
     DLLLOCAL bool runtimeDispatchReaches(const char* mname, const MethodVariantBase* v) const;
+
+    //! Returns true if code in other threads can look up and call the methods of the class without a lock: the class
+    //! is reachable, or one of its registered subclasses is, as its lookups read the methods of the class (a class
+    //! finalized without registration, QoreClass::finalizeBuiltinWithoutRegistration(), or a parent class published
+    //! after its subclass); the lock of the registry of the data is held (qore#7702)
+    /** The registered subclasses of a class whose data are not final are all registered with it, as their data are
+        not final either: they are found in the registry.
+    */
+    DLLLOCAL bool methodsShared() const;
 
     //! Completes the abstract methods of a published class in a map of its own, swapped with its map; the lock of the
     //! registry of the data is held (qore#7702)

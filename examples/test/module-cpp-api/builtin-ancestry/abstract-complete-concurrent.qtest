@@ -29,8 +29,9 @@ class AbstractCompleteConcurrentTest inherits QUnit::Test {
     }
 
     #! the completion waits with the lock held until a thread has made an object of B and called its methods, and
-    #! another thread, which holds the parse lock of a Program and created a subclass of B, waits for the lock to read
-    #! the abstract methods of B; both threads finish, and the methods of B are unchanged
+    #! another thread, which holds the parse lock of a Program and created a subclass of B (which defers the merge of
+    #! the abstract methods of B, reading none), waits for the lock when it checks whether B can be instantiated; both
+    #! threads finish, and the methods of B are unchanged
     completeWaitTest() {
         int runs = 100;
         for (int i = 0; i < runs; ++i) {
@@ -55,7 +56,8 @@ class AbstractCompleteConcurrentTest inherits QUnit::Test {
             assertTrue(h.parse_waited, label);
             assertEq("ABSTRACT-CLASS-ERROR", h.parse_error, label);
             assertEq("ABSTRACT-CLASS-ERROR", h.b_error, label);
-            # the completion did not resolve B with the resolution that changes methods
+            # the completion of B was made in stages (phase0_calls above), not with the resolution that changes
+            # methods (AbstractMethodMap::runtimeInit(), which counts its writes)
             assertEq(0, h.writes, label);
         }
     }

@@ -9520,8 +9520,9 @@ std::atomic<void (*)(const QoreClass*)> member_publish_hook{nullptr};
 //! a test hook of the completion of the abstract methods of a published class (qore#7702), called with the class and a
 //! phase: 0 when the copy of its map is complete and 1 when it has replaced the map (both with the lock of the
 //! registry of the data held, before the data of the class are final), 2 when a reader of the map of a class whose
-//! data are not final is about to take the lock (with no lock of the registry held); see
-//! qore_dbg_set_abstract_complete_hook()
+//! data are not final is about to take the lock (with no lock of the registry held), 3 when a thread that marks the
+//! class reachable is about to wait for the lock (qore_class_private::markReachable(), with no lock of the registry
+//! held); see qore_dbg_set_abstract_complete_hook()
 std::atomic<void (*)(const QoreClass*, int)> abstract_complete_hook{nullptr};
 
 //! the number of the abstract variants that a staged resolution found implemented by a parent class but not reached
@@ -9590,7 +9591,7 @@ extern "C" DLLEXPORT void qore_dbg_set_member_publish_hook(void (*hook)(const Qo
 /** In phases 0 and 1 the hook is called with the lock of the registry of the data held: it must not register,
     complete, copy nor destroy classes, nor resolve abstract methods, nor read the abstract methods of a class whose
     data are not final, but it can wait for other threads that read them (which call it in phase 2, with no lock of
-    the registry held, before they wait for the lock)
+    the registry held, before they wait for the lock) or that mark a class reachable (phase 3, likewise)
 */
 extern "C" DLLEXPORT void qore_dbg_set_abstract_complete_hook(void (*hook)(const QoreClass*, int)) {
     abstract_complete_hook.store(hook, std::memory_order_release);
@@ -9807,11 +9808,14 @@ void qore_class_private::completeBuiltinData() {
         // the class has merged nothing from these parent classes yet: their complete abstract methods, with those
         // that they have resolved, are merged now; merging those of a parent class again could make abstract again a
         // variant that the class has resolved (qore#7702)
+        // read first: it can fail (std::bad_alloc) with nothing changed
+        bool shared = methodsShared();
         std::vector<qore_class_private*> deferred;
         deferred.swap(abstract_deferred);
-        if (isReachable()) {
-            // a published class (qore#6422): code in other threads looks up and calls its methods without a lock, so
-            // only its map of abstract methods is changed, as a whole: completed in a copy that replaces it
+        if (shared) {
+            // a published class (qore#6422), or one that a published subclass reaches: code in other threads looks up
+            // and calls its methods without a lock, so only its map of abstract methods is changed, as a whole:
+            // completed in a copy that replaces it
             try {
                 completeAbstractStaged(deferred);
             } catch (...) {
@@ -9851,6 +9855,39 @@ void qore_class_private::completeBuiltinData() {
         hook(cls);
     }
 #endif
+}
+
+bool qore_class_private::methodsShared() const {
+    assert(data_registry_held);
+    if (isReachable()) {
+        return true;
+    }
+    DataRegistry& r = data_registry();
+    if (r.children.empty()) {
+        return false;
+    }
+    // the registered subclasses, transitively: each is searched once, also in a hierarchy with a diamond
+    std::vector<qore_class_private*> work;
+    std::unordered_set<const qore_class_private*> seen;
+    work.push_back(const_cast<qore_class_private*>(this));
+    while (!work.empty()) {
+        qore_class_private* x = work.back();
+        work.pop_back();
+        auto i = r.children.find(x);
+        if (i == r.children.end()) {
+            continue;
+        }
+        for (qore_class_private* c : i->second) {
+            if (!seen.insert(c).second) {
+                continue;
+            }
+            if (c->isReachable()) {
+                return true;
+            }
+            work.push_back(c);
+        }
+    }
+    return false;
 }
 
 void qore_class_private::completeAbstractStaged(const std::vector<qore_class_private*>& deferred) {
@@ -10136,8 +10173,11 @@ void qore_class_private::relinkCopiedData(const qore_class_private& old) {
         }
         if (!linked) {
             // the parent classes are complete (the class was completed while it was copied, or was not registered yet):
-            // the copy is completed now
+            // the copy is completed now, as finalizeBuiltinData() completes a class, and its data are final then
+            // (qore#7702: its data are not final while its abstract methods are completed)
+            data_final.store(false, std::memory_order_release);
             completeBuiltinData();
+            r.complete(this);
         }
     } catch (...) {
         r.unlinkFromParents(this);
@@ -11023,6 +11063,21 @@ void QoreModuleInitClassesHelper::commit() {
 }
 
 void qore_class_private::markReachable() {
+    // under the lock of the registry of the data, which a completion of the class holds from the time it finds the
+    // class not reachable to the time it has changed its methods (completeBuiltinData(), qore#7702); the lock order is
+    // that of the registry of the data, then the lock of the member additions
+    DataRegistry& r = data_registry();
+#ifdef DEBUG
+    std::unique_lock<std::mutex> rl(r.lck, std::try_to_lock);
+    if (!rl.owns_lock()) {
+        // a test can wait for this thread to wait for the lock
+        qore_class_abstract_complete_test_hook(cls, 3);
+        rl.lock();
+    }
+    DataRegistryHeldMark held;
+#else
+    DataRegistryLock rl(r);
+#endif
     std::lock_guard<std::mutex> l(qore_class_member_add_lock);
     reachable.store(true, std::memory_order_release);
 }
@@ -15806,10 +15861,12 @@ void QoreClass::runtimeResolveAbstractMethods() {
 #ifdef DEBUG
     AbstractResolveInsideHelper inside;
 #endif
-    // a published class (qore#6422) is resolved in a copy of its map of abstract methods, without a change to its
-    // methods and their inheritance lists, which lookups and calls read without a lock (qore#7702); before it is
-    // published, it is resolved completely, below
-    if (priv->isReachable()) {
+    // a published class (qore#6422), or a finalized one that a published subclass reaches, is resolved in a copy of
+    // its map of abstract methods, without a change to its methods and their inheritance lists, which lookups and
+    // calls read without a lock (qore#7702); before it is published, it is resolved completely, below, also while it
+    // is still built (not finalized: it still gets parent classes and methods, which a subclass published meanwhile
+    // reads, qore#7703)
+    if (priv->isReachable() || (priv->builtin_finalized && priv->methodsShared())) {
         priv->resolveAbstractStaged();
         // written only if not set yet: the flag of a published class is read by the parse of the Programs that use it
         if (!priv->parse_resolve_abstract) {
