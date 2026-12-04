@@ -3479,6 +3479,11 @@
       @ref Qore::Option::HAVE_SIGNAL_HANDLING "HAVE_SIGNAL_HANDLING" with <tt>qore -b</tt>, as the constants do
       (<a href="https://github.com/qoretechnologies/qore/issues/8357">issue 8357</a>)
 
+    - security fix: the runtime imports of the system API
+      (@ref Qore::Program::importSystemClasses() "Program::importSystemClasses()" and the other
+      <tt>importSystem*()</tt> methods) honour the @ref locked_parse_options "lock of the parse options" and change
+      nothing when they are refused (<a href="https://github.com/qoretechnologies/qore/issues/8325">issue 8325</a>)
+
     - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
       \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)
 
