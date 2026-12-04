@@ -68,6 +68,258 @@ static size_t formatCsvFloat(char (&buf)[CsvFloatBufSize], double f) {
     return len;
 }
 
+//! The microseconds of a day
+static constexpr int64_t MicrosPerDay = INT64_C(86400000000);
+
+//! Returns the days since 1970-01-01 of a date of the proleptic Gregorian calendar, with year 0 before year 1
+/** H. Hinnant's days_from_civil() algorithm; it is exact for every year of an int64 of days whose day count does not
+    overflow, and the callers pass years of at most 6 digits.
+*/
+static int64_t csvDaysFromCivil(int64_t y, unsigned m, unsigned d) {
+    y -= m <= 2;
+    const int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + static_cast<int64_t>(doe) - 719468;
+}
+
+//! Returns the date of the proleptic Gregorian calendar of the days since 1970-01-01 (H. Hinnant's civil_from_days())
+static void csvCivilFromDays(int64_t z, int64_t& y, unsigned& m, unsigned& d) {
+    z += 719468;
+    const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    const unsigned doe = static_cast<unsigned>(z - era * 146097);
+    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const unsigned mp = (5 * doy + 2) / 153;
+    d = doy - (153 * mp + 2) / 5 + 1;
+    m = mp < 10 ? mp + 3 : mp - 9;
+    y = static_cast<int64_t>(yoe) + era * 400 + (m <= 2);
+}
+
+//! The size of the buffer for the text of a date cell; the longest is 31 characters
+//! ("-290308-12-21T19:59:05.224192Z")
+static constexpr size_t CsvDateBufSize = 40;
+
+//! Writes the text of an absolute date of a CSV file to the buffer and returns its length: ISO-8601 in UTC, with its
+//! microseconds if it has any
+/** ex: \c "2026-12-04T15:30:00Z", \c "2026-12-04T15:30:00.250000Z"; a year before 0 or after 9999 has a sign
+    (\c "-0044-03-15T00:00:00Z", \c "+12026-01-01T00:00:00Z"), as ISO-8601 writes an expanded year (qore#8502)
+*/
+static size_t formatCsvDate(char (&buf)[CsvDateBufSize], int64_t micros) {
+    int64_t days = micros / MicrosPerDay;
+    int64_t rem = micros % MicrosPerDay;
+    if (rem < 0) {
+        rem += MicrosPerDay;
+        --days;
+    }
+    int64_t y;
+    unsigned m, d;
+    csvCivilFromDays(days, y, m, d);
+    unsigned secs = static_cast<unsigned>(rem / 1000000);
+    unsigned us = static_cast<unsigned>(rem % 1000000);
+    int len;
+    if (y < 0 || y > 9999) {
+        len = snprintf(buf, sizeof(buf), "%c%04lld", y < 0 ? '-' : '+', static_cast<long long>(y < 0 ? -y : y));
+    } else {
+        len = snprintf(buf, sizeof(buf), "%04lld", static_cast<long long>(y));
+    }
+    len += snprintf(buf + len, sizeof(buf) - len, "-%02u-%02uT%02u:%02u:%02u", m, d, secs / 3600, secs / 60 % 60,
+        secs % 60);
+    if (us) {
+        len += snprintf(buf + len, sizeof(buf) - len, ".%06u", us);
+    }
+    assert(len > 0 && static_cast<size_t>(len) < CsvDateBufSize);
+    buf[len++] = 'Z';
+    return len;
+}
+
+//! Writes the text of a date cell of a CSV file: an absolute date as ISO-8601 in UTC, and a duration as an ISO-8601
+//! duration in seconds, as pivot() labels it (ex: \c "PT90S", \c "PT1.5S", \c "-PT0.000001S") (qore#8502)
+/** The text is formatted in a buffer on the stack, so that no memory is allocated for a cell.
+*/
+static void writeCsvDate(std::ofstream& file, int64_t micros, bool duration) {
+    if (duration) {
+        char buf[DataFrameDurationBufSize];
+        file.write(buf, dataFrameFormatDuration(buf, micros));
+    } else {
+        char buf[CsvDateBufSize];
+        file.write(buf, formatCsvDate(buf, micros));
+    }
+}
+
+//! Reads exactly n decimal digits
+static bool parseCsvDigits(const char*& p, const char* end, unsigned n, unsigned& out) {
+    if (end - p < static_cast<ptrdiff_t>(n)) {
+        return false;
+    }
+    unsigned v = 0;
+    for (unsigned i = 0; i < n; ++i, ++p) {
+        if (*p < '0' || *p > '9') {
+            return false;
+        }
+        v = v * 10 + (*p - '0');
+    }
+    out = v;
+    return true;
+}
+
+//! Reads the 1 to 6 digits of a fraction of a second as microseconds
+static bool parseCsvFraction(const char*& p, const char* end, int64_t& us) {
+    unsigned digits = 0;
+    int64_t v = 0;
+    while (p < end && *p >= '0' && *p <= '9') {
+        if (++digits > 6) {
+            return false;
+        }
+        v = v * 10 + (*p++ - '0');
+    }
+    if (!digits) {
+        return false;
+    }
+    for (; digits < 6; ++digits) {
+        v *= 10;
+    }
+    us = v;
+    return true;
+}
+
+//! Parses an ISO-8601 date and time with its time zone, as writeCSV() writes an absolute date (qore#8502)
+/** The text is \c YYYY-MM-DDTHH:MM:SS[.ffffff](Z|+HH:MM|-HH:MM), with a fraction of 1 to 6 digits; the date must
+    exist and fit in the range of a date cell.  The year is written as writeCSV() writes it: from 0 to 9999 with
+    exactly 4 digits and no sign, before 0 with a \c "-" and 4 digits or more with no leading zero beyond 4 digits
+    (\c "-0044", \c "-12345"), and after 9999 with a \c "+" and no leading zero (\c "+10000"); a year of more
+    than 6 digits is outside the range.  No other form of a year is a date.
+*/
+static bool tryParseCsvDate(const std::string& s, int64_t& out) {
+    const char* p = s.c_str();
+    const char* end = p + s.size();
+    bool negative = p < end && *p == '-';
+    bool sign = p < end && (*p == '+' || *p == '-');
+    if (sign) {
+        ++p;
+    }
+    const char* ystart = p;
+    int64_t y = 0;
+    unsigned ydigits = 0;
+    while (p < end && *p >= '0' && *p <= '9') {
+        if (++ydigits > 6) {
+            return false;
+        }
+        y = y * 10 + (*p++ - '0');
+    }
+    // only the form of a year that writeCSV() writes ("%04lld" with a sign outside of 0 - 9999) is a date
+    if (ydigits < 4 || (ydigits > 4 && *ystart == '0')) {
+        return false;
+    }
+    if (sign ? (negative ? !y : y <= 9999) : y > 9999) {
+        return false;
+    }
+    if (negative) {
+        y = -y;
+    }
+    unsigned mo, d, h, mi, sec;
+    if (p == end || *p++ != '-' || !parseCsvDigits(p, end, 2, mo) || p == end || *p++ != '-'
+            || !parseCsvDigits(p, end, 2, d) || p == end || *p++ != 'T' || !parseCsvDigits(p, end, 2, h)
+            || p == end || *p++ != ':' || !parseCsvDigits(p, end, 2, mi) || p == end || *p++ != ':'
+            || !parseCsvDigits(p, end, 2, sec)) {
+        return false;
+    }
+    int64_t us = 0;
+    if (p < end && *p == '.') {
+        ++p;
+        if (!parseCsvFraction(p, end, us)) {
+            return false;
+        }
+    }
+    int64_t offset_secs = 0;
+    if (p < end && *p == 'Z') {
+        ++p;
+    } else if (p < end && (*p == '+' || *p == '-')) {
+        int sign = *p++ == '-' ? -1 : 1;
+        unsigned oh, om;
+        if (!parseCsvDigits(p, end, 2, oh) || p == end || *p++ != ':' || !parseCsvDigits(p, end, 2, om)
+                || oh > 23 || om > 59) {
+            return false;
+        }
+        offset_secs = sign * static_cast<int64_t>(oh * 3600 + om * 60);
+    } else {
+        return false;
+    }
+    if (p != end || mo < 1 || mo > 12 || d < 1 || h > 23 || mi > 59 || sec > 59) {
+        return false;
+    }
+    // the last day of the month: the day after it is the first day of the next month
+    unsigned next_m = mo == 12 ? 1 : mo + 1;
+    int64_t next_y = mo == 12 ? y + 1 : y;
+    int64_t days = csvDaysFromCivil(y, mo, 1);
+    if (d > static_cast<uint64_t>(csvDaysFromCivil(next_y, next_m, 1) - days)) {
+        return false;
+    }
+    days += d - 1;
+    // the microseconds of the time of day after the offset, from -1 to 2 days
+    int64_t time_micros = (static_cast<int64_t>(h) * 3600 + mi * 60 + sec - offset_secs) * 1000000 + us;
+    // a date before the epoch is counted from the end of its day, so that a date of the last day of the range does
+    // not overflow before its time is added
+    if (days < 0) {
+        ++days;
+        time_micros -= MicrosPerDay;
+    }
+    int64_t micros;
+    if (__builtin_mul_overflow(days, MicrosPerDay, &micros) || __builtin_add_overflow(micros, time_micros, &micros)) {
+        return false;
+    }
+    out = micros;
+    return true;
+}
+
+//! Parses a duration in seconds, as writeCSV() writes it: \c [-]PT<seconds>[.ffffff]S (qore#8502)
+static bool tryParseCsvDuration(const std::string& s, int64_t& out) {
+    const char* p = s.c_str();
+    const char* end = p + s.size();
+    bool negative = false;
+    if (p < end && *p == '-') {
+        negative = true;
+        ++p;
+    }
+    if (end - p < 3 || p[0] != 'P' || p[1] != 'T') {
+        return false;
+    }
+    p += 2;
+    uint64_t secs = 0;
+    unsigned digits = 0;
+    while (p < end && *p >= '0' && *p <= '9') {
+        if (__builtin_mul_overflow(secs, 10u, &secs) || __builtin_add_overflow(secs, static_cast<unsigned>(*p - '0'),
+                &secs)) {
+            return false;
+        }
+        ++digits;
+        ++p;
+    }
+    if (!digits) {
+        return false;
+    }
+    int64_t us = 0;
+    if (p < end && *p == '.') {
+        ++p;
+        if (!parseCsvFraction(p, end, us)) {
+            return false;
+        }
+    }
+    if (p == end || *p++ != 'S' || p != end) {
+        return false;
+    }
+    // the magnitude must fit in an int64, including the most negative value
+    uint64_t magnitude;
+    if (__builtin_mul_overflow(secs, UINT64_C(1000000), &magnitude)
+            || __builtin_add_overflow(magnitude, static_cast<uint64_t>(us), &magnitude)
+            || magnitude > (negative ? UINT64_C(9223372036854775808) : static_cast<uint64_t>(INT64_MAX))) {
+        return false;
+    }
+    out = negative ? static_cast<int64_t>(0 - magnitude) : static_cast<int64_t>(magnitude);
+    return true;
+}
+
 //! Parse a single CSV line into fields, handling quoted fields
 static std::vector<std::string> parseCsvLine(const std::string& line, char sep,
         char quote) {
@@ -194,9 +446,15 @@ static bool tryParseFloat(const std::string& s, double& out) {
         return false;
     }
     // the sign of a NaN is kept, as writeCSV() writes it ("-nan"): the strtod() of musl returns a NaN without its
-    // sign, while that of glibc and macOS keep it (qore#8491)
-    if (std::isnan(val) && s[0] == '-') {
-        val = std::copysign(val, -1.0);
+    // sign, while that of glibc and macOS keep it (qore#8491); the sign follows the whitespace that strtod() skips,
+    // the characters for which isspace() is true in the C locale
+    if (std::isnan(val)) {
+        size_t i = s.find_first_not_of(" \t\n\v\f\r");
+        // strtod() read a number, so a character that is not whitespace precedes the end
+        assert(i != std::string::npos);
+        if (s[i] == '-') {
+            val = std::copysign(val, -1.0);
+        }
     }
     out = val;
     return true;
@@ -216,11 +474,24 @@ static bool isNullString(const std::string& s, const std::string& null_string) {
     return false;
 }
 
+//! The type of a column of a CSV file, as inferred from a sample of its fields
+struct CsvColumnType {
+    ColumnType type;
+    //! true for a date column of durations
+    bool duration = false;
+};
+
 //! Infer column type from a sample of string values
-static ColumnType inferCsvColumnType(const std::vector<std::string>& values,
+/** A column of integers is an int column, of integers and floats a float column, of the ISO-8601 dates that
+    writeCSV() writes a date column, of the ISO-8601 durations in seconds that it writes a date column of durations
+    (qore#8502), and any other column is a string column; null values are left out.
+*/
+static CsvColumnType inferCsvColumnType(const std::vector<std::string>& values,
         const std::string& null_string) {
     bool all_int = true;
     bool all_float = true;
+    bool all_date = true;
+    bool all_duration = true;
     bool has_non_null = false;
 
     for (const auto& v : values) {
@@ -230,29 +501,41 @@ static ColumnType inferCsvColumnType(const std::vector<std::string>& values,
         has_non_null = true;
 
         int64_t ival;
-        if (!tryParseInt(v, ival)) {
+        if (all_int && !tryParseInt(v, ival)) {
             all_int = false;
         }
         double fval;
-        if (!tryParseFloat(v, fval)) {
+        if (all_float && !tryParseFloat(v, fval)) {
             all_float = false;
         }
+        if (all_date && !tryParseCsvDate(v, ival)) {
+            all_date = false;
+        }
+        if (all_duration && !tryParseCsvDuration(v, ival)) {
+            all_duration = false;
+        }
 
-        if (!all_int && !all_float) {
-            return ColumnType::STRING;
+        if (!all_int && !all_float && !all_date && !all_duration) {
+            return {ColumnType::STRING};
         }
     }
 
     if (!has_non_null) {
-        return ColumnType::FLOAT64;  // all null → default to float
+        return {ColumnType::FLOAT64};  // all null → default to float
     }
     if (all_int) {
-        return ColumnType::INT64;
+        return {ColumnType::INT64};
     }
     if (all_float) {
-        return ColumnType::FLOAT64;
+        return {ColumnType::FLOAT64};
     }
-    return ColumnType::STRING;
+    if (all_date) {
+        return {ColumnType::DATE};
+    }
+    if (all_duration) {
+        return {ColumnType::DATE, true};
+    }
+    return {ColumnType::STRING};
 }
 
 // Ensure Eigen VectorXd has capacity for at least n elements (doubling strategy)
@@ -293,6 +576,9 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
             case ColumnType::BOOL:
                 cd.bool_data.push_back(0);
                 break;
+            case ColumnType::DATE:
+                cd.date_data.push_back(0);
+                break;
             default:
                 break;
         }
@@ -320,6 +606,16 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
             cd.bool_data.push_back(
                 (field == "true" || field == "True" || field == "1") ? 1 : 0);
             break;
+        case ColumnType::DATE: {
+            // a field after the sample that is not a date (or duration) of the column is null
+            int64_t val = 0;
+            if (!(cd.isDuration() ? tryParseCsvDuration(field, val) : tryParseCsvDate(field, val))) {
+                cd.null_mask[idx] = 1;
+                val = 0;
+            }
+            cd.date_data.push_back(val);
+            break;
+        }
         default:
             break;
     }
@@ -447,7 +743,7 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     }
 
     // Infer types from sample (transposed per-column view)
-    std::vector<ColumnType> types(num_cols);
+    std::vector<CsvColumnType> types(num_cols);
     for (size_t c = 0; c < num_cols; ++c) {
         std::vector<std::string> sample_col;
         sample_col.reserve(sample_rows.size());
@@ -461,10 +757,13 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     auto* df = new QoreDataFrame();
     for (size_t c = 0; c < num_cols; ++c) {
         auto cd = std::make_shared<ColumnData>();
-        cd->type = types[c];
+        cd->type = types[c].type;
         cd->n_rows = 0;
+        if (types[c].duration) {
+            dataFrameSetDurationSchema(*cd);
+        }
         // Reserve for sample rows; columns grow dynamically after
-        switch (types[c]) {
+        switch (types[c].type) {
             case ColumnType::INT64:
                 cd->int_data.reserve(sample_rows.size());
                 break;
@@ -473,6 +772,9 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
                 break;
             case ColumnType::BOOL:
                 cd->bool_data.reserve(sample_rows.size());
+                break;
+            case ColumnType::DATE:
+                cd->date_data.reserve(sample_rows.size());
                 break;
             default:
                 break;
@@ -562,6 +864,133 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     return df;
 }
 
+//! Writes the text of a string field, which is in the default encoding, quoted if it must be
+/** @param only_field true if the field is the only field of its row: an empty field is then quoted, as readCSV()
+    skips an empty line (qore#8491)
+*/
+static void writeCsvText(std::ofstream& file, const std::string& s, char sep, bool only_field) {
+    if (s.find(sep) != std::string::npos
+            || s.find('"') != std::string::npos
+            || s.find('\n') != std::string::npos) {
+        file << '"';
+        for (char ch : s) {
+            if (ch == '"') {
+                file << "\"\"";
+            } else {
+                file << ch;
+            }
+        }
+        file << '"';
+    } else if (s.empty() && only_field) {
+        file << "\"\"";
+    } else {
+        file << s;
+    }
+}
+
+//! Writes the text of a UTF-8 string in the default encoding of the CSV file
+/** @return 0 for success, -1 if a DATAFRAME-ENCODING-ERROR exception was raised
+*/
+static int writeCsvUtf8Text(std::ofstream& file, const std::string& utf8, char sep, bool only_field,
+        ExceptionSink* xsink) {
+    if (QCS_DEFAULT == QCS_UTF8) {
+        writeCsvText(file, utf8, sep, only_field);
+        return 0;
+    }
+    std::string converted;
+    if (dataFrameConvertFromUtf8(utf8, QCS_DEFAULT, converted, xsink)) {
+        return -1;
+    }
+    writeCsvText(file, converted, sep, only_field);
+    return 0;
+}
+
+//! Checks that a value of a column that holds any value can be written to a CSV file (qore#8501)
+/** Called for every value before the file is opened, so that a value that cannot be written leaves a file that exists
+    at the path as it was and creates no file.
+
+    @return 0 if the value can be written, -1 if a DATAFRAME-IO-ERROR exception was raised for a value of a type that
+    cannot be written (a binary, a list, a hash, an object, ...) or a DATAFRAME-DATE-RANGE-ERROR exception for a date
+    outside the range of a date cell
+*/
+static int checkCsvAutoValue(QoreValue v, const std::string& col, ExceptionSink* xsink) {
+    switch (v.getType()) {
+        case NT_NOTHING:
+        case NT_NULL:
+        case NT_INT:
+        case NT_FLOAT:
+        case NT_BOOLEAN:
+        case NT_STRING:
+        case NT_CHAR:
+        case NT_NUMBER:
+            return 0;
+        case NT_DATE: {
+            int64_t micros;
+            return dataFrameDateMicros(v.get<const DateTimeNode>(), micros, xsink);
+        }
+        default:
+            break;
+    }
+    xsink->raiseException("DATAFRAME-IO-ERROR", "column '%s' has a value of type '%s', which cannot be written to a "
+        "CSV file", col.c_str(), v.getFullTypeName());
+    return -1;
+}
+
+//! Writes a value of a column that holds any value (qore#8501)
+/** An integer, a float, a boolean, an absolute date, a duration and a string are written as the cells of a column of
+    their type are written, a character as a string, an arbitrary-precision number with all its digits, and a null
+    value as an empty field.  checkCsvAutoValue() has checked the value before the file was opened.
+
+    @return 0 for success, -1 if an exception was raised
+*/
+static int writeCsvAutoValue(std::ofstream& file, QoreValue v, char sep, bool only_field, const std::string& col,
+        ExceptionSink* xsink) {
+    switch (v.getType()) {
+        case NT_NOTHING:
+        case NT_NULL:
+            if (only_field) {
+                file << "\"\"";
+            }
+            return 0;
+        case NT_INT:
+            file << v.getAsBigInt();
+            return 0;
+        case NT_FLOAT: {
+            char buf[CsvFloatBufSize];
+            file.write(buf, formatCsvFloat(buf, v.getAsFloat()));
+            return 0;
+        }
+        case NT_BOOLEAN:
+            file << (v.getAsBool() ? "true" : "false");
+            return 0;
+        case NT_DATE: {
+            const DateTimeNode* dt = v.get<const DateTimeNode>();
+            int64_t micros;
+            if (dataFrameDateMicros(dt, micros, xsink)) {
+                return -1;
+            }
+            writeCsvDate(file, micros, dt->isRelative());
+            return 0;
+        }
+        case NT_STRING:
+        case NT_CHAR:
+        case NT_NUMBER: {
+            std::string utf8;
+            if (dataFrameUtf8String(v, utf8, xsink)) {
+                return -1;
+            }
+            return writeCsvUtf8Text(file, utf8, sep, only_field, xsink);
+        }
+        default:
+            break;
+    }
+    // checkCsvAutoValue() raises the exception for such a value before the file is opened
+    assert(false);
+    xsink->raiseException("DATAFRAME-IO-ERROR", "column '%s' has a value of type '%s', which cannot be written to a "
+        "CSV file", col.c_str(), v.getFullTypeName());
+    return -1;
+}
+
 void QoreDataFrame::writeCSV(const std::string& path,
         const QoreHashNode* options, ExceptionSink* xsink) const {
     if (qore_check_cancel(xsink, "writing CSV file")) {
@@ -584,6 +1013,22 @@ void QoreDataFrame::writeCSV(const std::string& path,
         return;
     }
 
+    std::lock_guard<std::mutex> lk(mtx);
+
+    // the values of the columns that hold any value are checked before the file is opened, so that a value that
+    // cannot be written leaves a file that exists at the path as it was and creates no file (qore#8501)
+    for (const Column& col : columns) {
+        const ColumnData& cd = *col.data;
+        if (cd.type != ColumnType::AUTO) {
+            continue;
+        }
+        for (int64_t r = 0; r < n_rows; ++r) {
+            if (!cd.isNull(r) && checkCsvAutoValue(cd.auto_data[r], col.name, xsink)) {
+                return;
+            }
+        }
+    }
+
     std::ofstream file(path);
     // numbers are written in the classic locale: a global C++ locale that an embedding application or a module has
     // set with std::locale::global() must not change their decimal point or group their digits (qore#8471)
@@ -594,8 +1039,6 @@ void QoreDataFrame::writeCSV(const std::string& path,
         return;
     }
 
-    std::lock_guard<std::mutex> lk(mtx);
-
     // Write header
     for (size_t c = 0; c < columns.size(); ++c) {
         if (c > 0) {
@@ -604,6 +1047,9 @@ void QoreDataFrame::writeCSV(const std::string& path,
         file << columns[c].name;
     }
     file << "\n";
+
+    // an empty field that is the only field of its row is quoted, as readCSV() skips an empty line (qore#8491)
+    bool only_field = columns.size() == 1;
 
     // Write rows
     for (int64_t r = 0; r < n_rows; ++r) {
@@ -614,7 +1060,7 @@ void QoreDataFrame::writeCSV(const std::string& path,
             const ColumnData& cd = *columns[c].data;
             if (cd.isNull(r)) {
                 // empty for null; the only field of a row is quoted, as readCSV() skips an empty line (qore#8491)
-                if (columns.size() == 1) {
+                if (only_field) {
                     file << "\"\"";
                 }
                 continue;
@@ -628,51 +1074,31 @@ void QoreDataFrame::writeCSV(const std::string& path,
                     file.write(buf, formatCsvFloat(buf, cd.float_data(r)));
                     break;
                 }
-                case ColumnType::STRING: {
+                case ColumnType::STRING:
                     // a CSV file is in the default encoding, as are the column names in its header, and a string
                     // cell is in UTF-8
-                    const std::string* cell = &cd.str_data[r];
-                    std::string converted;
-                    if (QCS_DEFAULT != QCS_UTF8) {
-                        if (dataFrameConvertFromUtf8(*cell, QCS_DEFAULT, converted, xsink)) {
-                            // no partial file is left
-                            file.close();
-                            std::remove(path.c_str());
-                            return;
-                        }
-                        cell = &converted;
-                    }
-                    const std::string& s = *cell;
-                    if (s.find(sep) != std::string::npos
-                            || s.find('"') != std::string::npos
-                            || s.find('\n') != std::string::npos) {
-                        file << '"';
-                        for (char ch : s) {
-                            if (ch == '"') {
-                                file << "\"\"";
-                            } else {
-                                file << ch;
-                            }
-                        }
-                        file << '"';
-                    } else if (s.empty() && columns.size() == 1) {
-                        // readCSV() skips an empty line
-                        file << "\"\"";
-                    } else {
-                        file << s;
+                    if (writeCsvUtf8Text(file, cd.str_data[r], sep, only_field, xsink)) {
+                        // no partial file is left; the encoding of a string is not checked before the file is
+                        // opened, as that would convert every string twice
+                        file.close();
+                        std::remove(path.c_str());
+                        return;
                     }
                     break;
-                }
                 case ColumnType::BOOL:
                     file << (cd.bool_data[r] ? "true" : "false");
                     break;
-                case ColumnType::DATE:
-                    file << cd.date_data[r];
+                case ColumnType::DATE: {
+                    // ISO-8601, which readCSV() reads back as a date (qore#8502)
+                    writeCsvDate(file, cd.date_data[r], cd.isDuration());
                     break;
-                default:
-                    // a value of a column of another type is not written; readCSV() skips an empty line
-                    if (columns.size() == 1) {
-                        file << "\"\"";
+                }
+                case ColumnType::AUTO:
+                    if (writeCsvAutoValue(file, cd.auto_data[r], sep, only_field, columns[c].name, xsink)) {
+                        // no partial file is left (an encoding error)
+                        file.close();
+                        std::remove(path.c_str());
+                        return;
                     }
                     break;
             }

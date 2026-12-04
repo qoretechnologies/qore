@@ -159,6 +159,21 @@ class DataFrameCsvFloatPrecisionTest inherits QUnit::Test {
         assertEq(("float64", "string"), df.dtypes());
         assertEq((5e-324, -2.5e-320, 0.0), df.getColumn("f"));
         assertEq(("1e400", "1.5", "2.5"), df.getColumn("g"));
+
+        # the sign of a NaN after the whitespace that strtod() skips is kept with every C library
+        path = tmp.path + DirSep + "space-nan.csv";
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write("f,g\n -nan,1.0\n\t-nan,2.0\n  nan,3.0\n");
+        f.close();
+        df = DataFrame::DataFrame::readCSV(path);
+        assertEq(("float64", "float64"), df.dtypes());
+        l = df.getColumn("f");
+        assertEq(3, l.size());
+        assertTrue(l[0] != l[0], "\" -nan\" is read as NaN");
+        assertTrue(string(l[0]).substr(0, 1) == "-", "\" -nan\" is read back with its sign bit");
+        assertTrue(string(l[1]).substr(0, 1) == "-", "\"\\t-nan\" is read back with its sign bit");
+        assertTrue(l[2] != l[2], "\"  nan\" is read as NaN");
+        assertFalse(string(l[2]).substr(0, 1) == "-", "\"  nan\" is read back without its sign bit");
     }
 
     randomTest() {
