@@ -40,6 +40,7 @@ class QccTestLibqoreTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("QccTestLibqoreTest", "1.0", \ARGV) {
         addTestCase("a build without qcc: no qcc from the PATH", \noQccBuildTest());
+        addTestCase("the constant ownership suite skips a build without qcc", \ownershipSuiteWithoutQccTest());
         addTestCase("a program compiled by the build's qcc loads the build's libqore", \buildQccTest());
         set_return_value(main());
     }
@@ -192,6 +193,33 @@ class QccTestLibqoreTest inherits QUnit::Test {
                 sprintf("a program compiled by the qcc that a build without qcc is given (%s)", given));
         }
         assertEq("<none>", given, "the qcc given to the tests of a build without qcc");
+    }
+
+    #! exercises the suite's own compiler selection with an executable PATH decoy
+    ownershipSuiteWithoutQccTest() {
+        string interpreter = TestInterpreter::qore_interpreter();
+        TmpDir fixture("qore-ownership-no-qcc-");
+        string tree = fixture.path + "/build";
+        string bin = fixture.path + "/bin";
+        mkdir(tree);
+        mkdir(bin);
+        symlink(interpreter, tree + "/qore");
+        File f();
+        f.open2(tree + "/CMakeCache.txt", O_WRONLY | O_CREAT | O_TRUNC);
+        f.close();
+        string marker = fixture.path + "/called";
+        f.open2(bin + "/qcc", O_WRONLY | O_CREAT | O_TRUNC);
+        f.write("#!/bin/sh\n: > " + shellQuote(marker) + "\nexit 86\n");
+        f.close();
+        chmod(bin + "/qcc", 0755);
+
+        hash<auto> r = run(sprintf("env -u QCC -u QCC_BIN -u QORE_QCC -u QORE_QCC_EXECUTABLE -u QORE_BIN "
+            "-u QORE_EXECUTABLE -u QUNIT_INCLUDE -u QUNIT_EXCLUDE PATH=%s QORE_BINARY=%s QORE_LIBDIR=%s %s %s -v",
+            shellQuote(bin + ":" + ENV.PATH), shellQuote(tree + "/qore"), shellQuote(tree), shellQuote(interpreter),
+            shellQuote(get_script_dir() + "/AOTAliasedConstantPathOwnership.qtest")));
+        assertFalse(is_file(marker), "the suite did not invoke the qcc on PATH");
+        assertEq(0, r.status, r.out);
+        assertRegex("qcc is unavailable for the selected interpreter", r.out);
     }
 
     #! a program compiled by the build's qcc loads the build's libqore, also with the decoy on the fallback path
