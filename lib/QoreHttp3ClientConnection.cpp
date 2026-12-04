@@ -621,8 +621,7 @@ void Http3ClientConnection::sendStreamDataWaitingForDrain(int64_t stream_id, con
         int64_t acked_before = qore_socket_object_quic_client_stream_acked(sock_priv, stream_id, xsink);
         // 0: drained, 1: timed out, -1: the stream has no data staged any more (sent, or the stream or the
         // connection ended: a reset or the close of the connection ends the wait at once); the send is made again in
-        // each case, and reports a stream or a connection that ended (a send on a closed connection whose stream's
-        // data record outlived the close over its limit raises QUIC-STREAM-CLOSED: qore#8432)
+        // each case, and reports a stream or a connection that ended
 #ifdef DEBUG
         qore_dbg_http_hold(QoreDbgHttpHoldPoint::SendDrainWait, this);
 #endif
