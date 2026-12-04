@@ -264,10 +264,9 @@ public:
     DLLLOCAL void del(ExceptionSink* xsink) {
         // the records of the frames that were running when a debugger attached leave the thread's count (#6602)
         dbgDropAttachFrames(0);
-        // the watches of the thread's local variables end with its data (qore#5565)
-        if (dbg_data_watches.load(std::memory_order_relaxed)) {
-            dbgDropDataWatches();
-        }
+        // the watches of the thread's local variables end with its data, and the watches of thread_local variables
+        // drop its snapshots (qore#5565)
+        dbgDropDataWatches();
         lvstack.del(xsink);
         cvstack.del(xsink);
         delete this;
@@ -479,7 +478,8 @@ private:
     */
     DLLLOCAL void dbgDataBreakpointsResync(ExceptionSink* xsink);
 
-    //! ends the data breakpoints of the thread's local variables when its data is deleted (qore#5565)
+    //! ends the data breakpoints of the thread's local variables when its data is deleted, and drops its snapshots of
+    //! the values of the thread_local variables that the Program watches (qore#5565)
     DLLLOCAL void dbgDropDataWatches();
 
     //! tells the debugger that data breakpoints of the thread's local variables ended with the scope of their

@@ -114,6 +114,11 @@ union qore_gvar_ref_u {
 */
 DLLLOCAL void get_thread_local_lvalue(uint64_t serial, const QoreProgram* pgm, qore_program_id_t pgm_id,
         QoreLValue<qore_gvar_ref_u>*& lvar, bool& is_new);
+//! Returns the current thread's value of the thread_local variable with the given serial (Var::tl_serial), or
+//! nullptr if the thread has none; never creates one (qore#5565)
+/** A thread that has no value of the variable reads it as no value, which is the value that it would get
+*/
+DLLLOCAL const QoreLValue<qore_gvar_ref_u>* find_thread_local_lvalue(uint64_t serial);
 //! Returns the Program owning a thread_local variable created now, which is the current Program, and its ID
 DLLLOCAL const QoreProgram* qore_get_thread_local_var_owner(qore_program_id_t& pgm_id);
 
@@ -289,7 +294,9 @@ private:
         after the call, so a write of a variable that is not watched runs the same instructions.  The flags are not
         atomic, as the finalized flag was not: the writes of a variable that is not thread_local test them with the
         variable's lock held, and the flags of such a variable are changed with its write lock held; a thread_local
-        variable is never watched, and its finalized flag is set as before.
+        variable never gets VAR_WATCHED, as its writes take no lock: each thread compares its own value of a watched
+        thread_local variable at each of its debugger events instead (see evalThreadValueIfAny()), and its finalized
+        flag is set as before.
     */
     mutable uint8_t write_flags = 0;
     bool is_thread_local;               // is this a thread_local var?
@@ -557,6 +564,13 @@ public:
     DLLLOCAL void deref(ExceptionSink* xsink);
 
     DLLLOCAL QoreValue eval() const;
+
+    //! Returns the current thread's value of a thread_local variable that holds its value (not a reference to
+    //! another variable), as eval() does, without giving the thread a value of it if it has none (qore#5565)
+    /** Used by the data breakpoints of the debugger, which compare the value of each thread at its debugger events:
+        a thread that has no value of the variable reads no value, which is the value that it would get
+    */
+    DLLLOCAL QoreValue evalThreadValueIfAny() const;
 
     //! Returns true if a read through a reference to the variable can read it with referenceFastRead() (qore#8263)
     /** The variable is neither imported from another Program (its value is then that of the other Program's

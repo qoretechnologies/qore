@@ -5750,7 +5750,12 @@ void ThreadLocalProgramData::dbgDataBreakpointsResync(ExceptionSink* xsink) {
 }
 
 void ThreadLocalProgramData::dbgDropDataWatches() {
-    pgm->priv->data_watches.dropThread(this);
+    QoreDataWatchRegistry& dw = pgm->priv->data_watches;
+    // the watches of thread_local variables can have a snapshot of the thread's values: an entry of a watch is added
+    // by the thread only, after the watch was counted under the registry's lock
+    if (dbg_data_watches.load(std::memory_order_relaxed) || dw.hasThreadLocalWatches()) {
+        dw.dropThread(this);
+    }
 }
 
 void ThreadLocalProgramData::dbgDataBreakpointsExpired(const std::vector<unsigned>& ids) {

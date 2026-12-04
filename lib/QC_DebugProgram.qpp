@@ -84,7 +84,7 @@ const DebugDontAttach = DBG_RS_DONT_ATTACH;
     @since %Qore 3.0
 */
 hashdecl DataBreakpointTarget {
-    //! the name of the variable: a global variable, with an optional namespace path, or, with @ref frame, a local or closure-bound variable (also \c self)
+    //! the name of the variable: a global or \c thread_local variable, with an optional namespace path, or, with @ref frame, a local or closure-bound variable (also \c self)
     string var;
     //! the path of the element of the value that is watched: hash keys (strings), list indices (integers >= 0) and members of objects (strings); a path that reaches no element (as an index after the end of a list, or a key of a value that is not a hash) gives no value; a path through an object watches the member of the innermost object on it
     *list<auto> path;
@@ -130,15 +130,17 @@ hashdecl DataBreakpointInfo {
     bool enabled;
     //! @ref False when the data breakpoint has ended (see @ref end_reason): it never stops again and cannot be enabled
     bool active;
-    //! the thread of a local or closure-bound variable; no value for a global variable or a member of an object
+    //! the thread of a local or closure-bound variable, or, for a \c thread_local variable, the thread of @ref last_value; no value for a global variable or a member of an object
     *int tid;
-    //! what is watched: \c "global" (a global variable), \c "local" (a local variable), \c "closure" (a closure-bound variable) or \c "member" (a member of an object, given by a path through the object)
+    //! what is watched: \c "global" (a global variable), \c "local" (a local variable), \c "closure" (a closure-bound variable), \c "member" (a member of an object, given by a path through the object) or \c "thread_local" (the value of each thread of a \c thread_local variable)
     string kind;
+    //! for a \c thread_local variable: the number of the threads that have a snapshot of their values, which they compare at their debugger events; a thread drops its snapshot when it ends
+    *int threads;
     //! the number of elements and keys in all (counted recursively) of the value at the last comparison
     int elements;
     //! why the data breakpoint ended: \c "scope" (the frame or block of its local variable ended), \c "object" (the object of its member was deleted), \c "closure" (no code holds its closure-bound variable any more) or \c "size" (its value got more elements than it allows); no value while it is active
     *string end_reason;
-    //! the value at the last comparison (a copy, in which an object is a weak reference); also for a data breakpoint that ended, as the last change of a local variable before its scope ends is not seen
+    //! the value at the last comparison (a copy, in which an object is a weak reference); also for a data breakpoint that ended, as the last change of a local variable before its scope ends is not seen; for a \c thread_local variable, the last snapshot taken in any thread, the thread @ref tid
     auto last_value;
 }
 
@@ -484,7 +486,9 @@ nothing DebugProgram::onDataBreakpointForeignChange(ProgramControl[QoreProgram] 
     from one, as with @ref Qore::get_local_vars() "get_local_vars()"; the data breakpoint of a local variable ends
     when the frame of the variable ends, that of a closure-bound variable when no code holds the variable any more.
     A path through an object watches the member of the innermost object on it, which is kept with a weak reference:
-    the data breakpoint ends when the object is deleted.
+    the data breakpoint ends when the object is deleted.  A \c thread_local variable is watched in every thread of
+    the program, each with a snapshot of its own value; a thread that changes its value stops (see
+    @ref debugging_data_breakpoints).
 
     @param program the program being debugged
     @param target the variable and the element of its value to watch
@@ -492,8 +496,7 @@ nothing DebugProgram::onDataBreakpointForeignChange(ProgramControl[QoreProgram] 
     @return the ID of the data breakpoint; the IDs of breakpoints and data breakpoints are unique among both
 
     @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger; the access type is not
-    \c "write"; the variable does not exist, is a \c thread_local variable or a variable whose value is withheld
-    from the debugger; the frame does not exist or is not a frame of the program; an element of the path is not a
+    \c "write"; the variable does not exist or is a variable whose value is withheld from the debugger; the frame does not exist or is not a frame of the program; an element of the path is not a
     string or an integer >= 0; a member on the path is held in external storage or is a \c private:internal member;
     \c max_elements is not from 1 to 100000; the value has more elements and keys in all than
     \c max_elements (100000 by default)
@@ -532,7 +535,8 @@ int DebugProgram::addDataBreakpoint(ProgramControl[QoreProgram] program, hash<Da
     @param target the variable and the element of its value to watch
 
     @return the data breakpoint as it would be added, with \c id 0: its \c kind, the number of \c elements of its
-    value and its value in \c last_value
+    value and its value in \c last_value (for a \c thread_local variable, the value of the current thread if it runs
+    the code of the program, with its \c tid, and no value otherwise)
 
     @throw DATA-BREAKPOINT-ERROR the data breakpoint cannot be added; see
     @ref Qore::DebugProgram::addDataBreakpoint() "addDataBreakpoint()"

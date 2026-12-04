@@ -754,6 +754,31 @@ QoreValue Var::eval() const {
     return val.getReferencedValue();
 }
 
+QoreValue Var::evalThreadValueIfAny() const {
+    assert(is_thread_local);
+    assert(!is_ref);
+    const QoreLValue<qore_gvar_ref_u>* lvar = find_thread_local_lvalue(tl_serial);
+    if (!lvar) {
+        return QoreValue();
+    }
+    // as eval()
+    switch (lvar->getType()) {
+        case NT_WEAKREF: {
+            QoreObject* o = static_cast<WeakReferenceNode*>(lvar->v.n)->get();
+            // Return NOTHING if the target object has been deleted
+            if (!o->isValid()) {
+                return QoreValue();
+            }
+            return o->refSelf();
+        }
+        case NT_WEAKREF_HASH:
+            return static_cast<WeakHashReferenceNode*>(lvar->v.n)->lock();
+        case NT_WEAKREF_LIST:
+            return static_cast<WeakListReferenceNode*>(lvar->v.n)->lock();
+    }
+    return lvar->getReferencedValue();
+}
+
 bool Var::referenceFastRead(QoreValue& rv) const {
     assert(referenceFastReadable());
     QoreAutoVarRWReadLocker al(rwl);
