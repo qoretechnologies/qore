@@ -857,6 +857,9 @@ static QoreProgram* qore_check_pgm_context(QoreProgram* pgm) {
 #ifdef DEBUG
 std::atomic<qore_class_private::dbg_source_program_taken_t> qore_class_private::dbg_source_program_taken{nullptr};
 std::atomic<bool> qore_dbg_keep_pending_entry{false};
+// makes the next call that the IR interpreter would run inline decline before it enters the method's Program, as when
+// the method's native code appears meanwhile (see dbg_decline_next_ir_inline_method_call(), qore#8395)
+std::atomic<bool> qore_dbg_ir_inline_method_decline{false};
 #endif
 
 //! Returns the Program that a method of the class runs in; \a holder keeps the source Program for the call
@@ -11285,6 +11288,20 @@ static QORE_INTERN_NOINLINE QoreValue qore_eval_missing_method(const qore_class_
 }
 
 template <bool Lexical>
+QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalFoundMethod(LexicalSemanticPolicy policy, QoreObject* self,
+        const QoreMethod& w, const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc,
+        ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation,
+        QoreProgram* pgm_ctx) const {
+    // a static method called through the object checks it after the arguments (issue #6056)
+    if (qore_method_private::get(w)->static_flag) {
+        return qore_method_private::evalStaticOnObject<Lexical>(policy, w, xsink, rc, self, args, class_ctx,
+            pgm_ctx, explicit_type_param_instantiation);
+    }
+    return qore_method_private::evalWithPolicy<Lexical>(policy, w, xsink, rc, self, args, class_ctx, pgm_ctx, nullptr,
+        explicit_type_param_instantiation);
+}
+
+template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSemanticPolicy policy, QoreObject* self, const char* nme, const QoreListNode* args,
         const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation, QoreProgram* pgm_ctx) const {
@@ -11320,16 +11337,32 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSe
     }
 
     if (w) {
-        // a static method called through the object checks it after the arguments (issue #6056)
-        if (qore_method_private::get(*w)->static_flag) {
-            return qore_method_private::evalStaticOnObject<Lexical>(policy, *w, xsink, rc, self, args, class_ctx,
-                pgm_ctx, explicit_type_param_instantiation);
-        }
-        return qore_method_private::evalWithPolicy<Lexical>(policy, *w, xsink, rc, self, args, class_ctx, pgm_ctx, nullptr,
-            explicit_type_param_instantiation);
+        return evalFoundMethod<Lexical>(policy, self, *w, args, class_ctx, rc, xsink,
+            explicit_type_param_instantiation, pgm_ctx);
     }
 
     return qore_eval_missing_method<Lexical>(*this, policy, self, nme, args, class_ctx, rc, xsink);
+}
+
+QoreValue qore_class_private::evalResolvedMethod(QoreObject* self, const char* nme, const QoreMethod& w,
+        QoreMethodDispatchEntry& entry, const QoreListNode* args, const qore_class_private* class_ctx,
+        RuntimeConfig& rc, ExceptionSink* xsink) const {
+    if (qore_object_private::get(*self)->status == OS_DELETED) {
+        entry.release();
+        return evalMethod(self, nme, args, class_ctx, rc, xsink);
+    }
+    return evalFoundMethod<false>({}, self, w, args, class_ctx, rc, xsink, nullptr, nullptr);
+}
+
+QoreValue qore_class_private::evalResolvedMethodGivenArgs(QoreObject* self, const char* nme, const QoreMethod& w,
+        QoreMethodDispatchEntry& entry, QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc,
+        ExceptionSink* xsink) const {
+    if (qore_object_private::get(*self)->status == OS_DELETED) {
+        entry.release();
+        return evalMethodGivenArgs(self, nme, args, class_ctx, rc, xsink, nullptr);
+    }
+    // as evalMethodGivenArgs() calls the method it finds
+    return qore_method_private::evalGivenArgs(w, xsink, rc, self, args, class_ctx, nullptr);
 }
 
 QoreValue qore_class_private::evalMethod(QoreObject* self, const char* nme, const QoreListNode* args,
