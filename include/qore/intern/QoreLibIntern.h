@@ -2022,6 +2022,10 @@ DLLLOCAL extern std::atomic<uint64_t> qore_env_lookup_count;
 //! qore_object_private::getReferencedPrivateData() and tryGetReferencedPrivateData()), for tests
 //! (dbg_object_raised_private_data_lookups(); qore#8116)
 DLLLOCAL extern std::atomic<uint64_t> qore_raised_private_data_lookup_count;
+
+//! the number of exceptions that escaped a variant callable check (QoreClass::setVariantCallableCheck()) and that the
+//! variant search caught, for tests (dbg_variant_callable_check_exceptions(); qore#8463)
+DLLLOCAL extern std::atomic<uint64_t> qore_variant_callable_check_exception_count;
 #endif
 
 //! the number of resolutions of the type of an AOT instanceof (qore_rt_instanceof_by_type_path()), for tests

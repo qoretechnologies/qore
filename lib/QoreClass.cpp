@@ -16979,11 +16979,33 @@ const qore_class_private* MethodVariantBase::getClassPriv() const {
     return qore_class_private::get(*(qmethod->getClass()));
 }
 
+#ifdef DEBUG
+std::atomic<uint64_t> qore_variant_callable_check_exception_count{0};
+
+//! counts an exception that escaped a variant callable check, and reports the first one of the process (qore#8463)
+/** @param qmethod the method of the variant that was checked
+    @param what the message of the exception, or a description of it
+*/
+static void qore_variant_callable_check_raised(const QoreMethod* qmethod, const char* what) noexcept {
+    if (qore_variant_callable_check_exception_count.fetch_add(1, std::memory_order_relaxed)) {
+        return;
+    }
+    // the report allocates: no exception (std::bad_alloc) may leave the variant search
+    try {
+        printd(0, "%s::%s(): an exception escaped the variant callable check of the class (%s); the variant is taken "
+            "as one that cannot be called now (only the first such exception of the process is reported)\n",
+            qmethod->getClass()->getName(), qmethod->getName(), what);
+    } catch (...) {
+    }
+}
+#endif
+
 //! calls the check that the class registered with QoreClass::setVariantCallableCheck(), if any (qore#8285)
 /** the check's type has no exception specification, so that the public header is the same for every C++ standard
     (qore#8463); an exception that escapes the check is caught here, and the variant is then taken as one that cannot
     be called now (fails closed: the search takes another variant, or calls this one so that its module raises its
-    own error), as no exception can propagate from a variant search
+    own error), as no exception can propagate from a variant search.  Debug builds count these exceptions and report
+    the first one of the process, so that the author of a module sees that its check raises
 */
 static bool qore_external_variant_callable_now(const QoreMethod* qmethod, const void* ptr) noexcept {
     assert(qmethod);
@@ -16995,7 +17017,15 @@ static bool qore_external_variant_callable_now(const QoreMethod* qmethod, const 
     }
     try {
         return f(*qc, ptr);
+    } catch (const std::exception& e) {
+#ifdef DEBUG
+        qore_variant_callable_check_raised(qmethod, e.what());
+#endif
+        return false;
     } catch (...) {
+#ifdef DEBUG
+        qore_variant_callable_check_raised(qmethod, "not a std::exception");
+#endif
         return false;
     }
 }
