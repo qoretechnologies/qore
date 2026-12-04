@@ -8273,8 +8273,9 @@ static bool is_run_once_init_function(llvm::StringRef name) {
 
 //! The block where the edges into the exit that the block \a bb belongs to merge: the first block with other than one
 //! predecessor on the way back from \a bb (qore#8143)
-/** The way back is bounded: a chain of blocks with one predecessor each that does not end is a cycle, which no path
-    from the entry reaches.
+/** The way back is bounded (64 blocks), for a chain of blocks with one predecessor each that does not end, a cycle
+    that no path from the entry reaches; a longer chain gives the block where the bound stops, which is only an
+    estimate of the edges into the exit, as is the fan-in of 1 that it may give.
 */
 static const llvm::BasicBlock* exit_cleanup_merge_block(const llvm::BasicBlock* bb) {
     constexpr unsigned max_steps = 64;
@@ -24843,9 +24844,13 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // the calls that release the temporaries at the exits are replaced with inline sequences where that pays
     // (qore#7905), before the slots of the tables move to the cleanup frame
     inlineExitCleanupCalls(module, llvm_func);
-    // the PHI operands of the inline releases at the exits, for the JIT's size budget (qore#8143)
-    if (exit_phi_inputs) {
-        llvm_func->addFnAttr(ExitPhiInputsAttr, std::to_string(exit_phi_inputs));
+    // the PHI operands of the inline releases at the exits over the PHI operand budget of the exits, for the JIT's
+    // size budget (qore#8143)
+    {
+        const size_t phi_budget = getExitCleanupPhiInputBudget();
+        if (phi_budget && exit_phi_inputs > phi_budget) {
+            llvm_func->addFnAttr(ExitPhiInputsAttr, std::to_string(exit_phi_inputs - phi_budget));
+        }
     }
     // the releases of cleanup slots that cannot hold a value where they are made are removed, before the slots of the
     // tables move to the cleanup frame (qore#6392)

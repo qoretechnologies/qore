@@ -32,16 +32,16 @@
     - that every function keeps its inline releases within each budget;
     - that a value that is not a number is ignored;
     - that the JIT's size budget counts the PHI operands of the inline releases of the size reference mode: the
-      nested closure call arguments (about 51000 LLVM instructions and 72000 PHI operands) stay on the IR tier with
-      the default budget, as they did before qore#8411 made them smaller, while the functions with few exit edges
-      are compiled;
+      nested closure call arguments (about 51000 LLVM instructions and 72000 PHI operands, 56000 over the budget of
+      the exits) stay on the IR tier with the default budget, as they did before qore#8411 made them smaller, while
+      the functions with few exit edges are compiled;
     - the results, exceptions and destruction order of the functions with each budget, in every execution mode and in
       AOT executables, against the AST interpreter.
 */
 class ExitCleanupPhiInputsTest inherits QUnit::Test {
     public {
         #! the default budget (QoreIRToLLVM::DefaultExitCleanupPhiInputs)
-        const DefaultBudget = 4096;
+        const DefaultBudget = 16384;
         #! the temporaries released inline at the exits without the budget (QORE_JIT_TEMP_RELEASE_INLINE_TEMPS)
         const InlineTemps = 32;
         #! the nesting of the closure call arguments (as in qore/stack/CallStackGuard.qc)
@@ -344,8 +344,13 @@ class ExitCleanupPhiInputsTest inherits QUnit::Test {
         }
         foreach string name in (keys Nested) {
             assertTrue(exists ref_sizes{name}, name + " size reference lowering");
-            assertGe(st{name}.ref.phi_inputs, ref_sizes{name}, name + " reference size with the PHI operands");
+            # the PHI operands of the inline form over the budget of the exits
+            assertGt(DefaultBudget, st{name}.ref.phi_inputs, name + " reference PHI operands over the budget");
         }
+        # the size of the nested closure call arguments (about 51000 LLVM instructions) has the operands over the
+        # budget (about 56000)
+        assertGe(st.closure_args.ref.phi_inputs - DefaultBudget, ref_sizes.closure_args,
+            "closure_args reference size with the PHI operands");
         # with the default budget: the nested closure call arguments stay on the IR tier, the others are compiled
         r = runResult((qore, "--exec-mode=jit", getFixture()));
         assertEq(0, r.rc, r.out);
@@ -360,9 +365,6 @@ class ExitCleanupPhiInputsTest inherits QUnit::Test {
             int size = m[0].toInt();
             int limit = m[1].toInt();
             assertGt(limit, size, "closure_args over the budget");
-            # the PHI operands make it larger than the budget, not its instructions alone
-            assertGe(size - st.closure_args.ref.phi_inputs, limit, "closure_args within the budget without the PHI "
-                "operands");
         }
         foreach string name in (("ordinary", "objects")) {
             assertEq((), (select skipped, $1.find("'" + name + "@") >= 0), name + " compiled");

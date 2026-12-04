@@ -33,6 +33,7 @@
 #define _QORE_QOREIRTOLLVM_H
 
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -409,12 +410,14 @@ public:
     };
 
     //! The string attribute of a lowered function with the PHI operands that the inline releases at its exits make
-    //! (decimal), which the JIT's size budget adds to its instructions (qore#8143)
+    //! over getExitCleanupPhiInputBudget() (decimal), which the JIT's size budget adds to its instructions (qore#8143)
     /** A PHI is one instruction, but the PHI elimination and the register allocation of its operands grow with their
         number: the exit of a function with deeply nested calls is reached from each call that can raise an
         exception, and the temporaries, locals and iterators released inline there are merged with thousands of
-        operands each.  The attribute is set by the lowering of every function that has such releases, in the size
-        reference mode too, so the budget is checked on the operands of the inline form.
+        operands each.  The cost model of the budget was fitted on functions with up to about as many operands as
+        the budget of the exits, so the operands over it are added.  The attribute is set by the lowering of every
+        function that has more, in the size reference mode too, so the budget is checked on the operands of the
+        inline form; with no budget of the exits (0), none is.
     */
     static constexpr const char* ExitPhiInputsAttr = "qore-exit-phi-inputs";
 
@@ -1295,7 +1298,7 @@ private:
     //! every mode
     static size_t getExitCleanupInlineCap();
     //! The default of getExitCleanupPhiInputBudget()
-    static constexpr size_t DefaultExitCleanupPhiInputs = 4096;
+    static constexpr size_t DefaultExitCleanupPhiInputs = 16384;
     //! Returns the most PHI operands of the inline releases of the calls of a function that inlineExitCleanupCalls()
     //! puts in their place, each release weighted with the edges that merge at the exit of its call
     //! (QORE_JIT_EXIT_CLEANUP_PHI_INPUTS; DefaultExitCleanupPhiInputs by default; 0: no limit); not applied in the
