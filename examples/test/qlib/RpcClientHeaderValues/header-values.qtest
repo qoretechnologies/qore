@@ -62,18 +62,11 @@ class RpcClientHeaderValuesTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("RpcClientHeaderValuesTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + DirSep + "qcc") ? libqore_dir + DirSep + "qcc"
-                : dirname(qore_bin) + DirSep + "qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
         addTestCase("each execution mode, no native compilation in a timed request", \testExecModes());
         addTestCase("compiled program and modules", \testCompiled());
@@ -129,6 +122,7 @@ class RpcClientHeaderValuesTest inherits QUnit::Test {
     }
 
     testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-rpc-header-values-");
         string qlib = get_script_dir() + "/../../../../qlib";
         foreach string mod in (Modules) {
