@@ -18,6 +18,10 @@
     point of the C library's printf() and strtod() functions and of MPFR's formatting; the test sets a locale whose
     decimal point is a comma in its own process with the debug builtin dbg_set_numeric_locale() and checks that the
     text that the serializers write and the values that are read back are those of the C locale.
+
+    Without such a locale the test is skipped, unless QORE_TEST_REQUIRE_NUMERIC_LOCALE=1 is set, as the Ubuntu CI test
+    jobs set it (examples/test/docker_test/test-ubuntu.sh), which makes it fail instead; a C library that sets the
+    locales but does not use their decimal point (musl) skips it in any case.
 */
 class NumericLocaleSerializationTest inherits QUnit::Test {
     public {
@@ -40,6 +44,8 @@ class NumericLocaleSerializationTest inherits QUnit::Test {
         *string locale;
         #! why the test is skipped, if it is
         *string skip_reason;
+        #! why the test fails, if no locale with a decimal comma can be set where one is required (CI)
+        *string fail_reason;
     }
 
     constructor() : QUnit::Test("numeric locale serialization", "1.0") {
@@ -55,16 +61,32 @@ class NumericLocaleSerializationTest inherits QUnit::Test {
             skip_reason = "the library has no debug builtins (dbg_set_numeric_locale())";
             return;
         }
+        # set if the C library sets one of the locales: it then does not use their decimal point if none has a comma
+        bool set_any;
         foreach string name in (Locales) {
             *hash<auto> h = call_function("dbg_set_numeric_locale", name);
-            if (h && h.decimal_point == ",") {
+            if (!h) {
+                continue;
+            }
+            set_any = True;
+            if (h.decimal_point == ",") {
                 locale = h.locale;
                 break;
             }
         }
         call_function("dbg_set_numeric_locale", "C");
         if (!locale) {
-            skip_reason = "no locale with a decimal comma is installed";
+            if (set_any) {
+                # musl: the locales are set, but numbers are converted with '.' whatever the locale
+                skip_reason = "the C library does not use the decimal point of the numeric locale";
+            } else if (ENV.QORE_TEST_REQUIRE_NUMERIC_LOCALE) {
+                # the CI jobs require the locale, so that a pass means that the test ran
+                fail_reason = "no locale with a decimal comma is installed, and QORE_TEST_REQUIRE_NUMERIC_LOCALE is "
+                    "set: install one (ex: locale-gen de_DE.UTF-8)";
+            } else {
+                skip_reason = "no locale with a decimal comma is installed (QORE_TEST_REQUIRE_NUMERIC_LOCALE=1 "
+                    "fails the test instead)";
+            }
         }
     }
 
@@ -93,6 +115,9 @@ class NumericLocaleSerializationTest inherits QUnit::Test {
     }
 
     core() {
+        if (fail_reason) {
+            fail(fail_reason);
+        }
         if (skip_reason) {
             testSkip(skip_reason);
         }
@@ -132,6 +157,9 @@ class NumericLocaleSerializationTest inherits QUnit::Test {
     }
 
     serialization() {
+        if (fail_reason) {
+            fail(fail_reason);
+        }
         if (skip_reason) {
             testSkip(skip_reason);
         }
@@ -146,6 +174,9 @@ class NumericLocaleSerializationTest inherits QUnit::Test {
     }
 
     json() {
+        if (fail_reason) {
+            fail(fail_reason);
+        }
         if (skip_reason) {
             testSkip(skip_reason);
         }
@@ -185,6 +216,9 @@ class NumericLocaleSerializationTest inherits QUnit::Test {
     }
 
     yaml() {
+        if (fail_reason) {
+            fail(fail_reason);
+        }
         if (skip_reason) {
             testSkip(skip_reason);
         }

@@ -19,6 +19,10 @@
     loading process, so with a locale whose decimal point is a comma, which an embedding application or a native
     extension can set, the constant was wrong.  The test compiles a module in its own process with
     dbg_aot_compile_module() and loads it with load_module() in a locale with a decimal comma and in the C locale.
+
+    Without such a locale the test is skipped, unless QORE_TEST_REQUIRE_NUMERIC_LOCALE=1 is set, as the Ubuntu CI test
+    jobs set it (examples/test/docker_test/test-ubuntu.sh), which makes it fail instead; a C library that sets the
+    locales but does not use their decimal point (musl) skips it in any case.
 */
 class AOTFloatConstantLocaleTest inherits QUnit::Test {
     public {
@@ -84,6 +88,8 @@ public list<auto> sub run() {
         *string locale;
         #! why the test is skipped, if it is
         *string skip_reason;
+        #! why the test fails, if no locale with a decimal comma can be set where one is required (CI)
+        *string fail_reason;
     }
 
     constructor() : QUnit::Test("AOT float constants and the numeric locale", "1.0") {
@@ -97,16 +103,32 @@ public list<auto> sub run() {
             skip_reason = "the library has no debug builtins (dbg_set_numeric_locale(), dbg_aot_compile_module())";
             return;
         }
+        # set if the C library sets one of the locales: it then does not use their decimal point if none has a comma
+        bool set_any;
         foreach string name in (Locales) {
             *hash<auto> h = call_function("dbg_set_numeric_locale", name);
-            if (h && h.decimal_point == ",") {
+            if (!h) {
+                continue;
+            }
+            set_any = True;
+            if (h.decimal_point == ",") {
                 locale = h.locale;
                 break;
             }
         }
         call_function("dbg_set_numeric_locale", "C");
         if (!locale) {
-            skip_reason = "no locale with a decimal comma is installed";
+            if (set_any) {
+                # musl: the locales are set, but numbers are converted with '.' whatever the locale
+                skip_reason = "the C library does not use the decimal point of the numeric locale";
+            } else if (ENV.QORE_TEST_REQUIRE_NUMERIC_LOCALE) {
+                # the CI jobs require the locale, so that a pass means that the test ran
+                fail_reason = "no locale with a decimal comma is installed, and QORE_TEST_REQUIRE_NUMERIC_LOCALE is "
+                    "set: install one (ex: locale-gen de_DE.UTF-8)";
+            } else {
+                skip_reason = "no locale with a decimal comma is installed (QORE_TEST_REQUIRE_NUMERIC_LOCALE=1 "
+                    "fails the test instead)";
+            }
         }
     }
 
@@ -149,6 +171,9 @@ public list<auto> sub run() {
     }
 
     compiledWithComma() {
+        if (fail_reason) {
+            fail(fail_reason);
+        }
         if (skip_reason) {
             testSkip(skip_reason);
         }
@@ -158,6 +183,9 @@ public list<auto> sub run() {
     }
 
     loadedWithComma() {
+        if (fail_reason) {
+            fail(fail_reason);
+        }
         if (skip_reason) {
             testSkip(skip_reason);
         }
