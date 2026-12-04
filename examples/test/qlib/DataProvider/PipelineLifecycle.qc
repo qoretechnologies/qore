@@ -71,6 +71,7 @@ class PipelineLifecycleBase inherits QUnit::Test {
                 "processing: False\n"
                 "errors logged: 1 (callback error: True)\n",
             "flush-window": "run ended: processed 1 and 1\n",
+            "late-submit-window": "late-submit-window: the late submission was processed in 1 iteration\n",
             "hold-released": "run 0: processed 3 and 3; debug log called: True; destroyed: True\n"
                 "run 1: processed 3 and 3; debug log called: True; destroyed: True\n",
             "sync-iterator": "submitData(): records: [1, 2, 3] record_count: 3\n"
@@ -112,6 +113,8 @@ class PipelineLifecycleBase inherits QUnit::Test {
         addPartCase(4, "a run ends when it stops a queue whose thread has released the lock after its flush",
             \testFlushWindow());
         addPartCase(5, "records submitted while the run ends are processed", \testRace(), "late-submit");
+        addPartCase(5, "a record submitted to the full queue while the run ends is processed in the next run",
+            \testLateSubmitWindow());
         addPartCase(6, "records submitted while the run of a buffering pipeline ends are processed", \testRace(),
             "late-submit-buf");
 
@@ -136,6 +139,12 @@ class PipelineLifecycleBase inherits QUnit::Test {
     #! the end of the run stops queue 0 while its thread has released the lock after its flush (debug-only hooks)
     testFlushWindow() {
         runCase("flush-window");
+    }
+
+    #! qore#8488: a submission that waited for the full queue 0 while the run ended, and got the lock again only once
+    #! it had ended, was counted but not processed (debug-only hooks)
+    testLateSubmitWindow() {
+        runCase("late-submit-window");
     }
 
     #! qore#7793: a synchronous pipeline given an iterator hung in waitDone()
