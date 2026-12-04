@@ -115,7 +115,7 @@ class ListPushAllocFailureTest inherits QUnit::Test {
         if (!TestInterpreter::running_compiled()) {
             list<string> opts = TestInterpreter::interpreter_options(get_script_path());
             for (int i = 0; i < opts.size(); ++i) {
-                *string m = (opts[i] =~ x/^--exec-mode=(.+)$/)[0];
+                *string m = (opts[i] =~ x/^--exec-mode[=:](.+)$/)[0];
                 if (m) {
                     mode = m;
                 } else if (opts[i] == "--exec-mode" && i + 1 < opts.size()) {

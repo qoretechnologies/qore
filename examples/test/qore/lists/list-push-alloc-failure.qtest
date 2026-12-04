@@ -36,9 +36,11 @@ class ListPushAllocFailureModesTest inherits QUnit::Test {
 
     #! the sweeps refuse to run in an execution mode that runs native code, where they would end the process
     nativeRefused() {
-        # the last --exec-mode option is the mode
-        foreach string opt in ("--exec-mode=jit", "--exec-mode=tiered", "--exec-mode=ir --exec-mode=jit", "") {
-            # not run_command(): ExecModeHarness takes a command with one --exec-mode option at most
+        # the last --exec-mode option is the mode, and its value follows '=', ':' or comes as the next argument
+        foreach string opt in ("--exec-mode=jit", "--exec-mode=tiered", "--exec-mode=ir --exec-mode=jit",
+                "--exec-mode=ir --exec-mode:jit", "--exec-mode=ir --exec-mode jit", "") {
+            # not run_command(): ExecModeHarness takes a command with one --exec-mode option at most, and the
+            # refused runs compile nothing
             int rc;
             string out = backquote(sprintf("%s %s %s 2>&1", quote(TestInterpreter::qore_interpreter()), opt,
                 quote(sweep)), \rc);
