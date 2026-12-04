@@ -461,7 +461,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         was deleted, the pool canceled its task, or the target's dispatch context could not be saved.  The received
         frames, which run user code, are then dropped as ordinary work of the handler pool is (qore#8088), the claim
         is released, and a result handed over to the drainer finishes the operation, without processing frames: the
-        connection's end is signaled once.
+        connection's end is signaled once.  Without a result, the operation has not ended: as its frames were lost,
+        the connection is failed with close code 1011 (see @ref abortDrain()).
     */
     private handlerPoolDrain() {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -554,6 +555,13 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
     }
 
     #! Ends the work of a drainer whose task cannot run it (qore#7011): see @ref handlerPoolDrain()
+    /** The claim is released and the result and the handles handed over to it are taken before the frames are
+        dropped, so that they do not depend on the code that drops them.  With a result, the operation is finished;
+        without one, the operation has not ended, and its frames were lost: the connection is failed with close code
+        1011 (\c WSCC_InternalServerError, which also answers a close frame of the peer that was dropped), as a
+        connection of another protocol whose request cannot be dispatched is closed, and the connection is woken to
+        send the close frame.
+    */
     private abortDrain() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex dm_pin = dispatch_mutex;
@@ -561,17 +569,53 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         # the handles of the work of the module cleanup handed over to the claim (qore#7239), released last
         list<int> handed;
         on_exit map AsyncIoController::releaseModuleCleanupWork($1), handed;
+        # the connection to fail, if the operation has not ended
+        auto conn;
+        auto log_handler;
         {
             AutoLock al(dispatch_mutex);
-            dropReceivedFramesLocked();
             dispatching = False;
             result = remove pending_completion;
             handed = pending_cleanup_work;
             pending_cleanup_work = ();
+            if (!exists result && !completed) {
+                conn = wsc;
+                log_handler = handler;
+            }
+            dropReceivedFramesLocked();
         }
         if (exists result) {
             finishCompletion(result, True);
+            return;
         }
+        if (exists conn) {
+            failConnection(\conn, log_handler);
+        }
+    }
+
+    #! Fails the connection of a drainer whose task could not process its frames (see @ref abortDrain())
+    /** @param conn the drainer's reference to the connection, which is released
+        @param log_handler the connection's handler, which logs the failure
+    */
+    private failConnection(reference<auto> conn, auto log_handler) {
+        try {
+            if (log_handler) {
+                try {
+                    log_handler.logError("WebSocket connection failed: its received frames could not be processed");
+                } catch () {
+                }
+            }
+            sendClose(WSCC_InternalServerError, "the received messages could not be processed");
+            conn.notifyIo();
+        } catch (hash<ExceptionInfo> ex) {
+            if (log_handler) {
+                try {
+                    log_handler.logError("WebSocket connection failure error: %s", get_exception_string(ex));
+                } catch () {
+                }
+            }
+        }
+        releaseConnection(\conn, log_handler);
     }
 
     #! Drops the received frames without processing them; the caller holds @ref dispatch_mutex

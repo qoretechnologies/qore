@@ -479,11 +479,13 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   (whose object can have been deleted, so without its active count), as for a task whose controller was deleted
   (below): ordinary work is dropped (qore#8088), terminal work runs once, and work that ends itself runs with
   `aborting_task` set and only ends its work: a request cancels its preparation and releases its stream without
-  running its handler, and a WebSocket drainer drops the received frames, releases its claim and finishes the
+  running its handler, and a WebSocket drainer releases its claim, drops the received frames and finishes the
   operation with a result handed over to it, so the connection's end (the done counter and callback) is signaled
-  once. The callback calls no task: a task that a subclass of the controller submitted itself, with no
-  handoff, is released with nothing
-  done. The controller's own stops never cancel: they stop the pool with `stopWait()`, which runs the queued tasks.
+  once; without a result, the operation has not ended, and as its frames were lost, the drainer fails the connection
+  with close code 1011 and wakes it to send the close frame (a connection of another protocol whose request cannot
+  be dispatched is closed too). The callback calls no task: a task that a subclass of the controller submitted
+  itself, with no handoff, is released with nothing done. The controller's own stops never cancel: they stop the
+  pool with `stopWait()`, which runs the queued tasks.
   The runner of a dispatch whose run raises an exception calls `abortDispatch()` too:
   when the run took the work item, it ended the dispatch, the abort finds nothing and the exception is raised again;
   when it did not, its runner could not call the controller, which was deleted: the abort ends the dispatch, and the
