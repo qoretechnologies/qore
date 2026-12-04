@@ -50,7 +50,6 @@ class AOTOutlinedHelperLocalReleaseTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         #! the library path of the qcc compiles and of the executables
         string lib_env;
     }
@@ -58,11 +57,6 @@ class AOTOutlinedHelperLocalReleaseTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTOutlinedHelperLocalReleaseTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         addTestCase("the function of the issue at the default thresholds", \testDefaultThresholds());
         addTestCase("just under and just over the threshold of the function's size", \testBoundary());
@@ -239,6 +233,7 @@ for (int c = 0; c < 3; ++c) {
     */
     private string compile(string src, string out, string opts, string env) {
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string output = backquote(sprintf("%s QORE_AOT_DEBUG=1 %s %s %s -o %s %s 2>&1", lib_env, env, qcc_bin, opts,
             out, src), \rc);
         assertEq(0, rc, sprintf("qcc %s %s: exit status (output: %s)", opts, src, output.substr(-2000)));
@@ -283,7 +278,9 @@ for (int c = 0; c < 3; ++c) {
             foreach string mode in (Modes) {
                 assertEq(expected, runMode(src, mode), sprintf("%d catch blocks: %s", n, mode));
             }
-            checkExecutables(src, expected, "OutlineRelease::big", n == Over, "", sprintf("%d catch blocks", n));
+            if (TestInterpreter::qcc_compiler()) {
+                checkExecutables(src, expected, "OutlineRelease::big", n == Over, "", sprintf("%d catch blocks", n));
+            }
         }
     }
 

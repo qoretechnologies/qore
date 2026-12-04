@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string code = "%modern
 
@@ -262,15 +258,6 @@ foreach string mode in (("ast", "ir", "tiered", "jit")) {
         test_exit(2);
     }
 }
-string aot = runAot("", "", True);
-string disabled_aot = runAot("-disabled", "QORE_DISABLE_AOT_FRESH_NOESCAPE_LIST_PUSH=1", False);
-string native_disabled_aot = runAot("-native-disabled",
-    "QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH=1", True);
-if (aot != expected || disabled_aot != expected || native_disabled_aot != expected) {
-    printf("mismatch in aot\nexpected:\n%sactual:\n%sdisabled:\n%snative disabled:\n%s",
-        expected, aot, disabled_aot, native_disabled_aot);
-    test_exit(2);
-}
 
 string stats = ExecModeHarness::run(sprintf("QORE_IR_OPT_STATS=1 LD_LIBRARY_PATH=%s %s -b --exec-mode=ir %s",
     libqore_dir, qore_bin, script_path));
@@ -297,5 +284,19 @@ if (stats !~ /IR-OPT: unassignedPush:.*inplace-push=0/
         || stats !~ /IR-OPT: aliasedPush:.*inplace-push=0/
         || stats !~ /IR-OPT: referencePush:.*inplace-push=0/) {
     printf("unsafe in-place push selection:\n%s", stats);
+    test_exit(2);
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
+string aot = runAot("", "", True);
+string disabled_aot = runAot("-disabled", "QORE_DISABLE_AOT_FRESH_NOESCAPE_LIST_PUSH=1", False);
+string native_disabled_aot = runAot("-native-disabled",
+    "QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH=1", True);
+if (aot != expected || disabled_aot != expected || native_disabled_aot != expected) {
+    printf("mismatch in aot\nexpected:\n%sactual:\n%sdisabled:\n%snative disabled:\n%s",
+        expected, aot, disabled_aot, native_disabled_aot);
     test_exit(2);
 }
