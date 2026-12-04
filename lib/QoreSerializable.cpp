@@ -1337,31 +1337,33 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 // Program only for a class without one
                 QoreProgram* obj_pgm = cls->getProgram();
                 QoreObject* obj = new QoreObject(cls, obj_pgm ? obj_pgm : pgm);
+                // held until the map of the objects takes it: a std::bad_alloc before then releases it (qore#8468)
+                ReferenceHolder<QoreObject> obj_holder(obj, xsink);
                 // an object with lent state, as a method of a lent object creates it, is refused as well to code
                 // restricted from a domain that it is lent for (qore#7983)
                 if (qore_class_private::get(*cls)->sandboxDeserializationRefused()
                     && qore_object_private::get(*obj)->lent_state
                     && checkDeserializationRefused(context, *cls, obj, xsink)) {
-                    obj->deref(xsink);
+                    obj_holder.release()->deref(xsink);
                     return QoreValue();
                 }
                 v = oh->getKeyValue("_object_type");
                 if (v) {
                     if (v.getType() != NT_STRING) {
-                        obj->deref(xsink);
+                        obj_holder.release()->deref(xsink);
                         xsink->raiseException("DESERIALIZATION-ERROR", "'_object_type' key for class '%s' has "
                             "invalid type '%s'; expecting 'string'", cname, v.getTypeName());
                         return QoreValue();
                     }
                     QoreStringValueHelper type_str(v);
                     if (qore_check_deserialized_name(**type_str, "object type name", xsink)) {
-                        obj->deref(xsink);
+                        obj_holder.release()->deref(xsink);
                         return QoreValue();
                     }
                     const QoreTypeInfo* object_type = qore_get_type_from_string_intern(type_str->c_str());
                     const QoreParameterizedClassTypeInfo* pcti = QoreTypeInfo::getParameterizedClassType(object_type);
                     if (!pcti || pcti->isOrNothing() || pcti->getBaseClass() != cls) {
-                        obj->deref(xsink);
+                        obj_holder.release()->deref(xsink);
                         xsink->raiseException("DESERIALIZATION-ERROR", "'_object_type' key has value '%s', which "
                             "is not a concrete parameterized object type for serialized class '%s'",
                             type_str->c_str(), cname);
@@ -1371,6 +1373,7 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 }
                 assert(context.oimap.find(key) == context.oimap.end());
                 context.oimap.insert(oimap_t::value_type(key, obj));
+                obj_holder.release();
             } else if (hashdeclHashSerializationInfo->equal(oh->getHashDecl())) {
                 ReferenceHolder<QoreHashNode> holder(new QoreHashNode(autoTypeInfo), xsink);
                 if (qore_set_indexed_hash_type(**holder, *oh, xsink)) {

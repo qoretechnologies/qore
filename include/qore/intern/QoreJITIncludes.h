@@ -63,12 +63,53 @@ DLLLOCAL uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method
 DLLLOCAL uint64_t dot_eval_fallback_with_args_consume(QoreValue base, const char* method_name,
     uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
     const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr);
+struct QoreMethodDispatchEntry;
+//! as dot_eval_fallback_with_args() for object \a self, with method \a method that the interpreter's inline call
+//! resolution found by the name \a method_name with \a entry, whose Program entry the call adopts (qore#8395)
+/** For a call that cannot be made inline after its lookup, which would otherwise look the method up, and enter its
+    Program, a second time; \a entry is released before the arguments if the call does not adopt it
+*/
+DLLLOCAL uint64_t dot_eval_resolved_method_with_args(QoreObject* self, const char* method_name,
+    const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+    int nargs, ExceptionSink* xsink);
+//! as dot_eval_resolved_method_with_args(), for a call that gives the references of its temporary arguments, as
+//! dot_eval_fallback_with_args_consume() (compiled in JITRuntimeTakeOver.cpp)
+DLLLOCAL uint64_t dot_eval_resolved_method_with_args_consume(QoreObject* self, const char* method_name,
+    const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+    uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink);
 //! the pseudo-method call of the JIT runtime (qore_rt_dot_eval_pseudo_method_direct()) for a call that gives the
 //! references of its temporary arguments (\a arg_cleanups), whose callee takes them over when the call is made by name
 //! (issue #5958)
 DLLLOCAL uint64_t qore_rt_dot_eval_pseudo_method_direct_given(uint64_t base_bits, const QoreMethod* method,
     const QoreClass* qc, const AbstractQoreFunctionVariant* variant, uint64_t* args, uint64_t** arg_cleanups,
-    int nargs, ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation);
+    int nargs, ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation,
+    std::atomic<QoreAOTMethodDispatchCache*>* site = nullptr);
+//! makes the call of a pseudo-method call site, or of a call site by name, of the IR interpreter or of native code
+//! on \a base by name, with the site's dispatch cache \a site (qore#8160, qore#8163)
+/** Once the site has recorded the class of an object (with the class context and the Programs of the call, valid
+    until the method dispatch epoch changes), the call gets without the lookup of evalMethod() the method that the
+    lookup found (qore#8162) or, for a class with no method of the name, no member that can hold code of it and a
+    pseudo-method of it, the pseudo-method; any other call of an object (a member that holds code, methodGate(), an
+    error) is recorded as made by name and made as evalMethod() makes it, with one lookup.  A site whose cache holds
+    entries for as many classes as it can (a megamorphic site) makes the calls of the other classes as evalMethod()
+    makes them, without a lookup of its own.  Any value other than an object is called as
+    dot_eval_fallback_with_args() calls it.  \a arg_cleanups: the references of the temporary arguments that the call
+    gives (see dot_eval_fallback_with_args_consume()), or nullptr
+*/
+DLLLOCAL uint64_t qore_rt_dot_eval_object_pseudo_site(std::atomic<QoreAOTMethodDispatchCache*>& site,
+    QoreValue base, const char* method_name, uint64_t* args, uint64_t** arg_cleanups, int nargs,
+    ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation);
+//! makes the call by name of a call site of the IR interpreter that gives no arguments: an object's call with the
+//! site's dispatch cache \a site, as qore_rt_dot_eval_object_pseudo_site() makes it, any other as
+//! dot_eval_fallback_with_args() makes it (qore#8160, qore#8163)
+/** The call sites are inlined into the loop of the IR interpreter (QoreIRInterpreter::execute()), whose frame is on
+    the stack at each level of a recursion of interpreted code: this one call with the arguments of the call by name
+    that the sites made before keeps the test of the object and the cache out of it (with them, the
+    frame was 16 bytes larger; see tools/stack-usage-budgets.txt and qore/stack/recursion-frame-budget.qtest)
+*/
+DLLLOCAL uint64_t qore_rt_ir_dot_eval_by_name(QoreValue base, const char* method_name, uint64_t* args, int nargs,
+    ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation,
+    std::atomic<QoreAOTMethodDispatchCache*>& site);
 //! calls the method \a method_name of \a object, found by name, with \a args, whose values a call gave, so that the
 //! method's parameters take them over (qore_class_private::evalMethodGivenArgs(), issue #5958)
 /** This, qore_rt_dot_eval_pseudo_method_direct_given() and dot_eval_fallback_with_args_consume() are compiled in

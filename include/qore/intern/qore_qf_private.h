@@ -199,9 +199,41 @@ private:
     DLLLOCAL ~QoreFileDescriptionShare() = default;
 };
 
+//! a field of a File that a read reads or writes without the File's lock (qore#8413)
+/** ReadOnlyFile::read() reads without the lock (see readString()) while close(), open() and redirect() change the
+    descriptor with it, and a read of another thread can take the end of a named pipe (adoptFifoEndRead()).  The loads
+    and stores are relaxed atomics, which compile to the plain loads and stores of the locked paths: a read that waits
+    without the lock needs no ordering from them, as it learns of a close through the waiters' registry, whose lock
+    orders the closer's stores before the waiter's check after its registration (see waitFifoReadable() and
+    qore_fifo_descriptor_closed()); a value read meanwhile is a snapshot that the read checks again then
+*/
+template <typename T>
+class QoreFileRelaxedField {
+public:
+    DLLLOCAL QoreFileRelaxedField(T v) : v(v) {
+    }
+
+    DLLLOCAL operator T() const {
+        return v.load(std::memory_order_relaxed);
+    }
+
+    DLLLOCAL QoreFileRelaxedField& operator=(T n) {
+        v.store(n, std::memory_order_relaxed);
+        return *this;
+    }
+
+    QoreFileRelaxedField(const QoreFileRelaxedField&) = delete;
+    QoreFileRelaxedField& operator=(const QoreFileRelaxedField&) = delete;
+
+private:
+    std::atomic<T> v;
+};
+
 struct qore_qf_private {
-    int fd = -1;
-    bool is_open = false;
+    //! the descriptor; read without the lock by ReadOnlyFile::read() (see QoreFileRelaxedField)
+    QoreFileRelaxedField<int> fd{-1};
+    //! true if the file is open; read without the lock by ReadOnlyFile::read() (see QoreFileRelaxedField)
+    QoreFileRelaxedField<bool> is_open{false};
     //! a file made from a descriptor (stdin, stdout, stderr, the ends of File::getPipe()), which cannot be reopened
     bool special_file = false;
     //! a special file that owns its descriptor (the ends of File::getPipe()): it is closed by close() and with the
@@ -236,20 +268,27 @@ struct qore_qf_private {
         this is set, a read with a wait therefore returns the end again unless the pipe has data at once (see
         readData()), a check for data reports the end at once, and the descriptor is recorded with
         qore_fifo_end_read_set(), so that the waits on it (Socket::poll(), the event loop, stream waits) report the end
-        at once too.  Cleared by a read that returns data, by a nonblocking read that finds a new writer, and with the
-        descriptor (see clearFifoEndRead())
+        at once too.  The kernel's state is the pipe's: once any descriptor of the pipe has read the end, select(2)
+        reports it on none of them, so a File takes the end that a read of another File of the pipe in this process has
+        returned as its own (see adoptFifoEndRead() and qore_fifo_pipe_end_read(); qore#8413).  Cleared by a read that
+        returns data, by a nonblocking read that finds a new writer, and with the descriptor (see clearFifoEndRead() and
+        forgetFifoEndRead())
     */
-    mutable bool fifo_end_read = false;
+    mutable QoreFileRelaxedField<bool> fifo_end_read{false};
 #ifdef DARWIN
-    //! whether read() waits for the descriptor to be readable before it reads it (qore#8008): 1 if it does, 0 if not,
-    //! -1 until the first read of the descriptor has found out (see needsReadWait())
+    //! whether read() waits for the descriptor to be readable before it reads it (qore#8008): QFRW_NAMED_PIPE (2) for
+    //! a named pipe and QFRW_SOCKET (1) for a socket, which it does, 0 if not, -1 until the first read of the
+    //! descriptor has found out (see needsReadWait())
     /** A blocking read(2) of a named pipe or a socket on Darwin can miss the end of the input and wait for ever: when
         the last writer closes while the read is about to sleep, soreceive() has dropped the socket lock to update the
         sender and rechecks only for data before it sleeps.  select(2) checks and registers under the lock that the
         close takes, so it sees the end (qore#7998).  Regular files, anonymous pipes and devices do not take this path
         and are read at once.  Reset whenever the descriptor changes (see resetReadWait())
     */
-    mutable signed char read_wait = -1;
+    mutable QoreFileRelaxedField<signed char> read_wait{-1};
+    //! the sequence number taken when the descriptor was set (see qore_fifo_seq_set()): only an end that a read of
+    //! another File of the pipe returned later is taken as this one's (see adoptFifoEndRead())
+    mutable QoreFileRelaxedField<uint64_t> fifo_since{0};
 #endif
     //! keeps the shift state of text in a stateful encoding between reads of characters; protected by the lock
     QoreStatefulTextDecoder decoder;
@@ -348,7 +387,8 @@ struct qore_qf_private {
         unnamed_dir.clear();
         cwd_base.clear();
         decoder.reset();
-        clearFifoEndRead();
+        // a standard stream that the file does not own stays open
+        forgetFifoEndRead(!(special_file && !owned_special));
         resetReadWait();
 
         int rc;
@@ -356,9 +396,16 @@ struct qore_qf_private {
             if (special_file && !owned_special) {
                 rc = -1;
             } else {
+                int old_fd = fd;
                 rc = detach ? 0 : ::close(fd);
                 is_open = false;
                 fd = -1;
+#ifdef DARWIN
+                // a read waiting for the descriptor without the lock checks the file again (qore#8413)
+                qore_fifo_descriptor_closed(old_fd);
+#else
+                (void)old_fd;
+#endif
                 dropDescriptionShare();
                 do_close_event_unlocked();
             }
@@ -520,10 +567,14 @@ struct qore_qf_private {
 
         // dup2() will close this file descriptor
         // the descriptor now refers to the other file
-        clearFifoEndRead();
+        forgetFifoEndRead(true);
         int rc = dup2(file.fd, fd);
         // the descriptor may refer to another kind of file now, also after an error (dup2() may have closed it)
         resetReadWait();
+#ifdef DARWIN
+        // a read waiting for the descriptor without the lock checks the file again (qore#8413)
+        qore_fifo_descriptor_closed(fd);
+#endif
         if (rc == -1) {
             xsink->raiseErrnoException("FILE-REDIRECT-ERROR", errno, "error in dup2()");
             return -1;
@@ -584,6 +635,14 @@ struct qore_qf_private {
             charset = cs;
         is_open = true;
         decoder.reset();
+        // takes a new, unique sequence number for the descriptor (fifo_since; see qore_fifo_seq_set()): this File
+        // takes only an end of a named pipe whose read in another File returned after this point, or returned just
+        // before it and noted its number after it (see qore_fifo_pipe_end_read_record(); qore#8413, qore#8473).  An
+        // end whose number was noted between the open(2) above and this point is not taken: this File
+        // then waits for the pipe as a File opened after the end does.  Taking the number before the open(2) would
+        // not do: the open of a named pipe without O_NONBLOCK waits for a writer, and an end whose read returned
+        // before that writer opened would then be taken although the pipe has a writer again, which would make the
+        // reads return a false end
         resetReadWait();
         return 0;
     }
@@ -752,14 +811,25 @@ struct qore_qf_private {
     DLLLOCAL int poll_intern(int timeout_ms, bool read, const char* mname, ExceptionSink* xsink) const {
 #ifdef DARWIN
         // select(2) does not report the end of a named pipe again once a read has returned it, while a read returns
-        // the end again at once (see fifo_end_read)
-        if (read && fifo_end_read) {
-            return 1;
+        // the end again at once (see fifo_end_read); also when the read was one of another File of the pipe
+        if (read) {
+            adoptFifoEndRead();
+            if (fifo_end_read) {
+                return 1;
+            }
+            // a wait for a named pipe ends when a read of another File of the pipe returns its end (qore#8413)
+            if (timeout_ms && namedPipeRead()) {
+                return waitFifoReadable(timeout_ms, mname, xsink);
+            }
         }
 #endif
 #ifdef DEBUG
         if (timeout_ms) {
-            qore_dbg_fd_wait(fd);
+            if (read) {
+                qore_dbg_file_read_wait(fd);
+            } else {
+                qore_dbg_fd_wait(fd);
+            }
         }
 #endif
         // the wait ends at once when the thread is cancelled or its Program is interrupted; EINTR is handled by
@@ -777,6 +847,121 @@ struct qore_qf_private {
 
         return rc;
     }
+
+#ifdef DARWIN
+    //! poll_intern() returned because a read of another File of the named pipe returned its end, which this File has
+    //! taken as its own (see adoptFifoEndRead())
+    static constexpr int QF_POLL_FIFO_END = 2;
+
+    //! waits for a named pipe or a socket to be readable, or for a read of another File of the named pipe to return
+    //! its end (qore#8413)
+    /** No wait reports the end of a named pipe that a read of another descriptor has returned, also when the wait had
+        started before: the wait is registered (qore_fifo_wait_register()), and the recording of the end ends it.
+
+        @return 1 if the descriptor is readable, ::QF_POLL_FIFO_END if the end of the pipe that another File read is
+        now this one's, 0 for a timeout, -1 for an error or an exception
+    */
+    DLLLOCAL int waitFifoReadable(int timeout_ms, const char* mname, ExceptionSink* xsink) const {
+        // ReadOnlyFile::read() waits without the File's lock, so the file can be closed meanwhile (fd is then -1):
+        // the wait uses the descriptor that it started with, and the file is checked again after each registration
+        // and each signal (a close signals the registered waits; see qore_fifo_descriptor_closed())
+        const int wfd = fd;
+        if (wfd < 0) {
+            return raiseClosedWhileWaiting(mname, xsink);
+        }
+        int64 deadline_us = timeout_ms > 0 ? q_get_monotonic_us() + static_cast<int64>(timeout_ms) * 1000 : 0;
+        while (true) {
+            int notify_fd;
+            int wrc = qore_fifo_wait_register(wfd, fifo_since, notify_fd);
+            if (wrc == QORE_FIFO_WAIT_ERROR) {
+                if (!is_open || fd != wfd) {
+                    return raiseClosedWhileWaiting(mname, xsink);
+                }
+                xsink->raiseErrnoException("FILE-READ-ERROR", errno, "cannot wait for data in File::%s()", mname);
+                return -1;
+            }
+            if (wrc == QORE_FIFO_WAIT_END) {
+                adoptFifoEndRead();
+                return fifo_end_read ? QF_POLL_FIFO_END : 1;
+            }
+            // the registration ends with the wait, also with an exception
+            QoreFifoWaitHelper wait_helper(wrc == QORE_FIFO_WAIT_REGISTERED);
+            // a close before the registration did not signal this wait; one after it does (both take the registry's
+            // lock)
+            if (!is_open || fd != wfd) {
+                return raiseClosedWhileWaiting(mname, xsink);
+            }
+#ifdef DEBUG
+            qore_dbg_file_read_wait(wfd);
+#endif
+            pollfd fds[2] = {{wfd, POLLIN, 0}, {notify_fd, POLLIN, 0}};
+            int wait_ms = timeout_ms;
+            if (timeout_ms > 0) {
+                int64 remaining_us = deadline_us - q_get_monotonic_us();
+                if (remaining_us <= 0) {
+                    return 0;
+                }
+                wait_ms = static_cast<int>(std::min<int64>((remaining_us + 999) / 1000, INT_MAX));
+            }
+            int rc = qore_quiescent_cancellable_poll(fds, wrc == QORE_FIFO_WAIT_REGISTERED ? 2 : 1, wait_ms, xsink,
+                "file read");
+            if (rc == QORE_POLL_CANCELLED) {
+                return -1;
+            }
+            if (rc < 0) {
+                if (!*xsink) {
+                    xsink->raiseException("FILE-SELECT-ERROR", "poll(2) returned an error in call to File::%s()",
+                        mname);
+                }
+                return -1;
+            }
+            if (!rc) {
+                return 0;
+            }
+            // signalled: the file was closed or its descriptor replaced, or a read of another File of the pipe has
+            // returned its end
+            if (!is_open || fd != wfd) {
+                // the descriptor's number can belong to another file now
+                return raiseClosedWhileWaiting(mname, xsink);
+            }
+            if (fds[0].revents) {
+                return 1;
+            }
+            adoptFifoEndRead();
+            if (fifo_end_read) {
+                return QF_POLL_FIFO_END;
+            }
+            // the end's read did not return after this descriptor was set, a read of data has forgotten the end, or
+            // the descriptor was replaced: wait again for the rest of the timeout
+        }
+    }
+
+    //! raises the exception of a read whose file was closed while it waited; returns -1
+    DLLLOCAL static int raiseClosedWhileWaiting(const char* mname, ExceptionSink* xsink) {
+        xsink->raiseErrnoException("FILE-READ-ERROR", EBADF, "the file was closed while File::%s() waited for data",
+            mname);
+        return -1;
+    }
+
+    //! ends the wait registered with qore_fifo_wait_register(), if any, when it goes out of scope
+    class QoreFifoWaitHelper {
+    public:
+        DLLLOCAL QoreFifoWaitHelper(bool registered) : registered(registered) {
+        }
+
+        DLLLOCAL ~QoreFifoWaitHelper() {
+            if (registered) {
+                qore_fifo_wait_unregister();
+            }
+        }
+
+        QoreFifoWaitHelper(const QoreFifoWaitHelper&) = delete;
+        QoreFifoWaitHelper& operator=(const QoreFifoWaitHelper&) = delete;
+
+    private:
+        bool registered;
+    };
+#endif
 #elif defined HAVE_SELECT
     DLLLOCAL int select_intern(int timeout_ms, bool read, const char* mname, ExceptionSink* xsink) const {
 #if (defined _WIN32 || defined __WIN32__) && ! defined __CYGWIN__
@@ -935,7 +1120,13 @@ struct qore_qf_private {
 #endif
 
         ssize_t rc;
+        uint64_t seq;
         while (true) {
+            // the ends recorded before the read (see clearFifoEndRead())
+            seq = fifoSeqBeforeRead();
+#ifdef DEBUG
+            qore_dbg_file_read_start(fd);
+#endif
             rc = ::read(fd, buf, std::min(bs, QORE_FD_IO_MAX_SIZE));
             if (rc >= 0) {
                 break;
@@ -947,14 +1138,32 @@ struct qore_qf_private {
             if (!wouldBlock(errno)) {
                 break;
             }
-            // a nonblocking descriptor without data: a named pipe has a writer again (see fifo_end_read)
-            clearFifoEndRead();
+#ifdef DEBUG
+            qore_dbg_file_read_no_data(fd);
+#endif
+            // a nonblocking descriptor without data: a named pipe had a writer when it was read (see fifo_end_read)
+            clearFifoEndRead(seq);
+#ifdef DARWIN
+            // a named pipe is waited for with the waits that a read of another File's end of the pipe ends, as no
+            // wait reports that end (qore#8413)
+            if (namedPipeRead()) {
+                int ready = waitFifoRegistered(xsink);
+                if (ready < 0) {
+                    return -1;
+                }
+                if (!ready) {
+                    // the end that a read of another File of the pipe returned
+                    return 0;
+                }
+                continue;
+            }
+#endif
             int wait_rc = qore_fd_wait_ready(fd, true, xsink, "file read");
             if (wait_rc) {
                 return -1;
             }
         }
-        noteReadResult(rc, bs);
+        noteReadResult(rc, bs, seq);
 
         if (rc > 0)
             do_read_event_unlocked(rc, rc, bs);
@@ -962,27 +1171,110 @@ struct qore_qf_private {
         return rc;
     }
 
+    //! returns the sequence number of the ends of named pipes and of the descriptors set so far; taken before a read of
+    //! the descriptor (see clearFifoEndRead() and noteReadResult())
+    DLLLOCAL static uint64_t fifoSeqBeforeRead() {
+#ifdef DARWIN
+        return qore_fifo_seq_now();
+#else
+        return 0;
+#endif
+    }
+
     //! records whether a read of @a limit bytes that returned @a rc read the end of a named pipe (see fifo_end_read)
-    DLLLOCAL void noteReadResult(ssize_t rc, size_t limit) const {
+    /** Called right after the read returned, as the end's number is noted first
+
+        @param seq the value of fifoSeqBeforeRead() before the read, for the clear of an end that a read of data
+        forgets (see clearFifoEndRead())
+    */
+    DLLLOCAL void noteReadResult(ssize_t rc, size_t limit, uint64_t seq) const {
 #ifdef DARWIN
         if (rc > 0) {
-            clearFifoEndRead();
-        } else if (!rc && limit && !fifo_end_read && qore_fd_poll_misses_hangup(fd)) {
-            fifo_end_read = true;
-            qore_fifo_end_read_set(fd);
+            clearFifoEndRead(seq);
+        } else if (!rc && limit && namedPipeRead()) {
+            // the number of the end, noted first: the Files whose descriptors were set before the read returned the end
+            // take it, as they were open while the last writer was connected; those set later do not (qore#8473).  A
+            // blocking read can wait in the kernel while a whole writer connects and closes, so the number noted before
+            // the read cannot be used.  The window that remains is the time between the read's return and this load:
+            // a File set then takes the end although it was opened after it
+            uint64_t returned = qore_fifo_seq_now();
+            if (!fifo_end_read) {
+                fifo_end_read = true;
+                qore_fifo_end_read_set(fd);
+            }
+#ifdef DEBUG
+            qore_dbg_file_read_end(fd);
+#endif
+            // the read returned the end: the other Files of the pipe that were open take it (qore#8413).  Every read
+            // that returns the end records it, also one of a File whose flag is still set from an earlier end: the
+            // end of a later writer is a new one, which the other Files did not see, as a read of data since forgot
+            // the earlier one.  The end is recorded with the number noted after the read returned, so that a File
+            // whose descriptor was set later (a reader opened after a new writer) does not take it (qore#8473)
+            qore_fifo_pipe_end_read_record(fd, returned);
         }
 #else
         (void)rc;
         (void)limit;
+        (void)seq;
 #endif
     }
 
-    //! forgets that a read returned the end of a named pipe (see fifo_end_read); call before the descriptor changes
-    DLLLOCAL void clearFifoEndRead() const {
+    //! forgets that a read returned the end of a named pipe (see fifo_end_read): a read returned data, or a
+    //! nonblocking read found a writer
+    /** The end that a read of another File of the pipe returned is forgotten too (see qore_fifo_pipe_end_read()), but
+        only if it was recorded before the read: an end recorded during the read (the last writer closed after the
+        read found no data, and another File read the end) stays, for this File's wait and the others
+
+        @param seq the value of fifoSeqBeforeRead() before the read
+    */
+    DLLLOCAL void clearFifoEndRead(uint64_t seq) const {
 #ifdef DARWIN
+        // this File's own end: its read found the pipe with data or a writer, and an end recorded since is taken from
+        // the pipe's record (see adoptFifoEndRead())
         if (fifo_end_read) {
             fifo_end_read = false;
             qore_fifo_end_read_clear(fd);
+        }
+        // only a named pipe is checked (see namedPipeRead()), so that the reads of other files do not pay for it
+        if (namedPipeRead()) {
+            qore_fifo_pipe_end_read_clear(fd, seq);
+        }
+#else
+        (void)seq;
+#endif
+    }
+
+    //! forgets that a read returned the end of a named pipe (see fifo_end_read); call before the descriptor is closed
+    //! or replaced
+    /** The pipe's end stays recorded for the other descriptors of the process that refer to the pipe (see
+        qore_fifo_descriptor_closing())
+
+        @param closes true if the descriptor is closed or replaced, false if it stays open
+    */
+    DLLLOCAL void forgetFifoEndRead(bool closes) const {
+#ifdef DARWIN
+        if (closes && is_open) {
+            qore_fifo_descriptor_closing(fd);
+        }
+        if (fifo_end_read) {
+            fifo_end_read = false;
+            qore_fifo_end_read_clear(fd);
+        }
+#else
+        (void)closes;
+#endif
+    }
+
+    //! takes the end of the named pipe that a read of another File of the pipe in this process has returned as the
+    //! end that a read of this one returned (see fifo_end_read and qore_fifo_pipe_end_read())
+    /** No wait reports that end on this descriptor (qore#8413), while its read returns it at once
+    */
+    DLLLOCAL void adoptFifoEndRead() const {
+#ifdef DARWIN
+        // only a named pipe is checked (see namedPipeRead()), so that the reads of other files do not pay for it
+        if (!fifo_end_read && namedPipeRead() && qore_fifo_pipe_end_read(fd, fifo_since)) {
+            fifo_end_read = true;
+            qore_fifo_end_read_set(fd);
         }
 #endif
     }
@@ -991,6 +1283,7 @@ struct qore_qf_private {
     DLLLOCAL void resetReadWait() const {
 #ifdef DARWIN
         read_wait = -1;
+        fifo_since = qore_fifo_seq_set();
 #endif
     }
 
@@ -1000,6 +1293,17 @@ struct qore_qf_private {
     /** The kind of the descriptor is found out at the first read after it changed (see classifyReadWait()); read()
         checks the flag for zero first, so that a read of a regular file costs only that check
     */
+    //! read_wait for a socket
+    static constexpr signed char QFRW_SOCKET = 1;
+    //! read_wait for a named pipe
+    static constexpr signed char QFRW_NAMED_PIPE = 2;
+
+    //! returns true if the descriptor is a named pipe (see read_wait, qore_fd_poll_misses_hangup()); the kind is found
+    //! out once per descriptor
+    DLLLOCAL bool namedPipeRead() const {
+        return read_wait && needsReadWait() && read_wait == QFRW_NAMED_PIPE;
+    }
+
     DLLLOCAL bool needsReadWait() const {
         if (read_wait < 0) {
             return classifyReadWait();
@@ -1029,6 +1333,20 @@ struct qore_qf_private {
         \c errno set, or with an exception raised in @p xsink
     */
     DLLLOCAL __attribute__((noinline)) int waitReadable(ExceptionSink* xsink) const;
+
+    //! waits until the descriptor, a named pipe or a socket, is readable, or until a read of another File of the
+    //! named pipe returns its end (qore#8413); the lock must be held
+    /** The wait of a named pipe is registered (qore_fifo_wait_register()), so that the recording of an end that
+        another File's read returned ends it; a socket, or a pipe whose wait cannot be registered, is waited for with
+        qore_fd_wait_ready()
+
+        @param xsink for the exception raised when the thread is cancelled or its Program is interrupted while waiting;
+        if nullptr, the wait cannot be cancelled
+
+        @return 1 if the descriptor can be read, 0 if the end of the pipe that another File read is returned, -1 for an
+        error, with \c errno set, or with an exception raised in @p xsink
+    */
+    DLLLOCAL __attribute__((noinline)) int waitFifoRegistered(ExceptionSink* xsink) const;
 #endif
 
 #ifdef DARWIN
@@ -1164,10 +1482,12 @@ struct qore_qf_private {
                     return -1;
                 }
 
+                // the ends recorded before the read (see clearFifoEndRead())
+                uint64_t seq = fifoSeqBeforeRead();
                 qore_offset_t rc = ::read(fd, dest, std::min(limit, QORE_FD_IO_MAX_SIZE));
                 int read_errno = errno;
                 if (rc >= 0) {
-                    noteReadResult(rc, limit);
+                    noteReadResult(rc, limit, seq);
                     return rc;
                 }
                 if (read_errno == EINTR) {
@@ -1178,8 +1498,11 @@ struct qore_qf_private {
                         || read_errno == EWOULDBLOCK
 #endif
                 ) {
+#ifdef DEBUG
+                    qore_dbg_file_read_no_data(fd);
+#endif
                     // the pipe has a writer again: the wait below reports its data and the end of the pipe
-                    clearFifoEndRead();
+                    clearFifoEndRead(seq);
                     break;
                 }
 
@@ -1199,7 +1522,9 @@ struct qore_qf_private {
         // without waiting while the pipe has no writer, but would wait for a new writer that has written nothing,
         // which cannot be told apart without making the descriptor nonblocking, which its other holders would see
         // (see FileStreamIo.h); the end is returned then too, and the new writer's data once select(2) reports it.
-        // A nonblocking descriptor has been read above
+        // A nonblocking descriptor has been read above.  The end that a read of another File of the pipe has returned
+        // is taken as this one's, as no wait reports it either (qore#8413)
+        adoptFifoEndRead();
         if (fifo_end_read) {
             if (qore_check_cancel(xsink, "file read")) {
                 return -1;
@@ -1228,7 +1553,7 @@ struct qore_qf_private {
                 return -1;
             }
 
-            int ready = isDataAvailableIntern(poll_timeout_ms, mname, xsink);
+            int ready = select(poll_timeout_ms, true, mname, xsink);
             if (*xsink) {
                 return -1;
             }
@@ -1239,6 +1564,21 @@ struct qore_qf_private {
                 }
                 continue;
             }
+#ifdef DARWIN
+            if (ready == QF_POLL_FIFO_END) {
+                // a read of another File of the pipe returned its end during the wait: the end is returned unless the
+                // pipe has data at once, as at the end that this File's read returned (see above)
+                int now = fifoEndReadReady();
+                if (now < 0) {
+                    xsink->raiseErrnoException("FILE-SELECT-ERROR", errno, "select(2) returned an error in call to "
+                        "File::%s()", mname);
+                    return -1;
+                }
+                if (!now) {
+                    return 0;
+                }
+            }
+#endif
 
             if (qore_check_cancel(xsink, "file read")) {
                 return -1;
@@ -1247,10 +1587,12 @@ struct qore_qf_private {
 #ifdef DEBUG
             qore_dbg_file_read_ready(fd);
 #endif
+            // the ends recorded before the read (see clearFifoEndRead())
+            uint64_t seq = fifoSeqBeforeRead();
             qore_offset_t rc = ::read(fd, dest, std::min(limit, QORE_FD_IO_MAX_SIZE));
             int read_errno = errno;
             if (rc >= 0) {
-                noteReadResult(rc, limit);
+                noteReadResult(rc, limit, seq);
                 return rc;
             }
 
@@ -1263,7 +1605,7 @@ struct qore_qf_private {
                 // the rest of the timeout.  A nonblocking read without data means that a named pipe has a writer, so
                 // the end of the pipe that a read returned before is not reported at once any more (see
                 // fifo_end_read), and the wait waits for data or for the end of the pipe
-                clearFifoEndRead();
+                clearFifoEndRead(seq);
                 continue;
             }
 

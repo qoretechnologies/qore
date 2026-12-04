@@ -413,6 +413,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(ancestryprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module that uses pending class types in the declarations of its classes -------------------
+# (see pending-class/pendingprobe-module.cpp and pending-class/*.qtest; qore#7703)
+
+add_library(pendingprobe MODULE pending-class/pendingprobe-module.cpp)
+add_dependencies(pendingprobe libqore)
+target_include_directories(pendingprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(pendingprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(pendingprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/pendingprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(pendingprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the modules initialized with the legacy AOT module entry point -------------------------------
 # (see aot-v1-init/aotv1init-module.cpp and qore/misc/module-loader/module-load-failure-cleanup.qtest): one source
 # built twice, with an initialization that fails (aotv1fail) and one that succeeds (aotv1ok)
@@ -503,14 +525,22 @@ if (TARGET isomode)
     target_link_libraries(isomode PRIVATE qoreisodep2)
 endif()
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_library(qoreisomalloc SHARED module-isolation/isomalloc.c)
-    set_target_properties(qoreisomalloc PROPERTIES
-        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isomalloc")
+    # the preloaded allocator forwards to glibc's own allocation functions (__libc_malloc() etc.); Qore isolates
+    # modules only with glibc (RTLD_DEEPBIND), so it is not built with another C library (musl)
+    include(CheckSymbolExists)
+    check_symbol_exists(__GLIBC__ "features.h" QORE_ISOMALLOC_GLIBC)
+    if (QORE_ISOMALLOC_GLIBC)
+        add_library(qoreisomalloc SHARED module-isolation/isomalloc.c)
+        set_target_properties(qoreisomalloc PROPERTIES
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isomalloc")
+    endif()
     # the host programs of libqore (see module-isolation/isohost.cpp): isohost, with a copy relocation of
-    # QCS_DEFAULT (position-independent, without -fPIC), isohost-std, whose only copy relocation is stdout's,
-    # isohost-nopie, position-dependent with canonical PLT entries of the allocation functions, and isohost-libfn,
-    # position-dependent with a canonical PLT entry of a function of libqore
-    foreach(_isohost isohost isohost-std isohost-nopie isohost-libfn)
+    # QCS_DEFAULT (position-independent, without -fPIC) where the compiler gives position-independent executables
+    # copies of data (x86_64; aarch64 reads the data through the GOT), isohost-copy-nopie, the same position-dependent,
+    # which has the copy on every architecture, isohost-std, whose only copy relocation is stdout's, isohost-nopie,
+    # position-dependent with canonical PLT entries of the allocation functions, and isohost-libfn, position-dependent
+    # with a canonical PLT entry of a function of libqore
+    foreach(_isohost isohost isohost-copy-nopie isohost-std isohost-nopie isohost-libfn)
         add_executable(${_isohost} module-isolation/isohost.cpp)
         target_include_directories(${_isohost} PRIVATE
             ${CMAKE_BINARY_DIR}
@@ -526,11 +556,12 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_compile_options(${_isohost} PRIVATE -fPIE)
         target_link_options(${_isohost} PRIVATE -pie)
     endforeach()
-    foreach(_isohost isohost-nopie isohost-libfn)
+    foreach(_isohost isohost-copy-nopie isohost-nopie isohost-libfn)
         target_compile_options(${_isohost} PRIVATE -fno-PIE)
         target_link_options(${_isohost} PRIVATE -no-pie)
     endforeach()
     target_compile_definitions(isohost PRIVATE ISOHOST_COPY)
+    target_compile_definitions(isohost-copy-nopie PRIVATE ISOHOST_COPY)
     target_compile_definitions(isohost-nopie PRIVATE ISOHOST_ALLOC_PTRS)
     target_compile_definitions(isohost-libfn PRIVATE ISOHOST_LIBQORE_PTR)
     # writes copies of a module with malformed module flags notes
@@ -543,6 +574,6 @@ endif()
 foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
         restrictedbuiltinprobe callsiteprobe
         tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
-        ancestryprobe moddepbase moddepuser ${_isomod_modules})
+        ancestryprobe pendingprobe moddepbase moddepuser ${_isomod_modules})
     qore_remove_stale_module_api_files(${_cppapi_test_module})
 endforeach()

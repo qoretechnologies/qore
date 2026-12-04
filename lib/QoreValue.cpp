@@ -496,7 +496,8 @@ double QoreValue::getAsFloat() const {
     if (isShortString()) {
         char buf[8];
         getShortString(buf);
-        return strtod(buf, nullptr);
+        // as for a string node: the decimal point does not depend on the locale (qore#8421)
+        return q_strtod(buf);
     }
     return 0.0;
 }

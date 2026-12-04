@@ -45,11 +45,6 @@ class AbstractPrivateInheritanceDeclarationTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private string qccBin() {
-        string qcc_bin = ENV.QCC ?? ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        return is_file(qcc_bin) ? qcc_bin : "qcc";
-    }
-
     private string expected() {
         return ReadOnlyFile::readTextFile(dir + "/" + Name + ".expected");
     }
@@ -88,7 +83,7 @@ class AbstractPrivateInheritanceDeclarationTest inherits QUnit::Test {
 
         # the module compiled by qcc -m, which the AOT loader resolves
         TmpDir tmp("qore-abstract-private-inheritance-declaration-qmod-");
-        string out = backquote(sprintf("%s -m -o %s/AbstractPrivDecl.qmod %s/AbstractPrivDecl.qm 2>&1", qccBin(),
+        string out = backquote(sprintf("%s -m -o %s/AbstractPrivDecl.qmod %s/AbstractPrivDecl.qm 2>&1", TestInterpreter::require_qcc_compiler(),
             tmp.path, dir), \rc);
         if (rc || !is_file(tmp.path + "/AbstractPrivDecl.qmod")) {
             testSkip("qcc is not available or cannot compile the module: " + out);
@@ -99,7 +94,7 @@ class AbstractPrivateInheritanceDeclarationTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        string qcc_bin = qccBin();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-abstract-private-inheritance-declaration-");
         foreach string opt in (("0", "3")) {
             string exe = sprintf("%s/%s-O%s", tmp.path, Name, opt);

@@ -111,6 +111,34 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
         # the call site caches of the checks give the same result again
         assertLine(out, "repeated: 50");
         assertLine(out, "repeated program child: 50");
+        # one call site on objects of several classes in rotation: the private:internal method, which the check finds
+        # by name for every class
+        list<string> rotation = ("ScPrivate", "ScPrivateChild", "ScInternal", "ScInternalChild", "ScInternalChildPin",
+            "ScMixedChild", "ScProgramChild");
+        int n = rotation.size();
+        foreach string cls in (rotation) {
+            int i = $#;
+            assertLine(out, sprintf("rotation pin %s: [\"ScAccess::pin %d\", \"ScAccess::pin %d\", "
+                "\"ScAccess::pin %d\"]", cls, i, i + n, i + 2 * n));
+        }
+        # and the private method with an argument that prints, which the check before the argument finds for the
+        # classes that inherit privately (the argument is printed before the result) and does not find for the
+        # others, also right after a call that set its cache for another class: METHOD-DOES-NOT-EXIST with no line
+        # of the argument before it; a cache that ignored the class would let the argument run first
+        list<string> lines = ();
+        for (int i = 0; i < 3 * n; ++i) {
+            string cls = rotation[i % n];
+            if (cls =~ /^ScPrivate/) {
+                lines += sprintf("rotation arg %d", i);
+                lines += sprintf("rotation prv arg %s %d: \"ScAccess::prv %d\"", cls, i, i);
+            } else {
+                lines += sprintf("rotation prv arg %s %d: METHOD-DOES-NOT-EXIST", cls, i);
+            }
+        }
+        string block = lines.join("\n") + "\n";
+        assertTrue(out.find(block) >= 0, block);
+        # the argument is evaluated for the calls of the classes that inherit privately only
+        assertEq(6, (out =~ x/^(rotation arg [0-9]+)$/mg).size());
     }
 
     modes() {

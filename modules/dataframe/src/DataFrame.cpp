@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <locale>
 #include <sstream>
 #include <unordered_set>
 
@@ -1549,6 +1550,9 @@ QoreStringNode* QoreDataFrame::toString(int64_t max_rows, ExceptionSink* xsink) 
     }
 
     std::ostringstream oss;
+    // numbers are written in the classic locale: a global C++ locale that an embedding application or a module has
+    // set with std::locale::global() must not change their decimal point or group their digits (qore#8471)
+    oss.imbue(std::locale::classic());
     oss << "DataFrame(" << n_rows << " rows x " << columns.size() << " cols)\n";
 
     // Column headers; the string is in UTF-8, the encoding of the string cells, and the names, which are in the

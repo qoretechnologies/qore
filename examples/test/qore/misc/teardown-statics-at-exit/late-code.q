@@ -9,6 +9,10 @@
 # frames, the arguments of an overridable method bound by name (interned), arithmetic types and type matching; and
 # the objects at namespace scope and the function-local statics of the rest of the library (qore#8450): the builtin
 # types and the caches of complex types, the lines of a stream, the text of a system error.
+# exit() destroys the thread-local objects of the main thread before that destructor runs, so the code also uses those
+# of the thread's state that code can use (qore#8448): the stack of the open catch blocks and of the on_exit, on_success
+# and on_error handlers of compiled code, the caches of closure calls, the checks of the bounds of type parameters and
+# the queue of the releases of declarations (the Program's classes, when it is destroyed).
 
 %new-style
 %require-types
@@ -24,6 +28,32 @@ class LateChild inherits LateBase {
     int m(int a, int b = 3) {
         return a * b;
     }
+}
+
+# a type parameter with a bound: its type arguments are checked against it
+class LateNum<T: int> {
+    int twice(T v) {
+        int i = v;
+        return i * 2;
+    }
+}
+
+# handlers of a block and of a try block, and a catch block
+int sub late_handlers(int a) {
+    int r = 0;
+    {
+        on_exit r += 1;
+        on_success r += 2;
+        on_error r += 100;
+        r += a;
+    }
+    try {
+        on_error r += 4;
+        throw "LATE-HANDLER", "late";
+    } catch (hash<ExceptionInfo> ex) {
+        r += ex.err == "LATE-HANDLER" ? 8 : 0;
+    }
+    return r;
 }
 
 int sub late_run() {
@@ -64,5 +94,11 @@ int sub late_run() {
     } catch (hash<ExceptionInfo> ex) {
         total += ex.desc ? 1 : 0;
     }
+    # a closure of an integer operation, called with the result of a call of it
+    code inc = int sub (int x) { return x + 1; };
+    total += inc(inc(1));
+    total += late_handlers(3);
+    LateNum<int> n();
+    total += n.twice(4);
     return total;
 }

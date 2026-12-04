@@ -90,6 +90,7 @@
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QorePendingClassIntern.h"
 
 static bool qore_is_non_optional_soft_type(const QoreTypeInfo* ti) {
     return ti == softBigIntTypeInfo
@@ -3908,6 +3909,44 @@ static void add_variant_call_signature(QoreString& desc, const AbstractQoreFunct
     desc.concat(signature.c_str());
 }
 
+//! Returns true if \a v is an object, or a list with an object element
+static bool qore_arg_has_object(const QoreValue& v) {
+    qore_type_t t = v.getType();
+    if (t == NT_OBJECT || t == NT_WEAKREF) {
+        return true;
+    }
+    if (t == NT_LIST) {
+        ConstListIterator i(v.get<const QoreListNode>());
+        while (i.next()) {
+            qore_type_t et = i.getValue().getType();
+            if (et == NT_OBJECT || et == NT_WEAKREF) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+//! Returns the path of the class of an unbound pending class that the type of a parameter of \a variant names whose
+//! argument in \a args is an object (or a list with one), or nullptr (qore#7703; see QorePendingClass.h)
+/** For the description of a RUNTIME-OVERLOAD-ERROR: no object of such a class can exist yet
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD const char* qore_variant_unbound_pending_class_path(
+        const AbstractQoreFunctionVariant* variant, const QoreListNode* args) {
+    if (!args) {
+        return nullptr;
+    }
+    const AbstractFunctionSignature* sig = variant->getSignature();
+    for (unsigned i = 0, e = std::min<size_t>(args->size(), sig->numParams()); i < e; ++i) {
+        if (qore_arg_has_object(args->retrieveEntry(i))) {
+            if (const char* path = qore_type_unbound_pending_class_path(sig->getParamTypeInfo(i))) {
+                return path;
+            }
+        }
+    }
+    return nullptr;
+}
+
 static bool make_explicit_signature_type_args_inst(const AbstractQoreFunctionVariant* variant,
         const type_vec_t* explicit_type_args, QoreTypeParamInstantiation& type_param_inst) {
     type_param_inst.clear();
@@ -5486,6 +5525,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
 
     if (!variant && !(variant_filter & QRFV_ONLY_USER)) {
         QoreStringNode* desc = new QoreStringNode("no variant matching '");
+        const char* pending_path = nullptr;
         if (arg_names) {
             do_named_runtime_call_str(*desc, this, args, *arg_names, receiver_type_info, true);
         } else {
@@ -5530,8 +5570,15 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
                             explicit_type_param_inst);
                     add_variant_call_signature(*desc, *i, aqf->className(), getName(), (*i)->getSignature(),
                         receiver_type_info, display_inst, true);
+                    if (!NAMED && !pending_path) {
+                        pending_path = qore_variant_unbound_pending_class_path(*i, args);
+                    }
                 }
             }
+        }
+        // an object refused by the type of an unbound pending class (qore#7703)
+        if (pending_path) {
+            desc->sprintf("; class '%s' is not available yet", pending_path);
         }
         xsink->raiseException("RUNTIME-OVERLOAD-ERROR", desc);
     } else if (variant) {
@@ -7217,10 +7264,54 @@ static bool qore_runtime_call_type_args(const AbstractQoreFunctionVariant* varia
     return true;
 }
 
+bool QoreFunction::parseInheritedVariantOverridden(size_t idx, const AbstractQoreFunctionVariant* v) const {
+    assert(idx > 0 && idx < ilist.size());
+    for (size_t i = 0; i < idx; ++i) {
+        const AbstractFunctionSignature* vs = nullptr;
+        if (parseCompareResolvedSignature(ilist[i].func->vlist, v->getSignature(), vs) == QTI_IDENT) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool QoreFunction::parseHasDifferentInheritedReturnType(const QoreTypeInfo* rt) {
+    // the first entry of the inheritance list is this function itself
+    for (size_t i = 1, e = ilist.size(); i < e; ++i) {
+        QoreFunction* f = ilist[i].func;
+        if (f->vlist.empty() || static_cast<MethodFunctionBase*>(f)->isAbstract()) {
+            continue;
+        }
+        const QoreParseOptions po = parse_get_parse_options();
+        for (const AbstractQoreFunctionVariant* v : f->vlist) {
+            if (v->getMethodVariantBase()->isAbstract()) {
+                continue;
+            }
+            // the same variants that parseRuntimeCallReturnType() skips: a no-op variant is skipped only with
+            // strict arguments
+            if ((v->getFlags() & (QCF_NOOP | QCF_RUNTIME_NOOP))
+                    && static_cast<bool>(v->getParseOptions(po) & (PO_REQUIRE_TYPES|PO_STRICT_ARGS))) {
+                continue;
+            }
+            // the cheap test first
+            if (QoreTypeInfo::isOutputIdentical(v->parseGetReturnTypeInfo(), rt)) {
+                continue;
+            }
+            if (!parseInheritedVariantOverridden(i, v)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 const QoreTypeInfo* QoreFunction::parseRuntimeCallReturnType(const qore_class_private* class_ctx,
         const QoreTypeInfo* receiver_type_info, const type_vec_t* explicit_type_args, bool all_variants) {
     const QoreTypeInfo* rt = parseGetUniqueReturnTypeInfo();
-    if (!qore_type_contains_type_parameter(rt)) {
+    // the variants of the ancestor classes that a descendant's do not override can be selected at run time as well
+    // (qore#8489)
+    if (!qore_type_contains_type_parameter(rt)
+            && !(rt && ilist.size() > 1 && parseHasDifferentInheritedReturnType(rt))) {
         return rt;
     }
     QoreParseOptions po = parse_get_parse_options();
@@ -7239,9 +7330,14 @@ const QoreTypeInfo* QoreFunction::parseRuntimeCallReturnType(const qore_class_pr
         if (!aqf) {
             break;
         }
+        const size_t aqf_idx = static_cast<size_t>(aqfi - ilist.begin());
         for (vlist_t::const_iterator i = aqf->vlist.begin(), e = aqf->vlist.end(); i != e; ++i) {
             const AbstractQoreFunctionVariant* v = *i;
             if (!all_variants && last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
+                continue;
+            }
+            // a variant of an ancestor that a descendant's variant overrides, or an abstract one, is never selected
+            if (aqf_idx && (v->getMethodVariantBase()->isAbstract() || parseInheritedVariantOverridden(aqf_idx, v))) {
                 continue;
             }
             bool strict_args = static_cast<bool>(v->getParseOptions(po) & (PO_REQUIRE_TYPES|PO_STRICT_ARGS));
@@ -10086,6 +10182,26 @@ static bool isStaticMethodFastEntryBodyEligible(const UserVariantBase* uvb, Qore
         == qore_program_private::getParseOptions(*root_pgm);
 }
 
+//! Returns true if the body of an instance method can run through a JIT fast entry that does not instantiate its self
+//! local (qore#8154)
+/** The fast entry runs the body in the object context that the call installed (QoreNativeMethodContext): a member
+    access, an implicit-self call or an access of the object's class reads that context, but the local `self` has no
+    value in it.  A body that reads `self` as a local (return self, a self argument), or whose locals the AST
+    interpreter can see (a closure, an eval), keeps the normal method frame, as for the AOT fast entry of an instance
+    method (isAOTImplicitSelfFastEntryEligible()).
+*/
+static bool isInstanceMethodFastEntryIrEligible(const UserVariantBase* uvb, const QoreIRFunction* ir_func) {
+    if (ir_func->has_opaque_ast_local_access || ir_func->has_explicit_self_local_access) {
+        return false;
+    }
+    const UserSignature* sig = uvb->getUserSignature();
+    if (!sig || !sig->selfid) {
+        return true;
+    }
+    const void* self_key = reinterpret_cast<const void*>(sig->selfid);
+    return !ir_func->ir_only_locals.count(self_key) && !ir_func->isAstVisibleLocal(self_key);
+}
+
 // Collect direct and transitive callees from an IR function's direct calls and
 // eligible nonmethod closure definitions.
 // Returns a vector of BatchCallee entries for callees that have cached IR.
@@ -10157,6 +10273,8 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 bool batch_only = false;
                 // the callee is a static method: a batch callee only if it has a fast entry (qore#5697)
                 bool static_method = false;
+                // the callee is an instance method called on a receiver of its class (qore#8154)
+                bool instance_method = false;
                 const LVarSet* closure_captures = nullptr;
 
                 if (inst->opcode == QoreIROpcode::CallDirect) {
@@ -10186,6 +10304,74 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                         variant = sdirect->variant;
                         callee_name = sdirect->method->getName();
                         static_method = true;
+                    }
+                } else if (inst->opcode == QoreIROpcode::DotEvalMethodDirect) {
+                    // a method of an object, called through its fast entry on a receiver of the class of the call
+                    // (qore#8154)
+                    const auto* dot = static_cast<const QoreIRDotEvalMethodDirectInstruction*>(inst.get());
+                    // a call whose variant is not resolved when it is parsed calls the single variant of the method,
+                    // if it has one, through its fast entry when its arguments fit (qore#8255)
+                    const QoreMethod* dot_method = dot->method ? dot->method : dot->parse_method;
+                    const QoreClass* dot_qc = dot->method ? dot->qc : dot->parse_qc;
+                    const AbstractQoreFunctionVariant* dot_variant = dot->variant ? dot->variant
+                        : (dot_method ? qore_method_single_call_variant(*dot_method) : nullptr);
+                    if (!dot->pseudo && dot_method && dot_qc && dot_variant && !dot_method->isStatic()
+                            && dot_method->getClass() == dot_qc && !dot->explicit_type_param_inst
+                            && dot_method->getNameStr() != "copy") {
+                        if (!callee_pgms.holdVariant(dot_variant)) {
+                            continue;
+                        }
+                        variant = dot_variant;
+                        callee_name = dot_method->getName();
+                        static_method = true;
+                        instance_method = true;
+                    }
+                } else if (inst->opcode == QoreIROpcode::CallMethodDirect
+                        || inst->opcode == QoreIROpcode::InvokeMethodDirect) {
+                    // a method of the current object whose target cannot be overridden (qore#8168)
+                    const QoreMethod* self_method = nullptr;
+                    const QoreClass* self_qc = nullptr;
+                    const AbstractQoreFunctionVariant* self_variant = nullptr;
+                    if (inst->opcode == QoreIROpcode::CallMethodDirect) {
+                        const auto* call = static_cast<const QoreIRCallMethodDirectInstruction*>(inst.get());
+                        self_method = call->method;
+                        self_qc = call->qc;
+                        self_variant = call->variant;
+                    } else {
+                        const auto* call = static_cast<const QoreIRInvokeMethodDirectInstruction*>(inst.get());
+                        self_method = call->method;
+                        self_qc = call->qc;
+                        self_variant = call->variant;
+                    }
+                    // the method can be one of a base class of the class of the call
+                    if (self_method && self_qc && self_variant && !self_method->isStatic()
+                            && self_method->getNameStr() != "copy") {
+                        if (!callee_pgms.holdVariant(self_variant)) {
+                            continue;
+                        }
+                        variant = self_variant;
+                        callee_name = self_method->getName();
+                        static_method = true;
+                        instance_method = true;
+                    }
+                } else if (inst->opcode == QoreIROpcode::InvokeDotEvalMethodDirect) {
+                    // the form of the call inside a try block (qore#8154)
+                    const auto* dot = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(inst.get());
+                    // as for a DotEvalMethodDirect (qore#8255)
+                    const QoreMethod* dot_method = dot->method ? dot->method : dot->parse_method;
+                    const QoreClass* dot_qc = dot->method ? dot->qc : dot->parse_qc;
+                    const AbstractQoreFunctionVariant* dot_variant = dot->variant ? dot->variant
+                        : (dot_method ? qore_method_single_call_variant(*dot_method) : nullptr);
+                    if (!dot->pseudo && dot_method && dot_qc && dot_variant && !dot_method->isStatic()
+                            && dot_method->getClass() == dot_qc && !dot->explicit_type_param_inst
+                            && dot_method->getNameStr() != "copy") {
+                        if (!callee_pgms.holdVariant(dot_variant)) {
+                            continue;
+                        }
+                        variant = dot_variant;
+                        callee_name = dot_method->getName();
+                        static_method = true;
+                        instance_method = true;
                     }
                 } else if (inst->opcode == QoreIROpcode::Invoke) {
                     const auto* inv = static_cast<const QoreIRInvokeInstruction*>(inst.get());
@@ -10330,7 +10516,8 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 // binding; its body must also run in its class's context with its own parse options (qore#5697).
                 // approach_b implies the callee's Program is the caller's (qore#8246), and a static method is taken
                 // only in the root's Program, so its fast entry is never called across Programs
-                if (static_method && !(approach_b && isStaticMethodFastEntryBodyEligible(uvb, root_pgm))) {
+                if (static_method && !(approach_b && isStaticMethodFastEntryBodyEligible(uvb, root_pgm)
+                        && (!instance_method || isInstanceMethodFastEntryIrEligible(uvb, callee_ir)))) {
                     continue;
                 }
                 unsigned num_params = uvb->getUserSignature()->numParams();

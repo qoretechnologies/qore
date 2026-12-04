@@ -8430,6 +8430,75 @@ size_t AsyncIoControllerPriv::dbgWakeAllSockets() {
     }
     return hashes.size();
 }
+
+bool AsyncIoControllerPriv::dbgParkIoThreads(int timeout_ms) {
+    {
+        AutoLocker al(dbg_park_m);
+        dbg_park.store(true, std::memory_order_release);
+        // wakes the threads that wait for a park to start (see dbgWaitParkPending())
+        dbg_park_cond.broadcast();
+    }
+    // the threads that run are counted and woken under m, which keeps their contexts alive (see wakeSocket()); a
+    // thread that is blocked in its poll wakes and parks at the top of its loop; one that acknowledged the
+    // notification with the commands of its iteration sees the flag before it polls (see ioThread())
+    int running = 0;
+    {
+        AutoLocker al(m);
+        for (auto& t : io_threads) {
+            if (t->running.load(std::memory_order_acquire)) {
+                ++running;
+                t->notifier->notify();
+            }
+        }
+    }
+    int64 deadline_us = q_get_monotonic_us() + (int64)timeout_ms * 1000;
+    AutoLocker al(dbg_park_m);
+    while (dbg_parked < running) {
+        int64 remaining_us = deadline_us - q_get_monotonic_us();
+        if (remaining_us <= 0) {
+            break;
+        }
+        dbg_park_cond.wait2(dbg_park_m, (remaining_us + 999) / 1000);
+    }
+    if (dbg_parked < running) {
+        dbg_park.store(false, std::memory_order_release);
+        dbg_park_cond.broadcast();
+        return false;
+    }
+    return true;
+}
+
+bool AsyncIoControllerPriv::dbgWaitParkPending(int timeout_ms) {
+    int64 deadline_us = q_get_monotonic_us() + (int64)timeout_ms * 1000;
+    AutoLocker al(dbg_park_m);
+    while (!dbg_park.load(std::memory_order_acquire)) {
+        int64 remaining_us = deadline_us - q_get_monotonic_us();
+        if (remaining_us <= 0) {
+            return false;
+        }
+        dbg_park_cond.wait2(dbg_park_m, (remaining_us + 999) / 1000);
+    }
+    return true;
+}
+
+void AsyncIoControllerPriv::dbgUnparkIoThreads() {
+    AutoLocker al(dbg_park_m);
+    dbg_park.store(false, std::memory_order_release);
+    dbg_park_cond.broadcast();
+}
+
+void AsyncIoControllerPriv::dbgParkIoThread() {
+    AutoLocker al(dbg_park_m);
+    if (!dbg_park.load(std::memory_order_acquire)) {
+        return;
+    }
+    ++dbg_parked;
+    dbg_park_cond.broadcast();
+    while (dbg_park.load(std::memory_order_acquire)) {
+        dbg_park_cond.wait(dbg_park_m);
+    }
+    --dbg_parked;
+}
 #endif
 
 #ifdef DEBUG
@@ -9652,6 +9721,13 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 #endif
 
     while (true) {
+#ifdef DEBUG
+        // between two iterations, no step of an operation runs on the thread: the QUIC test clock parks the threads
+        // here while it checks that no packet is in flight and advances (qore#8472)
+        if (dbg_park.load(std::memory_order_acquire)) {
+            dbgParkIoThread();
+        }
+#endif
         // Process commands
         if (processCommands(t, xsink)) {
             break;  // Quit command received
@@ -11027,6 +11103,12 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             // (see dbgHoldIoCommands()); checked under the lock with which the hook is set, as the notification of
             // the hook can have been acknowledged with the commands of the iteration
             if (t.dbg_hold_commands) {
+                continue;
+            }
+            // the same for the QUIC test clock's park (see dbgParkIoThreads()): it sets the flag before it notifies
+            // the threads under this lock, so a thread that does not see the flag here gets the notification after
+            // it acknowledged those of this iteration, and its poll returns (qore#8472)
+            if (dbg_park.load(std::memory_order_acquire)) {
                 continue;
             }
 #endif

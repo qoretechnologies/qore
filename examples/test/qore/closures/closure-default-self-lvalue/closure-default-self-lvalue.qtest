@@ -51,14 +51,12 @@ class ClosureDefaultSelfLvalueTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string worker;
     }
 
     constructor() : QUnit::Test("ClosureDefaultSelfLvalue", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         worker = get_script_dir() + DirSep + "closure-default-self-lvalue-worker.q";
 
         addTestCase("each execution mode", \testExecModes());
@@ -83,6 +81,7 @@ class ClosureDefaultSelfLvalueTest inherits QUnit::Test {
     testCompiled() {
         TmpDir tmp("qore-closure-default-self-");
         string exe = tmp.path + DirSep + "closureself";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, worker));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         checkOutput("executable", ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",

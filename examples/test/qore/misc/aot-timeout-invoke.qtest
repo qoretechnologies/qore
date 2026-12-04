@@ -15,25 +15,18 @@
 class AotTimeoutInvokeTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("AOT timeout invoke test", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
-        qcc_bin = ENV.QCC_BIN ?? getQccPath();
 
         addTestCase("timeout arithmetic lowers inside try blocks",
             \testTimeoutArithmeticInvokeLowers());
         set_return_value(main());
     }
 
-    private string getQccPath() {
-        string dir = dirname(qore_bin);
-        string path = dir + "/qcc";
-        return is_file(path) ? path : "qcc";
-    }
-
     testTimeoutArithmeticInvokeLowers() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string tmp_dir = make_tmp_dir();
         on_exit remove_tree(tmp_dir);
 

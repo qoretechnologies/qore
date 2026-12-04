@@ -3571,7 +3571,10 @@ public:
         call: they are substituted with the call's explicit type arguments, or else with their bounds if the bounds
         are basic types that convert no value, or else with auto, as the type arguments that the call binds at run
         time are not known; the type is the union of the return types of the variants that the call can be resolved
-        to, or nullptr if it is not known
+        to, or nullptr if it is not known; the variants that a method call can be resolved to include those of the
+        ancestor classes that no variant of a descendant overrides (the run-time search takes a variant of an ancestor
+        if none of the descendant's accepts the arguments), so that a method of a subclass is not typed from its own
+        variants only (qore#8489)
 
         @param class_ctx the class context of the call, which the variants that it can be resolved to are accessible
         in
@@ -3580,6 +3583,23 @@ public:
     */
     DLLLOCAL const QoreTypeInfo* parseRuntimeCallReturnType(const qore_class_private* class_ctx,
             const QoreTypeInfo* receiver_type_info, const type_vec_t* explicit_type_args, bool all_variants = false);
+
+    //! returns true if a method call resolved at run time can select a variant of an ancestor class that no variant of
+    //! a descendant overrides and that does not return the type "rt" (qore#8489)
+    /** The ancestor's abstract variants are not counted, as they are never selected.  A variant of an ancestor that
+        a descendant's variant with the same parameter types overrides is not counted either: the search finds the
+        descendant's first and takes it for the same arguments.
+
+        @param rt the return type of the function's own variants, if they have one in common
+    */
+    DLLLOCAL bool parseHasDifferentInheritedReturnType(const QoreTypeInfo* rt);
+
+    //! returns true if a variant of an ancestor class is overridden by a variant of a class that comes before it in
+    //! the inheritance list (qore#8489)
+    /** @param idx the index of the ancestor's function in the inheritance list, which is 1 or more
+        @param v the variant of the ancestor
+    */
+    DLLLOCAL bool parseInheritedVariantOverridden(size_t idx, const AbstractQoreFunctionVariant* v) const;
 
     //! Returns a variant that run-time resolution could select for a named call and that does not have the parameter
     //! names of the binding at the positions of the arguments, or nullptr if there is none
