@@ -74,6 +74,8 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
             # the frame of big() was made with the intrinsic and lowered
             assertRegex("IR-OPT-LLVM: cleanup-frame-lowered function=big@[^ ]+ slots=[0-9]+ ", r.stderr,
                 "O" + level + ": the frame of big() was lowered");
+            assertRegex("IR-OPT-LLVM: cleanup-frame-lowered function=rec@[^ ]+ slots=[0-9]+ ", r.stderr,
+                "O" + level + ": the frame of rec(), whose self call is in a tail position, was lowered");
         }
     }
 

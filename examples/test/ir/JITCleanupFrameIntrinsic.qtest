@@ -165,7 +165,7 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
                 continue;
             }
             string line = i.key;
-            # slot addresses are byte offsets from LLVM 19 on, slot indexes before
+            # slot addresses are byte offsets in newer LLVM releases, slot indexes in older ones
             bool frame_access = line =~ /^  %v = getelementptr inbounds (nuw )?i(8|64), ptr %v, i64 [0-9]+$/
                 || line =~ /^  call void @llvm\.memset\.p0\.i64\(ptr [a-z0-9() ]*%v, i8 0, i64 [0-9]+, i1 false\)$/
                 || line =~ /^  %v = alloca i64, i64 [0-9]+, align 8$/;
