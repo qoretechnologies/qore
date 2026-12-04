@@ -70,9 +70,11 @@ DLLLOCAL int qore_check_object_method_call(QoreObject* obj, const char* name, co
 /** The method is looked up from the call's class context as it is (or the current one if the call has none), as
     SelfFunctionCallNode::evalImpl() looks it up: self is an object of that class or of a subclass, also of one that
     inherits it through a private:internal parent class, to which the class context has no private access (qore#8359).
-    The parse-time class, method and variant, the name and the cache are those of @a self_call; its class context is
-    read only for a lookup by name that its cache does not answer, so the check of a call that its cache or its
-    parse-time class decides reads none.
+    The parse-time class, method and variant, the name and the cache are those of @a self_call.  The check of a call
+    on an object that has been deleted (which raises its error) or that the parse-time class decides does not call
+    runtime_get_class(); a lookup by name calls it once, for the current class context that keys the cache, and reads
+    the call's class context (a field of @a self_call, which costs next to nothing) only when the cache does not
+    answer it.
 
     @return -1 if the error was raised, 0 if the call can be made
 */
