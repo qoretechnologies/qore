@@ -403,17 +403,24 @@ std::string QuicSession::getCipherVersion() const {
 
 #ifdef DEBUG
 //! Protects the state of qore_quic_test_hold_client_settings() and qore_quic_test_wait_settings_waiters()
-static std::mutex quic_test_settings_m;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> quic_test_settings_m_storage;
+static std::mutex& quic_test_settings_m = quic_test_settings_m_storage.value;
 // a leaf lock: its holder takes no other lock, and the references to sessions that it collects are released after it;
 // a test process can fork (see QoreForkHandlers.h)
 static QoreNeverDestroyed<QoreForkStdMutex> quic_test_settings_fork_handler(quic_test_settings_m, QFLR_LEAF,
     "quic_test_settings");
 //! Signaled when quic_test_settings_waiters changes
-static std::condition_variable quic_test_settings_cond;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> quic_test_settings_cond_storage;
+static std::condition_variable& quic_test_settings_cond = quic_test_settings_cond_storage.value;
 //! True while the server's SETTINGS are held back from client sessions
 static bool quic_test_hold_settings = false;
 //! The client sessions whose SETTINGS are held; a session removes itself in its destructor
-static std::map<QuicSession*, std::weak_ptr<QuicSession>> quic_test_held_sessions;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<QuicSession*, std::weak_ptr<QuicSession>>> quic_test_held_sessions_storage;
+static std::map<QuicSession*, std::weak_ptr<QuicSession>>& quic_test_held_sessions
+    = quic_test_held_sessions_storage.value;
 //! The number of threads waiting in QuicSession::waitForRemoteSettings()
 static int64_t quic_test_settings_waiters = 0;
 
@@ -505,7 +512,9 @@ bool qore_quic_test_wait_settings_waiters(int64_t count, int64_t timeout_ms) {
 static std::atomic<int64_t> quic_test_clock_offset_ns{0};
 
 //! The QUIC packets processed by client and server connections; see qore_quic_test_packets_received()
-static std::mutex quic_test_rx_m;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> quic_test_rx_m_storage;
+static std::mutex& quic_test_rx_m = quic_test_rx_m_storage.value;
 static int64_t quic_test_rx_client = 0;
 static int64_t quic_test_rx_server = 0;
 
@@ -631,8 +640,12 @@ void qore_quic_test_packets_received(int64_t& client, int64_t& server) {
 }
 
 //! The UDP sockets that QUIC connections of the process have received packets on; see qore_quic_test_note_receive_fd()
-static std::mutex quic_test_fds_m;
-static std::set<int> quic_test_fds;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> quic_test_fds_m_storage;
+static std::mutex& quic_test_fds_m = quic_test_fds_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::set<int>> quic_test_fds_storage;
+static std::set<int>& quic_test_fds = quic_test_fds_storage.value;
 
 void qore_quic_test_note_receive_fd(int fd) {
     std::lock_guard<std::mutex> g(quic_test_fds_m);
@@ -646,18 +659,26 @@ struct QuicTestAddrCounts {
 };
 
 //! The datagrams sent to and received at addresses, by address (see quic_test_addr_key()); under quic_test_fds_m
-static std::map<std::string, QuicTestAddrCounts> quic_test_addr_counts;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<std::string, QuicTestAddrCounts>> quic_test_addr_counts_storage;
+static std::map<std::string, QuicTestAddrCounts>& quic_test_addr_counts = quic_test_addr_counts_storage.value;
 
 //! Signaled when datagrams have been received; see quic_test_wait_delivered()
-static std::condition_variable quic_test_received_cv;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> quic_test_received_cv_storage;
+static std::condition_variable& quic_test_received_cv = quic_test_received_cv_storage.value;
 
 //! The datagrams sent to each address, by "address:port", never forgotten; under quic_test_fds_m
 /** See qore_quic_test_datagram_totals(): a test whose peer runs in another process exchanges these totals with it
 */
-static std::map<std::string, int64_t> quic_test_sent_to_total;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<std::string, int64_t>> quic_test_sent_to_total_storage;
+static std::map<std::string, int64_t>& quic_test_sent_to_total = quic_test_sent_to_total_storage.value;
 
 //! The datagrams received from each address, by "address:port", never forgotten; under quic_test_fds_m
-static std::map<std::string, int64_t> quic_test_received_from_total;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<std::string, int64_t>> quic_test_received_from_total_storage;
+static std::map<std::string, int64_t>& quic_test_received_from_total = quic_test_received_from_total_storage.value;
 
 //! Returns "address:port" for an address, with an IPv4-mapped IPv6 address as IPv4; an empty string for another family
 static std::string quic_test_addr_str(const struct sockaddr* addr) {
@@ -753,9 +774,13 @@ void qore_quic_test_take_back_sent(int fd, const struct sockaddr* addr, socklen_
 
 //! Set while a test hook makes sends fail; see qore_quic_test_set_send_hook()
 static std::atomic<bool> quic_test_send_hook_set{false};
-static std::mutex quic_test_send_hook_m;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> quic_test_send_hook_m_storage;
+static std::mutex& quic_test_send_hook_m = quic_test_send_hook_m_storage.value;
 //! The test hook; shared, as a send can call it while it is replaced
-static std::shared_ptr<const std::function<int(int)>> quic_test_send_hook;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::shared_ptr<const std::function<int(int)>>> quic_test_send_hook_storage;
+static std::shared_ptr<const std::function<int(int)>>& quic_test_send_hook = quic_test_send_hook_storage.value;
 
 int qore_quic_test_send_error(int fd) {
     if (!quic_test_send_hook_set.load(std::memory_order_acquire)) {
@@ -3365,8 +3390,12 @@ void QuicSession::closeIdleLocked() {
 
 #ifdef DEBUG
 //! the last value of QORE_QUIC_TEST_IDLE_CLOSE_AT_SUBMIT that closed a session, under its lock
-static std::mutex quic_test_idle_close_lock;
-static std::string quic_test_idle_close_last_token;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> quic_test_idle_close_lock_storage;
+static std::mutex& quic_test_idle_close_lock = quic_test_idle_close_lock_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> quic_test_idle_close_last_token_storage;
+static std::string& quic_test_idle_close_last_token = quic_test_idle_close_last_token_storage.value;
 // a leaf lock: its holder only compares and copies the string; a test process can fork (see QoreForkHandlers.h)
 static QoreNeverDestroyed<QoreForkStdMutex> quic_test_idle_close_fork_handler(quic_test_idle_close_lock, QFLR_LEAF,
     "quic_test_idle_close_at_submit");
@@ -3394,7 +3423,9 @@ static bool quic_test_idle_close_at_submit() {
 
 //! the last value of QORE_QUIC_TEST_UNRESPONSIVE_CLOSE_AT_SUBMIT that closed a session (guarded by
 //! quic_test_idle_close_lock)
-static std::string quic_test_unresponsive_close_last_token;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> quic_test_unresponsive_close_last_token_storage;
+static std::string& quic_test_unresponsive_close_last_token = quic_test_unresponsive_close_last_token_storage.value;
 
 //! Test hook: closes the session of the next client request submitted after
 //! QORE_QUIC_TEST_UNRESPONSIVE_CLOSE_AT_SUBMIT got a new value as unresponsive, as if the peer response timeout of an
@@ -8035,8 +8066,12 @@ int QuicSession::h3ResetStreamCallback(nghttp3_conn* /* conn */, int64_t stream_
 #ifdef DEBUG
 namespace {
 //! the sessions whose staged data dbg_quic_hold_stream_data() held back since the last release
-std::mutex dbg_quic_held_sessions_m;
-std::vector<std::weak_ptr<QuicSession>> dbg_quic_held_sessions;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_quic_held_sessions_m_storage;
+std::mutex& dbg_quic_held_sessions_m = dbg_quic_held_sessions_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<std::weak_ptr<QuicSession>>> dbg_quic_held_sessions_storage;
+std::vector<std::weak_ptr<QuicSession>>& dbg_quic_held_sessions = dbg_quic_held_sessions_storage.value;
 
 //! called from nghttp3's C callback: no exception may leave it
 void dbg_quic_note_held_session(QuicSession* session) {

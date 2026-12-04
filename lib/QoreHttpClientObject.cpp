@@ -11228,7 +11228,9 @@ void QoreHttpClientObject::setEventQueue(ExceptionSink* xsink, Queue* q, QoreVal
 
 #ifdef DEBUG
 //! the connection whose stream dbg_http_client_stream_hold() holds (referenced), and the lock that protects it
-static std::mutex dbg_stream_hold_m;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_stream_hold_m_storage;
+static std::mutex& dbg_stream_hold_m = dbg_stream_hold_m_storage.value;
 static HttpClientConnectionBase* dbg_stream_hold_conn = nullptr;
 
 int64 qore_http_client_object_ops::dbgStreamHoldImpl(QoreHttpClientObject* b, int64 action, ExceptionSink* xsink) {

@@ -312,7 +312,9 @@ void hazard_slots_fork_child(int fork_tid) noexcept;
 /** Written only on the path where a scan already blocks waiting for another thread, so a plain mutex costs nothing
     that matters; it is a leaf lock.
 */
-std::mutex scan_wait_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> scan_wait_lock_storage;
+std::mutex& scan_wait_lock = scan_wait_lock_storage.value;
 std::map<int, QoreScanWaitRecord>* scan_waits = nullptr;
 // the scan bookkeeping can be used in a child process created with fork() (see QoreForkHandlers.h), where it no longer
 // lists the threads that do not exist
@@ -2098,7 +2100,9 @@ struct NodeWatch {
 // per bucket of addresses avoids taking the lock for a node that cannot be watched
 constexpr size_t NodeWatchBuckets = 4096;
 std::atomic<unsigned> node_watch_buckets[NodeWatchBuckets];
-std::mutex node_watch_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> node_watch_lock_storage;
+std::mutex& node_watch_lock = node_watch_lock_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::unordered_map<const AbstractQoreNode*, NodeWatch>> node_watches_storage;
 std::unordered_map<const AbstractQoreNode*, NodeWatch>& node_watches = node_watches_storage.value;

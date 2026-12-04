@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreTimeZoneManager.h"
 #include "qore/intern/qore_date_private.h"
 #include "qore/intern/qore_qf_private.h"
@@ -1425,7 +1426,9 @@ QoreTimeZoneManager::QoreTimeZoneManager() : tzsize(0), our_utcoffset(0), root(Z
 typedef std::map<const char*, const char*, ltstr> tzmap_t;
 
 // maps zoneinfo names to Windows names
-tzmap_t win_tzmap;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<tzmap_t> win_tzmap_storage;
+tzmap_t& win_tzmap = win_tzmap_storage.value;
 
 #ifdef _Q_WINDOWS
 static void win_add_map(const char* win, const char* tzr) {

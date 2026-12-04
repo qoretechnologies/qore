@@ -3877,7 +3877,7 @@ struct alignas(64) QoreClassDataLock {
 constexpr size_t QoreClassDataLockCount = 64;
 
 //! the class data locks, which the classes share by address; leaf locks registered with the fork handlers (qore#6732)
-DLLLOCAL extern QoreClassDataLock qore_class_data_locks[QoreClassDataLockCount];
+DLLLOCAL extern QoreClassDataLock (&qore_class_data_locks)[QoreClassDataLockCount];
 
 //! Returns the class data lock of the private data of a class at the given address
 DLLLOCAL inline std::mutex& qore_class_data_lock(const void* p) {

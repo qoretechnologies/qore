@@ -92,7 +92,9 @@ struct RegisteredPluginModule {
     bool pending = false;
 };
 
-std::mutex plugin_registry_mutex;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> plugin_registry_mutex_storage;
+std::mutex& plugin_registry_mutex = plugin_registry_mutex_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::map<std::string, RegisteredPluginModule>> plugin_modules_storage;
 std::map<std::string, RegisteredPluginModule>& plugin_modules = plugin_modules_storage.value;

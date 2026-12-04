@@ -99,7 +99,9 @@ struct QoreFifoEndRead {
 };
 
 //! the named pipes whose end a read has returned, by descriptor, under the lock
-std::mutex fifo_end_read_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> fifo_end_read_lock_storage;
+std::mutex& fifo_end_read_lock = fifo_end_read_lock_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::unordered_map<int, QoreFifoEndRead>> fifo_end_read_fds_storage;
 std::unordered_map<int, QoreFifoEndRead>& fifo_end_read_fds = fifo_end_read_fds_storage.value;

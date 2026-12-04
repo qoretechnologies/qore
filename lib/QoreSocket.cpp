@@ -7217,9 +7217,13 @@ void qore_network_init_once() {
 std::atomic<int> qore_dbg_cares_lost_query_count{0};
 
 //! guards @ref qore_dbg_cares_servers
-static std::mutex qore_dbg_cares_servers_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_dbg_cares_servers_lock_storage;
+static std::mutex& qore_dbg_cares_servers_lock = qore_dbg_cares_servers_lock_storage.value;
 //! the DNS servers of the c-ares channels made from now on; empty for the system's servers
-static std::string qore_dbg_cares_servers;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> qore_dbg_cares_servers_storage;
+static std::string& qore_dbg_cares_servers = qore_dbg_cares_servers_storage.value;
 
 std::string qore_dbg_cares_set_servers(const std::string& servers) {
     std::lock_guard<std::mutex> lg(qore_dbg_cares_servers_lock);
@@ -7230,7 +7234,9 @@ std::string qore_dbg_cares_set_servers(const std::string& servers) {
 
 //! the query options of the c-ares channels made from now on that ask the servers of qore_dbg_cares_set_servers();
 //! under qore_dbg_cares_servers_lock
-static QoreDbgCaresQueryOptions qore_dbg_cares_query_options;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreDbgCaresQueryOptions> qore_dbg_cares_query_options_storage;
+static QoreDbgCaresQueryOptions& qore_dbg_cares_query_options = qore_dbg_cares_query_options_storage.value;
 
 QoreDbgCaresQueryOptions qore_dbg_cares_set_query_options(const QoreDbgCaresQueryOptions& opts) {
     std::lock_guard<std::mutex> lg(qore_dbg_cares_servers_lock);
@@ -7241,7 +7247,9 @@ QoreDbgCaresQueryOptions qore_dbg_cares_set_query_options(const QoreDbgCaresQuer
 
 //! the transport of the c-ares channels made from now on that ask the servers of qore_dbg_cares_set_servers(); under
 //! qore_dbg_cares_servers_lock
-static QoreDbgCaresLocalTransport qore_dbg_cares_local_transport;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreDbgCaresLocalTransport> qore_dbg_cares_local_transport_storage;
+static QoreDbgCaresLocalTransport& qore_dbg_cares_local_transport = qore_dbg_cares_local_transport_storage.value;
 
 //! the sends of c-ares on a TCP socket whose connection was not made yet (qore#7918)
 static std::atomic<int64> qore_dbg_cares_unconnected_sends{0};
@@ -7258,9 +7266,13 @@ QoreDbgCaresLocalTransport qore_dbg_cares_set_local_transport(const QoreDbgCares
 }
 
 //! guards @ref qore_dbg_cares_hosts_file
-static std::mutex qore_dbg_cares_hosts_file_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_dbg_cares_hosts_file_lock_storage;
+static std::mutex& qore_dbg_cares_hosts_file_lock = qore_dbg_cares_hosts_file_lock_storage.value;
 //! the hosts file of the name lookups started from now on; empty for the system's hosts file
-static std::string qore_dbg_cares_hosts_file;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> qore_dbg_cares_hosts_file_storage;
+static std::string& qore_dbg_cares_hosts_file = qore_dbg_cares_hosts_file_storage.value;
 
 std::string qore_dbg_cares_set_hosts_file(const std::string& path) {
     std::lock_guard<std::mutex> lg(qore_dbg_cares_hosts_file_lock);
@@ -7516,7 +7528,9 @@ QoreSharedDescriptor::~QoreSharedDescriptor() {
 
 namespace {
 //! The owned descriptors that holds can be taken of, by number; see qore_owned_descriptor_create()
-std::mutex qore_owned_fd_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_owned_fd_lock_storage;
+std::mutex& qore_owned_fd_lock = qore_owned_fd_lock_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>>> qore_owned_fds_storage;
 std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>>& qore_owned_fds = qore_owned_fds_storage.value;

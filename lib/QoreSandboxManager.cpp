@@ -1590,7 +1590,9 @@ namespace {
 //! the managers that code that is not trusted created, with the ID of the Program it ran in (issue #5659)
 /** Kept apart from QoreSandboxManager, so that its layout, which is part of the C++ API, does not change
 */
-std::mutex untrusted_creators_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> untrusted_creators_lock_storage;
+std::mutex& untrusted_creators_lock = untrusted_creators_lock_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::unordered_map<const QoreSandboxManager*, qore_program_id_t>> untrusted_creators_storage;
 std::unordered_map<const QoreSandboxManager*, qore_program_id_t>& untrusted_creators = untrusted_creators_storage.value;
@@ -1774,7 +1776,9 @@ bool QoreSandboxManager::getRawDatasourcePolicy() const {
 namespace {
 //! serializes the changes of the enforcement level of the managers, which are rare, so that a lowering that found the
 //! level not fixed cannot be stored after a concurrent raise fixed it
-std::mutex enforcement_level_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> enforcement_level_lock_storage;
+std::mutex& enforcement_level_lock = enforcement_level_lock_storage.value;
 }
 
 int QoreSandboxManager::setEnforcementLevel(QoreSandboxEnforcementLevel level, ExceptionSink* xsink) {
@@ -2122,7 +2126,9 @@ int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, 
     waiting pools, releases this lock and then takes the lock of each pool to wake it, so a pool lock and this lock are
     never taken in the opposite order.
 */
-static std::mutex slot_waiters_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> slot_waiters_lock_storage;
+static std::mutex& slot_waiters_lock = slot_waiters_lock_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::multimap<QoreSandboxManager*, ThreadPool*>> slot_waiters_storage;
 static std::multimap<QoreSandboxManager*, ThreadPool*>& slot_waiters = slot_waiters_storage.value;
@@ -2238,8 +2244,12 @@ std::atomic<int64> dbg_sandbox_fast_count{0};
 std::atomic<int64> dbg_sandbox_full_count{0};
 // the pause of the next fast-path answer of a Qore thread after it found the flag not set:
 // 0: no pause, 1: the next answer of the thread pauses, 2: an answer is paused
-std::mutex dbg_sandbox_fast_lock;
-std::condition_variable dbg_sandbox_fast_cond;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_sandbox_fast_lock_storage;
+std::mutex& dbg_sandbox_fast_lock = dbg_sandbox_fast_lock_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> dbg_sandbox_fast_cond_storage;
+std::condition_variable& dbg_sandbox_fast_cond = dbg_sandbox_fast_cond_storage.value;
 int dbg_sandbox_fast_state = 0;
 int dbg_sandbox_fast_tid = 0;
 // a cheap test of dbg_sandbox_fast_state != 0 without the lock
@@ -2914,8 +2924,12 @@ int64 qore_restriction_epoch() {
 namespace {
 // the pause of a change of state that can make code restricted after its first change of the epoch (tests only):
 // 0: no pause, 1: the next change pauses, 2: a change is paused
-std::mutex dbg_restriction_change_lock;
-std::condition_variable dbg_restriction_change_cond;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_restriction_change_lock_storage;
+std::mutex& dbg_restriction_change_lock = dbg_restriction_change_lock_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> dbg_restriction_change_cond_storage;
+std::condition_variable& dbg_restriction_change_cond = dbg_restriction_change_cond_storage.value;
 int dbg_restriction_change_state = 0;
 // the Qore thread whose next change pauses
 int dbg_restriction_change_tid = 0;
@@ -3828,7 +3842,9 @@ std::atomic<q_sandbox_described_class_t> sandbox_class_descriptor_fn{nullptr};
 namespace {
 //! how the value-aware registration checks judge the private data of a builtin class (qore#7745): value-free
 //! (nullptr visitor) or visited; a class that has no entry is refused
-std::shared_mutex private_data_rule_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::shared_mutex> private_data_rule_lock_storage;
+std::shared_mutex& private_data_rule_lock = private_data_rule_lock_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::unordered_map<qore_classid_t, q_private_data_values_t>> private_data_rules_storage;
 std::unordered_map<qore_classid_t, q_private_data_values_t>& private_data_rules = private_data_rules_storage.value;

@@ -3201,7 +3201,9 @@ bool qore_thread_has_no_type_epoch() {
 }
 
 //! signals the entries of threads into the builtin waits (see dbg_type_wait_entered())
-static std::mutex qore_type_wait_entry_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_type_wait_entry_lock_storage;
+static std::mutex& qore_type_wait_entry_lock = qore_type_wait_entry_lock_storage.value;
 //! never destroyed, like the lock and the fork handler that recreates it in a child process (qore#8458)
 static QoreNeverDestroyed<std::condition_variable> qore_type_wait_entry_cond_storage;
 static std::condition_variable& qore_type_wait_entry_cond = qore_type_wait_entry_cond_storage.value;
@@ -4075,7 +4077,9 @@ public:
 */
 static std::atomic<ThreadCleanupNode*> tcl_head{nullptr};
 //! Serializes the changes of the thread cleanup list; never held while a cleanup function runs
-static std::mutex tcl_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> tcl_lock_storage;
+static std::mutex& tcl_lock = tcl_lock_storage.value;
 //! The nodes unlinked from the list, one for each registration removed (also of a function and argument added more
 //! than once), never freed, as threads that are ending can still be on them (qore#8090)
 static ThreadCleanupNode* tcl_retired = nullptr;
@@ -6086,7 +6090,9 @@ public:
 };
 }
 
-static DbgStackParkState dbg_stack_park;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DbgStackParkState> dbg_stack_park_storage;
+static DbgStackParkState& dbg_stack_park = dbg_stack_park_storage.value;
 //! Set while dbg_read_stacks_at_frame() waits for a thread to park; checked on every push in DEBUG builds only
 static std::atomic<bool> dbg_stack_park_armed{false};
 

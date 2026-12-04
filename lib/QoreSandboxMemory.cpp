@@ -223,7 +223,9 @@ struct QoreSandboxBinaryCharge {
     size_t size;
 };
 
-std::mutex sb_binary_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> sb_binary_lock_storage;
+std::mutex& sb_binary_lock = sb_binary_lock_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::unordered_map<const void*, QoreSandboxBinaryCharge>> sb_binary_map_storage;
 std::unordered_map<const void*, QoreSandboxBinaryCharge>& sb_binary_map = sb_binary_map_storage.value;

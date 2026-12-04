@@ -737,7 +737,9 @@ static bool qore_module_file_newer(const std::string& path, int64 mtime_ns) {
 
 //! the content hashes of the sources of linked AOT modules computed by this process, by path, size and modification
 //! time, so that a source that many modules depend on is hashed once
-static std::mutex qore_aot_source_hash_mutex;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_aot_source_hash_mutex_storage;
+static std::mutex& qore_aot_source_hash_mutex = qore_aot_source_hash_mutex_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 typedef std::map<std::tuple<std::string, uint64_t, uint64_t>, uint64_t> qore_aot_source_hash_map_t;
 static QoreNeverDestroyed<qore_aot_source_hash_map_t> qore_aot_source_hashes_storage;
