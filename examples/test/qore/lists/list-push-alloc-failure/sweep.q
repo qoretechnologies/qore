@@ -106,33 +106,23 @@ class ListPushAllocFailureTest inherits QUnit::Test {
         return (new Counted(id),);
     }
 
-    #! throws an exception unless the script runs with --exec-mode=ast or --exec-mode=ir
-    /** The interpreter applies each \c --exec-mode option in turn, so the last one is the mode; a compiled script
-        and a script read from stdin have no interpreter options, and run as native code or in the default mode
+    #! throws an exception unless the script runs in the AST or IR execution mode
+    /** The mode is read from the runtime, not from the command line: a Program made with the parse options of this
+        one inherits the mode that the process runs its code in (see the documentation of the execution modes of
+        child Programs), whatever form the options that set it take.  A compiled script runs as native code
     */
     private static checkExecMode() {
-        *string mode;
-        if (!TestInterpreter::running_compiled()) {
-            list<string> opts = TestInterpreter::interpreter_options(get_script_path());
-            for (int i = 0; i < opts.size(); ++i) {
-                *string m = (opts[i] =~ x/^--exec-mode[=:](.+)$/)[0];
-                if (m) {
-                    mode = m;
-                } else if (opts[i] == "--exec-mode" && i + 1 < opts.size()) {
-                    mode = opts[++i];
-                }
-            }
-        }
-        if (mode && inlist(mode.lwr(), ("ast", "ir"))) {
-            return;
-        }
         string how;
         if (TestInterpreter::running_compiled()) {
             how = "a compiled executable";
-        } else if (mode) {
-            how = "--exec-mode=" + mode;
         } else {
-            how = "the default execution mode";
+            Program pgm(get_parse_options());
+            # auto: Program::getExecMode() returns an integer (qore#8529)
+            auto mode = pgm.getExecMode();
+            if (mode == EM_AST || mode == EM_IR) {
+                return;
+            }
+            how = sprintf("the execution mode %y (Qore::ExecMode)", mode);
         }
         throw "LIST-PUSH-ALLOC-FAILURE-ERROR", sprintf("the sweeps run with --exec-mode=ast or --exec-mode=ir only "
             "(see list-push-alloc-failure.qtest), not in %s", how);
