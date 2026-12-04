@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
@@ -143,36 +144,30 @@ public:
     //! Phase 2 exit (failure): decrement submits_in_progress
     DLLLOCAL void endSubmitFail();
 
-    //! Phase 3: register completion action; returns buffered responses (or nullptr)
+    //! Phase 3: register completion action; if buffered responses exist, claims drain ownership
+    //! and returns a new strong reference to @a action (taken under stream_lock) for
+    //! dispatchBufferedResponses(), which consumes that reference; otherwise returns nullptr
     /** @param stream_id the QUIC stream ID
-        @param action the completion action (will be ref'd if stored)
+        @param action the completion action (ownership of caller's initial ref transferred on success)
         @param need_cancel set to true if connection died
         @param xsink for exception handling
-        @return list of buffered response hashes (ref'd), or nullptr
+        @return referenced @a action if buffered responses must be dispatched by the caller, or nullptr
     */
-    DLLLOCAL QoreListNode* registerStream(int64_t stream_id, AbstractAsyncAction* action,
+    DLLLOCAL AbstractAsyncAction* registerStream(int64_t stream_id, AbstractAsyncAction* action,
         bool& need_cancel, ExceptionSink* xsink);
 
     //! Returns true if the end of the response of the stream is buffered (its whole response arrived before the
     //! stream's action was registered); stream_lock must be held
     DLLLOCAL bool hasBufferedResponseEndLocked(const std::string& sid) const;
 
-    //! Dispatches responses that arrived before the completion action was registered
+    //! Dispatches buffered responses (and any responses queued by the I/O thread during dispatch)
+    //! in FIFO order, consuming the strong @a action reference returned by registerStream() (qore#8220)
     DLLLOCAL void dispatchBufferedResponses(int64_t stream_id, AbstractAsyncAction* action,
-        QoreListNode* buffered, ExceptionSink* xsink);
+        ExceptionSink* xsink);
 
-    //! Ends the dispatch of buffered responses that did not end the stream (qore#8200)
-    /** The stream no longer awaits the dispatch (@ref buffered_dispatch); if the request was cancelled during the
-        dispatch, the action gets the cancel's error now (qore#8214), and if the connection failed during the dispatch,
-        which left the action registered, the action gets the connection's error now, after the responses
-    */
-    DLLLOCAL void endPartialDispatch(int64_t stream_id, AbstractAsyncAction* action, ExceptionSink* xsink);
-
-    //! Returns true if the dispatch of buffered responses (dispatchBufferedResponses()) delivers a response that does
-    //! not end the stream; false if the request was cancelled during the dispatch (qore#8214)
-    /** Takes stream_lock; the dispatch then ends with endPartialDispatch(), which delivers the cancel's error
-    */
-    DLLLOCAL bool takeBufferedDispatchTurn(const std::string& sid);
+    //! Ends a non-final I/O-thread delivery after handleReading() invoked action->execute() outside stream_lock
+    //! (qore#8221): releases active dispatch ownership and delivers any deferred cancel or connection-close error once
+    DLLLOCAL void endIoPartialDispatch(int64_t stream_id, AbstractAsyncAction* action, ExceptionSink* xsink);
 
     //! Wakes the listeners of the given streams, whose requests the failure of the connection ended (issue #6965)
     /** The streams registered for notifications (@ref notify_streams) are removed from it and queued in
@@ -181,19 +176,23 @@ public:
     DLLLOCAL void wakeFailedStreamListeners(const std::vector<int64_t>& failed_streams);
 
     //! Complete a stream normally: removes and derefs the action without signaling an error
-    /** Called by the dispatch of buffered responses (dispatchBufferedResponses()) for the response that ends the
-        stream, which it delivers only if this returns true: false if the request was cancelled during the dispatch
-        (@ref buffered_dispatch, qore#8214) or its action is not registered
+    /** Removes the stream from @ref stream_actions (or moves an SSE-eligible ChannelAction to
+        @ref completed_channel_actions) and decrements @ref active_stream_count.
     */
     DLLLOCAL bool completeStream(int64_t stream_id, ExceptionSink* xsink);
 
     //! Mark a client-side HTTP/3 response stream for incremental body delivery
     DLLLOCAL int setStreamStreaming(int64_t stream_id, ExceptionSink* xsink);
 
+#ifdef DEBUG
+    //! Wakes the I/O thread and holds at QoreDbgHttpHoldPoint::Http3Register if armed
+    DLLLOCAL void dbgHoldBeforeRegister();
+#endif
+
     //! Cancel a stream: removes and derefs the action
-    /** The action of a stream whose buffered responses the registering thread dispatches (@ref buffered_dispatch) is
-        not called here: the dispatch gives it the cancel's error (endPartialDispatch()), so that the request's result
-        is delivered once (qore#8214)
+    /** The action of a stream whose responses are being dispatched by an active owner (@ref buffered_dispatch) is
+        not called here: the owner delivers the cancel's error (dispatchBufferedResponses() / endIoPartialDispatch()),
+        so that the request's result is delivered once (qore#8214, qore#8221)
 
         @param stream_id the QUIC stream ID
         @param xsink for exception handling
@@ -614,22 +613,32 @@ private:
     //! Completed raw streaming actions kept briefly for post-header parser install
     std::unordered_map<std::string, ChannelAction*> completed_channel_actions;
 
-    //! Pending responses buffered during submit race window: stream_id -> ref'd hashes
-    std::unordered_map<std::string, std::vector<QoreHashNode*>> pending_responses;
+    //! Pending responses buffered during submit race window: stream_id -> FIFO of ref'd hashes
+    std::unordered_map<std::string, std::deque<QoreHashNode*>> pending_responses;
 
-    //! The streams whose registration took their responses from @ref pending_responses, and whose registering thread
-    //! dispatches them (dispatchBufferedResponses())
-    /** Their actions stay registered when the connection fails meanwhile (notifyPendingStreams()): the dispatch, which
-        uses the action, delivers the responses first, so that a response that arrived whole is the request's only
-        result, and a request whose response did not end gets the connection's error after the part that arrived
-        (dispatchBufferedResponses()), once in either case (qore#8200).  The value is null while the action is
-        registered; a cancel during the dispatch (cancelStream()) takes the action out of @ref stream_actions and keeps
-        it here, with the reference of its registration, for the dispatch, which then delivers no further response and
-        gives the action the cancel's error, as the request's only result, or after the part of the response that it
-        delivered (qore#8214).  Removed by the dispatch (completeStream() or endPartialDispatch()) and cleanup().
-        Guarded by stream_lock.
+    //! Per-stream active dispatch state (single FIFO drain owner for buffered dispatch or in-flight I/O partial delivery)
+    struct BufferedDispatchState {
+        //! FIFO of ref'd response hashes owned by the active drain owner (qore#8220)
+        std::deque<QoreHashNode*> queue;
+        //! Non-null if cancelStream() cancelled the stream during dispatch: holds the registration's ref (qore#8214)
+        AbstractAsyncAction* cancelled_action = nullptr;
+    };
+
+    //! Streams with an active single-owner response dispatch (buffered dispatch on the registering thread, or a
+    //! non-final delivery on the I/O thread; qore#8200, qore#8214, qore#8220, qore#8221)
+    /** While a stream is in @ref buffered_dispatch:
+        - Its action stays registered when the connection fails meanwhile (notifyPendingStreams()): the owner delivers
+          queued responses first, and if none ended the stream, delivers the connection error once (qore#8200).
+        - A cancel during dispatch (cancelStream()) removes the action from @ref stream_actions and keeps its ref in
+          @ref BufferedDispatchState::cancelled_action for the owner, discarding undispatched queued responses and
+          letting the owner deliver HTTP3-CANCELLED once outside @ref stream_lock (qore#8214, qore#8221).
+        - Responses read by the I/O thread meanwhile (takeResponseAction()) are appended to
+          @ref BufferedDispatchState::queue for the owner in FIFO order instead of being delivered concurrently or
+          freeing the action (qore#8220).
+        Removed by the owner when its queue empties, when an end_stream response is claimed, on callback exception,
+        or in cleanup(). Guarded by @ref stream_lock.
     */
-    std::unordered_map<std::string, AbstractAsyncAction*> buffered_dispatch;
+    std::unordered_map<std::string, BufferedDispatchState> buffered_dispatch;
 
     //! Stream IDs registered for onStreamData() notifications
     /** Populated by registerStreamNotify(); checked in handleReading() to signal
@@ -698,6 +707,16 @@ private:
     */
     DLLLOCAL AbstractAsyncAction* takeResponseAction(const std::string& sid, QoreHashNode* output, bool& buffered,
             ExceptionSink* xsink);
+
+    //! Removes @a sid from @ref stream_actions (or moves an SSE-eligible ChannelAction to
+    //! @ref completed_channel_actions) and decrements @ref active_stream_count; stream_lock must be held.
+    //! Any action whose reference is dropped is returned in @a released_action to be deref'd outside stream_lock.
+    DLLLOCAL bool completeStreamLocked(const std::string& sid, ReferenceHolder<AbstractAsyncAction>& released_action);
+
+    //! Cleans up active dispatch state after a callback raised an exception (*xsink set): removes @a sid from
+    //! @ref buffered_dispatch, @ref stream_actions, and @ref notify_streams, drops queued responses and action refs
+    //! outside @ref stream_lock with a clean ExceptionSink, and releases the stream's records
+    DLLLOCAL void cleanupDispatchOnException(int64_t stream_id, const std::string& sid);
 
     //! Reports the response header events of the streams whose header arrived, before their responses are dispatched
     /** Takes every response header recorded by the QUIC session: the header of a registered request is reported to
