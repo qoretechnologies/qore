@@ -2643,7 +2643,7 @@ static int qore_check_call_target_impl(const QoreValue& call, const QoreValue& t
         }
         // an unqualified or abstract call: SelfFunctionCallNode::evalImpl() calls exec() with the name of the method
         // without a class qualifier (issue #5933), from the call's class context or the current one as it is
-        // (qore#8359), which the check reads only for a lookup by name that the call's cache does not answer
+        // (qore#8359); the check calls runtime_get_class() only for a lookup by name, whose cache it keys
         return qore_check_self_method_call(obj, self_call, xsink);
     }
     if (node && node->getType() == NT_OPERATOR) {
@@ -2701,8 +2701,9 @@ extern "C" DLLEXPORT void qore_rt_check_call_target_aot(QoreAOTContext* ctx, int
     @param direct true if the call is made with @a method whatever the class of the object (a qualified call)
     @param self_call true for a call through self in a method (s()), whose static method has no object
     @param unqualified_self_call for an unqualified call through self, the call, which looks the method up from its
-    class context as it is, or the current one if it has none (SelfFunctionCallNode::evalImpl(), qore#8359); read only
-    for the call of an object that has been deleted
+    class context as it is, or the current one if it has none (SelfFunctionCallNode::evalImpl(), qore#8359): only
+    for an object that has been deleted does the check read the call's class context, and call runtime_get_class() if
+    the call has none
     @param xsink for the exception
 
     @return -1 if the error was raised, 0 if not
@@ -2790,8 +2791,8 @@ int qore_check_call_target_after_args(const QoreValue& call, const QoreValue& ta
     if (node->getType() == NT_SELF_CALL) {
         const SelfFunctionCallNode* self_call = static_cast<const SelfFunctionCallNode*>(node);
         const bool qualified = qore_self_call_is_qualified(self_call);
-        // an unqualified call looks the method up from its class context as it is (qore#8359), which is read only for
-        // an object that has been deleted
+        // an unqualified call looks the method up from its class context as it is (qore#8359), which the check reads
+        // (calling runtime_get_class() only for a call that has none) only for an object that has been deleted
         return qore_check_method_call_after_args(target, self_call->getMethodName(), self_call->getClass(),
             self_call->getMethod(), self_call->getVariant(), self_call->getExplicitTypeParamInstantiation(),
             self_call->getRuntimeArgNames(), qualified, true, args, xsink, qualified ? nullptr : self_call);
