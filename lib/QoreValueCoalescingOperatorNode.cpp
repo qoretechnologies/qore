@@ -29,11 +29,11 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 
 #include "qore/intern/QoreValueCoalescingOperatorNode.h"
 #include "qore/intern/StatementBlock.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class StrictBooleanValueCoalescingOperatorNode : public QoreValueCoalescingOperatorNode {

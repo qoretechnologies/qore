@@ -31,6 +31,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/Restrictions.h>
 #include <qore/QoreCounter.h>
 #include <qore/QoreSandboxManager.h>
@@ -94,7 +95,6 @@ extern bool threads_initialized;
 #include <condition_variable>
 #include <new>
 #include <map>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<ParseOptionMaps> pomaps_storage;
@@ -4503,18 +4503,6 @@ public:
 // never destroyed, like the locks that it handles (qore#8458)
 QoreNeverDestroyed<OpaqueTargetShardsForkHandler> opaque_target_shards_fork_handler;
 
-#ifdef DEBUG
-//! false once the registry's shards are about to be destroyed at process exit; constant-initialized
-std::atomic<bool> opaque_registry_live{true};
-
-//! clears opaque_registry_live: defined after opaque_shards, it is destroyed before them
-struct OpaqueRegistryLiveSentinel {
-    ~OpaqueRegistryLiveSentinel() {
-        opaque_registry_live.store(false, std::memory_order_relaxed);
-    }
-};
-OpaqueRegistryLiveSentinel opaque_registry_live_sentinel;
-#endif
 }
 
 #ifdef DEBUG
@@ -4532,9 +4520,7 @@ bool qore_program_private_base::isOpaqueTarget(const AbstractQoreNode* n) {
 }
 
 void qore_debug_check_freed_node_not_opaque_target(const AbstractQoreNode* n) {
-    if (!opaque_registry_live.load(std::memory_order_relaxed)) {
-        return;
-    }
+    // the registry is never destroyed (qore#8458), so the check also runs at exit
     if (qore_program_private_base::isOpaqueTarget(n)) {
         fprintf(stderr, "OPAQUE TARGET FREED WHILE REGISTERED: node %p (type %d): an opaque value's reference was "
             "released without its registration\n", n, n->getType());

@@ -29,12 +29,12 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_list_private.h"
 
 #include <optional>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class LexicalExtractOperatorNode : public QoreExtractOperatorNode {

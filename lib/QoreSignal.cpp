@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/SystemEnvironment.h>
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/qore_program_private.h"
@@ -40,7 +41,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreSignalManager> QSM_storage;

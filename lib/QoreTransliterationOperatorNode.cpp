@@ -30,8 +30,8 @@
 */
 
 #include <qore/Qore.h>
-#include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/qore_program_private.h"
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> QoreTransliterationOperatorNode_op_str_storage(

@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/qore_program_private.h"
@@ -37,7 +38,6 @@
 #include "qore/intern/QoreIRInterpreter.h"
 
 #include <optional>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> QorePlusEqualsOperatorNode_op_str_storage("+= operator expression");

@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreTypeDeclPin.h"
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/QoreStatementTemps.h"
@@ -37,7 +38,6 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreHashKeyHelper.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class LexicalHashMapOperatorNode : public QoreHashMapOperatorNode {

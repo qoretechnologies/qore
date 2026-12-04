@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreHttpManagerSysEnvOps.h"
@@ -40,7 +41,6 @@
 #include <cstring>
 #include <pthread.h>
 #include <string>
-#include "qore/intern/QoreNeverDestroyed.h"
 
 SystemEnvironment SysEnv;
 

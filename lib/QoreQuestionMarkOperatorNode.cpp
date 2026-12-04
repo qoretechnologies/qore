@@ -29,10 +29,10 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreHashObjectDereferenceOperatorNode.h"
 #include "qore/intern/StatementBlock.h"
-#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class StrictBooleanQuestionMarkOperatorNode : public QoreQuestionMarkOperatorNode {
