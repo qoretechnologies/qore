@@ -69,7 +69,7 @@ class FileFifoSecondReaderTest inherits QUnit::Test {
         addTestCase("a timeout with a writer", \writerTimeoutTest());
         addTestCase("isDataAvailable()", \isDataAvailableTest());
         addTestCase("a reader opened after the end", \readerAfterEndTest());
-        addTestCase("a reader waiting when the other one reads the end", \waitingAtEndTest());
+        addTestCase("a reader about to wait when the other one reads the end", \waitingAtEndTest());
         set_return_value(main());
     }
 
@@ -249,19 +249,20 @@ class FileFifoSecondReaderTest inherits QUnit::Test {
         assertEq("y", c.read(-1, ReadTimeout), "the reader reads the new writer's data and the end");
     }
 
-    #! a second reader that is already waiting when the first one reads the end returns the end
-    /** The wait of the second reader is reported by dbg_fd_wait_notify() (a debug build of the library) before the
-        writer closes, so the first reader's read of the end comes while the second one waits
+    #! a second reader that is about to wait when the first one reads the end returns the end
+    /** The second reader's wait is held by dbg_hold_fd_wait() (a debug build of the library) right before it waits
+        for the pipe, after it has checked for an end that another reader has read; the writer closes and the first
+        reader reads the end, and only then is the wait released.  So the wait cannot see the writer's close itself:
+        on macOS, where select(2) does not report the end once the first reader has read it, it must be told
+
+        On Linux, ReadOnlyFile::readLine() reads at once, without the wait, and returns the end when the writer closes
     */
     waitingAtEndTest() {
         if (!HAVE_UNIX_FILEMGT) {
             testSkip("no FIFOs on this platform");
         }
-        if (!exists_function("dbg_fd_wait_notify")) {
-            testSkip("the wait is reported with dbg_fd_wait_notify(), which only a debug build of the library has");
-        }
-        on_exit {
-            call_function("dbg_fd_wait_notify_clear");
+        if (!exists_function("dbg_hold_fd_wait")) {
+            testSkip("the wait is held with dbg_hold_fd_wait(), which only a debug build of the library has");
         }
         hash<string, code> reads = {
             "readBinary()": auto sub (File f) { return f.readBinary(-1); },
@@ -269,28 +270,30 @@ class FileFifoSecondReaderTest inherits QUnit::Test {
             "readLine()": auto sub (File f) { return f.readLine(); },
         };
         foreach hash<auto> i in (reads.pairIterator()) {
+            # the reads of lines wait for the descriptor only on macOS
+            bool waits = i.key != "readLine()" || PlatformOS == "Darwin";
             hash<auto> fifo = openFifo();
             File a = fifo.readers[0];
             File b = fifo.readers[1];
-            Queue waiting();
-            call_function("dbg_fd_wait_notify", b.getPollableDescriptor(), waiting, True);
-            hash<auto> state = startRead(fifo.path, b, i.value);
-            # B waits for the pipe; if the report does not come, the test goes on, so that the read ends and no thread is
-            # left, and fails below
-            bool waited;
-            try {
-                waited = exists waiting.get(ReadTimeoutMs);
-            } catch (hash<ExceptionInfo> ex) {
-                waited = False;
+            Counter held(1);
+            Counter release(1);
+            if (waits) {
+                call_function("dbg_hold_fd_wait", b.getPollableDescriptor(), held, release);
             }
+            hash<auto> state = startRead(fifo.path, b, i.value);
+            # B is held right before its wait; if it is not held in time, the test goes on, so that the read ends and
+            # no thread is left, and fails below
+            bool was_held = waits ? !held.waitForZero(ReadTimeoutMs) : True;
             File w = fifo.writer;
             w.close();
             assertEq(NOTHING, a.readBinary(-1, ReadTimeout), i.key + ": the first reader reads the end");
+            # B waits now, after the end has been read
+            release.dec();
             hash<auto> rv = waitRead(fifo.path, state);
+            assertTrue(was_held, i.key + ": the second reader was held before its wait");
             assertEq(NOTHING, rv.err, i.key + ": the waiting reader raised no exception");
             assertEq(NOTHING, rv.hang, i.key + ": the waiting reader did not hang");
             assertEq(NOTHING, rv.value, i.key + ": the waiting reader returns the end");
-            assertTrue(waited, i.key + ": the second reader waited before the end was read");
         }
     }
 
