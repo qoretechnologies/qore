@@ -90,6 +90,10 @@ class NewComplexListNode;
 class NewComplexBufferNode;
 class VarRefNewObjectNode;
 class QoreEnumMember;
+struct QoreAOTMethodDispatchCache;
+
+//! frees the method dispatch cache of an IR call site (defined in JITRuntime.cpp, where its type is complete)
+DLLLOCAL void qore_ir_delete_method_dispatch_cache(QoreAOTMethodDispatchCache* cache);
 class TypedHashDecl;
 class AbstractQoreNode;
 
@@ -3699,7 +3703,17 @@ public:
     }
 
     DLLLOCAL ~QoreIRInlineStateClaim() {
+        release();
+    }
+
+    //! Releases the claim before the end of the scope, if this object took it
+    /** For a call that the resolution makes itself, which can run any code, such as the call site again
+        (qore#8395); the caller may not write the payload afterwards
+    */
+    DLLLOCAL void release() {
         if (owned) {
+            owned = false;
+            held_flag = false;
             int8_t expected = QORE_IR_INLINE_CLAIMED;
             state.compare_exchange_strong(expected, QORE_IR_INLINE_UNCHECKED,
                 std::memory_order_release, std::memory_order_relaxed);
@@ -4074,6 +4088,7 @@ public:
         if (inline_ir_recorded.load(std::memory_order_acquire)) {
             qore_ir_forget_inline_state(inline_ir_state);
         }
+        qore_ir_delete_method_dispatch_cache(object_pseudo_cache.load(std::memory_order_relaxed));
         ExceptionSink xsink;
         expr.discard(&xsink);
         free(const_cast<char*>(fallback_method_name));
@@ -4082,6 +4097,11 @@ public:
     const QoreMethod* method = nullptr;     //!< The resolved method pointer
     const QoreClass* qc = nullptr;          //!< The class containing the method
     const AbstractQoreFunctionVariant* variant = nullptr; //!< The resolved variant
+    //! the method and its class that the parser found for a call whose variant it did not resolve (method, qc and
+    //! variant are then null, and the call dispatches by name); only the JIT reads them, to call the single variant of
+    //! the method through its fast entry when the arguments fit (qore#8255)
+    const QoreMethod* parse_method = nullptr;
+    const QoreClass* parse_qc = nullptr;
     QoreValue expr;                         //!< Original AST expression (for AOT)
     bool pseudo = false;                    //!< True if this is a pseudo-method call
     bool has_ref_args = false;              //!< True if any operand is a reference type (may be modified by callee)
@@ -4130,6 +4150,11 @@ public:
     mutable uint64_t cached_object_class_serial = 0;
     //! qore_class_private::getInstanceSerial() of cached_class_ctx, or 0 if there is no class context
     mutable uint64_t cached_class_ctx_serial = 0;
+    //! the dispatch cache of a pseudo-method call, or of a call by name, of an object (qore#8160, qore#8163): the
+    //! method that the lookup found for the object's class, or the pseudo-method that the call reaches, or that the
+    //! call is made by name (qore_rt_dot_eval_object_pseudo_site()); allocated at the first such call, and read by the
+    //! IR interpreter and by the native code of this instruction
+    mutable std::atomic<QoreAOTMethodDispatchCache*> object_pseudo_cache{nullptr};
     //!< operands[0] is the base expression, operands[1..n-1] are arguments
 };
 
@@ -4155,6 +4180,7 @@ public:
         if (inline_ir_recorded.load(std::memory_order_acquire)) {
             qore_ir_forget_inline_state(inline_ir_state);
         }
+        qore_ir_delete_method_dispatch_cache(object_pseudo_cache.load(std::memory_order_relaxed));
         ExceptionSink xsink;
         expr.discard(&xsink);
         free(const_cast<char*>(fallback_method_name));
@@ -4163,6 +4189,11 @@ public:
     const QoreMethod* method = nullptr;         //!< The resolved method pointer
     const QoreClass* qc = nullptr;              //!< The class containing the method
     const AbstractQoreFunctionVariant* variant = nullptr; //!< The resolved variant
+    //! the method and its class that the parser found for a call whose variant it did not resolve (method, qc and
+    //! variant are then null, and the call dispatches by name); only the JIT reads them, to call the single variant of
+    //! the method through its fast entry when the arguments fit (qore#8255)
+    const QoreMethod* parse_method = nullptr;
+    const QoreClass* parse_qc = nullptr;
     QoreValue expr;                             //!< Original AST expression (for AOT)
     bool pseudo = false;                        //!< True if this is a pseudo-method call
     bool has_ref_args = false;                  //!< True if any operand is a reference type (may be modified by callee)
@@ -4197,6 +4228,8 @@ public:
     mutable uint64_t cached_object_class_serial = 0;
     //! qore_class_private::getInstanceSerial() of cached_class_ctx, or 0 if there is no class context
     mutable uint64_t cached_class_ctx_serial = 0;
+    //! see QoreIRDotEvalMethodDirectInstruction::object_pseudo_cache (qore#8160, qore#8163)
+    mutable std::atomic<QoreAOTMethodDispatchCache*> object_pseudo_cache{nullptr};
     //!< operands[0] is the base expression, operands[1..n-1] are arguments
 };
 

@@ -43,9 +43,27 @@ A descriptor numbered 0, 1 or 2 is a process standard stream whatever object hol
 stdio and the programs that the process starts use the numbers.  A process with a standard descriptor closed gives
 that number to the next descriptor it creates.  The startup of the process (`qore_ensure_standard_fds()` in
 `include/qore/intern/qore_stdio.h`, called by the `qore` and `qcc` commands and `qore_init()`) opens the null device
-on missing standard descriptors, but native code (a module, an embedding application) can close one later.  Two
+on missing standard descriptors, but native code (a module, an embedding application) can close one later.  Three
 measures cover that case:
 
+- *At activation*: when a sandbox manager is given to a Program (`Program::setSandboxManager()` in `QC_Program.qpp`,
+  `QoreProgram::setSandboxManager()` in the C++ API), `qore_refill_standard_descriptors()` (`lib/QoreFile.cpp`)
+  reopens each closed standard descriptor on the null device before the manager is set.  The descriptors are checked
+  in ascending order, so each open takes the number checked, also when several are closed; the reopened descriptors
+  are not close-on-exec, as at startup.  If one cannot be checked or reopened, the manager is not set:
+  `SANDBOX-STANDARD-DESCRIPTOR-ERROR` for Qore code, `std::system_error` from the C++ API (failing closed: the code
+  is never sandboxed with a hole in the descriptor table).  This is the measure that covers every way of creating a
+  descriptor (sockets, `accept()`, pipes, files, the descriptors of binary modules), which the measures below cannot:
+  they act only where the guard sees the descriptor.  It is made at activation rather than where a closed descriptor
+  is detected because detection needs a hook in every descriptor-creating path, and the first descriptor created
+  through a path without one (a socket, for example) already takes the number.  A sandbox that restricts code is
+  given to it with these APIs: a Program that sandboxed code creates or parses code in, and a module's Program
+  (`inherit_module_sandbox_manager()`, which calls `setOwnSandboxManager()` directly), inherit the sandbox of code
+  that was activated before, and do not reopen the descriptors again.  The cost is three `fcntl(F_GETFD)` calls per
+  activation.  The host descriptor table rule completes it: native host code that closes a standard descriptor after
+  the activation opens the gap again for every descriptor-creating path but the File paths below, so a host that no
+  longer needs a standard descriptor makes it refer to the null device (`dup2()`) instead of closing it (documented
+  in the sandboxing chapter, `sandbox_standard_descriptors`).
 - *At open*: a descriptor that restricted code creates through a File never takes a standard number.
   `qore_qf_private::openFd()` (every policy-checked open: File::open(), open2(), the reopening methods, the file
   streams, `q_open_policy_checked()`), `qore_qf_private::openUnnamed()` (File::openUnnamed()) and `File::getPipe()`
@@ -89,5 +107,7 @@ and can be disabled.
 
 - Opening a standard stream's file by path (`/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`, `/dev/tty`) is a new open
   of a path, governed by the filesystem policy.
-- Descriptors that other classes create (sockets, the pipes of process modules) are not moved from standard numbers.
+- Descriptors that other classes create (sockets, the pipes of process modules) are not moved from standard numbers;
+  they are covered only by the reopening at activation, so a standard descriptor that native code closes after the
+  activation can be given to one of them.
 - `check_terminal_io()` stays keyed on the object.

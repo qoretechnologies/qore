@@ -45,7 +45,6 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
     }
 
     private {
-        string qcc_bin;
         string libqore_dir;
         string env;
     }
@@ -53,7 +52,6 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTInvokeCleanupArraySizeTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("helper-path cleanup array is sized to its registered slots",
@@ -113,6 +111,7 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
         src.file.close();
 
         TmpFile ir("aot_cleanup_array_ir_", ".ll");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_DUMP_IR_BEFORE_OPT=1 %s -o %s %s 2>%s", env, qcc_bin, bin,
             src.path, ir.path));
         if (!is_file(bin)) {

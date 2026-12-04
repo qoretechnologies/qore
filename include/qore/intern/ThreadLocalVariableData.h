@@ -248,7 +248,12 @@ public:
         frame_marker_stack.back() = {curr, (int)curr->pos - 1};
     }
 
-    DLLLOCAL void popFrameBoundary() {
+    //! pops a frame boundary marker
+    /** Inlined explicitly into thread_pop_frame_boundary(), whose inlining GCC otherwise decides by the size of
+        the libqore unit (qore#5565, qore#6494; tools/hot-inlining.txt); the release of the locals that the frame left
+        on the stack stays out of line (uninstantiateCold(), qore#8342)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void popFrameBoundary() {
         assert(frame_count >= 0);
         assert(!frame_marker_stack.empty());
 

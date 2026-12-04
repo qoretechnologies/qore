@@ -165,6 +165,18 @@ DLLLOCAL extern std::atomic<qore_dbg_deref_wait_hook_t> qore_dbg_deref_wait_hook
 typedef void (*qore_dbg_fd_wait_hook_t)(int fd);
 DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hook;
 
+//! called by qore_dbg_file_read_wait(), qore_dbg_file_read_no_data() and qore_dbg_file_read_end() only: right before
+//! a read of a File waits for its descriptor (after a wait for a named pipe has been registered on Darwin; see
+//! qore_fifo_wait_register()), right after a read of a nonblocking descriptor found no data, and right after a read
+//! of a named pipe returned the end, before the end is recorded, not by the other waits that qore_dbg_fd_wait()
+//! reports; it can block the waiting thread, which can hold the File's lock; set by dbg_hold_fd_wait()
+DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hold_hook;
+
+//! called by qore_dbg_file_read_start(): right before a read of lines, characters or binary integers of a File reads
+//! its descriptor, after it noted the sequence of the ends of named pipes; it can block the reading thread, which holds
+//! the File's lock; set by dbg_hold_file_read_start()
+DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_file_read_start_hook;
+
 //! called by a read of a File that waited for its descriptor and found it readable, right before the read, with the
 //! File's lock held; set by dbg_hold_file_read_ready()
 typedef void (*qore_dbg_file_read_ready_hook_t)(int fd);

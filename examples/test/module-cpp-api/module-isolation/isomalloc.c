@@ -2,7 +2,8 @@
 
    Forwards to the C library's own definitions (glibc's __libc_* functions), so it allocates as the C library does;
    Qore sees the interposition and does not isolate a module in such a process, as an isolated module would bind to
-   the C library's functions and other code to the preloaded ones.
+   the C library's functions and other code to the preloaded ones.  glibc only: Qore isolates modules only with glibc
+   (RTLD_DEEPBIND), and other C libraries (musl) have no __libc_* functions, so it cannot be loaded there.
 
    Copyright (C) 2026 Qore Technologies, s.r.o.  MIT license (see the module sources of this directory).
 */

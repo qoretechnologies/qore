@@ -66,10 +66,37 @@
 
 #ifdef DEBUG
 std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hook{nullptr};
+std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hold_hook{nullptr};
+std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_file_read_start_hook{nullptr};
 std::atomic<qore_dbg_file_read_ready_hook_t> qore_dbg_file_read_ready_hook{nullptr};
 
 void qore_dbg_fd_wait(int fd) {
     if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hook.load()) {
+        hook(fd);
+    }
+}
+
+void qore_dbg_file_read_wait(int fd) {
+    qore_dbg_fd_wait(fd);
+    if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hold_hook.load()) {
+        hook(fd);
+    }
+}
+
+void qore_dbg_file_read_no_data(int fd) {
+    if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hold_hook.load()) {
+        hook(fd);
+    }
+}
+
+void qore_dbg_file_read_start(int fd) {
+    if (qore_dbg_fd_wait_hook_t hook = qore_dbg_file_read_start_hook.load()) {
+        hook(fd);
+    }
+}
+
+void qore_dbg_file_read_end(int fd) {
+    if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hold_hook.load()) {
         hook(fd);
     }
 }
@@ -330,13 +357,15 @@ public:
                     bin->preallocate(bin->size() + diff);
                 }
             }
+            // the ends recorded before the read (see qore_qf_private::clearFifoEndRead())
+            uint64_t seq = qore_qf_private::fifoSeqBeforeRead();
             ssize_t rc = ::read(file->fd,
                 reinterpret_cast<void*>(const_cast<char*>(reinterpret_cast<const char*>(bin->getPtr()) + received)),
                 std::min(to_read, QORE_FD_IO_MAX_SIZE));
 
             if (rc >= 0) {
                 // the end of a named pipe is recorded for the file's later waits (see qore_qf_private::fifo_end_read)
-                file->noteReadResult(rc, to_read);
+                file->noteReadResult(rc, to_read, seq);
                 received += rc;
                 if (received == size || !rc) {
                     bin->setSize(received);
@@ -362,7 +391,7 @@ public:
     #endif
             ) {
                 // a named pipe whose end a read returned has a writer again
-                file->clearFifoEndRead();
+                file->clearFifoEndRead(seq);
                 return SOCK_POLLIN;
             }
             xsink->raiseErrnoException("FILE-READ-ERROR", errno, "error while executing non-blocking read");
@@ -1251,11 +1280,14 @@ bool qore_qf_private::classifyReadWait() const {
     }
     // a named pipe (an anonymous pipe has no device) or a socket: the reads of both go through soreceive(); see
     // read_wait
-    read_wait = qore_stat_poll_misses_hangup(st) || S_ISSOCK(st.st_mode) ? 1 : 0;
+    read_wait = qore_stat_poll_misses_hangup(st) ? QFRW_NAMED_PIPE : (S_ISSOCK(st.st_mode) ? QFRW_SOCKET : 0);
     return read_wait;
 }
 
 int qore_qf_private::waitReadable(ExceptionSink* xsink) const {
+    // the end that a read of another File of the pipe has returned is taken as this one's, as no wait reports it
+    // (qore#8413)
+    adoptFifoEndRead();
     if (fifo_end_read) {
         int flags = fcntl(fd, F_GETFL, 0);
         if (flags >= 0 && (flags & O_NONBLOCK)) {
@@ -1266,12 +1298,69 @@ int qore_qf_private::waitReadable(ExceptionSink* xsink) const {
         }
         return fifoEndReadReady();
     }
+    // a nonblocking descriptor is read at once, as readData() reads it: its read cannot miss the end by sleeping
+    // (read_wait), and returns the end of a named pipe that has no writer, which no wait reports once a read of
+    // another descriptor has returned it, also when this file was opened after that (qore#8413); a read that finds no
+    // data (EAGAIN) waits in read()
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0 && (flags & O_NONBLOCK)) {
+        return 1;
+    }
     // data that is there already, or the end of the input, is read without the cancellable wait
     int ready = qore_fd_readable_now(fd);
     if (ready) {
         return ready;
     }
-    return qore_fd_wait_ready(fd, true, xsink, "file read") ? -1 : 1;
+    return waitFifoRegistered(xsink);
+}
+
+int qore_qf_private::waitFifoRegistered(ExceptionSink* xsink) const {
+    while (true) {
+        // a wait for a named pipe ends when a read of another File of the pipe returns its end (qore#8413)
+        int notify_fd;
+        int wrc = qore_fifo_wait_register(fd, fifo_since, notify_fd);
+        if (wrc == QORE_FIFO_WAIT_ERROR) {
+            return -1;
+        }
+        if (wrc == QORE_FIFO_WAIT_END) {
+            adoptFifoEndRead();
+            if (fifo_end_read) {
+                return fifoEndReadReady();
+            }
+            // the end was forgotten meanwhile (a read returned data): the wait is registered again
+            continue;
+        }
+        if (wrc != QORE_FIFO_WAIT_REGISTERED) {
+            return qore_fd_wait_ready(fd, true, xsink, "file read") ? -1 : 1;
+        }
+        // the registration ends with the wait, also with an exception
+        QoreFifoWaitHelper wait_helper(true);
+#ifdef DEBUG
+        qore_dbg_file_read_wait(fd);
+#endif
+        pollfd fds[2] = {{fd, POLLIN, 0}, {notify_fd, POLLIN, 0}};
+        int rc;
+        if (xsink) {
+            rc = qore_quiescent_cancellable_poll(fds, 2, -1, xsink, "file read");
+            if (rc == QORE_POLL_CANCELLED) {
+                return -1;
+            }
+        } else {
+            while ((rc = qore_poll_compat(fds, 2, -1)) < 0 && errno == EINTR) {
+            }
+        }
+        if (rc < 0) {
+            return -1;
+        }
+        if (fds[0].revents) {
+            return 1;
+        }
+        // signalled: a read of another File of the pipe has returned its end
+        adoptFifoEndRead();
+        if (fifo_end_read) {
+            return fifoEndReadReady();
+        }
+    }
 }
 #endif
 
@@ -1597,6 +1686,83 @@ int qore_qf_private::moveFromStandardDescriptor(int fd) {
         errno = err;
     }
     return nfd;
+#endif
+}
+
+#ifdef DEBUG
+//! set by a debug hook: the open of the null device for a closed standard descriptor fails in this thread (qore#8347)
+static thread_local bool qore_dbg_standard_refill_fail = false;
+
+bool qore_dbg_set_standard_refill_fails(bool fail) {
+    bool old = qore_dbg_standard_refill_fail;
+    qore_dbg_standard_refill_fail = fail;
+    return old;
+}
+#endif
+
+int qore_refill_standard_descriptors(int& failed_fd) {
+#ifdef _Q_WINDOWS
+    // descriptors are not numbered from the lowest free one in a way the guard relies on (see
+    // qore_qf_private::moveFromStandardDescriptor())
+    return 0;
+#else
+    for (int fd = 0; fd < 3; ++fd) {
+        int flags;
+        do {
+            flags = fcntl(fd, F_GETFD);
+        } while (flags < 0 && errno == EINTR);
+        if (flags >= 0) {
+            continue;
+        }
+        if (errno != EBADF) {
+            failed_fd = fd;
+            return -1;
+        }
+#ifdef DEBUG
+        if (qore_dbg_standard_refill_fail) {
+            failed_fd = fd;
+            errno = ENFILE;
+            return -1;
+        }
+#endif
+        // an open takes the lowest free descriptor: fd, as the lower standard descriptors are open (checked or
+        // reopened above); it is close-on-exec until it is known to be a standard descriptor
+        int nfd;
+        do {
+#ifdef O_CLOEXEC
+            nfd = ::open("/dev/null", O_RDWR | O_CLOEXEC);
+#else
+            nfd = ::open("/dev/null", O_RDWR);
+            if (nfd > 2) {
+                fcntl(nfd, F_SETFD, FD_CLOEXEC);
+            }
+#endif
+        } while (nfd < 0 && errno == EINTR);
+        if (nfd < 0) {
+            failed_fd = fd;
+            return -1;
+        }
+        if (nfd > 2) {
+            // another thread created a descriptor between the check and the open, which took fd: fd is no longer
+            // closed, and the descriptor opened here is not needed
+            ::close(nfd);
+            continue;
+        }
+        // the null device is on a standard descriptor that was closed; standard descriptors are inherited by the
+        // programs that the process starts (as at startup, qore_ensure_standard_fds())
+#ifdef O_CLOEXEC
+        if (fcntl(nfd, F_SETFD, 0) < 0) {
+            failed_fd = nfd;
+            return -1;
+        }
+#endif
+        if (nfd != fd) {
+            // another thread changed the descriptor table meanwhile, and the open took another standard descriptor
+            // that was closed: the descriptors are checked again from the first one
+            fd = -1;
+        }
+    }
+    return 0;
 #endif
 }
 

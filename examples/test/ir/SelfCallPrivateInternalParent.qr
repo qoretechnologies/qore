@@ -6,8 +6,10 @@
 # The fixture of SelfCallPrivateInternalParent.qtest (qore#8359): unqualified self calls of private:internal,
 # private:internal final and private methods from the code of their class on objects of classes that inherit the
 # class with private and private:internal inheritance and of their subclasses (also one that another Program
-# declares), also when self is deleted before the call or by its arguments, with positional and named arguments, from
-# closures and from background code; each line of output is compared with the AST interpreter's
+# declares, and one that mixes private inheritance with a private:internal method of the same name), also when self is
+# deleted before the call or by its arguments, with positional and named arguments, from closures and from background
+# code, and through one call site on objects of several classes in rotation; each line of output is compared with the
+# AST interpreter's
 
 %modern
 
@@ -35,6 +37,11 @@ public class ScAccess {
 
     string accPrv(int v) {
         return prv(v);
+    }
+
+    #! an argument with a visible effect: the call target is checked before it, by name on an object of a subclass
+    string accPrvArg(int v) {
+        return prv(rotation_arg(v));
     }
 
     string accPinDeleted() {
@@ -106,6 +113,7 @@ class ScPrivate inherits private ScAccess {
             case "pin": return accPin(v);
             case "pfin": return accPfin(v);
             case "prv": return accPrv(v);
+            case "prv arg": return accPrvArg(v);
             case "pin deleted": return accPinDeleted();
             case "pin args": return accPinArgs();
             case "pfin args": return accPfinArgs();
@@ -127,6 +135,7 @@ public class ScInternal inherits private:internal ScAccess {
             case "pin": return accPin(v);
             case "pfin": return accPfin(v);
             case "prv": return accPrv(v);
+            case "prv arg": return accPrvArg(v);
             case "pin deleted": return accPinDeleted();
             case "pin args": return accPinArgs();
             case "pfin args": return accPfinArgs();
@@ -157,6 +166,24 @@ class ScInternalChildPin inherits ScInternal {
     string pin(int v) {
         return "ScInternalChildPin::pin";
     }
+}
+
+#! multiple levels with mixed access: a class that inherits ScInternalChildPin (which declares a public method of the
+#! name of the private:internal one) privately and declares a private:internal method of that name itself
+class ScMixedChild inherits private ScInternalChildPin {
+    private:internal string pin(int v) {
+        return "ScMixedChild::pin";
+    }
+
+    string call(string name, int v) {
+        return ScInternal::call(name, v);
+    }
+}
+
+#! prints the argument of the call that it is the argument of
+int sub rotation_arg(int v) {
+    printf("rotation arg %d\n", v);
+    return v;
 }
 
 sub show_error(string label, code c) {
@@ -202,3 +229,31 @@ for (int i = 0; i < 50; ++i) {
     }
 }
 printf("repeated program child: %d\n", n);
+
+# one call site on objects of several classes in rotation:
+# - ScAccess::accPin(): the private:internal method, which the check finds by name for every class (also beside a
+#   public and a private:internal method of the same name of subclasses);
+# - ScAccess::accPrvArg(): the private method with an argument that prints, so that the target is checked before the
+#   argument: the check finds the method for the classes that inherit ScAccess privately, and its cache keeps that,
+#   and raises METHOD-DOES-NOT-EXIST before the argument for the others, also right after a call that set the cache
+#   for another class
+list<object> rotation = (new ScPrivate(), new ScPrivateChild(), new ScInternal(), new ScInternalChild(),
+    new ScInternalChildPin(), new ScMixedChild(), child_pgm.callFunction("get_child"));
+hash<string, list<string>> rotated;
+for (int i = 0; i < 3 * rotation.size(); ++i) {
+    object o = rotation[i % rotation.size()];
+    rotated{o.className()} += o.call("pin", i);
+}
+foreach object o in (rotation) {
+    printf("rotation pin %s: %y\n", o.className(), rotated{o.className()});
+}
+for (int i = 0; i < 3 * rotation.size(); ++i) {
+    object o = rotation[i % rotation.size()];
+    string result;
+    try {
+        result = sprintf("%y", o.call("prv arg", i));
+    } catch (hash<ExceptionInfo> ex) {
+        result = ex.err;
+    }
+    printf("rotation prv arg %s %d: %s\n", o.className(), i, result);
+}

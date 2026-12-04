@@ -194,13 +194,19 @@ using q_member_write_gate_t = QoreValue (*)(QoreObject* self, AbstractPrivateDat
 
     @note called by the run-time variant search for every variant with QCF_CONDITIONAL_ACCESS that it considers, from
     any thread and concurrently, without any %Qore lock held: it must be thread safe and cheap (such as a read of a
-    cached flag), must not call %Qore code, and cannot raise an exception (the type is \c noexcept)
+    cached flag), must not call %Qore code, and must not raise an exception.  If an exception escapes a function without
+    an exception specification, %Qore catches it and takes the variant as one that cannot be called now (a debug build
+    of %Qore reports the first such exception of the process, of any class, on stderr, with the method's name and the
+    exception's message); a function declared \c noexcept that throws terminates the process (std::terminate()) before
+    %Qore can catch anything.  The type has no exception specification, so that the header is the same from C++11 on (an
+    exception specification is not part of a type alias before C++17) and the setter has the same symbol for modules
+    built with any standard
 
     @see QoreClass::setVariantCallableCheck()
 
     @since %Qore 3.0
 */
-using q_external_variant_callable_t = bool (*)(const QoreClass& qc, const void* ptr) noexcept;
+using q_external_variant_callable_t = bool (*)(const QoreClass& qc, const void* ptr);
 
 //! A callback that reads a declared member whose value is held in external storage
 /** @param self the object; borrowed for the duration of the call
@@ -1088,7 +1094,9 @@ public:
         @param f the check; nullptr removes it, and then every variant of the class with the flag can be called
 
         @note the check is called from any thread, concurrently, without any %Qore lock held: it must be thread safe
-        and cheap, must not call %Qore code, and cannot raise an exception (the type is \c noexcept).  A variant is
+        and cheap, must not call %Qore code, and must not raise an exception (one that escapes a check without an
+        exception specification is caught, and the variant is taken as one that cannot be called now; a check
+        declared \c noexcept that throws terminates the process; see @ref q_external_variant_callable_t).  A variant is
         checked with the check of the class that it was added to: the variants of a subclass with the subclass's
         check, and the variants that a copy of the class shares with the class with the class's check (a copy made
         after the check was registered has it too, for the variants added to the copy).  Register it before the class
@@ -1097,7 +1105,7 @@ public:
 
         @par Example
         @code{.cpp}
-        static bool java_member_callable(const QoreClass& qc, const void* ptr) noexcept {
+        static bool java_member_callable(const QoreClass& qc, const void* ptr) {
             return static_cast<const JavaMember*>(ptr)->isAccessibleNow();
         }
         // ...

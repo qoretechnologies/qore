@@ -49,11 +49,6 @@ class AbstractTypedCallCreatedMethodTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private string qccBin() {
-        string qcc_bin = ENV.QCC ?? ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        return is_file(qcc_bin) ? qcc_bin : "qcc";
-    }
-
     private string expected() {
         return ReadOnlyFile::readTextFile(dir + "/" + Name + ".expected");
     }
@@ -99,7 +94,7 @@ class AbstractTypedCallCreatedMethodTest inherits QUnit::Test {
         TmpDir tmp("qore-abstract-typed-call-created-method-qmod-");
         string mod = "AbstractTypedCallA";
         int rc;
-        string out = backquote(sprintf("%s -m -o %s/%s.qmod %s/%s.qm 2>&1", qccBin(), tmp.path, mod, dir, mod), \rc);
+        string out = backquote(sprintf("%s -m -o %s/%s.qmod %s/%s.qm 2>&1", TestInterpreter::require_qcc_compiler(), tmp.path, mod, dir, mod), \rc);
         if (rc || !is_file(tmp.path + "/" + mod + ".qmod")) {
             testSkip("qcc is not available or cannot compile the module " + mod + ": " + out);
         }
@@ -109,7 +104,7 @@ class AbstractTypedCallCreatedMethodTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        string qcc_bin = qccBin();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-abstract-typed-call-created-method-");
         foreach string opt in (("0", "3")) {
             string exe = sprintf("%s/%s-O%s", tmp.path, Name, opt);

@@ -1353,9 +1353,28 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
 
     @return new DataFrame object with inferred column types
 
-    Column types are inferred from the data: integers → int64, decimals → float64,
-    otherwise → string. Empty cells and recognized null strings ("NA", "NULL", "None")
-    are treated as null values.
+    The type of each column is inferred from its non-null fields in the first 100 rows (the sample), and every one
+    of them must match the type:
+    - integers → int64
+    - integers and decimals → float64
+    - the ISO-8601 timestamps that @ref Qore::DataFrame::DataFrame::writeCSV() "DataFrame::writeCSV()" writes →
+      date: a full timestamp \c YYYY-MM-DDTHH:MM:SS, with 1 to 6 digits of a fraction of a second if any, and a
+      time zone, which is required: \c Z or an offset \c +HH:MM or \c -HH:MM (ex: \c 2026-12-04T15:30:00Z,
+      \c 2026-12-04T16:30:00.25+01:00); the year has 4 digits and no sign from 0 to 9999, and a sign outside of
+      that range, with a leading zero only to make 4 digits (ex: \c -0044, \c +10000); the date must exist, and it
+      is read as its instant in UTC
+    - the ISO-8601 durations in seconds that writeCSV() writes (\c [-]PT<seconds>[.ffffff]S, ex: \c PT90S,
+      \c -PT1.5S) → a date column of durations
+    - otherwise → string, with the text of each field
+
+    A date without a time (\c 2026-12-04), a timestamp without a time zone (\c 2026-12-04T15:30:00) and any other
+    form of a date or a duration is therefore a string, and a single non-null field in the sample that does not
+    match keeps the whole column a string column of the text of its fields (ex: a column of timestamps with one
+    field \c "soon", or of durations with one field \c "PT1M").  A boolean is not inferred (\c true and \c false are
+    strings), and no column that holds any value (\c auto) is made.  A field of a date column after the sample that
+    is not a date of the column is null.  readCSV() takes no option that gives the type of a column, so a column
+    whose sample matches a type cannot be read as a string column.  Empty cells and recognized null strings ("NA",
+    "N/A", "null", "NULL", "None" and the \c null_string option) are treated as null values.
 
     @par Example:
     @code{.py}
@@ -1389,6 +1408,25 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
 /** @param path the file path to write
     @param options optional CsvOptions hash controlling separator
 
+    A float value is written as the shortest text that
+    @ref Qore::DataFrame::DataFrame::readCSV() "DataFrame::readCSV()" reads back as the same value (the text of
+    \c std::to_chars()), with \c "." as the decimal point whatever the locale, and with \c ".0" appended to an
+    integral value written without an exponent, so that the column is read back as a float column (ex:
+    \c -123456.789, \c 0.30000000000000004, \c 2.0, \c 10000.0, \c 1e+300); NaN is written as \c nan (\c -nan
+    with its sign bit set) and the infinities as \c inf and \c -inf.
+    A date is written in UTC as ISO-8601 text with its microseconds if it has any (ex: \c 2026-12-04T15:30:00Z,
+    \c 2026-12-04T15:30:00.250000Z, with a sign before a year before 0 or after 9999: \c -0044-03-15T00:00:00Z,
+    \c +10000-01-01T00:00:00Z), and a duration as an ISO-8601 duration in seconds (ex: \c PT90S, \c -PT1.5S); both
+    are read back by @ref Qore::DataFrame::DataFrame::readCSV() "DataFrame::readCSV()" as the dates of a date column.
+    A value of a column that holds any value (\c auto) is written as the cell of a column of its type is: an
+    integer, a float, a boolean, a date, a duration or a string, a character as a string and an arbitrary-precision
+    number with all its digits.  readCSV() reads such a column back as an int64 column if its values are all
+    integers, as a float64 column if they are integers and floats, as a date column if they are all absolute dates
+    or all durations, and as a string column of their text otherwise, which includes a column of booleans, as
+    readCSV() infers no boolean column; an arbitrary-precision number is read as the integer or the float of its
+    text.  A boolean is written as \c true or \c false.  A null value is written as an empty field, which is quoted when it is the only field of its row, as
+    readCSV() skips an empty line.
+
     @par Example:
     @code{.py}
     df.writeCSV("/path/to/output.csv");
@@ -1396,7 +1434,15 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
     df.writeCSV("output.tsv", options);
     @endcode
 
-    @throw DATAFRAME-IO-ERROR if the path has a NUL character or the file cannot be opened for writing
+    @throw DATAFRAME-IO-ERROR if the path has a NUL character, the file cannot be opened for writing, or a column
+    that holds any value has a value of another type (a binary, a list, a hash, an object, ...); the values are
+    checked before the file is opened, so a file that exists at the path is then left as it was, and no file is
+    created
+    @throw DATAFRAME-DATE-RANGE-ERROR if a date of a column that holds any value is outside of the range of a date
+    cell; this is checked before the file is opened, as for DATAFRAME-IO-ERROR
+    @throw DATAFRAME-ENCODING-ERROR if a string cannot be converted to the default character encoding; this is found
+    while the file is written, and the file is then removed, so no partial file is left, and a file that existed at
+    the path is lost
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow the file to be written
     @throw SANDBOX-PATH-ERROR if the sandbox of the calling program cannot resolve the path
 

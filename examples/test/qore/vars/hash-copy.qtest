@@ -30,7 +30,6 @@ class HashCopyTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string probe = get_script_dir() + "/hash-copy/probe.q";
         string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/hash-copy/expected.txt");
     }
@@ -38,7 +37,6 @@ class HashCopyTest inherits QUnit::Test {
     constructor() : QUnit::Test("hash copy test", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         addTestCase("hash copies in every execution mode and in AOT", \testCopies());
         set_return_value(main());
     }
@@ -64,6 +62,7 @@ class HashCopyTest inherits QUnit::Test {
         }
         TmpDir tmp("qore-hash-copy-");
         string exe = tmp.path + DirSep + "probe";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_LIBDIR=%s %s -o %s %s 2>&1", env, libqore_dir, qcc_bin, exe, probe));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         checkExecutable(sprintf("%s %s", env, exe), expected, "executable");

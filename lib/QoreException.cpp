@@ -34,6 +34,7 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 
 #include <qore/safe_dslist>
@@ -173,10 +174,88 @@ void QoreCallStack::add(qore_call_t type, const char* label, int start, int end,
     insert(begin(), QoreCallStackElement(type, label, start, end, source, offset, code, lang));
 }
 
+void qore_exception_release_value(QoreValue& v) noexcept {
+    // the value is taken first, so that a release that fails cannot release it again
+    QoreValue val = v;
+    v = QoreValue();
+    if (!val.hasNode()) {
+        // an enum value is reference-counted without a node; its release needs no exception sink
+        if (val.isEnum()) {
+            val.discard(nullptr);
+        }
+        return;
+    }
+    switch (val.getType()) {
+        // a value that holds no other value runs no destructor and is released without an exception sink, whose
+        // creation allocates memory
+        case NT_STRING:
+        case NT_BINARY:
+        case NT_DATE:
+        case NT_NUMBER:
+        case NT_FLOAT:
+        case NT_INT:
+        case NT_BOOLEAN:
+            val.discard(nullptr);
+            return;
+        default:
+            break;
+    }
+    try {
+        ExceptionSink xsink;
+        val.discard(&xsink);
+        // an exception raised by a destructor that the release ran is dropped: the failure of the construction of
+        // the exception that took the value is the one that the caller sees
+        xsink.clear();
+    } catch (...) {
+        // the memory for the exception sink of the release could not be allocated: the value, which can hold
+        // objects whose destructors need a sink, is not released; the failure of the construction is the one that
+        // the caller sees, and the values that the exception holds besides this one are still released (qore#8452)
+    }
+}
+
 QoreExceptionBase::QoreExceptionBase(QoreValue n_err, QoreValue n_desc, QoreValue n_arg, qore_call_t n_type)
         : type(n_type), err(n_err), desc(n_desc), arg(n_arg) {
-    // populate call stack
+    init(nullptr);
+}
+
+QoreExceptionBase::QoreExceptionBase(const char* n_err, QoreValue n_desc, QoreValue n_arg, qore_call_t n_type)
+        : type(n_type), desc(n_desc), arg(n_arg) {
+    assert(n_err);
+    init(n_err);
+}
+
+QoreExceptionBase::QoreExceptionBase(const QoreExceptionBase& old) : type(old.type), err(old.err.refSelf()),
+        desc(old.desc.refSelf()), arg(old.arg.refSelf()), debug_id(old.debug_id),
+        diagnostic_pgm_id(old.diagnostic_pgm_id), diagnostic_index(old.diagnostic_index),
+        diagnostic_gen(old.diagnostic_gen), sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed) {
+#ifdef DEBUG
+    QoreDbgExceptionConstructionScope dbg_scope;
+#endif
+    // the call stack is copied after the references to the values are taken, which no destructor releases if the
+    // copy fails (qore#8452)
     try {
+        callStack = old.callStack->copy();
+    } catch (...) {
+        releaseValues();
+        throw;
+    }
+}
+
+void QoreExceptionBase::init(const char* n_err) {
+#ifdef DEBUG
+    QoreDbgExceptionConstructionScope dbg_scope;
+#endif
+    try {
+        if (n_err) {
+            err = new QoreStringNode(n_err);
+        }
+#ifdef DEBUG
+        if (qore_dbg_exception_construction_fails()) {
+            throw std::bad_alloc();
+        }
+#endif
+        callStack = new QoreListNode(autoTypeInfo);
+        // populate call stack
         const QoreStackLocation* w = get_runtime_stack_location();
         while (w) {
             callStack->push(QoreThreadList::getCallStackHash(*w), nullptr);
@@ -184,17 +263,77 @@ QoreExceptionBase::QoreExceptionBase(QoreValue n_err, QoreValue n_desc, QoreValu
         }
     } catch (...) {
         // releases the call stack made so far and the values given, as no destructor releases them when the
-        // constructor fails (a failed allocation, qore#7466)
-        callStack->deref(nullptr);
-        callStack = nullptr;
-        err.discard(nullptr);
-        desc.discard(nullptr);
-        arg.discard(nullptr);
+        // constructor fails (a failed allocation, qore#7466, qore#8452)
+        releaseValues();
         throw;
     }
     // an exception that code that is sandboxed or acts for sandboxed code raises is reported marked, wherever and in
     // whichever thread it is reported, so that the text of its choosing cannot pass for the host's own (qore#7139)
     sandboxed = qore_code_origin_sandboxed(&sandboxed_pgm_id);
+}
+
+void QoreExceptionBase::releaseValues() {
+    if (callStack) {
+        callStack->deref(nullptr);
+        callStack = nullptr;
+    }
+    qore_exception_release_value(err);
+    qore_exception_release_value(desc);
+    qore_exception_release_value(arg);
+}
+
+QoreException::QoreException(const QoreListNode* n) : QoreExceptionBase(QoreValue(), QoreValue(), QoreValue(),
+        CT_USER) {
+#ifdef DEBUG
+    QoreDbgExceptionConstructionScope dbg_scope;
+#endif
+    try {
+        if (n) {
+            err = n->getReferencedEntry(0);
+            desc = n->getReferencedEntry(1);
+            arg = n->size() > 3 ? n->copyListFrom(2) : n->getReferencedEntry(2);
+        }
+    } catch (...) {
+        releaseValues();
+        throw;
+    }
+    setLocation(get_runtime_location_safe());
+}
+
+void QoreException::setLocation(const QoreProgramLocation& loc) {
+#ifdef DEBUG
+    QoreDbgExceptionConstructionScope dbg_scope;
+#endif
+    try {
+#ifdef DEBUG
+        if (qore_dbg_exception_construction_fails()) {
+            throw std::bad_alloc();
+        }
+#endif
+        QoreExceptionLocation tmp(loc);
+        take(tmp);
+    } catch (...) {
+        releaseValues();
+        throw;
+    }
+}
+
+void QoreException::copyLocation(const QoreExceptionLocation& old) {
+#ifdef DEBUG
+    QoreDbgExceptionConstructionScope dbg_scope;
+#endif
+    try {
+#ifdef DEBUG
+        if (qore_dbg_exception_construction_fails()) {
+            throw std::bad_alloc();
+        }
+#endif
+        QoreExceptionLocation tmp(old);
+        take(tmp);
+    } catch (...) {
+        releaseValues();
+        throw;
+    }
 }
 
 void QoreException::del(ExceptionSink* xsink) {
@@ -299,8 +438,9 @@ QoreException* QoreException::rethrow() {
     if (loc) {
         l->insert(QoreThreadList::getCallStackHash(CT_RETHROW, fn, *loc), nullptr);
     } else {
-        static QoreProgramLocation default_loc;
-        l->insert(QoreThreadList::getCallStackHash(CT_RETHROW, fn, default_loc), nullptr);
+        // never destroyed: code run at exit can still rethrow (qore#8450)
+        static const QoreNeverDestroyed<QoreProgramLocation> default_loc;
+        l->insert(QoreThreadList::getCallStackHash(CT_RETHROW, fn, default_loc.value), nullptr);
     }
     return e.release();
 }

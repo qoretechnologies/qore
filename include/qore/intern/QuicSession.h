@@ -2973,16 +2973,26 @@ public:
     qore_quic_test_note_sent() and qore_quic_test_note_received()), as the packets sent while processing are received
     by other connections of the process, an operation submitted again reads what it was sent in the next pass, and
     macOS delivers a loopback datagram after its send has returned), so that
-    none is taken as received after the advance; then the clock is advanced and the operations are woken again, so
-    that they handle the timers that are due on the new clock at once (see AsyncIoControllerPriv::dbgWakeAllSockets()).
+    none is taken as received after the advance.  Each pass ends with the I/O threads of the controller parked between
+    two steps (see AsyncIoControllerPriv::dbgParkIoThreads()), and a pass is quiet only if, since the threads were
+    parked in the pass before, no connection processed or sent a packet and no operation completed; the clock is
+    advanced while they are parked, so that no step of an operation (for a wake, an event or a timer) sends a packet
+    between the check and the advance that its peer processes on the new clock, where an acknowledgement in it would
+    give an RTT sample as large as the advance (qore#8472).  Then the operations are woken again, so that they handle
+    the timers that are due on the new clock at once (see AsyncIoControllerPriv::dbgWakeAllSockets()).
     A test must make sure that no peer still sends packets that it does not want processed after the advance (a killed
     peer has exited, for example).  A DBG-QUIC-CLOCK-ERROR exception is raised, and the clock is not advanced, if the
-    worker threads are not idle within 30 seconds, if a datagram sent to a socket of the process is not delivered
+    worker threads are not idle within 30 seconds, if the I/O threads do not park within 30 seconds (a step that a
+    test holds), if a datagram sent to a socket of the process is not delivered
     within 30 seconds, or if the connections still process packets after 100 passes.
 
     @return the total advance in milliseconds
 */
 DLLLOCAL int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink);
+
+//! Debug-only: the total advance of the QUIC test clock in milliseconds (see qore_quic_test_advance_clock()), which a
+//! test reads to see whether an advance has happened (qore#8472)
+DLLLOCAL int64_t qore_quic_test_clock_advance_ms();
 
 //! Debug-only: the number of QUIC packets that client and server connections of the process have processed
 DLLLOCAL void qore_quic_test_packets_received(int64_t& client, int64_t& server);

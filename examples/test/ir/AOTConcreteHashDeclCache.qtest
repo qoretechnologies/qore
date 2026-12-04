@@ -53,11 +53,7 @@ class AOTConcreteHashDeclCacheTest inherits QUnit::Test {
     }
 
     private compiled() {
-        string qcc = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc)) {
-            testSkip("qcc is not available");
-            return;
-        }
+        string qcc = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-concrete-hashdecl-cache-");
         foreach string opt in (("0", "3")) {
             string binary = tmp.path + "/cache-O" + opt;

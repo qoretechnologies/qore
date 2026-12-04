@@ -521,7 +521,6 @@ sub hold_caller(Queue ev, string kind, Counter ready, Counter block, *Program ot
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
     }
 
@@ -532,8 +531,6 @@ sub hold_caller(Queue ev, string kind, Counter ready, Counter block, *Program ot
         if (!ENV.QORE_LIBDIR && !glob(libqore_dir + "/libqore*") && is_dir(libqore_dir + "/../lib")) {
             libqore_dir = normalize_dir(libqore_dir + "/../lib");
         }
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(dirname(qore_bin) + "/qcc") ? dirname(qore_bin) + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
             libqore_dir);
 
@@ -1409,7 +1406,8 @@ printf(\"%s\\n\", out.join(\",\"));
     }
 
     aotTest() {
-        if (!is_file(qcc_bin)) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (qcc_bin =~ /\// && !is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
         TmpDir tmp("qore-destructor-cancellation-aot-");

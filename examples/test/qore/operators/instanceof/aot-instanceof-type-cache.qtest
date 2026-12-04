@@ -36,7 +36,7 @@ class AotInstanceofTypeCacheTest inherits QUnit::Test {
         string qore_bin = TestInterpreter::qore_interpreter();
         # the library of the interpreter, in its directory: a bare name is resolved through the PATH first
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(resolveCommand(qore_bin));
-        string qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         TmpDir tmp("qore-aot-instanceof-type-cache-");
         string exe = tmp.path + DirSep + "probe";

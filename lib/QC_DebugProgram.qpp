@@ -72,6 +72,76 @@ const DebugDontAttach = DBG_RS_DONT_ATTACH;
 //  const DebugStopped = DBG_RS_STOPPED = 5,    // not needed
 ///@}
 
+//! The target of a data breakpoint: the variable whose value it watches
+/** A global variable is given by its name (\c var), a local or closure-bound variable by its name and its frame
+    (\c frame); \c path selects an element of the value of the variable: hash keys (strings), list indices
+    (integers) and members of objects (strings).  A path through an object watches the member of that object, which
+    the data breakpoint follows from then on, whatever the variable holds later; the innermost object on the path is
+    the one watched.
+
+    @see @ref debugging_data_breakpoints
+
+    @since %Qore 3.0
+*/
+hashdecl DataBreakpointTarget {
+    //! the name of the variable: a global variable, with an optional namespace path, or, with @ref frame, a local or closure-bound variable (also \c self)
+    string var;
+    //! the path of the element of the value that is watched: hash keys (strings), list indices (integers >= 0) and members of objects (strings); a path that reaches no element (as an index after the end of a list, or a key of a value that is not a hash) gives no value; a path through an object watches the member of the innermost object on it
+    *list<auto> path;
+    //! the frame of a local or closure-bound variable in the current thread, counted as for @ref Qore::get_local_vars() "get_local_vars()"; no value for a global variable
+    *int frame;
+    //! the access type: only \c "write" is supported; \c "read" and \c "readWrite" raise \c DATA-BREAKPOINT-ERROR
+    string access = "write";
+    //! the most elements and keys in all (counted recursively) that the watched value can have, from 1 to 100000; no value for 100000: a data breakpoint whose value has more is refused when it is added or enabled, and ends when a change gives it more
+    *int max_elements;
+}
+
+//! A data breakpoint whose watched value changed, as given to @ref Qore::DebugProgram::onDataBreakpoint() "DebugProgram::onDataBreakpoint()"
+/** @see @ref debugging_data_breakpoints
+
+    @since %Qore 3.0
+*/
+hashdecl DataBreakpointHit {
+    //! the ID of the data breakpoint
+    int id;
+    //! the target of the data breakpoint
+    hash<DataBreakpointTarget> target;
+    //! the value at the previous stop for the data breakpoint, or when it was added or enabled: a copy, in which an object is a weak reference (see the @ref weak_assignment_operator "weak assignment operator"), which gives the object while it exists
+    auto old_value;
+    //! the value now
+    auto new_value;
+    //! @ref True if the value was changed by a writer that cannot be stopped (the code of another program, a thread that no debugger debugs, a C++ thread); see @ref Qore::DebugProgram::onDataBreakpointForeignChange() "DebugProgram::onDataBreakpointForeignChange()"
+    bool foreign = False;
+    //! the thread that wrote the value, for a change by a writer that cannot be stopped, if known
+    *int writer_tid;
+}
+
+//! The information about a data breakpoint, as returned by @ref Qore::DebugProgram::getDataBreakpoints() "DebugProgram::getDataBreakpoints()"
+/** @see @ref debugging_data_breakpoints
+
+    @since %Qore 3.0
+*/
+hashdecl DataBreakpointInfo {
+    //! the ID of the data breakpoint
+    int id;
+    //! the target of the data breakpoint
+    hash<DataBreakpointTarget> target;
+    //! @ref True if the data breakpoint is enabled
+    bool enabled;
+    //! @ref False when the data breakpoint has ended (see @ref end_reason): it never stops again and cannot be enabled
+    bool active;
+    //! the thread of a local or closure-bound variable; no value for a global variable or a member of an object
+    *int tid;
+    //! what is watched: \c "global" (a global variable), \c "local" (a local variable), \c "closure" (a closure-bound variable) or \c "member" (a member of an object, given by a path through the object)
+    string kind;
+    //! the number of elements and keys in all (counted recursively) of the value at the last comparison
+    int elements;
+    //! why the data breakpoint ended: \c "scope" (the frame or block of its local variable ended), \c "object" (the object of its member was deleted), \c "closure" (no code holds its closure-bound variable any more) or \c "size" (its value got more elements than it allows); no value while it is active
+    *string end_reason;
+    //! the value at the last comparison (a copy, in which an object is a weak reference); also for a data breakpoint that ended, as the last change of a local variable before its scope ends is not seen
+    auto last_value;
+}
+
 /** @defgroup debug_flow_options Debug Flow Constants
     These are the possible values that are passed back to program to change flow, i.e. exit loops or function from debugger
 
@@ -337,6 +407,236 @@ abstract nothing DebugProgram::onException(ProgramControl[QoreProgram] program, 
        @ref Qore::ProgramControl::getStatementIdInfo "ProgramControl::getStatementIdInfo"
  */
 abstract nothing DebugProgram::onExit(ProgramControl[QoreProgram] program, int statement_id, reference return_value, reference run_state, reference run_to_statement_id) [flags=NAMED_ARGS];
+
+//! Executed when a thread stops because values watched by data breakpoints changed
+/** Called in the thread that changed the values, at its next debugger event after the change: before the next
+    statement, at the exit of the function, or before the exception event of an exception, with the thread stopped as
+    in @ref Qore::DebugProgram::onStep() "onStep()"; a step or breakpoint stop at the same statement follows it,
+    according to the run state that it returns.  A write of the value that a data breakpoint holds does not stop.
+
+    The default implementation does nothing.
+
+    @param program the program being debugged
+    @param statement_id the statement ID of the event: the statement after the change, or the block of the function
+    that exits
+    @param hits the data breakpoints whose values changed, with their old and new values
+    @param run_state a reference to the run state to return to the program
+    @param run_to_statement_id a reference to the statement ID to run to
+
+    @see @ref debugging_data_breakpoints
+
+    @since %Qore 3.0
+ */
+nothing DebugProgram::onDataBreakpoint(ProgramControl[QoreProgram] program, int[doc] statement_id, list<hash<DataBreakpointHit>>[doc] hits, reference[doc] run_state, reference[doc] run_to_statement_id) [flags=NAMED_ARGS] {
+}
+
+//! Executed when data breakpoints end
+/** Called in a thread of the program, which does not stop, when data breakpoints end: those of local variables when
+    the frame of the variables exits, or when a comparison finds that a variable is no longer on the stack (as when its
+    block was left and its slot holds another variable), in the thread of the variables; those of members of objects
+    when the object is deleted, and those of closure-bound variables when no code holds the variable any more, at the
+    next debugger event of any thread of the program; and a data breakpoint whose value gets more elements than it
+    allows (see @ref Qore::DataBreakpointTarget::max_elements "DataBreakpointTarget::max_elements"), after the change
+    is reported.  Such a data breakpoint never stops again and cannot be enabled, and
+    @ref Qore::DebugProgram::getDataBreakpoints() "getDataBreakpoints()" gives it with \c active @ref False, its
+    \c end_reason and its \c last_value until it is removed.  A data breakpoint that ends because the data of its
+    thread in the program is deleted is not given.
+
+    The exceptions raised here are ignored, as the thread does not stop.
+
+    The default implementation does nothing.
+
+    @param program the program being debugged
+    @param ids the IDs of the data breakpoints that ended
+
+    @see @ref debugging_data_breakpoints
+
+    @since %Qore 3.0
+ */
+nothing DebugProgram::onDataBreakpointExpired(ProgramControl[QoreProgram] program, list<int>[doc] ids) [flags=NAMED_ARGS] {
+}
+
+//! Executed when values watched by data breakpoints were changed by writers that cannot be stopped
+/** A writer that has no debugger event of the program cannot be stopped: the code of another program (which writes a
+    global variable that the program imports, or a member of an object that it reaches), a thread of the program that
+    no debugger debugs, or a C++ thread.  The next debugger event of any thread of the program compares the values that
+    such writers wrote, and the changes are given here, in that thread, which does not stop; each hit has \c foreign
+    set to @ref True and \c writer_tid, the thread that wrote the value, if known.
+
+    The exceptions raised here are ignored, as the thread does not stop.
+
+    The default implementation does nothing.
+
+    @param program the program being debugged
+    @param statement_id the statement ID of the event of the thread that found the changes
+    @param hits the data breakpoints whose values changed, with their old and new values
+
+    @see @ref debugging_data_breakpoints
+
+    @since %Qore 3.0
+ */
+nothing DebugProgram::onDataBreakpointForeignChange(ProgramControl[QoreProgram] program, int[doc] statement_id, list<hash<DataBreakpointHit>>[doc] hits) [flags=NAMED_ARGS] {
+}
+
+//! Adds a data breakpoint to a program that the debugger debugs, which stops the thread that changes the watched value
+/** The data breakpoint is enabled.  A local variable (with \c frame) is looked up in the current thread, which is
+    the thread of a debugger callback (@ref Qore::DebugProgram::onStep() "onStep()" for example) when it is called
+    from one, as with @ref Qore::get_local_vars() "get_local_vars()"; the data breakpoint of a local variable ends
+    when the frame of the variable ends, that of a closure-bound variable when no code holds the variable any more.
+    A path through an object watches the member of the innermost object on it, which is kept with a weak reference:
+    the data breakpoint ends when the object is deleted.
+
+    @param program the program being debugged
+    @param target the variable and the element of its value to watch
+
+    @return the ID of the data breakpoint; the IDs of breakpoints and data breakpoints are unique among both
+
+    @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger; the access type is not
+    \c "write"; the variable does not exist, is a \c thread_local variable or a variable whose value is withheld
+    from the debugger; the frame does not exist or is not a frame of the program; an element of the path is not a
+    string or an integer >= 0; a member on the path is held in external storage or is a \c private:internal member;
+    \c max_elements is not from 1 to 100000; the value has more elements and keys in all than
+    \c max_elements (100000 by default)
+    @throw REFLECTION-ACCESS-ERROR for calling code to which the language's member access applies with the reflection
+    module (as code whose parse options restrict a functional domain): an object on the path belongs to a program
+    whose values the code may not read, or a member on the path is not public and the language does not let the code
+    use it
+    @throw SANDBOX-OBJECT-ACCESS-ERROR for such code: a member on the path is not public, and the code does not own
+    its object
+
+    @see @ref debugging_data_breakpoints
+
+    @since %Qore 3.0
+ */
+int DebugProgram::addDataBreakpoint(ProgramControl[QoreProgram] program, hash<DataBreakpointTarget> target) [flags=NAMED_ARGS] {
+    // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
+    // called (qore#6958)
+    if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
+        return QoreValue();
+    }
+    // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
+    if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    unsigned id = dpgm->addDataBreakpoint(*program, target, xsink);
+    return id ? QoreValue(static_cast<int64>(id)) : QoreValue();
+}
+
+//! Checks a data breakpoint of a program that the debugger debugs without adding it
+/** Makes all the checks of @ref Qore::DebugProgram::addDataBreakpoint() "addDataBreakpoint()", with the same
+    arguments, and returns what the data breakpoint would watch; nothing is added, so no thread stops for it.  A local
+    variable (with \c frame) is looked up in the current thread, as for
+    @ref Qore::DebugProgram::addDataBreakpoint() "addDataBreakpoint()".
+
+    @param program the program being debugged
+    @param target the variable and the element of its value to watch
+
+    @return the data breakpoint as it would be added, with \c id 0: its \c kind, the number of \c elements of its
+    value and its value in \c last_value
+
+    @throw DATA-BREAKPOINT-ERROR the data breakpoint cannot be added; see
+    @ref Qore::DebugProgram::addDataBreakpoint() "addDataBreakpoint()"
+
+    @see @ref debugging_data_breakpoints
+
+    @since %Qore 3.0
+ */
+hash<DataBreakpointInfo> DebugProgram::checkDataBreakpoint(ProgramControl[QoreProgram] program, hash<DataBreakpointTarget> target) [flags=NAMED_ARGS] {
+    // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
+    // called (qore#6958)
+    if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
+        return QoreValue();
+    }
+    // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
+    if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    return dpgm->checkDataBreakpoint(*program, target, xsink);
+}
+
+//! Removes a data breakpoint of a program that the debugger debugs
+/** @param program the program being debugged
+    @param id the ID of the data breakpoint
+
+    @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger, or has no data breakpoint with
+    this ID
+
+    @see @ref debugging_data_breakpoints
+
+    @since %Qore 3.0
+ */
+nothing DebugProgram::removeDataBreakpoint(ProgramControl[QoreProgram] program, int id) [flags=NAMED_ARGS] {
+    // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
+    // called (qore#6958)
+    if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
+        return QoreValue();
+    }
+    // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
+    if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    if (id <= 0 || id > UINT_MAX) {
+        return xsink->raiseException("DATA-BREAKPOINT-ERROR", "there is no data breakpoint with ID " QLLD
+            " in the program", id);
+    }
+    dpgm->removeDataBreakpoint(*program, static_cast<unsigned>(id), xsink);
+}
+
+//! Enables or disables a data breakpoint of a program that the debugger debugs
+/** A data breakpoint that is enabled takes the value at that time as its old value: a global variable now, a local
+    variable at the next debugger event of its thread.
+
+    @param program the program being debugged
+    @param id the ID of the data breakpoint
+    @param enabled @ref True to enable the data breakpoint, @ref False to disable it
+
+    @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger, or has no data breakpoint with
+    this ID; the frame of the local variable of the data breakpoint has ended (when enabling it)
+
+    @see @ref debugging_data_breakpoints
+
+    @since %Qore 3.0
+ */
+nothing DebugProgram::setDataBreakpointEnabled(ProgramControl[QoreProgram] program, int id, bool enabled) [flags=NAMED_ARGS] {
+    // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
+    // called (qore#6958)
+    if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
+        return QoreValue();
+    }
+    // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
+    if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    if (id <= 0 || id > UINT_MAX) {
+        return xsink->raiseException("DATA-BREAKPOINT-ERROR", "there is no data breakpoint with ID " QLLD
+            " in the program", id);
+    }
+    dpgm->setDataBreakpointEnabled(*program, static_cast<unsigned>(id), enabled, xsink);
+}
+
+//! Returns the data breakpoints of a program that the debugger debugs
+/** @param program the program being debugged
+
+    @return the data breakpoints of the program, ordered by ID
+
+    @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger
+
+    @see @ref debugging_data_breakpoints
+
+    @since %Qore 3.0
+ */
+list<hash<DataBreakpointInfo>> DebugProgram::getDataBreakpoints(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
+    // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
+    // called (qore#6958)
+    if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
+        return QoreValue();
+    }
+    // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
+    if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    return dpgm->getDataBreakpoints(*program, xsink);
+}
 
 //! Offers a thread that the debugger did not want (@ref Qore::DebugDontAttach "DebugDontAttach") to the debugger again
 /** The thread is offered to the debugger (@ref Qore::DebugProgram::onAttach() "onAttach()") on its next entry into

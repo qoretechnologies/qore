@@ -426,7 +426,7 @@ protected:
     n_list_t list;
 
     // notify rsection threads that the rsection lock has been released
-    DLLLOCAL virtual void notifyIntern() {
+    DLLLOCAL virtual void notifyIntern() override {
         if (list.empty()) {
             return;
         }

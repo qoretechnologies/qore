@@ -113,18 +113,11 @@ class UnionExactMatchTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("UnionExactMatchTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + DirSep + "qcc") ? libqore_dir + DirSep + "qcc"
-                : dirname(qore_bin) + DirSep + "qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
         addTestCase("each execution mode", \testExecModes());
         addTestCase("IR tier", \testIrTier());
@@ -153,7 +146,7 @@ class UnionExactMatchTest inherits QUnit::Test {
     testCompiledModule() {
         TmpDir tmp("qore-union-exact-match-module-");
         string qmod = tmp.path + DirSep + "UnionExactModule.qmod";
-        string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s -m -O3 -o %s %s 2>&1", libqore_dir, qcc_bin,
+        string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s -m -O3 -o %s %s 2>&1", libqore_dir, TestInterpreter::require_qcc_compiler(),
             qmod, get_script_dir() + DirSep + "UnionExactModule.qm"));
         assertTrue(is_file(qmod), "qcc -m: " + compile_out);
         string env = getEnv(tmp.path);
@@ -173,7 +166,7 @@ class UnionExactMatchTest inherits QUnit::Test {
         foreach int opt in (0, 3) {
             string label = sprintf("%saot -O%d", prefix, opt);
             string exe = dir + DirSep + sprintf("union-exact-match-O%d", opt);
-            string compile_out = backquote(sprintf("%s %s -O%d --strip-source -o %s %s 2>&1", env, qcc_bin, opt,
+            string compile_out = backquote(sprintf("%s %s -O%d --strip-source -o %s %s 2>&1", env, TestInterpreter::require_qcc_compiler(), opt,
                 exe, getWorker()));
             assertTrue(is_file(exe), label + ": " + compile_out);
             # the executable runs in its default environment; a warning of the module loader on stderr is not output
