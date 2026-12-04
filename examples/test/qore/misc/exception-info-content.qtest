@@ -1,0 +1,527 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - it checks the hashes of the exceptions of its own process, and its children set their own execution modes
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ExceptionInfoContentTest
+
+#! The content of the ExceptionInfo and CallStackInfo hashes of an exception
+/** The hashes are built with their members in a fixed order, and the strings of their "type" and "lang" members are
+    shared between all exceptions (see qore_exception_strings in the library): a change to such a string in one hash
+    must leave every other exception's value as it was, in every execution mode and in concurrent threads.  The
+    members that CallStackInfo initializes (end_column, start_column) come first, as the initialization of the
+    hashdecl gives them.
+*/
+class ExceptionInfoContentTest inherits QUnit::Test {
+    private {
+        #! the members of a call-stack hash of a frame of a parsed program, in order (without statementid, which a
+        #! frame has only if its statement was registered, which depends on the execution mode)
+        const ProgramFrameKeys = ("end_column", "start_column", "function", "line", "endline", "file", "offset",
+            "lang", "typecode", "type", "programid");
+
+        #! the members of an ExceptionInfo hash of an exception with an argument, in order
+        const ExceptionKeys = ("type", "file", "line", "endline", "source", "offset", "lang", "callstack", "err",
+            "desc", "arg");
+
+        #! a script that prints the content of the hashes of its exceptions, for each execution mode
+        const ModeScript = "%modern
+int sub thrower(int depth) {
+    if (!depth) {
+        throw \"MODE-ERROR\", \"thrown\", depth;
+    }
+    return thrower(depth - 1) + 1;
+}
+sub rethrower() {
+    try {
+        thrower(1);
+    } catch (hash<ExceptionInfo> ex) {
+        rethrow;
+    }
+}
+sub chained() {
+    on_exit {
+        throw \"MODE-SECOND\", \"second\";
+    }
+    throw \"MODE-FIRST\", \"first\";
+}
+sub describe(hash<ExceptionInfo> ex) {
+    printf(\"%s %s %s %s %d %s %y\\n\", ex.type, ex.err, ex.lang, ex.file, ex.line,
+        (keys ex).join(\",\"), ex.arg);
+    foreach hash<CallStackInfo> frame in (ex.callstack) {
+        printf(\"  %s %s %s %d %d %s\\n\", frame.function, frame.type, frame.lang, frame.typecode, frame.line,
+            (keys frame).join(\",\"));
+    }
+    if (ex.next) {
+        printf(\" next:\\n\");
+        describe(ex.next);
+    }
+}
+for (int i = 0; i < 3; ++i) {
+    try {
+        thrower(2);
+    } catch (hash<ExceptionInfo> ex) {
+        describe(ex);
+        # changes to the strings of this exception leave those of the next one as they are
+        ex.type += \"-changed\";
+        ex.lang += \"-changed\";
+        ex.callstack[0].type += \"-changed\";
+        ex.callstack[0].lang += \"-changed\";
+    }
+}
+try {
+    call_function(\\thrower(), 0);
+} catch (hash<ExceptionInfo> ex) {
+    describe(ex);
+}
+try {
+    rethrower();
+} catch (hash<ExceptionInfo> ex) {
+    describe(ex);
+}
+try {
+    chained();
+} catch (hash<ExceptionInfo> ex) {
+    describe(ex);
+}
+try {
+    auto v = \"a\";
+    int x = v;
+    remove x;
+} catch (hash<ExceptionInfo> ex) {
+    describe(ex);
+}
+";
+    }
+
+    constructor() : QUnit::Test("exception info content", "1.0", \ARGV) {
+        addTestCase("user and builtin frames", \checkFrames());
+        addTestCase("changed strings do not change other exceptions", \checkSharedStrings());
+        addTestCase("rethrown and thread frames", \checkRethrowAndThread());
+        addTestCase("chained exceptions", \checkChained());
+        addTestCase("call stack given by the C++ API", \checkApiCallStack());
+        addTestCase("code restricted from external information", \checkRestricted());
+        addTestCase("failed hash member creation", \checkMemberFailure());
+        addTestCase("in-place changes of containers of shared strings", \checkContainerChanges());
+        addTestCase("concurrent exceptions", \checkConcurrent());
+        addTestCase("every execution mode", \checkModes());
+        set_return_value(main());
+    }
+
+    static int thrower(int depth) {
+        if (!depth) {
+            throw "TEST-ERROR", "thrown", depth;
+        }
+        return ExceptionInfoContentTest::thrower(depth - 1) + 1;
+    }
+
+    static hash<ExceptionInfo> catchOne(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-FAILED", "no exception";
+    }
+
+    #! returns the call type string of a call type code
+    static string callType(int typecode) {
+        switch (typecode) {
+            case CT_User: return "user";
+            case CT_Builtin: return "builtin";
+            case CT_NewThread: return "new-thread";
+            case CT_Rethrow: return "rethrow";
+        }
+        throw "TEST-FAILED", sprintf("unknown call type %d", typecode);
+    }
+
+    #! checks every frame of a call stack of the process: its members, their order and types
+    checkStack(list<hash<CallStackInfo>> stack, string what) {
+        assertGt(0, stack.size(), what);
+        foreach hash<CallStackInfo> frame in (stack) {
+            string fc = sprintf("%s frame %d (%s)", what, $#, frame.function);
+            list<string> frame_keys = select keys frame, $1 != "statementid";
+            # a rethrow frame has no Program; a frame with a source has it after its file
+            list<string> expected = frame.typecode == CT_Rethrow ? ProgramFrameKeys[0..9] : ProgramFrameKeys;
+            if (exists frame.source) {
+                expected = expected[0..5] + "source" + expected[6..];
+            }
+            assertEq(expected, frame_keys, fc);
+            if (exists frame.statementid) {
+                assertEq("statementid", (keys frame).last(), fc);
+                assertEq("integer", frame.statementid.type(), fc);
+            }
+            assertEq(ExceptionInfoContentTest::callType(frame.typecode), frame.type, fc);
+            assertEq("Qore", frame.lang, fc);
+            if (frame.typecode != CT_Rethrow) {
+                assertEq("integer", frame.programid.type(), fc);
+            }
+            assertEq("integer", frame.start_column.type(), fc);
+            assertEq("integer", frame.end_column.type(), fc);
+            assertEq("string", frame.file.type(), fc);
+        }
+    }
+
+    checkFrames() {
+        hash<ExceptionInfo> ex = catchOne(sub () { ExceptionInfoContentTest::thrower(2); });
+        assertEq(ExceptionKeys, keys ex);
+        assertEq("User", ex.type);
+        assertEq("Qore", ex.lang);
+        assertEq("TEST-ERROR", ex.err);
+        assertEq("thrown", ex.desc);
+        assertEq(0, ex.arg);
+        assertEq(get_script_path(), ex.file);
+        assertGt(0, ex.line);
+        assertEq("string", ex.type.type());
+        assertEq("string", ex.lang.type());
+        checkStack(ex.callstack, "user");
+
+        # the innermost frames are those of the user method
+        for (int i = 0; i < 3; ++i) {
+            hash<CallStackInfo> frame = ex.callstack[i];
+            assertEq("ExceptionInfoContentTest::thrower", frame.function, "frame " + i);
+            assertEq("user", frame.type, "frame " + i);
+            assertEq(CT_User, frame.typecode, "frame " + i);
+            assertEq(get_script_path(), frame.file, "frame " + i);
+            assertGt(0, frame.line, "frame " + i);
+            assertGt(0, frame.start_column, "frame " + i);
+            assertGe(frame.start_column, frame.end_column, "frame " + i);
+        }
+
+        # a builtin function's frame
+        ex = catchOne(sub () { call_function(\ExceptionInfoContentTest::thrower(), 0); });
+        checkStack(ex.callstack, "builtin");
+        hash<CallStackInfo> builtin = ex.callstack[1];
+        assertEq("call_function", builtin.function);
+        assertEq("builtin", builtin.type);
+        assertEq(CT_Builtin, builtin.typecode);
+        assertEq("Qore", builtin.lang);
+
+        # a system exception raised by native code, with its argument
+        ex = catchOne(sub () { auto v = "a"; int x = v; remove x; });
+        assertEq(ExceptionKeys, keys ex);
+        assertEq("System", ex.type);
+        assertEq("Qore", ex.lang);
+        assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        checkStack(ex.callstack, "system");
+
+        # the call stack of the thread is built the same way
+        checkStack(get_thread_call_stack(), "thread call stack");
+    }
+
+    checkSharedStrings() {
+        hash<ExceptionInfo> first = catchOne(sub () { ExceptionInfoContentTest::thrower(1); });
+        hash<ExceptionInfo> second = catchOne(sub () { ExceptionInfoContentTest::thrower(1); });
+        # changes through every kind of operator that changes a string in place
+        first.type += "-1";
+        first.lang =~ s/Qore/Changed/;
+        first.callstack[0].type += "-1";
+        first.callstack[0].lang = first.callstack[0].lang.upr();
+        splice first.callstack[1].type, 0, 1, "U";
+        first.callstack[1].lang += " ";
+        trim first.callstack[1].lang;
+        first.callstack[2].lang += "\n";
+        chomp first.callstack[2].lang;
+        first.callstack[2].type =~ tr/a-z/A-Z/;
+        extract first.callstack[3].type, 0, 1;
+        assertEq("User-1", first.type);
+        assertEq("Changed", first.lang);
+        assertEq("user-1", first.callstack[0].type);
+        assertEq("QORE", first.callstack[0].lang);
+        assertEq("User", first.callstack[1].type);
+        assertEq("Qore", first.callstack[1].lang);
+        assertEq("Qore", first.callstack[2].lang);
+        assertEq("USER", first.callstack[2].type);
+        assertEq("ser", first.callstack[3].type);
+
+        # the other exceptions, the one caught before and one raised after, are unchanged
+        hash<ExceptionInfo> third = catchOne(sub () { ExceptionInfoContentTest::thrower(1); });
+        foreach hash<ExceptionInfo> ex in ((second, third)) {
+            assertEq("User", ex.type);
+            assertEq("Qore", ex.lang);
+            foreach hash<CallStackInfo> frame in (ex.callstack) {
+                assertEq(ExceptionInfoContentTest::callType(frame.typecode), frame.type);
+                assertEq("Qore", frame.lang);
+            }
+        }
+
+        # a string taken from an exception is a value of its own
+        string type = third.callstack[0].type;
+        type += "!";
+        assertEq("user!", type);
+        assertEq("user", third.callstack[0].type);
+        assertEq("user", catchOne(sub () { ExceptionInfoContentTest::thrower(0); }).callstack[0].type);
+    }
+
+    checkRethrowAndThread() {
+        hash<ExceptionInfo> ex = catchOne(sub () {
+            try {
+                ExceptionInfoContentTest::thrower(0);
+            } catch (hash<ExceptionInfo> ex) {
+                rethrow;
+            }
+        });
+        checkStack(ex.callstack, "rethrow");
+        list<hash<CallStackInfo>> rethrown = select ex.callstack, $1.typecode == CT_Rethrow;
+        assertEq(1, rethrown.size());
+        assertEq("rethrow", rethrown[0].type);
+        assertEq("Qore", rethrown[0].lang);
+        # a rethrow frame has the name of the innermost function of the exception
+        assertEq("ExceptionInfoContentTest::thrower", rethrown[0].function);
+
+        Queue q();
+        background sub () {
+            try {
+                ExceptionInfoContentTest::thrower(0);
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex);
+            }
+        }();
+        hash<ExceptionInfo> thread_ex = q.get();
+        checkStack(thread_ex.callstack, "thread");
+        list<hash<CallStackInfo>> thread_frames = select thread_ex.callstack, $1.typecode == CT_NewThread;
+        assertEq(1, thread_frames.size());
+        assertEq("new-thread", thread_frames[0].type);
+        assertEq("Qore", thread_frames[0].lang);
+    }
+
+    checkChained() {
+        hash<ExceptionInfo> ex = catchOne(sub () {
+            on_exit {
+                throw "TEST-SECOND", "second", 2;
+            }
+            throw "TEST-FIRST", "first", 1;
+        });
+        assertEq(ExceptionKeys + "next", keys ex);
+        assertEq("TEST-FIRST", ex.err);
+        assertEq(1, ex.arg);
+        assertEq("User", ex.type);
+        hash<ExceptionInfo> next = ex.next;
+        assertEq(ExceptionKeys, keys next);
+        assertEq("TEST-SECOND", next.err);
+        assertEq(2, next.arg);
+        assertEq("User", next.type);
+        assertEq("Qore", next.lang);
+        checkStack(next.callstack, "chained");
+        # a change of the string of one exception of the chain leaves the other as it is
+        ex.next.type += "-changed";
+        assertEq("User", ex.type);
+        assertEq("User-changed", ex.next.type);
+    }
+
+    checkApiCallStack() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_raise_with_call_stack() is only built with DEBUG");
+        }
+        foreach string lang in (("Qore", "Other")) {
+            hash<ExceptionInfo> ex = catchOne(sub () { call_function("dbg_raise_with_call_stack", lang); });
+            assertEq("DBG-CALL-STACK", ex.err);
+            assertEq("System", ex.type);
+            *hash<CallStackInfo> user = (select ex.callstack, $1.function == "dbg_user_frame")[0];
+            *hash<CallStackInfo> builtin = (select ex.callstack, $1.function == "dbg_builtin_frame")[0];
+            # the frames that the API gives have the columns of the hashdecl's initializers and no Program
+            assertEq(<CallStackInfo>{
+                "end_column": -1,
+                "start_column": -1,
+                "function": "dbg_user_frame",
+                "line": 10,
+                "endline": 12,
+                "file": "dbg-user.q",
+                "offset": 0,
+                "lang": "Qore",
+                "typecode": CT_User,
+                "type": "user",
+            }, user, lang);
+            assertEq(("end_column", "start_column", "function", "line", "endline", "file", "offset", "lang",
+                "typecode", "type"), keys user, lang);
+            assertEq(<CallStackInfo>{
+                "end_column": -1,
+                "start_column": -1,
+                "function": "dbg_builtin_frame",
+                "line": 20,
+                "endline": 21,
+                "file": "dbg-builtin.src",
+                "source": "dbg-source",
+                "offset": 3,
+                "lang": lang,
+                "typecode": CT_Builtin,
+                "type": "builtin",
+            }, builtin, lang);
+            assertEq(("end_column", "start_column", "function", "line", "endline", "file", "source", "offset",
+                "lang", "typecode", "type"), keys builtin, lang);
+            # the strings are values of their own
+            builtin.lang += "!";
+            builtin.type += "!";
+            assertEq(lang + "!", builtin.lang);
+            assertEq("builtin!", builtin.type);
+            hash<ExceptionInfo> other = catchOne(sub () { call_function("dbg_raise_with_call_stack", lang); });
+            assertEq(("builtin",), (map $1.type, other.callstack, $1.function == "dbg_builtin_frame"));
+            assertEq((lang,), (map $1.lang, other.callstack, $1.function == "dbg_builtin_frame"));
+        }
+    }
+
+    checkRestricted() {
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.parse("hash<auto> sub t() { try { throw \"R-ERROR\", \"restricted\"; } catch (hash<ExceptionInfo> ex) { "
+            "return ex; } }", "/some/dir/restricted.q");
+        hash<auto> ex = p.callFunction("t");
+        assertEq(ExceptionKeys[0..9], keys ex);
+        assertEq("User", ex.type);
+        assertEq("Qore", ex.lang);
+        assertEq("R-ERROR", ex.err);
+        assertEq("restricted.q", ex.file);
+        assertEq("t", ex.callstack[0].function);
+        assertEq(ProgramFrameKeys, select keys ex.callstack[0], $1 != "statementid");
+        assertEq("user", ex.callstack[0].type);
+    }
+
+%ifdef QoreDebug
+    #! makes the nth hash member created from here on fail, and returns the exception caught
+    static *hash<ExceptionInfo> failOnce(int n) {
+        try {
+            dbg_fail_allocation(n, -1);
+            ExceptionInfoContentTest::thrower(1);
+        } catch (hash<ExceptionInfo> e) {
+            dbg_fail_allocation(0, -1);
+            return e;
+        }
+    }
+%endif
+
+    checkMemberFailure() {
+%ifdef QoreDebug
+        on_exit {
+            dbg_fail_allocation(0, -1);
+        }
+        # each hash member created while the exception and its hashes are made fails once in turn, until none
+        # fails: the exception caught is the allocation error, or the one thrown once no creation fails, and the
+        # process goes on (a leak shows under valgrind)
+        hash<string, int> errs;
+        for (int n = 1; n <= 1000 && !errs."TEST-ERROR"; ++n) {
+            *hash<ExceptionInfo> ex;
+            # a failure while the hash for the catch block of failOnce() is made is raised by its call: compiled code
+            # raises a failed allocation where it leaves the frame (qore#7466)
+            try {
+                ex = ExceptionInfoContentTest::failOnce(n);
+            } catch (hash<ExceptionInfo> e) {
+                dbg_fail_allocation(0, -1);
+                ex = e;
+            }
+            dbg_fail_allocation(0, -1);
+            assertTrue(exists ex, "n: " + n);
+            assertTrue(ex.err == "TEST-ERROR" || ex.err == "MEMORY-ALLOCATION-ERROR", sprintf("n: %d: %y", n, ex.err));
+            ++errs{ex.err};
+        }
+        # the hashes of the exception take many members (11 for each frame), each of which failed once
+        assertGt(30, errs."MEMORY-ALLOCATION-ERROR", sprintf("%y", errs));
+        assertEq(1, errs."TEST-ERROR", sprintf("%y", errs));
+        # exceptions are complete afterwards
+        hash<ExceptionInfo> ex = catchOne(sub () { ExceptionInfoContentTest::thrower(1); });
+        assertEq(ExceptionKeys, keys ex);
+        checkStack(ex.callstack, "after failures");
+%else
+        testSkip("requires a debug build (dbg_fail_allocation)");
+%endif
+    }
+
+    checkContainerChanges() {
+        hash<ExceptionInfo> ex = catchOne(sub () { ExceptionInfoContentTest::thrower(1); });
+        hash<ExceptionInfo> other = catchOne(sub () { ExceptionInfoContentTest::thrower(1); });
+        # operators that change every string of a container in place
+        ex.type += "\n";
+        ex.lang += "\n";
+        chomp ex;
+        assertEq("User", ex.type);
+        assertEq("Qore", ex.lang);
+        hash<auto> frame = ex.callstack[0];
+        frame.type = " " + frame.type + " ";
+        trim frame;
+        assertEq("user", frame.type);
+        list<auto> types = map $1.type, ex.callstack;
+        types[0] += "\n";
+        chomp types;
+        assertEq(ExceptionInfoContentTest::callType(ex.callstack[0].typecode), types[0]);
+        for (int i = 0; i < ex.callstack.size(); ++i) {
+            ex.callstack[i].lang += "-x";
+        }
+        assertEq("Qore-x", ex.callstack[0].lang);
+        # the strings of the other exception are as they were
+        assertEq("User", other.type);
+        assertEq("Qore", other.lang);
+        foreach hash<CallStackInfo> f in (other.callstack) {
+            assertEq("Qore", f.lang);
+            assertEq(ExceptionInfoContentTest::callType(f.typecode), f.type);
+        }
+    }
+
+    checkConcurrent() {
+        # the shared strings are referenced and released by many threads at once
+        Queue results();
+        for (int t = 0; t < 8; ++t) {
+            background sub () {
+                int bad = 0;
+                for (int i = 0; i < 500; ++i) {
+                    try {
+                        ExceptionInfoContentTest::thrower(3);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.type != "User" || ex.lang != "Qore" || ex.callstack[0].type != "user"
+                                || ex.callstack[0].lang != "Qore") {
+                            ++bad;
+                        }
+                        # a change of this thread's copy must not be seen by any other thread
+                        ex.callstack[0].type += "-changed";
+                        ex.type += "-changed";
+                    }
+                }
+                results.push(bad);
+            }();
+        }
+        int bad = 0;
+        for (int t = 0; t < 8; ++t) {
+            bad += results.get();
+        }
+        assertEq(0, bad);
+    }
+
+    checkModes() {
+        TmpDir dir("qore-exception-info-content-");
+        string script = dir.path + "/modes.q";
+        File f();
+        f.open2(script, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(ModeScript);
+        f.close();
+        string qore = TestInterpreter::qore_interpreter();
+        *string expected;
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # a frame has a statement ID only if its statement was registered, which depends on the execution mode
+            string output = replace(ExecModeHarness::run_stdout(sprintf("%s --exec-mode=%s %s", qore, mode, script)),
+                ",statementid", "");
+            if (!expected) {
+                expected = output;
+                assertRegex("^User MODE-ERROR Qore [^ ]+/modes\\.q 4 "
+                    "type,file,line,endline,source,offset,lang,callstack,err,desc,arg 0\n"
+                    "  thrower user Qore 0 [0-9]+ end_column,start_column,function,line,endline,file,offset,lang,"
+                    "typecode,type,programid\n", output);
+                # a rethrow frame has no Program
+                assertRegex("\n  thrower rethrow Qore 3 [0-9]+ end_column,start_column,function,line,endline,file,"
+                    "offset,lang,typecode,type\n", output);
+                assertRegex("\n  call_function builtin Qore 1 [0-9]+ end_column,start_column,function,line,endline,"
+                    "file,offset,lang,typecode,type,programid\n", output);
+                assertRegex("\nUser MODE-FIRST Qore [^\n]*,err,desc,next null\n  chained user Qore 0 [0-9]+ "
+                    "[^\n]*\n next:\nUser MODE-SECOND Qore [^\n]*,err,desc null\n", output);
+                assertRegex("\nSystem RUNTIME-TYPE-ERROR Qore [^\n]*,err,desc,arg \\{", output);
+            } else {
+                assertEq(expected, output, mode);
+            }
+        }
+    }
+}

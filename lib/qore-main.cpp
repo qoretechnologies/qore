@@ -342,6 +342,10 @@ void qore_init(qore_license_t license, const char* def_charset, bool show_module
     // initialize static system namespaces
     staticSystemNamespace = new StaticSystemNamespace;
 
+    // the strings that exception and call-stack hashes share, once the default encoding is set; debug builds check
+    // the builtin hashdecls of these hashes, which exist from here on
+    qore_exception_strings::init();
+
     // set up pseudo-methods
     pseudo_classes_init();
 
@@ -566,6 +570,8 @@ void qore_cleanup() {
             info.pending_derived_types, info.freeable_derived_types, (unsigned long long)info.oldest_pending_epoch,
             (unsigned long long)info.min_active_epoch);
     }
+
+    qore_exception_strings::del();
 
     // delete default type values
     delete_qore_types();

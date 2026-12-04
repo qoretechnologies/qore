@@ -1021,6 +1021,17 @@ static QoreValue f_dbg_environment_lookups(const QoreListNode* params, RuntimeCo
     return static_cast<int64>(qore_env_lookup_count.load(std::memory_order_relaxed));
 }
 
+//! Raises DBG-CALL-STACK with a call stack that the C++ API gives (QoreCallStack), as a module of another language
+//! does: a frame of Qore code and a builtin frame with a source of its own in the language given (PR #5578)
+static QoreValue f_dbg_raise_with_call_stack(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringValueHelper lang(get_hard_value_param(params, 0));
+    QoreCallStack stack;
+    stack.add(CT_USER, "dbg-user.q", 10, 12, "dbg_user_frame");
+    stack.add(CT_BUILTIN, "dbg-builtin.src", 20, 21, "dbg-source", 3, "dbg_builtin_frame", lang->c_str());
+    xsink->raiseExceptionArg("DBG-CALL-STACK", 1, new QoreStringNode("raised with a call stack"), stack);
+    return QoreValue();
+}
+
 //! Returns the number of private data lookups of objects that raised an exception so far, as for a deleted object or
 //! one of another class (qore#8116)
 static QoreValue f_dbg_object_raised_private_data_lookups(const QoreListNode* params, RuntimeConfig& rc,
@@ -45020,6 +45031,8 @@ void init_debug_functions(QoreNamespace& qns) {
         "found_dir", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "found_rel");
     qns.addBuiltinVariant("dbg_environment_lookups", f_dbg_environment_lookups, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_raise_with_call_stack", f_dbg_raise_with_call_stack, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "lang");
     qns.addBuiltinVariant("dbg_object_raised_private_data_lookups", f_dbg_object_raised_private_data_lookups,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_stack_guard_gap", f_dbg_stack_guard_gap, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
