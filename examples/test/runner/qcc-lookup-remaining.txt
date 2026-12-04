@@ -1,2 +1,1 @@
-3 examples/test/module-cpp-api/fork-exit/fork-exit.qtest
 4 examples/test/qlib/RpcClientHeaderValues/header-values.qtest
