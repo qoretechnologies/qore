@@ -206,11 +206,16 @@ const S_ISVTX = S_ISVTX;
     descriptors has returned it, while each descriptor's \c read(2) still returns it; so when a read of a file of the
     process returns the end, the other files of the pipe in the process that were open then take it as theirs (see
     <a href="https://github.com/qoretechnologies/qore/issues/8413">issue #8413</a>): their reads, also those already
-    waiting, and @ref Qore::ReadOnlyFile::isDataAvailable() "isDataAvailable()" return the end unless the pipe has
-    data at once.  Like the file whose read returned the end, such a file returns the end also when a new writer has
-    opened the pipe without writing yet.  A file opened after the end waits for a writer, as on Linux.  On macOS, the
-    end that a reader in another process has read is not seen, and a wait for the file's pollable descriptor (an event
-    loop) does not report that end until a read of the file, or \c isDataAvailable(), has taken it.
+    waiting, return the end unless the pipe has data at once, and
+    @ref Qore::ReadOnlyFile::isDataAvailable() "isDataAvailable()" reports it.  Like the file whose read returned the
+    end, such a file with a blocking descriptor returns the end also when a new writer has opened the pipe without
+    writing yet; a nonblocking descriptor is read at once instead, and its reads wait for that writer.  A file opened
+    after the end does not take it: as on Linux, its reads wait for the writers that the pipe has, and with a
+    nonblocking descriptor, return the end at once when the pipe has none.  On macOS, the end that a reader in another
+    process has read is not seen; a wait for the file's pollable descriptor (an event loop) does not report the end
+    until a read of the file, or \c isDataAvailable(), has taken it; and a read of a nonblocking descriptor that finds
+    no data, made just as the last writer closes the pipe, can make the end unseen by the waits (see
+    <a href="https://github.com/qoretechnologies/qore/issues/8453">issue #8453</a>).
 
     @anchor file_close_on_exec
     The descriptors of files opened with this class and with @ref Qore::File "File", of sockets created or accepted by

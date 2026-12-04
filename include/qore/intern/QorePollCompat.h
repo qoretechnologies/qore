@@ -118,8 +118,8 @@ DLLLOCAL void qore_fifo_pipe_end_read_record(int fd);
     descriptors has returned the end, select(2) reports it on none of them, while read(2) of each of them returns 0
     at once as long as the pipe has no writer (qore#8413).  qore_fifo_pipe_end_read_record() therefore records the pipe
     (its device, inode and creation time) when a read returns its end, and a File whose own reads have not returned the
-    end takes the end that another File has read as its own (see qore_qf_private::fifo_end_read): its reads and waits return the end then
-    unless the pipe has data at once.
+    end takes the end that another File has read as its own (see qore_qf_private::fifo_end_read): its reads and waits
+    return the end then unless the pipe has data at once.
 
     A probe of the pipe with a nonblocking read cannot be used instead: on Darwin, a read of a named pipe that returns
     nothing, also a nonblocking read that fails with EAGAIN, clears the pipe's end, and the end of a writer that
@@ -159,6 +159,8 @@ DLLLOCAL uint64_t qore_fifo_seq_now();
 #define QORE_FIFO_WAIT_REGISTERED 1
 //! qore_fifo_wait_register(): the end of the pipe was recorded while the descriptor existed; do not wait
 #define QORE_FIFO_WAIT_END 2
+//! qore_fifo_wait_register(): the descriptor's status cannot be read (errno is set): it was closed, for example
+#define QORE_FIFO_WAIT_ERROR -1
 
 //! Registers the current thread's wait for a named pipe to be readable (Darwin only)
 /** No wait on a descriptor of a named pipe reports the end that a read of another descriptor has returned, also when
@@ -172,8 +174,8 @@ DLLLOCAL uint64_t qore_fifo_seq_now();
     @param notify_fd set to the descriptor to wait for as well when ::QORE_FIFO_WAIT_REGISTERED is returned; it
     belongs to the thread and must not be closed
 
-    @return ::QORE_FIFO_WAIT_PLAIN, ::QORE_FIFO_WAIT_REGISTERED (call qore_fifo_wait_unregister() after the wait) or
-    ::QORE_FIFO_WAIT_END
+    @return ::QORE_FIFO_WAIT_PLAIN, ::QORE_FIFO_WAIT_REGISTERED (call qore_fifo_wait_unregister() after the wait),
+    ::QORE_FIFO_WAIT_END, or ::QORE_FIFO_WAIT_ERROR with errno set
 */
 DLLLOCAL int qore_fifo_wait_register(int fd, uint64_t since, int& notify_fd);
 

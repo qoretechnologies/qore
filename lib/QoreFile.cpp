@@ -1277,6 +1277,14 @@ int qore_qf_private::waitReadable(ExceptionSink* xsink) const {
         }
         return fifoEndReadReady();
     }
+    // a nonblocking descriptor is read at once, as readData() reads it: its read cannot miss the end by sleeping
+    // (read_wait), and returns the end of a named pipe that has no writer, which no wait reports once a read of
+    // another descriptor has returned it, also when this file was opened after that (qore#8413); a read that finds no
+    // data (EAGAIN) waits in read()
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0 && (flags & O_NONBLOCK)) {
+        return 1;
+    }
     // data that is there already, or the end of the input, is read without the cancellable wait
     int ready = qore_fd_readable_now(fd);
     if (ready) {
@@ -1286,11 +1294,16 @@ int qore_qf_private::waitReadable(ExceptionSink* xsink) const {
         // a wait for a named pipe ends when a read of another File of the pipe returns its end (qore#8413)
         int notify_fd;
         int wrc = qore_fifo_wait_register(fd, fifo_since, notify_fd);
+        if (wrc == QORE_FIFO_WAIT_ERROR) {
+            return -1;
+        }
         if (wrc == QORE_FIFO_WAIT_END) {
             adoptFifoEndRead();
             if (fifo_end_read) {
                 return fifoEndReadReady();
             }
+            // the end was forgotten meanwhile (a read returned data): the wait is registered again
+            continue;
         }
         if (wrc != QORE_FIFO_WAIT_REGISTERED) {
             return qore_fd_wait_ready(fd, true, xsink, "file read") ? -1 : 1;

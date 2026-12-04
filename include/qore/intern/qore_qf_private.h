@@ -595,6 +595,11 @@ struct qore_qf_private {
             charset = cs;
         is_open = true;
         decoder.reset();
+        // notes the sequence number of the ends of named pipes (fifo_since): an end that a read of another File
+        // returns between the open(2) above and this point is not taken by this File, which then waits for the pipe
+        // as a File opened after the end does (qore#8413).  Noting the number before the open(2) would not do: the
+        // open of a named pipe without O_NONBLOCK waits for a writer, and an end recorded before that writer opened
+        // would then be taken although the pipe has a writer again, which would make the reads return a false end
         resetReadWait();
         return 0;
     }
@@ -814,20 +819,39 @@ struct qore_qf_private {
         now this one's, 0 for a timeout, -1 for an error or an exception
     */
     DLLLOCAL int waitFifoReadable(int timeout_ms, const char* mname, ExceptionSink* xsink) const {
+        // ReadOnlyFile::read() waits without the File's lock, so the file can be closed meanwhile (fd is then -1):
+        // the wait uses the descriptor that it started with, and the file is checked again after each registration
+        // and each signal (a close signals the registered waits; see qore_fifo_descriptor_closed())
+        const int wfd = fd;
+        if (wfd < 0) {
+            return raiseClosedWhileWaiting(mname, xsink);
+        }
         int64 deadline_us = timeout_ms > 0 ? q_get_monotonic_us() + static_cast<int64>(timeout_ms) * 1000 : 0;
         while (true) {
             int notify_fd;
-            int wrc = qore_fifo_wait_register(fd, fifo_since, notify_fd);
+            int wrc = qore_fifo_wait_register(wfd, fifo_since, notify_fd);
+            if (wrc == QORE_FIFO_WAIT_ERROR) {
+                if (!is_open || fd != wfd) {
+                    return raiseClosedWhileWaiting(mname, xsink);
+                }
+                xsink->raiseErrnoException("FILE-READ-ERROR", errno, "cannot wait for data in File::%s()", mname);
+                return -1;
+            }
             if (wrc == QORE_FIFO_WAIT_END) {
                 adoptFifoEndRead();
                 return fifo_end_read ? QF_POLL_FIFO_END : 1;
             }
             // the registration ends with the wait, also with an exception
             QoreFifoWaitHelper wait_helper(wrc == QORE_FIFO_WAIT_REGISTERED);
+            // a close before the registration did not signal this wait; one after it does (both take the registry's
+            // lock)
+            if (!is_open || fd != wfd) {
+                return raiseClosedWhileWaiting(mname, xsink);
+            }
 #ifdef DEBUG
-            qore_dbg_file_read_wait(fd);
+            qore_dbg_file_read_wait(wfd);
 #endif
-            pollfd fds[2] = {{fd, POLLIN, 0}, {notify_fd, POLLIN, 0}};
+            pollfd fds[2] = {{wfd, POLLIN, 0}, {notify_fd, POLLIN, 0}};
             int wait_ms = timeout_ms;
             if (timeout_ms > 0) {
                 int64 remaining_us = deadline_us - q_get_monotonic_us();
@@ -851,15 +875,14 @@ struct qore_qf_private {
             if (!rc) {
                 return 0;
             }
+            // signalled: the file was closed or its descriptor replaced, or a read of another File of the pipe has
+            // returned its end
+            if (!is_open || fd != wfd) {
+                // the descriptor's number can belong to another file now
+                return raiseClosedWhileWaiting(mname, xsink);
+            }
             if (fds[0].revents) {
                 return 1;
-            }
-            // signalled: the file was closed, or a read of another File of the pipe has returned its end
-            if (!is_open) {
-                // the descriptor's number can belong to another file now
-                xsink->raiseErrnoException("FILE-READ-ERROR", EBADF, "the file was closed while File::%s() waited "
-                    "for data", mname);
-                return -1;
             }
             adoptFifoEndRead();
             if (fifo_end_read) {
@@ -868,6 +891,13 @@ struct qore_qf_private {
             // the end was not recorded after this descriptor was set, or the descriptor was replaced: wait again for
             // the rest of the timeout
         }
+    }
+
+    //! raises the exception of a read whose file was closed while it waited; returns -1
+    DLLLOCAL static int raiseClosedWhileWaiting(const char* mname, ExceptionSink* xsink) {
+        xsink->raiseErrnoException("FILE-READ-ERROR", EBADF, "the file was closed while File::%s() waited for data",
+            mname);
+        return -1;
     }
 
     //! ends the wait registered with qore_fifo_wait_register(), if any, when it goes out of scope

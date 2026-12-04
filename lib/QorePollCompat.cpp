@@ -141,23 +141,25 @@ void qore_fifo_notify(int notify_fd) {
     }
 }
 
+// the lock and the registries are allocated once and never freed: the destructor of a thread's notification pipe
+// (QoreFifoNotifyPipe), which takes the lock, can run during the destruction of static objects at the exit of the
+// process
+
 //! the named pipes whose end a read has returned, by descriptor, under the lock
-std::mutex fifo_end_read_lock;
-std::unordered_map<int, QoreFifoEndRead> fifo_end_read_fds;
+std::mutex& fifo_end_read_lock = *new std::mutex;
+std::unordered_map<int, QoreFifoEndRead>& fifo_end_read_fds = *new std::unordered_map<int, QoreFifoEndRead>;
 //! the number of entries, read without the lock: a process that has none never takes the lock
 std::atomic<size_t> fifo_end_read_count{0};
 //! the named pipes whose end a read of any File has returned, and that no read has returned data from since, under
 //! the lock (see qore_fifo_pipe_end_read())
-std::vector<QoreFifoPipeEnd> fifo_end_read_pipes;
+std::vector<QoreFifoPipeEnd>& fifo_end_read_pipes = *new std::vector<QoreFifoPipeEnd>;
 //! the number of pipes, read without the lock: a process that has none never takes the lock
 std::atomic<size_t> fifo_end_read_pipe_count{0};
 //! the threads waiting for named pipes, under the lock
-std::vector<QoreFifoWaiter> fifo_waiters;
-//! the number of waiters, read without the lock: a process with none never takes the lock to signal them
-std::atomic<size_t> fifo_waiter_count{0};
+std::vector<QoreFifoWaiter>& fifo_waiters = *new std::vector<QoreFifoWaiter>;
 //! the notification pipes of the threads (read end, write end), under the lock, so that a child created with fork()
 //! closes those of the threads that it does not have (see QoreFifoForkHandler)
-std::vector<std::pair<int, int>> fifo_notify_pipes;
+std::vector<std::pair<int, int>>& fifo_notify_pipes = *new std::vector<std::pair<int, int>>;
 //! the sequence of the ends recorded and of the descriptors set: an end with a higher number than a descriptor's was
 //! recorded while the descriptor existed
 std::atomic<uint64_t> fifo_seq{0};
@@ -245,7 +247,6 @@ public:
         QoreForkStdMutex::child();
         // the child has a single thread: the registries are used without the lock; nothing is allocated
         fifo_waiters.clear();
-        fifo_waiter_count.store(0, std::memory_order_release);
         for (const std::pair<int, int>& p : fifo_notify_pipes) {
             ::close(p.first);
             ::close(p.second);
@@ -425,9 +426,8 @@ void qore_fifo_descriptor_closing(int fd) {
 }
 
 void qore_fifo_descriptor_closed(int fd) {
-    if (!fifo_waiter_count.load(std::memory_order_acquire)) {
-        return;
-    }
+    // always under the lock, which a waiter takes to register before it checks its file again: either the waiter
+    // sees the close, or this sees the waiter (closes are rare)
     std::lock_guard<std::mutex> lock(fifo_end_read_lock);
     // a waiter of another file that has been given the same number meanwhile checks its file again, and waits again
     for (const QoreFifoWaiter& w : fifo_waiters) {
@@ -440,7 +440,14 @@ void qore_fifo_descriptor_closed(int fd) {
 int qore_fifo_wait_register(int fd, uint64_t since, int& notify_fd) {
     notify_fd = -1;
     struct stat st;
-    if (!qore_fifo_stat(fd, st)) {
+    if (fd < 0) {
+        errno = EBADF;
+        return QORE_FIFO_WAIT_ERROR;
+    }
+    if (fstat(fd, &st)) {
+        return QORE_FIFO_WAIT_ERROR;
+    }
+    if (!qore_stat_poll_misses_hangup(st)) {
         return QORE_FIFO_WAIT_PLAIN;
     }
     if (!fifo_notify_pipe.get()) {
@@ -457,7 +464,6 @@ int qore_fifo_wait_register(int fd, uint64_t since, int& notify_fd) {
     } catch (std::bad_alloc&) {
         return QORE_FIFO_WAIT_PLAIN;
     }
-    fifo_waiter_count.store(fifo_waiters.size(), std::memory_order_release);
     notify_fd = fifo_notify_pipe.read_fd;
     return QORE_FIFO_WAIT_REGISTERED;
 }
@@ -470,7 +476,6 @@ void qore_fifo_wait_unregister() {
             [wfd] (const QoreFifoWaiter& w) { return w.notify_fd == wfd; });
         if (i != fifo_waiters.end()) {
             fifo_waiters.erase(i);
-            fifo_waiter_count.store(fifo_waiters.size(), std::memory_order_release);
         }
     }
     // nothing signals the pipe any more: it is empty for the next wait

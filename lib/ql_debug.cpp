@@ -40180,10 +40180,10 @@ void dbg_hold_fd_wait_hook(int fd) {
 
 //! holds the next wait of a read of a File for the descriptor, right before it waits
 /** Only the waits of the reads of a File are held (qore_dbg_file_read_wait()), not the other waits for a descriptor
-    that dbg_fd_wait_notify() reports.  The waiting thread decrements \a held, and then waits for \a release to reach zero before it waits for the
-    descriptor; on Darwin, the wait for a named pipe has been registered then (see qore_fifo_wait_register()).  Tests
-    use this to make another reader of the pipe read its end while the read is about to wait, after it has checked for
-    the end (qore#8413).  The hold is made once; a hold armed before is replaced.
+    that dbg_fd_wait_notify() reports.  The waiting thread decrements \a held, and then waits for \a release to reach
+    zero before it waits for the descriptor; on Darwin, the wait for a named pipe has been registered then (see
+    qore_fifo_wait_register()).  Tests use this to make another reader of the pipe read its end while the read is about
+    to wait, after it has checked for the end (qore#8413).  The hold is made once; a hold armed before is replaced.
 
     @param fd the descriptor
     @param held decremented once the read is held
