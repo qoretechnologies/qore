@@ -1646,6 +1646,12 @@
     become separate overloads (see @ref override_methods;
     <a href="https://github.com/qoretechnologies/qore/issues/8386">issue 8386</a>).
 
+    @par Relocated Installations Find Their Modules
+    On UNIX systems, an installation moved or copied to another prefix loads its modules and expands
+    <tt>${QORE_PREFIX}</tt> from that prefix, recognized by the install marker that <tt>cmake --install</tt> writes
+    beside \c libqore (see @ref module_relocated_install;
+    <a href="https://github.com/qoretechnologies/qore/issues/8434">issue 8434</a>).
+
     @par Strict List and Hash Element Reads
     @ref <list>::at() "<list>::at()" and @ref <hash>::at() "<hash>::at()" raise \c LIST-INDEX-ERROR or
     \c HASH-KEY-ERROR for a missing element instead of returning @ref nothing, and @ref <list>::get() "<list>::get()"
@@ -3720,9 +3726,6 @@
       their shared library relative to the executable when install RPATH is enabled and install directories are
       relative, and the SDK warns if its metadata probe fails
       (<a href="https://github.com/qoretechnologies/qore/issues/8426">issue 8426</a>)
-    - in a relocated Unix installation, \c libqore resolves prefix-relative standard module directories and
-      \c ${QORE_PREFIX} from the loaded library's location while preserving absolute directory overrides and
-      \c QORE_MODULE_DIR precedence (<a href="https://github.com/qoretechnologies/qore/issues/8434">issue 8434</a>)
     - the \c "discordws" data provider of a @ref DiscordRestClient::DiscordRestConnection "DiscordRestConnection",
       which previously could not be created, can be created and its target is fixed to the connection's gateway and
       token: a \c token, \c wsclient or \c wsclient_options option that would replace them raises

@@ -272,6 +272,17 @@ qore_install_relative_dir(QORE_INSTALL_MODULE_VER_DIR "${MODULE_VER_DIR}")
 qore_install_relative_dir(QORE_INSTALL_USER_MODULE_DIR "${USER_MODULE_DIR}")
 qore_install_relative_dir(QORE_INSTALL_USER_MODULE_VER_DIR "${USER_MODULE_VER_DIR}")
 qore_install_relative_dir(QORE_CATALOG_INSTALL_DIR "${QORE_CATALOG_DIR}")
+# The install marker (qore#8434): "cmake --install" (and every package built with it) writes it beside the installed
+# libqore; libqore takes the directories of a relocated installation from its location only when the marker beside the
+# real path of the loaded library names this version and library directory (see qore_relocated_dirs.h).  A build tree
+# never has it: the file is generated under another name, in a directory that holds no library, and renamed when it
+# is installed.
+set(QORE_LIBQORE_SOVERSION 20)
+set(QORE_INSTALL_MARKER_NAME "libqore-${QORE_LIBQORE_SOVERSION}.install")
+file(WRITE "${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker.in"
+    "qore-install 1 ${VERSION} ${QORE_INSTALL_LIBDIR}\n")
+configure_file("${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker.in"
+    "${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker" COPYONLY)
 # the install directory of the binary modules of the source tree (the macros of QoreMacros.cmake); an external module
 # gets the absolute one from QoreConfig.cmake
 set(QORE_MODULES_DIR "${QORE_INSTALL_MODULE_DIR}")
@@ -2854,6 +2865,7 @@ target_compile_definitions(libqore PRIVATE MODULE_VER_DIR="${MODULE_VER_DIR}")
 target_compile_definitions(libqore PRIVATE USER_MODULE_DIR="${USER_MODULE_DIR}")
 target_compile_definitions(libqore PRIVATE USER_MODULE_VER_DIR="${USER_MODULE_VER_DIR}")
 target_compile_definitions(libqore PRIVATE QORE_INSTALL_PREFIX="${CMAKE_INSTALL_PREFIX}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_MARKER_NAME="${QORE_INSTALL_MARKER_NAME}")
 target_compile_definitions(libqore PRIVATE QORE_INSTALL_LIBDIR="${QORE_INSTALL_LIBDIR}")
 target_compile_definitions(libqore PRIVATE QORE_INSTALL_MODULE_DIR="${QORE_INSTALL_MODULE_DIR}")
 target_compile_definitions(libqore PRIVATE QORE_INSTALL_MODULE_VER_DIR="${QORE_INSTALL_MODULE_VER_DIR}")
@@ -3022,13 +3034,13 @@ endif (WIN32 OR MINGW OR MSYS)
 
 set_target_properties(libqore PROPERTIES OUTPUT_NAME qore)
 if (APPLE)
-    set_target_properties(libqore PROPERTIES VERSION 20)
-    set_target_properties(libqore PROPERTIES SOVERSION 20)
+    set_target_properties(libqore PROPERTIES VERSION ${QORE_LIBQORE_SOVERSION})
+    set_target_properties(libqore PROPERTIES SOVERSION ${QORE_LIBQORE_SOVERSION})
     # Keep libqore's install name consistent between build and install to avoid dyld loading duplicates.
     set_target_properties(libqore PROPERTIES INSTALL_NAME_DIR "@rpath")
 else (APPLE)
-    set_target_properties(libqore PROPERTIES VERSION 20.0.0)
-    set_target_properties(libqore PROPERTIES SOVERSION 20)
+    set_target_properties(libqore PROPERTIES VERSION ${QORE_LIBQORE_SOVERSION}.0.0)
+    set_target_properties(libqore PROPERTIES SOVERSION ${QORE_LIBQORE_SOVERSION})
 endif (APPLE)
 
 if (ADDRESS_SANITIZER)
@@ -3978,6 +3990,11 @@ install(TARGETS qore qcc qpp libqore
             COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP}
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
             COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
+# the install marker beside the library (see QORE_INSTALL_MARKER_NAME above; packages ship it with libqore)
+install(FILES ${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RENAME ${QORE_INSTALL_MARKER_NAME}
+        COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
 install(FILES ${QCC_FORMAT_STAMP}
         DESTINATION ${CMAKE_INSTALL_BINDIR}
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})

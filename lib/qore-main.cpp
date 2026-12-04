@@ -113,10 +113,14 @@ const QoreStringMaker mpfrInfo("runtime: %s built with: %s (%d.%d.%d)", mpfr_get
 OSSL_PROVIDER* ssl_prov_legacy = nullptr,
     * ssl_prov_default = nullptr;
 
-#if !defined(_Q_WINDOWS) && defined(QORE_INSTALL_LIBDIR) && defined(QORE_INSTALL_MODULE_DIR) \
-    && defined(QORE_INSTALL_MODULE_VER_DIR) && defined(QORE_INSTALL_USER_MODULE_DIR) \
-    && defined(QORE_INSTALL_USER_MODULE_VER_DIR)
+// the directories of a relocated installation, from the install marker beside the loaded libqore (qore#8434; see
+// qore_relocated_dirs.h and module_relocated_install in the documentation)
+#if !defined(_Q_WINDOWS) && defined(QORE_INSTALL_MARKER_NAME) && defined(QORE_INSTALL_LIBDIR) \
+    && defined(QORE_INSTALL_MODULE_DIR) && defined(QORE_INSTALL_MODULE_VER_DIR) \
+    && defined(QORE_INSTALL_USER_MODULE_DIR) && defined(QORE_INSTALL_USER_MODULE_VER_DIR)
 static const qore_reloc_detail::RelocatedInstallDirs qore_relocated_install_dirs(
+    QORE_INSTALL_MARKER_NAME,
+    VERSION,
     QORE_INSTALL_LIBDIR,
     QORE_INSTALL_MODULE_DIR,
     QORE_INSTALL_MODULE_VER_DIR,

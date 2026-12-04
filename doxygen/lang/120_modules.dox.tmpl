@@ -19,6 +19,30 @@
     test processes to use an explicitly controlled module set without accidentally loading artifacts from the
     runtime's installation prefix.
 
+    @anchor module_relocated_install
+    <b>Relocated Installations</b>\n
+    On UNIX systems, an installation of %Qore can be moved or copied to another directory and finds its modules
+    there: when \c libqore is loaded, it replaces the configured install prefix in the directories of items 2 through
+    5 (and in <tt>${QORE_PREFIX}</tt> of @ref append-module-path "%append-module-path" and
+    @ref prepend-module-path "%prepend-module-path") with the prefix of the directory that it was loaded from, under
+    one rule:
+    - <tt>cmake --install</tt> (and every %Qore package, which is built with it) writes the <b>install marker</b>
+      <tt>libqore-20.install</tt> beside the installed library, in the library directory (ex:
+      <tt>/usr/lib/x86_64-linux-gnu/libqore-20.install</tt>); its one line names the version of %Qore and the library
+      directory relative to the prefix (ex: <tt>qore-install 1 3.0.0 lib/x86_64-linux-gnu</tt>).  A build tree never
+      has it.
+    - the library relocates only when the real directory of the loaded library (after resolving all links) holds a
+      marker that names its own version and library directory, and that directory is the library directory below a
+      prefix (also through a link such as <tt>lib64 -> lib</tt>); the module directories are then those of that
+      prefix, whether they exist or not
+    - otherwise (no marker, a marker of another version, a library linked statically into a program, a build tree),
+      the configured directories are used
+
+    Directories configured outside the install prefix are always used as configured, and \c QORE_MODULE_DIR is
+    searched before all of them.  To relocate an installation, move or copy its prefix (or at least its library
+    directory with the marker) as a whole; to use a library without its installation's modules, remove the marker
+    or set \c QORE_MODULE_DIR_ONLY.  On Windows, the configured directories are always used.
+
     Modules can also be loaded directly by using a path relative to the Qore script or module requiring them when using @ref requires "%requires" or @ref try-module "%try-module" parse directives:
     @code{.py}
 %requires ../../directory/Module.qm
