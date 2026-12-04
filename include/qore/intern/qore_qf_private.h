@@ -628,11 +628,13 @@ struct qore_qf_private {
             charset = cs;
         is_open = true;
         decoder.reset();
-        // notes the sequence number of the ends of named pipes (fifo_since): an end that a read of another File
-        // returns between the open(2) above and this point is not taken by this File, which then waits for the pipe
-        // as a File opened after the end does (qore#8413).  Noting the number before the open(2) would not do: the
-        // open of a named pipe without O_NONBLOCK waits for a writer, and an end recorded before that writer opened
-        // would then be taken although the pipe has a writer again, which would make the reads return a false end
+        // takes a new, unique sequence number for the descriptor (fifo_since; see qore_fifo_seq_set()): this File
+        // takes only an end of a named pipe whose read in another File returned after this point (qore#8413,
+        // qore#8473).  An end whose read returned between the open(2) above and this point is not taken: this File
+        // then waits for the pipe as a File opened after the end does.  Taking the number before the open(2) would
+        // not do: the open of a named pipe without O_NONBLOCK waits for a writer, and an end whose read returned
+        // before that writer opened would then be taken although the pipe has a writer again, which would make the
+        // reads return a false end
         resetReadWait();
         return 0;
     }
@@ -921,8 +923,8 @@ struct qore_qf_private {
             if (fifo_end_read) {
                 return QF_POLL_FIFO_END;
             }
-            // the end was not recorded after this descriptor was set, or the descriptor was replaced: wait again for
-            // the rest of the timeout
+            // the end's read did not return after this descriptor was set, or the descriptor was replaced: wait again
+            // for the rest of the timeout
         }
     }
 

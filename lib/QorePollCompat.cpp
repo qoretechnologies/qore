@@ -121,7 +121,7 @@ struct QoreFifoId {
 //! a named pipe whose end a read has returned (see qore_fifo_pipe_end_read())
 struct QoreFifoPipeEnd {
     QoreFifoId id;
-    //! the sequence number noted right after the read that returned the last end recorded returned (see fifo_seq): a
+    //! the sequence number noted right after the read of the last end recorded had returned it (see fifo_seq): a
     //! descriptor set later, which has a higher number, does not take the end (qore#8473)
     uint64_t returned;
     //! the sequence number of the recording of the last end: a read that started later does not forget it
@@ -179,8 +179,8 @@ std::vector<std::pair<int, int>>& fifo_notify_pipes() {
     static std::vector<std::pair<int, int>>* p = new std::vector<std::pair<int, int>>;
     return *p;
 }
-//! the sequence of the ends recorded and of the descriptors set: an end with a higher number than a descriptor's was
-//! recorded while the descriptor existed
+//! the sequence of the ends recorded and of the descriptors set: an end whose number, noted after its read returned,
+//! is not lower than a descriptor's number was returned after the descriptor was set
 std::atomic<uint64_t> fifo_seq{0};
 //! the notification pipe of the thread, made at its first wait on a named pipe and closed when the thread ends
 struct QoreFifoNotifyPipe {

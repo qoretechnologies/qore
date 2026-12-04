@@ -184,7 +184,7 @@ DLLLOCAL uint64_t qore_fifo_seq_set();
 #define QORE_FIFO_WAIT_PLAIN 0
 //! qore_fifo_wait_register(): the wait is registered; wait for @p notify_fd as well, and unregister after the wait
 #define QORE_FIFO_WAIT_REGISTERED 1
-//! qore_fifo_wait_register(): the end of the pipe was recorded while the descriptor existed; do not wait
+//! qore_fifo_wait_register(): the read of the pipe's end returned after the descriptor was set; do not wait
 #define QORE_FIFO_WAIT_END 2
 //! qore_fifo_wait_register(): the descriptor's status cannot be read (errno is set): it was closed, for example
 #define QORE_FIFO_WAIT_ERROR -1
