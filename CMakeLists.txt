@@ -262,11 +262,14 @@ set(QORE_CATALOG_DIR ${CMAKE_INSTALL_FULL_DATADIR}/qore/i18n CACHE PATH
 
 # The install destinations of the modules and catalogs, relative to the install prefix where the absolute directories
 # above are below the configured prefix, so that "cmake --install --prefix <dir>" relocates the installation; a
-# directory configured outside the prefix stays absolute (qore#7849).  The absolute directories stay the paths compiled
-# into the library and written to QoreConfig.cmake: a relocated installation runs with QORE_MODULE_DIR and QORE_LIBDIR.
+# directory configured outside the prefix stays absolute (qore#7849).  On Unix, libqore uses these prefix-relative
+# paths to resolve standard module directories from its loaded library location when relocated, while keeping any
+# directory configured outside the prefix absolute (qore#8434).
 include(${CMAKE_SOURCE_DIR}/cmake/QoreInstallRelativeDir.cmake)
+qore_install_relative_dir(QORE_INSTALL_LIBDIR "${CMAKE_INSTALL_FULL_LIBDIR}")
 qore_install_relative_dir(QORE_INSTALL_MODULE_DIR "${MODULE_DIR}")
 qore_install_relative_dir(QORE_INSTALL_MODULE_VER_DIR "${MODULE_VER_DIR}")
+qore_install_relative_dir(QORE_INSTALL_USER_MODULE_DIR "${USER_MODULE_DIR}")
 qore_install_relative_dir(QORE_INSTALL_USER_MODULE_VER_DIR "${USER_MODULE_VER_DIR}")
 qore_install_relative_dir(QORE_CATALOG_INSTALL_DIR "${QORE_CATALOG_DIR}")
 # the install directory of the binary modules of the source tree (the macros of QoreMacros.cmake); an external module
@@ -2851,6 +2854,11 @@ target_compile_definitions(libqore PRIVATE MODULE_VER_DIR="${MODULE_VER_DIR}")
 target_compile_definitions(libqore PRIVATE USER_MODULE_DIR="${USER_MODULE_DIR}")
 target_compile_definitions(libqore PRIVATE USER_MODULE_VER_DIR="${USER_MODULE_VER_DIR}")
 target_compile_definitions(libqore PRIVATE QORE_INSTALL_PREFIX="${CMAKE_INSTALL_PREFIX}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_LIBDIR="${QORE_INSTALL_LIBDIR}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_MODULE_DIR="${QORE_INSTALL_MODULE_DIR}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_MODULE_VER_DIR="${QORE_INSTALL_MODULE_VER_DIR}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_USER_MODULE_DIR="${QORE_INSTALL_USER_MODULE_DIR}")
+target_compile_definitions(libqore PRIVATE QORE_INSTALL_USER_MODULE_VER_DIR="${QORE_INSTALL_USER_MODULE_VER_DIR}")
 option(ENABLE_ASYNC_IO_TRACE "Enable async I/O controller trace instrumentation" OFF)
 if (ENABLE_ASYNC_IO_TRACE)
     target_compile_definitions(libqore PRIVATE DEBUG_ASYNC_IO)

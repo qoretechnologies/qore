@@ -70,7 +70,10 @@
 #elif defined(__linux__)
 #include <dlfcn.h>
 #include <link.h>
+#elif !defined(_Q_WINDOWS)
+#include <dlfcn.h>
 #endif
+#include <climits>
 
 // initialized flag
 std::atomic<bool> qore_initialized = {false};
@@ -106,6 +109,134 @@ const QoreStringMaker mpfrInfo("runtime: %s built with: %s (%d.%d.%d)", mpfr_get
 
 OSSL_PROVIDER* ssl_prov_legacy = nullptr,
     * ssl_prov_default = nullptr;
+
+#if !defined(_Q_WINDOWS) && defined(QORE_INSTALL_LIBDIR) && defined(QORE_INSTALL_MODULE_DIR) \
+    && defined(QORE_INSTALL_MODULE_VER_DIR) && defined(QORE_INSTALL_USER_MODULE_DIR) \
+    && defined(QORE_INSTALL_USER_MODULE_VER_DIR)
+namespace {
+
+static std::string qore_find_loaded_libqore_path() {
+#ifdef __linux__
+    struct LibqoreSearch {
+        uintptr_t addr;
+        std::string path;
+    };
+    LibqoreSearch search{reinterpret_cast<uintptr_t>(&qore_find_loaded_libqore_path), {}};
+    auto cb = [](struct dl_phdr_info* info, size_t, void* data) -> int {
+        auto* s = static_cast<LibqoreSearch*>(data);
+        if (!info || !info->dlpi_name || !info->dlpi_name[0]) {
+            return 0;
+        }
+        for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+            if (info->dlpi_phdr[i].p_type != PT_LOAD) {
+                continue;
+            }
+            uintptr_t start = static_cast<uintptr_t>(info->dlpi_addr) + info->dlpi_phdr[i].p_vaddr;
+            uintptr_t end = start + info->dlpi_phdr[i].p_memsz;
+            if (s->addr >= start && s->addr < end) {
+                s->path = info->dlpi_name;
+                return 1;
+            }
+        }
+        return 0;
+    };
+    dl_iterate_phdr(cb, &search);
+    if (!search.path.empty()) {
+        return search.path;
+    }
+#endif
+    Dl_info info;
+    if (dladdr(reinterpret_cast<const void*>(&qore_find_loaded_libqore_path), &info)
+            && info.dli_fname && info.dli_fname[0]) {
+        return std::string(info.dli_fname);
+    }
+    return std::string();
+}
+
+static bool qore_strip_rel_libdir(const std::string& lib_file, const std::string& rel_libdir,
+        std::string& out_prefix) {
+    size_t sep = lib_file.rfind('/');
+    if (sep == std::string::npos || sep == 0) {
+        return false;
+    }
+    std::string lib_dir = lib_file.substr(0, sep);
+    while (lib_dir.size() > 1 && lib_dir.back() == '/') {
+        lib_dir.pop_back();
+    }
+    // Never treat a CMake build tree as a relocated installation
+    if (access((lib_dir + "/CMakeCache.txt").c_str(), F_OK) == 0) {
+        return false;
+    }
+    std::string suffix = "/";
+    suffix += rel_libdir;
+    if (lib_dir.size() < suffix.size()
+            || lib_dir.compare(lib_dir.size() - suffix.size(), suffix.size(), suffix) != 0) {
+        return false;
+    }
+    out_prefix = lib_dir.substr(0, lib_dir.size() - suffix.size());
+    return true;
+}
+
+//! Resolves prefix-relative module directories from the loaded libqore image when relocated on Unix (qore#8434).
+struct QoreRelocatedInstallDirs {
+    std::string module_dir;
+    std::string module_ver_dir;
+    std::string user_module_dir;
+    std::string user_module_ver_dir;
+    std::string install_prefix;
+
+    QoreRelocatedInstallDirs() {
+        std::string rel_libdir(QORE_INSTALL_LIBDIR);
+        while (!rel_libdir.empty() && rel_libdir.back() == '/') {
+            rel_libdir.pop_back();
+        }
+        // If libdir was configured outside CMAKE_INSTALL_PREFIX (absolute), keep compiled-in paths
+        if (rel_libdir.empty() || rel_libdir[0] == '/') {
+            return;
+        }
+
+        std::string raw_path = qore_find_loaded_libqore_path();
+        if (raw_path.empty()) {
+            return;
+        }
+
+        std::string runtime_prefix;
+        bool resolved = false;
+        char canon[PATH_MAX];
+        if (realpath(raw_path.c_str(), canon)) {
+            resolved = qore_strip_rel_libdir(std::string(canon), rel_libdir, runtime_prefix);
+        }
+        // Fall back to the pre-realpath path for symlinked libdirs (e.g. lib64 -> lib)
+        if (!resolved && raw_path[0] == '/') {
+            resolved = qore_strip_rel_libdir(raw_path, rel_libdir, runtime_prefix);
+        }
+        if (!resolved) {
+            return;
+        }
+
+        auto apply_rel = [&](std::string& storage, const char*& target, const char* rel) {
+            if (rel && rel[0] != '\0' && rel[0] != '/') {
+                storage = runtime_prefix;
+                storage.push_back('/');
+                storage.append(rel);
+                target = storage.c_str();
+            }
+        };
+
+        apply_rel(module_dir, qore_module_dir, QORE_INSTALL_MODULE_DIR);
+        apply_rel(module_ver_dir, qore_module_ver_dir, QORE_INSTALL_MODULE_VER_DIR);
+        apply_rel(user_module_dir, qore_user_module_dir, QORE_INSTALL_USER_MODULE_DIR);
+        apply_rel(user_module_ver_dir, qore_user_module_ver_dir, QORE_INSTALL_USER_MODULE_VER_DIR);
+
+        install_prefix = runtime_prefix.empty() ? std::string("/") : runtime_prefix;
+        qore_install_prefix = install_prefix.c_str();
+    }
+};
+
+static const QoreRelocatedInstallDirs qore_relocated_install_dirs;
+
+} // namespace
+#endif
 
 #if defined(DARWIN) || defined(__linux__)
 static bool qore_is_libqore_basename(const char* path) {

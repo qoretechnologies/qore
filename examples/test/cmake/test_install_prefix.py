@@ -28,6 +28,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -148,11 +149,9 @@ endforeach()
 ''')
         (self.tmp / "PrefixTest.qm").write_text("public namespace PrefixTest { public const Answer = 42; }\n")
         env = os.environ.copy()
-        # The Unix module directories are compiled paths. Supply only the staged SDK modules, while letting the
-        # executable find its shared library without help from the build environment.
-        native = next(self.prefix.rglob("astparser-api-*.qmod")).parent
-        sources = next(self.prefix.rglob("QoreApiMetadata.qm")).parent.parent
-        env.update(QORE_MODULE_DIR=os.pathsep.join(map(str, (native, sources))), QORE_MODULE_DIR_ONLY="1")
+        # Let the relocated executable find its shared library and modules without any environment override (qore#8434).
+        env.pop("QORE_MODULE_DIR", None)
+        env.pop("QORE_MODULE_DIR_ONLY", None)
         if sys.platform.startswith("linux"):
             env.pop("LD_LIBRARY_PATH", None)
         elif sys.platform == "darwin":
@@ -183,6 +182,112 @@ endforeach()
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
             metadata = json.loads((build / "PrefixTest.qm.meta.json").read_text())
             self.assertIn("PrefixTest", [ns["name"] for ns in metadata["data"]["namespaces"]])
+
+    def test_relocated_module_directories(self):
+        """Two relocated copies of the same install each load their own modules and QoreApiMetadata (qore#8434)."""
+        if self.skip_rpath:
+            self.skipTest("install RPATH is disabled in this build")
+        installed, _ = self.install()
+        self.assertTrue(installed, "files are installed")
+
+        # Copy the staged installation to a second independent prefix (no rebuild, no reinstall)
+        prefix1 = self.prefix
+        prefix2 = self.tmp / "prefix2"
+        shutil.copytree(prefix1, prefix2, symlinks=True)
+
+        # Locate the versioned user-module directory inside each prefix
+        meta1 = next(prefix1.rglob("QoreApiMetadata.qm"))
+        user_ver_rel = meta1.parent.parent.relative_to(prefix1)
+        user_ver1 = prefix1 / user_ver_rel
+        user_ver2 = prefix2 / user_ver_rel
+        self.assertTrue(user_ver1.is_dir())
+        self.assertTrue(user_ver2.is_dir())
+
+        # Place a distinct module with the same name in each prefix
+        for tag, udir in (("prefix1", user_ver1), ("prefix2", user_ver2)):
+            (udir / "RelocProbe.qm").write_text(
+                f"%modern\nmodule RelocProbe {{ version = \"1.0\"; desc = \"probe\"; author = \"test\"; url = \"\"; license = \"MIT\"; }}\n"
+                f"public namespace RelocProbe {{ public string sub origin() {{ return \"{tag}\"; }} }}\n"
+            )
+
+        qore_rel = next(Path(f) for f in installed if Path(f).name == "qore" and Path(f).is_file()).relative_to(prefix1)
+        env = os.environ.copy()
+        env.pop("QORE_MODULE_DIR", None)
+        env.pop("QORE_MODULE_DIR_ONLY", None)
+        if sys.platform.startswith("linux"):
+            env.pop("LD_LIBRARY_PATH", None)
+        elif sys.platform == "darwin":
+            env.pop("DYLD_LIBRARY_PATH", None)
+            env.pop("DYLD_FALLBACK_LIBRARY_PATH", None)
+
+        for tag, pfx, other in (("prefix1", prefix1, prefix2), ("prefix2", prefix2, prefix1)):
+            qore = pfx / qore_rel
+            # --module-path must report directories under pfx (not other, not configured prefix)
+            mpath = subprocess.check_output([str(qore), "--module-path"], env=env, text=True, timeout=30).strip()
+            for entry in mpath.split(os.pathsep):
+                self.assertTrue(Path(entry).resolve().is_relative_to(pfx.resolve()),
+                                f"{tag}: --module-path entry {entry!r} not under {pfx}")
+                self.assertFalse(Path(entry).resolve().is_relative_to(other.resolve()),
+                                 f"{tag}: --module-path entry {entry!r} leaked {other}")
+
+            # RelocProbe must load from this prefix, never the other
+            out = subprocess.check_output(
+                [str(qore), "-n", "-e", '%modern\n%requires RelocProbe\nprintf("%s", RelocProbe::origin());'],
+                env=env, text=True, timeout=30,
+            )
+            self.assertEqual(tag, out, f"{tag}: loaded wrong RelocProbe: {out!r}")
+
+            # QoreApiMetadata and astparser must load from this prefix
+            out = subprocess.check_output(
+                [str(qore), "-n", "-e",
+                 '%modern\n%requires QoreApiMetadata\nprintf("%s\\n%s", get_module_hash().QoreApiMetadata.filename, get_module_hash().astparser.filename);'],
+                env=env, text=True, timeout=30,
+            )
+            meta_file, ast_file = out.splitlines()
+            self.assertTrue(Path(meta_file).resolve().is_relative_to(pfx.resolve()),
+                            f"{tag}: QoreApiMetadata loaded from {meta_file!r}, expected under {pfx}")
+            self.assertTrue(Path(ast_file).resolve().is_relative_to(pfx.resolve()),
+                            f"{tag}: astparser loaded from {ast_file!r}, expected under {pfx}")
+
+            # get_qore_library_info() module dirs must point under this prefix
+            info_json = subprocess.check_output(
+                [str(qore), "-n", "-e",
+                 '%modern\nhash<auto> i = get_qore_library_info();\n'
+                 'printf("%s\\n%s\\n%s\\n%s", i.UserModuleVerDir, i.UserModuleDir, i.BinaryModuleVerDir, i.BinaryModuleDir);'],
+                env=env, text=True, timeout=30,
+            )
+            for d in info_json.splitlines():
+                self.assertTrue(Path(d).resolve().is_relative_to(pfx.resolve()),
+                                f"{tag}: library info dir {d!r} not under {pfx}")
+
+        # Explicit QORE_MODULE_DIR must still take precedence over relocated standard module directories
+        override_dir = self.tmp / "override"
+        override_dir.mkdir()
+        (override_dir / "RelocProbe.qm").write_text(
+            "%modern\nmodule RelocProbe { version = \"1.0\"; desc = \"override\"; author = \"test\"; url = \"\"; license = \"MIT\"; }\n"
+            "public namespace RelocProbe { public string sub origin() { return \"override\"; } }\n"
+        )
+        env_override = env.copy()
+        env_override["QORE_MODULE_DIR"] = str(override_dir)
+        out = subprocess.check_output(
+            [str(prefix2 / qore_rel), "-n", "-e", '%modern\n%requires RelocProbe\nprintf("%s", RelocProbe::origin());'],
+            env=env_override, text=True, timeout=30,
+        )
+        self.assertEqual("override", out, "explicit QORE_MODULE_DIR must take precedence")
+
+        # ${QORE_PREFIX} in %append-module-path resolves to the relocated prefix
+        extra_dir = prefix2 / "extra-mods"
+        extra_dir.mkdir()
+        (extra_dir / "RelocExtra.qm").write_text(
+            "%modern\nmodule RelocExtra { version = \"1.0\"; desc = \"extra\"; author = \"test\"; url = \"\"; license = \"MIT\"; }\n"
+            "public namespace RelocExtra { public string sub value() { return \"from-prefix2-extra\"; } }\n"
+        )
+        out = subprocess.check_output(
+            [str(prefix2 / qore_rel), "-n", "-e",
+             '%modern\n%append-module-path "${QORE_PREFIX}/extra-mods"\n%requires RelocExtra\nprintf("%s", RelocExtra::value());'],
+            env=env, text=True, timeout=30,
+        )
+        self.assertEqual("from-prefix2-extra", out, "${QORE_PREFIX} must resolve to the relocated prefix")
 
 
 if __name__ == "__main__":
