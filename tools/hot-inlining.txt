@@ -88,8 +88,8 @@ VarRefNode::evalRaw LocalVar::tryEval
 # (qore#5565: a write of a variable that is not watched runs the same instructions; one that is continues in the
 # out-of-line Var::getLValueFlagged(), which getLValueIntern() tail-calls)
 Var::getLValueIntern Var::hasWriteFlags
-# the lvalue type of a global declared with auto!, called by getLValueIntern() and getLValueFlagged(): out of line, the
-# call keeps the LValueHelper live in getLValueIntern(), which then saves a register in its prologue on every path
+# the lvalue type of a global declared with auto!, called by getLValueIntern() and getLValueFlagged(): inlined, as an
+# out-of-line call keeps the LValueHelper live in getLValueIntern(), which then saves a register in its prologue
 Var::getLValueIntern get_no_narrow_lvalue_type
 # the end of a call frame (qore#5565): popFrameBoundary() is inlined explicitly; the release of the locals that a frame
 # left on the stack is out of line (ThreadLocalVariableData::uninstantiateCold(), qore#8342)
