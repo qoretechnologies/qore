@@ -24,14 +24,12 @@ class NativeModuleTrustTest inherits QUnit::Test {
     private {
         TmpDir tmp("qore-native-module-trust-");
         string qore_bin;
-        string qcc_bin;
         string env;
     }
 
     constructor() : QUnit::Test("native module trust", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         addTestCase("load_module() by path from a sandbox", \loadByPathTest());
         addTestCase("%requires through the sandboxed code's own module path", \requiresTest());
@@ -134,6 +132,7 @@ string sub childLoad(string path) {
             name, name));
         f.close();
         string qmod = dir + DirSep + name + ".qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s %s -m %s -o %s 2>&1", env, qcc_bin, src, qmod));
         if (!is_file(qmod)) {
             throw "TEST-ERROR", sprintf("qcc failed: %s", out);

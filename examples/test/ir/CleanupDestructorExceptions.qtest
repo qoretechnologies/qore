@@ -24,7 +24,6 @@ class CleanupDestructorExceptionsTest inherits QUnit::Test {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
         string probe = get_script_dir() + "/CleanupDestructorExceptions/probe.q";
         *string ast_out;
     }
@@ -84,6 +83,7 @@ class CleanupDestructorExceptionsTest inherits QUnit::Test {
         foreach string level in ("-O0", "-O3") {
             TmpDir dir("qore-cleanup-destructor-exceptions-");
             string exe = dir.path + "/probe";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             run((qcc_bin, level, "-o", exe, probe));
             assertEq(expected, run((exe, "-b", "--enable-debug")), "qcc " + level);
         }
