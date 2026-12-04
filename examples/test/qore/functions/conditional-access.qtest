@@ -53,6 +53,8 @@ class ConditionalAccessHolder {
       only.  dbg_ca_u() has the variants (int a) and (auto a) without the flag
     - DbgConditionalAccessNoCheck: the same variants, in a class without a check
     - dbg_conditional_access_checks(): the number of calls of the check of DbgConditionalAccess so far
+    - dbg_conditional_access_set_throws(): makes the check of DbgConditionalAccess raise a C++ exception, as a faulty
+      module check could; the variants with the flag are then taken as ones that cannot be called now (qore#8463)
     - dbg_new_object_call_bound(): whether the call expression that QoreClass::getNewObjectExpression() makes for a
       class and arguments has its constructor variant bound from the arguments' values
 
@@ -73,6 +75,8 @@ class ConditionalAccessTest inherits QUnit::Test {
             \parseTimeTest());
         addTestCase("variants chosen explicitly (reflection) are called as chosen", \reflectionTest());
         addTestCase("a class without a check", \noCheckTest());
+        addTestCase("a check that raises a C++ exception: the variant is taken as one that cannot be called now",
+            \throwingCheckTest());
         addTestCase("negative: variants without the flag are never skipped nor checked", \negativeTest());
         addTestCase("AOT call sites and load-time bindings select the variant callable at each call", \aotTest());
         addTestCase("subclasses, members, call references and the *_args() functions", \formsTest());
@@ -87,6 +91,36 @@ class ConditionalAccessTest inherits QUnit::Test {
 %ifdef QoreDebug
     globalTearDown() {
         dbg_conditional_access_set_callable(True);
+        dbg_conditional_access_set_throws(False);
+    }
+
+    #! the check's type has no exception specification (qore#8463): an exception that escapes the check is caught by
+    #! the library, which takes the variant as one that cannot be called now, at every kind of call site
+    throwingCheckTest() {
+        on_exit dbg_conditional_access_set_throws(False);
+
+        DbgConditionalAccess o(1);
+        code m = \o.dbg_ca_m();
+        int checks = dbg_conditional_access_checks();
+        dbg_conditional_access_set_throws(True);
+        # the check is consulted (and raises) for each call below; the other variant is chosen
+        assertEq("auto", o.dbg_ca_m(1));
+        assertEq("auto", DbgConditionalAccess::dbg_ca_sm(1));
+        assertEq("auto", new DbgConditionalAccess(1).dbg_ca_ctor());
+        assertEq("auto", m(1));
+        assertEq("auto", call_object_method(o, "dbg_ca_m", 1));
+        assertEq("auto", o.dbg_ca_m(a: 1));
+        assertGt(checks, dbg_conditional_access_checks());
+        # only a variant with the flag matches: it is called, and the module raises its own error
+        assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", \o.dbg_ca_m(), ("x", "y"));
+        assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", \DbgConditionalAccess::dbg_ca_sm(), ("x", "y"));
+
+        # once the check no longer raises, the variant with the flag is chosen again at the same call sites
+        dbg_conditional_access_set_throws(False);
+        assertEq("int", o.dbg_ca_m(1));
+        assertEq("int", DbgConditionalAccess::dbg_ca_sm(1));
+        assertEq("int", m(1));
+        assertEq("string2", o.dbg_ca_m("x", "y"));
     }
 
     skippedTest() {
