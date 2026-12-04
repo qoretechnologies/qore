@@ -1356,6 +1356,21 @@ authenticate();
     which no sandbox creates, are not subject to this rule: the standard-stream guard decides which code may redirect
     to or from them (see @ref sandbox_manager_classes).
 
+    @anchor sandbox_standard_descriptors
+    A descriptor numbered 0, 1 or 2 is a standard stream of the process whatever holds it, and a process that has one
+    of them closed gives its number to the next descriptor that it creates.  So when a sandbox manager is given to a
+    %Program (@ref Qore::Program::setSandboxManager() "Program::setSandboxManager()", or
+    \c QoreProgram::setSandboxManager() in the C++ API), each standard descriptor that the process has closed is
+    reopened on the null device first, and no descriptor that sandboxed code creates afterwards (a socket, a pipe, a
+    file, or a descriptor of a module) takes the number of a standard stream; the reopened descriptors are inherited by
+    the programs that the process starts, as standard descriptors are.  If one cannot be reopened, the %Program gets no
+    manager (\c SANDBOX-STANDARD-DESCRIPTOR-ERROR).  The host keeps its descriptor table this way while sandboxed code
+    runs: native code of the host (an embedding application or a binary module) that no longer needs a standard
+    descriptor makes it refer to the null device (for example with \c dup2()) instead of closing it.  Should it close
+    one all the same, a file or a pipe that restricted code opens still never takes the number (see
+    @ref Qore::File "File"), but the other descriptors that the process creates can
+    (<a href="https://github.com/qoretechnologies/qore/issues/8347">issue 8347</a>).
+
     @anchor sandbox_lent_object_private_access
     The same rules apply, without a sandbox, to the code of a class that code restricted from a functional domain that a
     host grant lends (the file system, the network or external information) declared, also when only its parse options

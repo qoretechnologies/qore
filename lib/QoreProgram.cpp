@@ -76,6 +76,7 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 
 #include <string>
+#include <system_error>
 #include <set>
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
@@ -8112,6 +8113,17 @@ bool QoreProgram::checkAllowDebugging(ExceptionSink* xsink) {
 }
 
 void QoreProgram::setSandboxManager(QoreSandboxManager* sm) {
+    // a standard descriptor that the process has closed is reopened on the null device before the Program's code can
+    // be sandboxed, so that no descriptor that sandboxed code creates takes its number; if it cannot be, the Program
+    // gets no manager (qore#8347)
+    if (sm) {
+        int fd = -1;
+        if (qore_refill_standard_descriptors(fd)) {
+            int err = errno;
+            throw std::system_error(err, std::generic_category(), "cannot set the sandbox manager of the Program: "
+                "standard descriptor " + std::to_string(fd) + " is closed and cannot be reopened on the null device");
+        }
+    }
     // the C++ API sets a manager that governs the Program's code alone (see qore_program_private::own_manager_additive)
     priv->setOwnSandboxManager(sm, false, false);
 }

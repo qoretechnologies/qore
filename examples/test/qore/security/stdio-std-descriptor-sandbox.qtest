@@ -20,8 +20,8 @@
 
 #! The standard-stream guard covers descriptors numbered 0, 1 and 2 (qore#8347)
 /** A descriptor numbered 0, 1 or 2 is a process standard stream whatever object holds it.  The startup of the process
-    reserves missing standard descriptors, but native code (a module, an embedding application) can close one later.
-    When the process has one of them closed:
+    and the activation of a sandbox reopen missing standard descriptors (stdio-std-descriptor-refill.qtest), but
+    native code (a module, an embedding application) can close one later.  When the process has one of them closed:
     - a descriptor that code restricted by the rule of the standard I/O objects opens (File::open(), open2(), the
       methods that reopen a File, File::openUnnamed(), File::getPipe(), the file streams) never takes the closed
       number, while code that the rule allows still gets the lowest free descriptor, as before; an unnamed file opened
@@ -34,7 +34,7 @@
       the standard stream and are refused the methods that act on it
 
     The cases run in child processes whose standard descriptors are /dev/null and whose native code closes descriptor
-    0, 1 or 2 after startup, in each execution mode and sandbox context.  The cases that create unnamed files are
+    0, 1 or 2 once the sandbox is set up, in each execution mode and sandbox context.  The cases that create unnamed files are
     skipped where the file system of the temporary directory cannot create them, as in qore/files/file-unnamed.qtest.
 */
 class StdioStdDescriptorSandboxTest inherits QUnit::Test {
