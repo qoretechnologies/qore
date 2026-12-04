@@ -132,13 +132,21 @@ int QoreYamlEmitter::emit(const QoreValue& val) {
         case NT_NOTHING:
             return emitNull();
 
-        case NT_OBJECT:
-            err("Cannot convert object of class '%s' to YAML", v.get<const QoreObject>()->getClassName());
+        case NT_OBJECT: {
+            const char* cname = v.get<const QoreObject>()->getClassName();
+            QoreString quoted(QCS_UTF8);
+            DateTime::formatErrorInput(quoted, cname, strlen(cname));
+            err("Cannot convert object of class %s to YAML", quoted.c_str());
             return -1;
+        }
 
-        default:
-            err("cannot convert Qore type '%s' to YAML", v.getFullTypeName());
+        default: {
+            const char* tname = v.getFullTypeName();
+            QoreString quoted(QCS_UTF8);
+            DateTime::formatErrorInput(quoted, tname, strlen(tname));
+            err("cannot convert Qore type %s to YAML", quoted.c_str());
             return -1;
+        }
     }
 }
 

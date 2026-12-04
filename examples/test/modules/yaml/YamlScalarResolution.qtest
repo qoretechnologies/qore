@@ -538,5 +538,57 @@ class YamlScalarResolutionTest inherits QUnit::Test {
                 it_ex.desc, "iterator long unknown anchor desc");
             assertEq(-1, it_ex.desc.find(strmul("a", 65)), "iterator long unknown anchor does not leak past 64 bytes");
         }
+
+        # qore#8440 fu1: YamlStreamWriter::writeAlias() unknown anchor is bounded, UTF-8-safe, and uses explicit length
+        {
+            StringOutputStream sos();
+            YamlStreamWriter w(sos);
+            w.startDocument();
+            try {
+                w.writeAlias(long_anchor);
+                fail("writer long unknown anchor: expected YAML-STREAM-EMIT-ERROR");
+            } catch (hash<ExceptionInfo> w_ex) {
+                assertEq("YAML-STREAM-EMIT-ERROR", w_ex.err, "writer long unknown anchor err");
+                assertEq("unknown anchor '" + long_anchor.substr(0, 64) + "'... (120 bytes)",
+                    w_ex.desc, "writer long unknown anchor desc");
+                assertEq(-1, w_ex.desc.find(strmul("a", 65)), "writer long unknown anchor does not leak past 64 bytes");
+            }
+
+            # embedded NUL in writer alias name is preserved and escaped using explicit byte length
+            try {
+                w.writeAlias("bad\0anchor");
+                fail("writer NUL unknown anchor: expected YAML-STREAM-EMIT-ERROR");
+            } catch (hash<ExceptionInfo> w_ex) {
+                assertEq("YAML-STREAM-EMIT-ERROR", w_ex.err, "writer NUL unknown anchor err");
+                assertEq("unknown anchor 'bad\\x00anchor'", w_ex.desc, "writer NUL unknown anchor desc");
+            }
+
+            # multi-byte UTF-8 character split at byte 64 in writer alias name
+            string utf8_anchor = strmul("u", 62) + "\xe2\x82\xac" + "z";
+            try {
+                w.writeAlias(utf8_anchor);
+                fail("writer utf8 unknown anchor: expected YAML-STREAM-EMIT-ERROR");
+            } catch (hash<ExceptionInfo> w_ex) {
+                assertEq("YAML-STREAM-EMIT-ERROR", w_ex.err, "writer utf8 unknown anchor err");
+                assertEq(sprintf("unknown anchor '%s'... (%d bytes)", strmul("u", 62), utf8_anchor.size()),
+                    w_ex.desc, "writer utf8 unknown anchor desc");
+            }
+        }
+
+        # qore#8440 fu1: QoreYamlEmitter::err() bounds long class names cleanly
+        {
+            Program p(PO_NEW_STYLE);
+            string long_cls = "Cls" + strmul("X", 97);
+            p.parse(sprintf("class %s {} public auto sub make_it() { return new %s(); }", long_cls, long_cls), "t");
+            object o = p.callFunction("make_it");
+            try {
+                string s = make_yaml(o);
+                fail(sprintf("emitter long class: expected YAML-EMITTER-ERROR, got %Y", s));
+            } catch (hash<ExceptionInfo> e_ex) {
+                assertEq("YAML-EMITTER-ERROR", e_ex.err, "emitter long class err");
+                assertEq(sprintf("Cannot convert object of class '%s'... (100 bytes) to YAML", long_cls.substr(0, 64)),
+                    e_ex.desc, "emitter long class desc");
+            }
+        }
     }
 }
