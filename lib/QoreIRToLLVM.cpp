@@ -10820,6 +10820,17 @@ void QoreIRToLLVM::ensureLocalCacheFresh(const void* key, llvm::Module& module,
         return;
     }
     if (aot_mode) {
+        // the helper does nothing while the local's epoch is current: compare it here, and call the helper only for a
+        // stale cache, which it reloads with the release of the values it replaces (#5578 port of 66031ad544)
+        llvm::BasicBlock* reload_continue = nullptr;
+        if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_INLINE_RELOAD_GUARD")) {
+            llvm::Value* stale = builder->CreateICmpNE(builder->CreateLoad(i64_type, valid_epoch), epoch,
+                "aot_local_cache_stale");
+            auto* reload = llvm::BasicBlock::Create(ctx, "aot_local_reload", llvm_func);
+            reload_continue = llvm::BasicBlock::Create(ctx, "aot_local_reload_continue", llvm_func);
+            builder->CreateCondBr(stale, reload, reload_continue);
+            builder->SetInsertPoint(reload);
+        }
         auto helper = module.getOrInsertFunction("qore_rt_reload_local_if_stale_aot",
                 llvm::FunctionType::get(void_type,
                     {ptr_type, i32_type, ptr_type, ptr_type, ptr_type, ptr_type,
@@ -10830,6 +10841,10 @@ void QoreIRToLLVM::ensureLocalCacheFresh(const void* key, llvm::Module& module,
                 {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
                  alloca_it->second.storage(), tracker_it->second, deferred_it->second,
                  valid_epoch, epoch, xsink_arg});
+        if (reload_continue) {
+            builder->CreateBr(reload_continue);
+            builder->SetInsertPoint(reload_continue);
+        }
     } else {
         auto helper = module.getOrInsertFunction("qore_rt_reload_local_if_stale",
                 llvm::FunctionType::get(void_type,
@@ -13539,6 +13554,31 @@ llvm::Value* QoreIRToLLVM::emitReturnTypeConversion(llvm::Module& module, llvm::
     alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), cleanup);
     registerInvokeCleanupAlloca(cleanup);
 
+    // an immediate int, float or bool returned from a function of exactly that builtin type is returned as it is: the
+    // filter (qore_rt_coerce_return_value()) would accept it unchanged, and it holds no reference, so the cleanup slot
+    // stays NOTHING; a wide int, any other value and any other type take the filter.  The exception check below stays
+    // on both paths (#5578 port of b30b138ea2)
+    llvm::Value* immediate = nullptr;
+    if (aot_mode && boxed && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_SCALAR_RETURN_GUARD")) {
+        if (return_type == bigIntTypeInfo) {
+            immediate = emitIsBoxedInt48(boxed);
+        } else if (return_type == floatTypeInfo) {
+            immediate = emitIsBoxedFloat(boxed);
+        } else if (return_type == boolTypeInfo) {
+            immediate = builder->CreateOr(
+                builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_TRUE)),
+                builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_FALSE)));
+        }
+    }
+    llvm::BasicBlock* immediate_bb = builder->GetInsertBlock();
+    llvm::BasicBlock* merge_bb = nullptr;
+    if (immediate) {
+        auto* coerce_bb = llvm::BasicBlock::Create(ctx, "scalar_return_coerce", llvm_func);
+        merge_bb = llvm::BasicBlock::Create(ctx, "scalar_return_merge", llvm_func);
+        builder->CreateCondBr(immediate, merge_bb, coerce_bb);
+        builder->SetInsertPoint(coerce_bb);
+    }
+
     llvm::Value* result;
     if (aot_mode) {
         llvm::Value* type_path = return_type
@@ -13574,6 +13614,15 @@ llvm::Value* QoreIRToLLVM::emitReturnTypeConversion(llvm::Module& module, llvm::
                 llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type, ptr_type}, false));
             result = builder->CreateCall(helper, {type_info, loc, cleanup, xsink_arg});
         }
+    }
+    if (merge_bb) {
+        llvm::BasicBlock* checked_bb = builder->GetInsertBlock();
+        builder->CreateBr(merge_bb);
+        builder->SetInsertPoint(merge_bb);
+        auto* merged = builder->CreatePHI(i64_type, 2, "scalar_return_value");
+        merged->addIncoming(boxed, immediate_bb);
+        merged->addIncoming(result, checked_bb);
+        result = merged;
     }
     emitExceptionCheck(module, llvm_func, inst);
     return result;
@@ -25702,8 +25751,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 trackResultForCleanup(result, inst->result.id, llvm_func);
                 return true;
             }
-            // inline fast paths for a boxed int (both) and a boxed float (float()): the checked helper only for any
-            // other value
+            // inline fast paths for a boxed int and a boxed float, which both builtins accept: the checked helper only
+            // for any other value
             auto* fast_int_bb = llvm::BasicBlock::Create(ctx, "checked_conv_int", llvm_func);
             auto* not_int_bb = llvm::BasicBlock::Create(ctx, "checked_conv_not_int", llvm_func);
             auto* slow_bb = llvm::BasicBlock::Create(ctx, "checked_conv_slow", llvm_func);
@@ -25724,15 +25773,21 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             builder->SetInsertPoint(not_int_bb);
             llvm::Value* fast_float_result = nullptr;
             llvm::BasicBlock* fast_float_end = nullptr;
-            if (inst->opcode == QoreIROpcode::ToFloatChecked) {
+            {
                 auto* fast_float_bb = llvm::BasicBlock::Create(ctx, "checked_conv_float", llvm_func);
                 builder->CreateCondBr(emitIsBoxedFloat(val), fast_float_bb, slow_bb);
                 builder->SetInsertPoint(fast_float_bb);
                 fast_float_result = unboxFloat(val);
+                if (inst->opcode == QoreIROpcode::ToIntChecked) {
+                    // as the checked helper converts an accepted float (QoreValue::getAsBigInt()) and as the unchecked
+                    // conversion of a native float does (ensureIntTypeInline()): the helper is defined for every
+                    // value, while fptosi is not for one out of the range of an int (#5578 port of 0fa6c51db6)
+                    auto to_int = module.getOrInsertFunction("qore_rt_float_to_int",
+                        llvm::FunctionType::get(i64_type, {double_type}, false));
+                    fast_float_result = builder->CreateCall(to_int, {fast_float_result});
+                }
                 fast_float_end = builder->GetInsertBlock();
                 builder->CreateBr(merge_bb);
-            } else {
-                builder->CreateBr(slow_bb);
             }
 
             builder->SetInsertPoint(slow_bb);
@@ -27033,13 +27088,66 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return true;
             }
 
+            // As the native int local above, for a native float or bool local of exactly that builtin type: an
+            // immediate of the local's type, which the check accepts unchanged, is stored as it is, and only any other
+            // value is checked and converted out of line; returns the native value to store, or nullptr if the operand
+            // needs no check or the guard does not apply (#5578 port of 1c1ad06800)
+            auto guard_native_scalar_store = [&](bool is_float) -> llvm::Value* {
+                const QoreTypeInfo* local_type = linst->local
+                    ? specializeType(linst->local->getTypeInfoForLValue()) : nullptr;
+                if (local_type != (is_float ? floatTypeInfo : boolTypeInfo) || !native_local_value_needs_check()
+                        || QORE_ENV_IS_SET("QORE_DISABLE_NATIVE_SCALAR_ASSIGN_GUARD")) {
+                    return nullptr;
+                }
+                llvm::Value* is_true = nullptr;
+                llvm::Value* immediate;
+                if (is_float) {
+                    immediate = emitIsBoxedFloat(val);
+                } else {
+                    is_true = builder->CreateICmpEQ(val, llvm::ConstantInt::get(i64_type, VAL_TRUE));
+                    immediate = builder->CreateOr(is_true,
+                        builder->CreateICmpEQ(val, llvm::ConstantInt::get(i64_type, VAL_FALSE)));
+                }
+                llvm::BasicBlock* immediate_bb = llvm::BasicBlock::Create(ctx, "native_store_immediate", llvm_func);
+                llvm::BasicBlock* check_bb = llvm::BasicBlock::Create(ctx, "native_store_check", llvm_func);
+                llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "native_store_merge", llvm_func);
+                builder->CreateCondBr(immediate, immediate_bb, check_bb,
+                    llvm::MDBuilder(ctx).createBranchWeights(1000, 1));
+                builder->SetInsertPoint(immediate_bb);
+                llvm::Value* native_immediate = is_float ? unboxFloat(val) : is_true;
+                llvm::BasicBlock* immediate_end = builder->GetInsertBlock();
+                builder->CreateBr(merge_bb);
+                builder->SetInsertPoint(check_bb);
+                llvm::Value* checked = check_native_local_value();
+                assert(checked);
+                llvm::Value* checked_val;
+                if (is_float) {
+                    checked_val = builder->CreateCall(module.getOrInsertFunction("qore_rt_to_float",
+                        llvm::FunctionType::get(double_type, {i64_type}, false)), {checked});
+                } else {
+                    checked_val = builder->CreateICmpNE(builder->CreateCall(module.getOrInsertFunction(
+                        "qore_rt_to_bool", llvm::FunctionType::get(i64_type, {i64_type}, false)), {checked}),
+                        llvm::ConstantInt::get(i64_type, 0));
+                }
+                llvm::BasicBlock* check_end = builder->GetInsertBlock();
+                builder->CreateBr(merge_bb);
+                builder->SetInsertPoint(merge_bb);
+                llvm::PHINode* phi = builder->CreatePHI(native_immediate->getType(), 2, "native_store_val");
+                phi->addIncoming(native_immediate, immediate_end);
+                phi->addIncoming(checked_val, check_end);
+                return phi;
+            };
+
             // Native float local: store native double directly (no boxing)
             if (is_native_float) {
-                llvm::Value* checked = check_native_local_value();
-                llvm::Value* native_val = checked
-                    ? builder->CreateCall(module.getOrInsertFunction("qore_rt_to_float",
-                        llvm::FunctionType::get(double_type, {i64_type}, false)), {checked})
-                    : ensureFloatType(val, inst->operands[0].id, module);
+                llvm::Value* native_val = guard_native_scalar_store(true);
+                if (!native_val) {
+                    llvm::Value* checked = check_native_local_value();
+                    native_val = checked
+                        ? builder->CreateCall(module.getOrInsertFunction("qore_rt_to_float",
+                            llvm::FunctionType::get(double_type, {i64_type}, false)), {checked})
+                        : ensureFloatType(val, inst->operands[0].id, module);
+                }
                 builder->CreateStore(native_val, it->second.storage());
                 markLocalCacheFresh(key, llvm_func);
                 if (inst->result.isValid()) {
@@ -27051,8 +27159,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
 
             // Native bool local: convert once at assignment and keep i1 in the alloca.
             if (is_native_bool) {
-                llvm::Value* checked = check_native_local_value();
-                llvm::Value* native_val = checked ? checked : val;
+                llvm::Value* native_val = guard_native_scalar_store(false);
+                llvm::Value* checked = native_val ? nullptr : check_native_local_value();
+                if (!native_val) {
+                    native_val = checked ? checked : val;
+                }
                 if (native_val->getType() != i1_type) {
                     llvm::Value* boxed = checked ? checked : boxValue(val, inst->operands[0].id);
                     auto to_bool = module.getOrInsertFunction("qore_rt_to_bool",
@@ -28365,6 +28476,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
             auto* val = getVal(inst->operands[0].id, error);
             if (!val) { return false; }
+            if (aot_mode && (val->getType() == double_type || val->getType() == i1_type)
+                    && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_REFSELF")) {
+                // a native double or bool is a copy of the value that holds no reference, so it outlives the
+                // cleanup of its source as it is; a use that needs a NaN-boxed value boxes it there, and boxValue()
+                // releases a node that boxing allocates (#5578 port of 59fc3ecf4f)
+                values[inst->result.id] = val;
+                return true;
+            }
             llvm::Value* boxed = boxValue(val, inst->operands[0].id);
             if (aot_mode && elided_typed_foreach_refself_values.count(inst->result.id)) {
                 values[inst->result.id] = boxed;
