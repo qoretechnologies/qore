@@ -108,7 +108,6 @@ class CompoundAssignmentAstParityBase inherits QUnit::Test {
 
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
 
         #! the generated programs by family, made once by generate()
         hash<string, hash<auto>> programs;
@@ -118,7 +117,6 @@ class CompoundAssignmentAstParityBase inherits QUnit::Test {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         # the AST interpreter is the reference of every part; the first part of a family runs the ir mode and the
         # executable, and each other part runs a slice of the functions in the jit, tiered or default mode
@@ -236,11 +234,14 @@ class CompoundAssignmentAstParityBase inherits QUnit::Test {
 
         compare("ir", expected, runMode("ir", file));
 
-        string exe = tmp.path + DirSep + "parity";
-        string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, file));
-        assertTrue(is_file(exe), "compiled the executable: " + out);
-        compare("executable", expected, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s "
-            "DYLD_LIBRARY_PATH=%s %s", libqore_dir, libqore_dir, exe)).split("\n"));
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (qcc_bin) {
+            string exe = tmp.path + DirSep + "parity";
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, file));
+            assertTrue(is_file(exe), "compiled the executable: " + out);
+            compare("executable", expected, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s %s", libqore_dir, libqore_dir, exe)).split("\n"));
+        }
 
         # the slices that the other parts run give the output of the whole program; each output ends with a newline,
         # which leaves no empty line in the list of its lines

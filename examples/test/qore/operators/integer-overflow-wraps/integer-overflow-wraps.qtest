@@ -127,7 +127,6 @@ class IntegerOverflowWrapsTest inherits QUnit::Test {
             : sprintf("ulimit -v %d 2>/dev/null; ", MemoryLimitKiB);
 
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string worker;
     }
@@ -135,7 +134,6 @@ class IntegerOverflowWrapsTest inherits QUnit::Test {
     constructor() : QUnit::Test("IntegerOverflowWraps", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         worker = get_script_dir() + DirSep + "integer-overflow-wraps-worker.q";
 
         addTestCase("each execution mode", \testExecModes());
@@ -158,6 +156,7 @@ class IntegerOverflowWrapsTest inherits QUnit::Test {
     testCompiledExecutable() {
         TmpDir tmp("qore-integer-overflow-wraps-");
         string exe = tmp.path + DirSep + "overflow";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(sprintf("QORE_LIBDIR=%s %s -o %s %s",
             libqore_dir, qcc_bin, exe, worker));
         assertEq(0, c.rc, "qcc: " + c.out);

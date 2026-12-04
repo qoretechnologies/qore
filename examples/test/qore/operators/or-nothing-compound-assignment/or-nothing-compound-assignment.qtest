@@ -125,14 +125,12 @@ class OrNothingCompoundAssignmentTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string worker;
     }
 
     constructor() : QUnit::Test("OrNothingCompoundAssignment", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         worker = get_script_dir() + DirSep + "or-nothing-compound-assignment-worker.q";
 
         addTestCase("refused like the plain type: locals", \testLocals());
@@ -199,6 +197,7 @@ class OrNothingCompoundAssignmentTest inherits QUnit::Test {
     #! refused statements are parse errors of the main program in every execution mode and in qcc
     testMainProgram() {
         TmpDir tmp("qore-or-nothing-compound-");
+        *string qcc_bin = TestInterpreter::qcc_compiler();
         foreach list<string> c in (MainProgramCases) {
             string file = tmp.path + DirSep + sprintf("case%d.q", $#);
             File f();
@@ -212,6 +211,9 @@ class OrNothingCompoundAssignmentTest inherits QUnit::Test {
                 assertTrue(out =~ /PARSE-TYPE-ERROR/, mode + ": " + c[0] + ": " + out);
                 assertTrue(out.find(c[1]) >= 0, mode + ": " + c[0] + ": " + out);
                 assertFalse(out =~ /^ran$/m, mode + ": " + c[0] + ": " + out);
+            }
+            if (!qcc_bin) {
+                continue;
             }
             string exe = tmp.path + DirSep + sprintf("case%d", $#);
             string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, file));
@@ -231,6 +233,7 @@ class OrNothingCompoundAssignmentTest inherits QUnit::Test {
     testCompiled() {
         TmpDir tmp("qore-or-nothing-compound-exe-");
         string exe = tmp.path + DirSep + "ornothing";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, worker));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         checkOutput("executable", ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",

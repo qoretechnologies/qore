@@ -29,15 +29,12 @@
 class AOTCrossFileHashdeclConstRefTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTCrossFileHashdeclConstRefTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("cross-unit hashdecl-typed constant reference compiles under "
             "AOT and resolves to the correct value", \testCrossFileHashdeclConstRef());
@@ -111,6 +108,7 @@ public class DerivedFields {
         string env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         # compile base.qc into its own AOT object
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string base_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s/base.qo %s",
             env, qcc_bin, lib_dir, lib_dir, base_path));
         assertTrue(is_file(lib_dir + "/base.qo"),

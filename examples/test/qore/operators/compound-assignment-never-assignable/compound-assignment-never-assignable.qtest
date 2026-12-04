@@ -150,14 +150,12 @@ class CompoundAssignmentNeverAssignableTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string worker;
     }
 
     constructor() : QUnit::Test("CompoundAssignmentNeverAssignable", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         worker = get_script_dir() + DirSep + "compound-assignment-never-assignable-worker.q";
 
         addTestCase("refused at parse time", \testRefused());
@@ -212,6 +210,7 @@ class CompoundAssignmentNeverAssignableTest inherits QUnit::Test {
             "lvalue has type 'int', but the *= operator will assign it a date value");
         push files, ("old-style-div", "my date $d = 1h;\n$d /= 2;\nprintf(\"ran\\n\");\n",
             "lvalue has type 'date', but the /= operator will assign it an integer value");
+        *string qcc_bin = TestInterpreter::qcc_compiler();
         foreach list<auto> c in (files) {
             string file = tmp.path + DirSep + c[0] + ".q";
             File f();
@@ -225,6 +224,9 @@ class CompoundAssignmentNeverAssignableTest inherits QUnit::Test {
                 assertTrue(out =~ /PARSE-TYPE-ERROR/, mode + ": " + c[0] + ": " + out);
                 assertTrue(out.find(c[2]) >= 0, mode + ": " + c[0] + ": " + out);
                 assertFalse(out =~ /^ran$/m, mode + ": " + c[0] + ": " + out);
+            }
+            if (!qcc_bin) {
+                continue;
             }
             string exe = tmp.path + DirSep + c[0];
             string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, file));
@@ -244,6 +246,7 @@ class CompoundAssignmentNeverAssignableTest inherits QUnit::Test {
     testCompiled() {
         TmpDir tmp("qore-never-assignable-exe-");
         string exe = tmp.path + DirSep + "neverassignable";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, worker));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         checkOutput("executable", ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",

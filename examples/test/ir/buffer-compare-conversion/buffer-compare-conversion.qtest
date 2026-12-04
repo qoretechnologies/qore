@@ -29,13 +29,11 @@ class BufferCompareConversionTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("BufferCompareConversion", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         addTestCase("every mode raises as the AST interpreter does", \testModes());
         set_return_value(main());
     }
@@ -72,6 +70,7 @@ class BufferCompareConversionTest inherits QUnit::Test {
             libqore_dir, libqore_dir, qore_bin, file)).split("\n"));
         foreach string opt in ("-O0", "-O3") {
             string exe = tmp.path + DirSep + "prog" + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe, file));
             assertTrue(is_file(exe), "compiled the executable: " + out);
             compare("executable " + opt, expected, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s "

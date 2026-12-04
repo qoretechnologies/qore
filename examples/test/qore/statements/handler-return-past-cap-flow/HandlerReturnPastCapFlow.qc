@@ -124,7 +124,6 @@ lp(1)[1]: T:lp-0 [\"~lp-body\", \"~lp-0\"]
 
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script;
     }
 
@@ -132,7 +131,6 @@ lp(1)[1]: T:lp-0 [\"~lp-body\", \"~lp-0\"]
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         script = get_script_dir() + "/HandlerReturnPastCapFlow.q";
         foreach string mode in (ExecModeHarness::ExecModes) {
             addPartCase(mode == "tiered" ? 2 : 1, mode + ": a handler's return past the inline cap ends the code", \modeTest(),
@@ -167,6 +165,7 @@ lp(1)[1]: T:lp-0 [\"~lp-body\", \"~lp-0\"]
     aotTest(int opt) {
         TmpDir tmp("qore-handler-return-past-cap-flow-");
         string exe = tmp.path + DirSep + "handler-return-past-cap-flow";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
             script));
         assertTrue(is_file(exe), "compiled the executable: " + out);

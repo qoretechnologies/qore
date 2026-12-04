@@ -54,14 +54,12 @@ class CompoundAssignmentUnassignedBase inherits QUnit::Test {
 
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         # the AST interpreter is the reference of every part; each other mode is checked by one part
         addPartCase(1, "every execution mode gives the AST result: ir and the executable", \testMatrix(), (("ir",), False, True));
@@ -108,6 +106,7 @@ class CompoundAssignmentUnassignedBase inherits QUnit::Test {
 
         if (executable) {
             string exe = tmp.path + DirSep + "unassigned";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, file));
             assertTrue(is_file(exe), "compiled the executable: " + out);
             compare("executable", expected, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s "
