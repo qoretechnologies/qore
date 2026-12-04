@@ -46,6 +46,7 @@
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/xxhash.h"
 
+#include <type_traits>
 #include <qore/QorePluginLLVM.h>
 
 // Compile-time guard: forces review of LLVM lowering when opcodes change.
@@ -3237,6 +3238,8 @@ llvm::Value* QoreIRToLLVM::emitWithValueLayout(llvm::Module& module, llvm::Funct
         const std::function<llvm::Value*(const QoreValueLayout&)>& inline_test,
         const std::function<llvm::Value*()>& helper) {
     // JIT code: the layout of the running libqore, or the helper
+    static_assert(std::is_trivially_destructible_v<QoreValueLayout>,
+        "code run at exit can use the object: it must have no destructor (qore#8448)");
     static const QoreValueLayout unknown = {};
     const QoreValueLayout* jit_layout = aot_mode ? nullptr : qore_jit_value_layout();
     if (!aot_mode) {

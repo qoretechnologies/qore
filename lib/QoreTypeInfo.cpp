@@ -58,6 +58,7 @@
 #include "qore/QoreIteratorBase.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreBufferNodePrivate.h"
+#include "qore/intern/QoreTeardownSafeTls.h"
 
 #include <algorithm>
 #include <memory>
@@ -1528,9 +1529,12 @@ public:
 private:
     QoreTypeOwnerReleaseQueue& q;
 };
-}
 
-static thread_local QoreTypeOwnerReleaseQueue type_owner_release_queue;
+struct type_owner_release_queue_tag {};
+//! the release queue of the thread; not a thread_local object with a destructor, as code run at exit by the static
+//! objects releases declarations after exit() destroyed the thread-local objects of its thread (qore#8448)
+using type_owner_release_queue_tls = QoreTeardownSafeTls<QoreTypeOwnerReleaseQueue, type_owner_release_queue_tag>;
+}
 
 //! Releases references to declarations; the caller does not hold ctl
 /** A release can free a declaration whose destructor releases others in turn: they are queued and released here, so a
@@ -1540,7 +1544,7 @@ static void type_owner_release(std::vector<QoreTypeOwner*>& release_list) {
     if (release_list.empty()) {
         return;
     }
-    QoreTypeOwnerReleaseQueue& q = type_owner_release_queue;
+    QoreTypeOwnerReleaseQueue& q = type_owner_release_queue_tls::get();
     if (q.active) {
         q.pending.insert(q.pending.end(), release_list.begin(), release_list.end());
         return;
@@ -6348,24 +6352,28 @@ const char* QoreTypeSpec::getSimpleTypeName() const {
     return nullptr;
 }
 
-static const std::string& getQoreTypeSpecMatchRegistryValidationError() {
-    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
-    static const std::string& error = *new std::string([]() {
+//! returns the error of the validation of the type spec match registry, or nullptr if the registry is valid
+/** The error is computed once and never destroyed: code run by static destructors and atexit handlers can still use it
+    (qore#8424).  A pointer, null when the registry is valid, as every QoreTypeSpec::match() reads it: the test costs no
+    more than that of the empty string at a fixed address before qore#8424
+*/
+static const std::string* getQoreTypeSpecMatchRegistryValidationError() {
+    static const std::string* const error = []() -> const std::string* {
         std::string validation_error;
         if (!qore_type_spec_validate_match_registry(validation_error)) {
-            return validation_error;
+            return new std::string(std::move(validation_error));
         }
-        return std::string();
-    }());
+        return nullptr;
+    }();
     return error;
 }
 
 qore_type_result_e QoreTypeSpec::match(const QoreTypeSpec& t, bool& may_not_match, bool& may_need_filter,
         qore_type_result_e& max_result, bool known_initial_assignment) const {
     //printd(5, "QoreTypeSpec::match() typespec: %d t.typespec: %d\n", (int)typespec, (int)t.typespec);
-    const std::string& registry_error = getQoreTypeSpecMatchRegistryValidationError();
-    assert(registry_error.empty());
-    if (!registry_error.empty()) {
+    const std::string* registry_error = getQoreTypeSpecMatchRegistryValidationError();
+    assert(!registry_error);
+    if (registry_error) {
         max_result = QTI_NOT_EQUAL;
         return QTI_NOT_EQUAL;
     }
@@ -8758,6 +8766,50 @@ static const QoreTypeInfo* qore_resolve_parse_default_type_arg(const char* defau
     return arg ? arg : autoTypeInfo;
 }
 
+namespace {
+//! A check of a bound of a type parameter in progress on the thread: the frames of the checks are an intrusive stack
+/** A bound that names its own generic type (class Self<T: Self<int>>) is checked again while it is resolved; the
+    check in progress decides it, so a nested check of the same bound is not made, which would never end (qore#5774).
+    The stack has no thread-local object with a destructor: code run at exit by the static objects can check bounds
+    after exit() destroyed the thread-local objects of its thread (qore#8448)
+*/
+class QoreBoundCheckScope {
+public:
+    //! pushes the check of \a bound on the stack whose top is \a top
+    QoreBoundCheckScope(QoreBoundCheckScope*& top, const char* bound) : top(top), bound(bound), prev(top) {
+        top = this;
+    }
+
+    ~QoreBoundCheckScope() {
+        assert(top == this);
+        top = prev;
+    }
+
+    QoreBoundCheckScope(const QoreBoundCheckScope&) = delete;
+    QoreBoundCheckScope& operator=(const QoreBoundCheckScope&) = delete;
+
+    //! returns true if a check of \a bound is in progress on the stack whose top is \a top
+    static bool inCheck(const QoreBoundCheckScope* top, const char* bound) {
+        for (; top; top = top->prev) {
+            if (top->bound == bound) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    QoreBoundCheckScope*& top;
+    const char* bound;
+    QoreBoundCheckScope* prev;
+};
+
+//! the bound checks of parsing in progress on the thread (qore_check_parse_type_arg_bound())
+constinit thread_local QoreBoundCheckScope* parse_bounds_in_check = nullptr;
+//! the bound checks at run time in progress on the thread (qore_runtime_type_arg_satisfies_bound())
+constinit thread_local QoreBoundCheckScope* runtime_bounds_in_check = nullptr;
+}
+
 static const QoreTypeInfo* qore_resolve_runtime_default_type_arg(const char* default_type) {
     std::unique_ptr<QoreParseTypeInfo> default_pti(qore_parse_type_string_to_pti(default_type));
     return default_pti ? QoreParseTypeInfo::resolveRuntime(default_pti.get()) : nullptr;
@@ -8773,12 +8825,10 @@ static int qore_check_parse_type_arg_bound(const QoreProgramLocation* loc, const
     // a bound that names its own generic type (class Self<T: Self<int>>) is checked again while it is resolved here;
     // the check in progress decides it with the bound resolved, so a nested check of the same bound is not made,
     // which would never end (qore#5774)
-    thread_local std::vector<const char*> bounds_in_check;
-    if (std::find(bounds_in_check.begin(), bounds_in_check.end(), bound_type) != bounds_in_check.end()) {
+    if (QoreBoundCheckScope::inCheck(parse_bounds_in_check, bound_type)) {
         return 0;
     }
-    bounds_in_check.push_back(bound_type);
-    ON_BLOCK_EXIT([] () { bounds_in_check.pop_back(); });
+    QoreBoundCheckScope bound_check(parse_bounds_in_check, bound_type);
 
     int err = 0;
     std::unique_ptr<QoreParseTypeInfo> bound_pti(qore_parse_type_string_to_pti(bound_type));
@@ -8812,12 +8862,10 @@ static bool qore_runtime_type_arg_satisfies_bound(const char* bound_type, const 
 
     // as in qore_check_parse_type_arg_bound(): a bound that names its own generic type is decided by the check in
     // progress, not checked again while it is resolved (qore#5774)
-    thread_local std::vector<const char*> bounds_in_check;
-    if (std::find(bounds_in_check.begin(), bounds_in_check.end(), bound_type) != bounds_in_check.end()) {
+    if (QoreBoundCheckScope::inCheck(runtime_bounds_in_check, bound_type)) {
         return true;
     }
-    bounds_in_check.push_back(bound_type);
-    ON_BLOCK_EXIT([] () { bounds_in_check.pop_back(); });
+    QoreBoundCheckScope bound_check(runtime_bounds_in_check, bound_type);
 
     std::unique_ptr<QoreParseTypeInfo> bound_pti(qore_parse_type_string_to_pti(bound_type));
     if (!bound_pti) {

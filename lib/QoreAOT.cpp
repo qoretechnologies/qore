@@ -33,6 +33,7 @@
 
 #include "qore/intern/QoreAOT.h"
 #include "qore/intern/QoreAOTBinary.h"
+#include "qore/intern/QoreTeardownSafeTls.h"
 #include "qore/intern/QoreDir.h"
 #include "qore/intern/qore_aot_deps.h"
 #include "qore/intern/FileStreamIo.h"
@@ -220,10 +221,17 @@ static bool qore_aot_key_is_ascii(const std::string& key) {
     return true;
 }
 
-static thread_local std::vector<std::pair<std::string, std::string>> aot_file_prefix_maps;
+namespace {
+struct aot_file_prefix_maps_tag {};
+//! the source path prefix maps of the compilation on the thread; not a thread_local object with a destructor, as code
+//! run at exit by the static objects can compile code after exit() destroyed the thread-local objects of its thread
+//! (qore#8448)
+using aot_file_prefix_maps_tls = QoreTeardownSafeTls<std::vector<std::pair<std::string, std::string>>,
+    aot_file_prefix_maps_tag>;
+}
 
 void QoreAOT::setFilePrefixMaps(const std::vector<std::pair<std::string, std::string>>& maps) {
-    aot_file_prefix_maps = maps;
+    aot_file_prefix_maps_tls::get() = maps;
 }
 
 std::string qore_aot_map_source_path(const char* path) {
@@ -231,9 +239,13 @@ std::string qore_aot_map_source_path(const char* path) {
         return {};
     }
     std::string value(path);
-    auto match = std::find_if(aot_file_prefix_maps.rbegin(), aot_file_prefix_maps.rend(),
+    const std::vector<std::pair<std::string, std::string>>* maps = aot_file_prefix_maps_tls::getIfExists();
+    if (!maps) {
+        return value;
+    }
+    auto match = std::find_if(maps->rbegin(), maps->rend(),
         [&value](const auto& map) { return value.compare(0, map.first.size(), map.first) == 0; });
-    return match == aot_file_prefix_maps.rend() ? value
+    return match == maps->rend() ? value
         : match->second + value.substr(match->first.size());
 }
 
@@ -41539,7 +41551,22 @@ void QoreAOT::printSupportedTargets() {
 // thread since libqore's ExceptionSink is thread-owned and hosts
 // read the error on the thread that triggered it.
 namespace {
-thread_local std::string qore_last_error_storage;
+struct qore_last_error_storage_tag {};
+//! not a thread_local object with a destructor, as code run at exit by the static objects can call the C API after
+//! exit() destroyed the thread-local objects of its thread (qore#8448)
+using qore_last_error_storage_tls = QoreTeardownSafeTls<std::string, qore_last_error_storage_tag>;
+
+//! returns the error stash of the thread
+std::string& qore_last_error_storage() {
+    return qore_last_error_storage_tls::get();
+}
+
+//! clears the error stash of the thread; makes none (the success paths of the C API must not throw)
+void qore_clear_last_error() noexcept {
+    if (std::string* last_error = qore_last_error_storage_tls::getIfExists()) {
+        last_error->clear();
+    }
+}
 
 // Build a compact human-readable string from an ExceptionSink's
 // top-level exception.  Public C API wrappers call this before
@@ -41547,7 +41574,7 @@ thread_local std::string qore_last_error_storage;
 // return.  Chained causes are not surfaced — hosts that need full
 // exception detail should drop to the C++ API.
 void captureLastError(ExceptionSink& xsink) {
-    qore_last_error_storage.clear();
+    qore_clear_last_error();
     if (!xsink.isException()) {
         return;
     }
@@ -41564,7 +41591,7 @@ void captureLastError(ExceptionSink& xsink) {
     } else {
         out.concat("(no description)");
     }
-    qore_last_error_storage = out.c_str();
+    qore_last_error_storage() = out.c_str();
 }
 }  // namespace
 
@@ -41573,10 +41600,10 @@ void captureLastError(ExceptionSink& xsink) {
 static QoreProgram* qore_create_checked_program(const QoreParseOptions& po) {
     std::string error;
     if (!qore_check_modern_parse_options(po, error)) {
-        qore_last_error_storage = error + "; rebuild the program with this version of Qore";
+        qore_last_error_storage() = error + "; rebuild the program with this version of Qore";
         return nullptr;
     }
-    qore_last_error_storage.clear();
+    qore_clear_last_error();
     return new QoreProgram(po);
 }
 
@@ -41620,7 +41647,7 @@ extern "C" DLLEXPORT int qore_run_callable(QoreProgram* pgm, const char* fn_name
 extern "C" DLLEXPORT int qore_parse_source_file(QoreProgram* pgm,
         const char* path, const char* label) {
     if (!pgm || !path) {
-        qore_last_error_storage = "qore_parse_source_file: invalid arguments";
+        qore_last_error_storage() = "qore_parse_source_file: invalid arguments";
         return -1;
     }
     ExceptionSink xsink;
@@ -41634,14 +41661,14 @@ extern "C" DLLEXPORT int qore_parse_source_file(QoreProgram* pgm,
     // stored label is surfaced to the user via parseCommit errors;
     // for source-file parses we don't override the path label.
     (void)label;
-    qore_last_error_storage.clear();
+    qore_clear_last_error();
     return 0;
 }
 
 extern "C" DLLEXPORT int qore_parse_source_string(QoreProgram* pgm,
         const char* source, const char* label) {
     if (!pgm || !source) {
-        qore_last_error_storage = "qore_parse_source_string: invalid arguments";
+        qore_last_error_storage() = "qore_parse_source_string: invalid arguments";
         return -1;
     }
     ExceptionSink xsink;
@@ -41651,13 +41678,13 @@ extern "C" DLLEXPORT int qore_parse_source_string(QoreProgram* pgm,
         xsink.handleExceptions();
         return 1;
     }
-    qore_last_error_storage.clear();
+    qore_clear_last_error();
     return 0;
 }
 
 extern "C" DLLEXPORT int qore_parse_commit(QoreProgram* pgm) {
     if (!pgm) {
-        qore_last_error_storage = "qore_parse_commit: null program";
+        qore_last_error_storage() = "qore_parse_commit: null program";
         return -1;
     }
     ExceptionSink xsink;
@@ -41667,12 +41694,13 @@ extern "C" DLLEXPORT int qore_parse_commit(QoreProgram* pgm) {
         xsink.handleExceptions();
         return 1;
     }
-    qore_last_error_storage.clear();
+    qore_clear_last_error();
     return 0;
 }
 
 extern "C" DLLEXPORT const char* qore_last_error(QoreProgram* pgm) {
     (void)pgm;
-    return qore_last_error_storage.empty()
-        ? nullptr : qore_last_error_storage.c_str();
+    const std::string* last_error = qore_last_error_storage_tls::getIfExists();
+    return !last_error || last_error->empty()
+        ? nullptr : last_error->c_str();
 }

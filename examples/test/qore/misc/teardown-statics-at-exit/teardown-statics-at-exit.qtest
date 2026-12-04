@@ -23,8 +23,14 @@
     module's Program, and the code at exit used destroyed objects (freed buffers of vectors and strings, destroyed
     locks), which crashed with libc++ (macOS) and appeared to work on glibc; under valgrind, it reports an invalid read.
     exit() also destroys the thread-local objects of the main thread before the static objects, and the parse of the
-    code at exit used the destroyed stack of the effects of on_exit blocks (StatementBlock.cpp).
-    Each child must end with status 0 and the code at exit must compute what the main script computed.  On glibc this
+    code at exit used the destroyed stack of the effects of on_exit blocks (StatementBlock.cpp); the code at exit also
+    checks the bound of a type parameter, and calls a function of the static Program that the jit mode compiled when
+    the module was loaded (QORE_JIT_SYNC_COMPILE), whose native code opens catch blocks, registers and runs on_exit,
+    on_success and on_error handlers and calls closures: the stacks and caches of the thread that this uses were
+    destroyed thread-local objects too, and were written after their destruction (qore#8448; in the jit mode, the
+    heap was corrupted and the process crashed).
+    Each child must end with status 0 and the code at exit must compute what the main script computed, and the
+    compiled function what it computed when the module was loaded.  On glibc this
     test can pass without the fix (run its children under valgrind to see the invalid reads); test_teardown_statics.py
     (examples/test/runner) checks the sources for such objects, which is the check that works on every platform.
 */
@@ -86,6 +92,11 @@ class TeardownStaticsAtExitTest inherits QUnit::Test {
             *list<*string> late_values = (output =~ x/teardown-statics: late code returned ([0-9]+) ([0-9]+)/);
             assertEq(2, main_values.size(), what + ": the main script ran the code");
             assertEq(main_values, late_values, what + ": the code at exit computes what the main script computed");
+            *list<*string> compiled_values =
+                (output =~ x/teardown-statics: compiled code returned ([0-9]+) at load and ([0-9]+) at exit/);
+            assertEq(2, compiled_values.size(), what + ": the static Program's function ran at exit");
+            assertEq(compiled_values[0], compiled_values[1], what + ": the static Program's function computes at exit "
+                "what it computed when the module was loaded");
             assertRegex(TeardownMarker, output, what + ": the destructor ran to its end");
         }
     }
@@ -94,8 +105,10 @@ class TeardownStaticsAtExitTest inherits QUnit::Test {
     private int runChild(string mode, bool call_exit, reference<string> output) {
         string out_file = sprintf("%s/%s-%s.log", tmp_dir.path, mode, call_exit ? "exit" : "end");
         on_exit unlink(out_file);
-        string env = sprintf("%sQORE_STATICPGM_CODE_FILE=%s/teardown-code.q QORE_TEARDOWN_LATE_CODE=%s/late-code.q ",
-            env_prefix, get_script_dir(), get_script_dir());
+        # the jit mode compiles a function when it is first called, so that the static Program's function runs its
+        # native code at exit (qore#8448)
+        string env = sprintf("%sQORE_STATICPGM_CODE_FILE=%s/teardown-code.q QORE_TEARDOWN_LATE_CODE=%s/late-code.q "
+            "QORE_JIT_SYNC_COMPILE=1 ", env_prefix, get_script_dir(), get_script_dir());
         if (call_exit) {
             env += "QORE_TEARDOWN_EXIT=1 ";
         }
