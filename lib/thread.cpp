@@ -7588,6 +7588,13 @@ QORE_INTERN_NOINLINE int qore_native_method_context_enter(void* storage, QorePro
     return 1;
 }
 
+QORE_INTERN_NOINLINE void qore_native_method_context_enter_checked(void* storage, QoreObject* obj,
+        const MethodVariantBase* method, const UserVariantBase* uvb, QoreProgram* pgm, const QoreTypeInfo* receiver_ti,
+        ExceptionSink* xsink) {
+    assert(obj && method && uvb && pgm);
+    new (storage) QoreNativeMethodContext(thread_data.get(), obj, method->getClassPriv(), uvb, pgm, receiver_ti, xsink);
+}
+
 QORE_INTERN_NOINLINE void qore_native_method_context_leave(void* storage) {
     static_cast<QoreNativeMethodContext*>(storage)->~QoreNativeMethodContext();
 }
@@ -9723,9 +9730,21 @@ void ProgramThreadCountContextHelper::markCapability(const QoreObject* obj) {
         td->capability_frames.push_back({this, td->sandbox_provenance,
             {td->runtime_po_state.caller_restrictions_gen, td->thread_caller_restrictions_gen,
             td->call_program_context, ++td->grant_seq, td->foreign_code_entries.size()}, td->current_pgm});
+        capability_marked = true;
     } catch (std::bad_alloc&) {
         // without the frame, the method runs for the code that calls it (fail closed)
     }
+}
+
+void ProgramThreadCountContextHelper::refreshCapability() {
+    ThreadData* td = ctx_td;
+    // the context's own frame is the innermost: the frames of the calls that the method makes are pushed after it
+    if (!capability_marked || !td || td->capability_frames.empty() || td->capability_frames.back().ctx != this) {
+        return;
+    }
+    ThreadData::GrantSnapshot& snapshot = td->capability_frames.back().snapshot;
+    snapshot.caller_restrictions_gen = td->runtime_po_state.caller_restrictions_gen;
+    snapshot.thread_caller_restrictions_gen = td->thread_caller_restrictions_gen;
 }
 
 

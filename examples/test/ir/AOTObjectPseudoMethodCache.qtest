@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - AOT code generation and linking of the fixture with qcc, and its run-time method dispatch cache
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class ObjectPseudoMethodCacheTest
+
+#! pseudo-method calls of objects whose class has no method of the name (qore#8144, qore#8160)
+/** The call site of compiled code (qcc), of the IR interpreter and of JIT code caches that the class of the object
+    has no method of the name, so that the next calls of the pseudo-method do not look the method up and miss; a class
+    that defines a method, a member that holds code or methodGate() of the name, at the same call site, is not
+    affected, and the results are those of every other execution mode, with and without the cache
+*/
+class ObjectPseudoMethodCacheTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        string source = get_script_dir() + "/AOTObjectPseudoMethodCache.qr";
+    }
+
+    public {
+        #! the counted call sites of the fixture
+        const AllSites = ("object", "any", "socket", "try", "temp");
+    }
+
+    constructor() : Test("AOT object pseudo-method cache", "1.0", \ARGV) {
+        addTestCase("results in every mode and with and without the cache", \results());
+        addTestCase("compiled call sites do not look the method up again", \counts());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command and checks that it succeeds; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace
+    private string runCommand(list<string> args, string prefix = "") {
+        return runIntern(args, prefix).out;
+    }
+
+    #! runs a program like runCommand() and checks that it writes nothing to stderr; returns its output on stdout
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runIntern(args, prefix);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    #! runs a command with native compilation at the first call of a function, or at call \a jit_threshold
+    private hash<ExecModeHarness::ModeRunResult> runIntern(list<string> args, string prefix,
+            int jit_threshold = 1) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=" + jit_threshold + " "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
+    }
+
+    #! compiles the fixture with qcc and returns the path of the executable
+    private string compile(TmpDir dir, string level) {
+        string executable = dir.path + "/fixture" + level;
+        string ir = runCommand((qcc, level, "--strip-source", "-o", executable, source), "QORE_DUMP_LLVM_IR=1 ");
+        # the pseudo-method calls of objects are compiled as calls of the call site's target
+        assertRegex("qore_rt_dot_eval_pseudo_method_direct_aot", ir);
+        return executable;
+    }
+
+    private results() {
+        string expected = run((qore, "--exec-mode=ast", source));
+        # the results that do not depend on the object's salted hash
+        assertRegex("plain className 1: \"Plain\"", expected);
+        assertRegex("own className 1: \"own\"", expected);
+        assertRegex("socket className 1: \"Socket\"", expected);
+        assertRegex("sub-socket className 1: \"sub-socket-class\"", expected);
+        assertRegex("gate className 1: \"Gate\"", expected);
+        assertRegex("socket hash stable 1: True", expected);
+        assertRegex("socket hash distinct 1: True", expected);
+        assertRegex("sub-socket hash 1: \"sub-socket\"", expected);
+        assertRegex("socket class 1: \"Socket\"", expected);
+        assertRegex("sub-socket class 1: \"sub-socket-class\"", expected);
+        assertRegex("tier mismatches: 0", expected);
+        assertRegex("tier socket mismatches: 0", expected);
+        assertRegex("plain hasCallableMethod 1: False", expected);
+        assertRegex("plain try className 1: \"Plain\"", expected);
+        assertRegex("own try className 1: \"own\"", expected);
+        assertRegex("sub-socket try className 1: \"sub-socket-class\"", expected);
+        assertRegex("plain hasCallableMethod temp 1: False", expected);
+        assertRegex("own hasCallableMethod temp 1: True", expected);
+        assertRegex("own hasCallableMethod 1: True", expected);
+        assertRegex("gate other 1: \"METHOD-DOES-NOT-EXIST: ", expected);
+        assertRegex("plain other 1: \"METHOD-DOES-NOT-EXIST: ", expected);
+        assertRegex("member code: \"member-code\"", expected);
+        assertRegex("member value: \"MemberCode\"", expected);
+        assertRegex("member code again: \"member-code-again\"", expected);
+        assertRegex("deleted: \"OBJECT-ALREADY-DELETED: ", expected);
+        assertRegex("threads: \\[0, 0, 0, 0, 0, 0, 0, 0\\]", expected);
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(expected, run((qore, "--exec-mode=" + mode, source)), mode);
+        }
+        TmpDir dir("qore-object-pseudo-cache-");
+        foreach string level in (("-O0", "-O3")) {
+            string executable = compile(dir, level);
+            foreach string runtime in (("", "QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 ")) {
+                assertEq(expected, run((executable,), runtime), level + " " + runtime);
+            }
+        }
+    }
+
+    #! checks the counts of the calls that found no method of a run of the fixture with PSEUDO_COUNT=1: \a calls for
+    #! the sites in \a sites, 0 for the others
+    private checkCounts(string label, string out, int calls, list<string> sites = AllSites) {
+        foreach string site in (AllSites) {
+            int n = inlist(site, sites) ? calls : 0;
+            assertRegex(sprintf("\ncount %s again: %d\n", site, n), out, label + " " + site);
+        }
+        # a class that defines the method never misses
+        assertRegex("\ncount own again: 0\n", out, label + " own");
+    }
+
+    private counts() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("only the debug library counts the calls that find no method");
+        }
+        TmpDir dir("qore-object-pseudo-count-");
+        string executable = compile(dir, "-O0");
+        # with the cache, a site that has resolved a class calls its pseudo-method without a lookup
+        checkCounts("aot", run((executable,), "PSEUDO_COUNT=1 "), 0);
+        # without it, every call looks the method up and misses
+        checkCounts("aot without cache", run((executable,),
+            "PSEUDO_COUNT=1 QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 "), 100);
+        # the sites of the IR interpreter and of JIT code (qore#8160): those whose pseudo-method the parse resolves,
+        # and those of a receiver of no declared class, which are dispatched by name
+        foreach string mode in (("ir", "jit", "tiered")) {
+            checkCounts(mode, run((qore, "--exec-mode=" + mode, source), "PSEUDO_COUNT=1 "), 0);
+            checkCounts(mode + " without cache", run((qore, "--exec-mode=" + mode, source),
+                "PSEUDO_COUNT=1 QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 "), 100);
+        }
+        # a site that tiers up from the IR tier to native code during its loop: its function is compiled at its 100th
+        # call of 400, and the native code uses the IR instruction's cache, which the IR tier filled
+        foreach string cache in (("", "QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 ")) {
+            hash<ExecModeHarness::ModeRunResult> r = runIntern((qore, "--exec-mode=tiered", source),
+                "PSEUDO_COUNT=1 " + cache, 100);
+            assertEq("", r.stderr, "stderr: " + r.out);
+            string trace = r.trace.join("\n");
+            assertRegex("tierSocketClassName", trace, "tier-up of the site's function: " + cache);
+            assertRegex("\ntier socket mismatches: 0\n", r.stdout, cache);
+            assertRegex(sprintf("\ncount tier socket: %d\n", cache ? 200 : 0), r.stdout, cache);
+            assertRegex("tierClassName", trace, "tier-up of the site's function: " + cache);
+            assertRegex("\ntier mismatches: 0\n", r.stdout, cache);
+            assertRegex(sprintf("\ncount tier: %d\n", cache ? 200 : 0), r.stdout, cache);
+        }
+        # the AST interpreter has no call-site cache
+        checkCounts("ast", run((qore, "--exec-mode=ast", source), "PSEUDO_COUNT=1 "), 100);
+    }
+}

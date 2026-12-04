@@ -8328,6 +8328,10 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         result = QoreValue();
         return true;
     }
+    // the override belongs to the call that the lent object's grant is made for (qore#8154)
+    if (__builtin_expect(ptcch.capabilityMarked(), 0)) {
+        ptcch.refreshCapability();
+    }
     unsigned num_params = sig->numParams();
     // Use the executing variant's class as the runtime class context (not
     // method->getClass()): for a method injected/synthesized into a derived
@@ -12089,12 +12093,21 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
         } else if (name_dispatch_first && method_name) {
             called_external = true;
             if constexpr (GIVEN) {
-                // the callee found takes the arguments given to the call over (issue #5958)
-                res = fromBits(dot_eval_fallback_with_args_consume(base, method_name, nanboxed_args, given.get(), nargs,
-                    xsink, explicit_inst));
+                if (base_type == NT_OBJECT) {
+                    // an object's call uses the site's dispatch cache, which records that its class has no method of
+                    // the name and the pseudo-method that the call reaches (qore#8160)
+                    res = fromBits(qore_rt_dot_eval_object_pseudo_site(direct_inst->object_pseudo_cache, base,
+                        method_name, nanboxed_args, given.get(), nargs, xsink, explicit_inst));
+                } else {
+                    // the callee found takes the arguments given to the call over (issue #5958)
+                    res = fromBits(dot_eval_fallback_with_args_consume(base, method_name, nanboxed_args, given.get(),
+                        nargs, xsink, explicit_inst));
+                }
             } else {
-                res = fromBits(dot_eval_fallback_with_args(base, method_name,
-                    nanboxed_args, nargs, xsink, explicit_inst));
+                // an object's call with the site's dispatch cache (qore#8160), in one call (see
+                // qore_rt_ir_dot_eval_by_name())
+                res = fromBits(qore_rt_ir_dot_eval_by_name(base, method_name, nanboxed_args, nargs, xsink,
+                    explicit_inst, direct_inst->object_pseudo_cache, nullptr));
             }
         } else if (qore_ir_try_common_no_arg_pseudo_fast_path(intrinsic,
                 base, nargs, res)) {
@@ -12144,12 +12157,22 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
         } else if (mname) {
             called_external = true;
             if constexpr (GIVEN) {
-                // the callee found takes the arguments given to the call over (issue #5958)
-                res = fromBits(dot_eval_fallback_with_args_consume(base, mname, nanboxed_args, given.get(), nargs,
-                    xsink, explicit_inst));
+                if (base.getType() == NT_OBJECT
+                        && qore_rt_object_pseudo_name_site(direct_inst->object_pseudo_name, mname)) {
+                    // a call of an object by the name of an <object> pseudo-method uses the site's dispatch cache
+                    // (qore#8160)
+                    res = fromBits(qore_rt_dot_eval_object_pseudo_site(direct_inst->object_pseudo_cache, base, mname,
+                        nanboxed_args, given.get(), nargs, xsink, explicit_inst));
+                } else {
+                    // the callee found takes the arguments given to the call over (issue #5958)
+                    res = fromBits(dot_eval_fallback_with_args_consume(base, mname, nanboxed_args, given.get(), nargs,
+                        xsink, explicit_inst));
+                }
             } else {
-                res = fromBits(dot_eval_fallback_with_args(base, mname,
-                    nanboxed_args, nargs, xsink, explicit_inst));
+                // a call of an object by the name of an <object> pseudo-method with the site's dispatch cache
+                // (qore#8160), in one call (see qore_rt_ir_dot_eval_by_name())
+                res = fromBits(qore_rt_ir_dot_eval_by_name(base, mname, nanboxed_args, nargs, xsink, explicit_inst,
+                    direct_inst->object_pseudo_cache, &direct_inst->object_pseudo_name));
             }
         } else {
             xsink->raiseException("IR-ERROR",
@@ -12225,12 +12248,21 @@ static QORE_IR_INLINE_SITE void irInvokeDotEvalMethodDirect(Given& given,
         } else if (name_dispatch_first && method_name) {
             called_external = true;
             if constexpr (GIVEN) {
-                // the callee found takes the arguments given to the call over (issue #5958)
-                res = fromBits(dot_eval_fallback_with_args_consume(base, method_name, nanboxed_args, given.get(), nargs,
-                    xsink, explicit_inst));
+                if (base_type == NT_OBJECT) {
+                    // an object's call uses the site's dispatch cache, which records that its class has no method of
+                    // the name and the pseudo-method that the call reaches (qore#8160)
+                    res = fromBits(qore_rt_dot_eval_object_pseudo_site(de_invoke_inst->object_pseudo_cache, base,
+                        method_name, nanboxed_args, given.get(), nargs, xsink, explicit_inst));
+                } else {
+                    // the callee found takes the arguments given to the call over (issue #5958)
+                    res = fromBits(dot_eval_fallback_with_args_consume(base, method_name, nanboxed_args, given.get(),
+                        nargs, xsink, explicit_inst));
+                }
             } else {
-                res = fromBits(dot_eval_fallback_with_args(base, method_name,
-                    nanboxed_args, nargs, xsink, explicit_inst));
+                // an object's call with the site's dispatch cache (qore#8160), in one call (see
+                // qore_rt_ir_dot_eval_by_name())
+                res = fromBits(qore_rt_ir_dot_eval_by_name(base, method_name, nanboxed_args, nargs, xsink,
+                    explicit_inst, de_invoke_inst->object_pseudo_cache, nullptr));
             }
         } else if (qore_ir_try_common_no_arg_pseudo_fast_path(intrinsic,
                 base, nargs, res)) {
@@ -12272,12 +12304,22 @@ static QORE_IR_INLINE_SITE void irInvokeDotEvalMethodDirect(Given& given,
         } else if (mname) {
             called_external = true;
             if constexpr (GIVEN) {
-                // the callee found takes the arguments given to the call over (issue #5958)
-                res = fromBits(dot_eval_fallback_with_args_consume(base, mname, nanboxed_args, given.get(), nargs,
-                    xsink, explicit_inst));
+                if (base.getType() == NT_OBJECT
+                        && qore_rt_object_pseudo_name_site(de_invoke_inst->object_pseudo_name, mname)) {
+                    // a call of an object by the name of an <object> pseudo-method uses the site's dispatch cache
+                    // (qore#8160)
+                    res = fromBits(qore_rt_dot_eval_object_pseudo_site(de_invoke_inst->object_pseudo_cache, base, mname,
+                        nanboxed_args, given.get(), nargs, xsink, explicit_inst));
+                } else {
+                    // the callee found takes the arguments given to the call over (issue #5958)
+                    res = fromBits(dot_eval_fallback_with_args_consume(base, mname, nanboxed_args, given.get(), nargs,
+                        xsink, explicit_inst));
+                }
             } else {
-                res = fromBits(dot_eval_fallback_with_args(base, mname,
-                    nanboxed_args, nargs, xsink, explicit_inst));
+                // a call of an object by the name of an <object> pseudo-method with the site's dispatch cache
+                // (qore#8160), in one call (see qore_rt_ir_dot_eval_by_name())
+                res = fromBits(qore_rt_ir_dot_eval_by_name(base, mname, nanboxed_args, nargs, xsink, explicit_inst,
+                    de_invoke_inst->object_pseudo_cache, &de_invoke_inst->object_pseudo_name));
             }
         } else {
             xsink->raiseException("IR-ERROR",

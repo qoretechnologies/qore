@@ -7097,7 +7097,11 @@ public class HttpAsyncSocketIoController {
             "ssl": dispatch_ssl,
         };
 
-        output.info = addPersistentQueueClosures(output.info, dispatch_sock.uniqueHash());
+        # the key of an HTTP/1.1 connection's entry is the unique hash of its socket (see addIdleConnection() and
+        # handleAcceptComplete()), which this request's persistent queue is keyed by too (see
+        # routeRequestToPersistentQueue()): no pseudo-method call per request (qore#8144)
+        @assert(dispatch_uh == dispatch_sock.uniqueHash());
+        output.info = addPersistentQueueClosures(output.info, dispatch_uh);
         hash<HttpConnectionInfo> conn_info = <HttpConnectionInfo>{
             "sock": dispatch_sock,
             "hdr": output.hdr,
@@ -7201,7 +7205,7 @@ public class HttpAsyncSocketIoController {
         try {
             *hash<HttpRequestResultInfo> inline_result = dispatch_target.tryInlineRequest(conn_info);
             if (inline_result) {
-                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx,
+                handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx,
                     inline_result, dispatch_target);
                 handled1 = True;
             }
@@ -7232,7 +7236,7 @@ public class HttpAsyncSocketIoController {
             *hash<HttpRequestResultInfo> prepared_result =
                 dispatch_target.prepareHttpRequest(conn_info);
             if (prepared_result) {
-                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx,
+                handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx,
                     prepared_result, dispatch_target);
                 handled2 = True;
             }
@@ -7280,7 +7284,7 @@ public class HttpAsyncSocketIoController {
                 if (result.persistent_request_end) {
                     persistentRequestReturned(dispatch_target, conn_info, result.persistent_request_end);
                 }
-                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx, result,
+                handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx, result,
                     dispatch_target);
             } catch (hash<ExceptionInfo> ex) {
                 # the connection is closed, then the dispatch ends, unless a drain in this thread ended it; static, so
@@ -7699,7 +7703,7 @@ public class HttpAsyncSocketIoController {
             *hash<HttpRequestResultInfo> prepared_result =
                 dispatch_target.prepareHttpRequest(conn_info);
             if (prepared_result) {
-                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx,
+                handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx,
                     prepared_result, dispatch_target);
                 handled3 = True;
             }
@@ -7741,7 +7745,7 @@ public class HttpAsyncSocketIoController {
                 if (result.persistent_request_end) {
                     persistentRequestReturned(dispatch_target, conn_info, result.persistent_request_end);
                 }
-                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx, result,
+                handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx, result,
                     dispatch_target);
             } catch (hash<ExceptionInfo> ex) {
                 # the connection is closed, then the dispatch ends, unless a drain in this thread ended it; static, so
@@ -7785,11 +7789,13 @@ public class HttpAsyncSocketIoController {
     # @param linfo hash<HttpActiveConnectionInfo> — typed as auto to avoid circular
     #   dependency on HttpActiveConnectionInfo (defined in this module); callers always
     #   pass cinfo which is hash<HttpActiveConnectionInfo>
-    private handleRequestResult(Socket sock, auto linfo, hash<auto> cx,
+    private handleRequestResult(Socket sock, string uh, auto linfo, hash<auto> cx,
             hash<HttpRequestResultInfo> result, HttpAsyncTarget target) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        string uh = sock.uniqueHash();
+        # the caller gives the key of the connection's entry, the unique hash of its socket, which it holds
+        # already: no pseudo-method call per request (qore#8144)
+        @assert(uh == sock.uniqueHash());
         # a draining server closes the connection after the response instead of waiting for another request on it, and
         # says so in the response if it sends it (RFC 9112 section 9.6): the response of a request dispatched before
         # the drain started was made for a persistent connection.  Only a result that returns the connection to the
@@ -7844,7 +7850,7 @@ public class HttpAsyncSocketIoController {
                 (connections{uh} @= (draining ? withDrainToken(uh, new_entry4) : new_entry4));
             }
             if (deferRequestResult(uh, response_delay, sub () {
-                    handleRequestResult(sock, linfo, cx, result, target);
+                    handleRequestResult(sock, uh, linfo, cx, result, target);
                 })) {
                 return;
             }
