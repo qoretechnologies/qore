@@ -748,6 +748,47 @@ DLLLOCAL void inc_container_obj(const AbstractQoreNode* n, int dt);
 
 DLLLOCAL AbstractQoreNode* missing_openssl_feature(const char* f, ExceptionSink* xsink);
 
+//! Returns the sum of two integers
+/** Integer arithmetic wraps (64-bit two's complement), as in native code: the sum is computed as unsigned, where an
+    overflow is defined, instead of as signed, where C++ leaves it undefined (qore#8330)
+*/
+static inline int64 qore_int_add(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) + static_cast<uint64_t>(r));
+}
+
+//! Returns the difference of two integers; integer arithmetic wraps (see qore_int_add())
+static inline int64 qore_int_sub(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) - static_cast<uint64_t>(r));
+}
+
+//! Returns the product of two integers; integer arithmetic wraps (see qore_int_add())
+static inline int64 qore_int_mul(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) * static_cast<uint64_t>(r));
+}
+
+//! Returns the negation of an integer; integer arithmetic wraps: the negation of the smallest integer is itself
+static inline int64 qore_int_neg(int64 i) {
+    return static_cast<int64>(0 - static_cast<uint64_t>(i));
+}
+
+//! Returns the absolute value of an integer; integer arithmetic wraps: that of the smallest integer is itself
+static inline int64 qore_int_abs(int64 i) {
+    return i < 0 ? qore_int_neg(i) : i;
+}
+
+//! Returns an integer shifted left
+/** A shift uses the low six bits of its count, as in native code (the count modulo 64, also for a negative count):
+    C++ leaves a shift by a count that is negative or not less than 64 undefined (qore#8330)
+*/
+static inline int64 qore_int_shl(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) << (static_cast<uint64_t>(r) & 63));
+}
+
+//! Returns an integer shifted right arithmetically (the sign is kept); the count is used as by qore_int_shl()
+static inline int64 qore_int_shr(int64 l, int64 r) {
+    return l >> (static_cast<uint64_t>(r) & 63);
+}
+
 //! Returns the quotient of an integer division by a divisor that is not zero
 /** Integer arithmetic wraps: the quotient of the smallest integer and -1 is the smallest integer, where the CPU's
     division instruction traps (SIGFPE)
@@ -1487,6 +1528,21 @@ DLLLOCAL bool node_has_effect(const AbstractQoreNode* n);
 
 DLLLOCAL QoreString* q_fix_decimal(QoreString* str, size_t offset);
 DLLLOCAL QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset);
+
+//! concatenates the string representation of a float to the given string
+/** The value is written with \c "%.9g", a NaN as \c "nan" or \c "-nan" by its sign bit: the C library of macOS writes
+    a negative NaN without its sign, so the C library's output for a NaN would differ by platform.  As with
+    q_fix_decimal(), \c ".0" is concatenated to a value without a decimal point or an exponent.
+
+    @param str the string to concatenate the value to
+    @param f the value to render
+
+    @return \a str
+*/
+DLLLOCAL QoreString& q_concat_float(QoreString& str, double f);
+
+//! returns a new string with the string representation of a float as written by q_concat_float()
+DLLLOCAL QoreStringNode* q_float_to_string_node(double f);
 
 //! returns true if the given format offset selects one of the YAML output formats (\c "%y" and \c "%Y")
 static inline bool q_yaml_format(int foff) {
@@ -3026,6 +3082,10 @@ DLLLOCAL std::string q_mask_url_password(const std::string& url);
 DLLLOCAL extern QoreString YamlNullString;
 
 DLLLOCAL extern bool q_disable_gc;
+
+//! Returns the value of an option of the library for this process: an option that also depends on how the library
+//! was initialized (garbage collection, signal handling) is false when it is disabled (qore#8357)
+DLLLOCAL bool qore_option_runtime_value(const qore_option_s& o);
 
 DLLLOCAL QoreValue qore_parse_get_define_value(const QoreProgramLocation* loc, const char* str, QoreString& arg,
     bool& ok);

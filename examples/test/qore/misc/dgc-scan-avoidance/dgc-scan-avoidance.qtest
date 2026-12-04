@@ -465,15 +465,24 @@ class DgcScanAvoidanceTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! the collection checks in this program; its execution mode depends on how the test is run, so the scan
     #! counters are only compared by the workers, which set it
     testInProgram() {
+        requireGc();
         hash<string, int> results = DgcScanAvoidanceChecks::get_results();
         checkExpected("in-program", ExpectedCycleResults, results{keys ExpectedCycleResults});
     }
 
     #! several threads write one set held only by a list: nothing is collected while it is held, all of it after
     testConcurrentWrites() {
+        requireGc();
         hash<string, int> rv = DgcScanAvoidanceChecks::concurrent_writes(Threads);
         assertEq(0, rv."held-dtors", "no object collected while the set is held");
         assertEq(2 + Threads, rv."dtors", "every object of the set collected once it is released");
@@ -482,6 +491,7 @@ class DgcScanAvoidanceTest inherits QUnit::Test {
 
     #! several threads add members to a set through a Queue in it while the others release their references to it
     testConcurrentMarks() {
+        requireGc();
         hash<string, int> rv = DgcScanAvoidanceChecks::concurrent_marks(Threads);
         assertEq(0, rv."held-dtors", "no object collected while the set is held");
         assertEq(2 + Threads * DgcScanAvoidanceChecks::Writes, rv."dtors",
@@ -490,6 +500,7 @@ class DgcScanAvoidanceTest inherits QUnit::Test {
 
     #! several threads write inside a set that a local variable of the frame holds
     testConcurrentPinned() {
+        requireGc();
         hash<string, int> rv = DgcScanAvoidanceChecks::concurrent_pinned(Threads);
         assertEq(0, rv."held-dtors", "no object collected while the set is held");
         assertEq(2, rv."dtors", "every object of the set collected once it is released");

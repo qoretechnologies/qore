@@ -41,7 +41,7 @@ public class EasyPostCreateParcelRequestDataType inherits HashDataType {
                 "example_value": 14.4,
             },
             "predefined_package": {
-                "display_name": "Predefined Package",
+                "display_name": "Predefined package",
                 "short_desc": "Carrier-defined package code",
                 "desc": "Carrier-specific predefined package identifier",
                 "type": SoftStringOrNothingType,

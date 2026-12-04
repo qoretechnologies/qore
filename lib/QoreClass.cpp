@@ -2079,6 +2079,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         constlist(old.constlist, 0, this),    // committed constants
         member_write_gate(old.member_write_gate),
         member_write_gate_classid(old.member_write_gate_classid),
+        variant_callable_check(old.variant_callable_check.load(std::memory_order_acquire)),
         has_member_accessors(old.has_member_accessors),
         serializer(old.serializer),
         deserializer(old.deserializer),
@@ -3633,8 +3634,9 @@ int qore_class_private::enterSourceProgramForInitSlow(QoreDeclaringProgramHelper
             if (current_pgm && released == current_pgm->getProgramId()) {
                 return 0;
             }
-        } else if (ns || !ns_deleted) {
-            // a class without a source Program, such as a builtin class
+        } else if (!ns_deleted.load(std::memory_order_acquire)) {
+            // a class without a source Program, such as a builtin class (the namespace pointer is cleared only with
+            // ns_deleted set, which is read instead of it, as the thread that clears it runs meanwhile)
             return 0;
         }
     }
@@ -7242,6 +7244,10 @@ int qore_class_private::checkExternalMemberCode(const qore_class_private& code_c
     return code_cls.domain ? qore_check_builtin_member_code_domain(code_cls.domain, *code_cls.cls, mem, xsink) : 0;
 }
 
+void QoreClass::setVariantCallableCheck(q_external_variant_callable_t f) {
+    priv->variant_callable_check.store(f, std::memory_order_release);
+}
+
 QoreValue qore_class_private::evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
         QoreMemberWriteOp operation, ExceptionSink* xsink) const {
     assert(member_write_gate);
@@ -10293,7 +10299,8 @@ int qore_class_private::runtimeCheckObjectCallOwner(const char* nme, ExceptionSi
         if (current_pgm && released == current_pgm->getProgramId()) {
             return 0;
         }
-    } else if (ns || !ns_deleted) {
+    } else if (!ns_deleted.load(std::memory_order_acquire)) {
+        // the namespace pointer is cleared only with ns_deleted set (see namespaceDeleted())
         return 0;
     }
     raiseDeletedOwnerMethodCall(nme, xsink);
@@ -10341,7 +10348,7 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         // a source Program being deleted (see QoreSourceProgramHolder::sourceDeleted()) cannot run the method either
         if (entry.source_pgm_holder.sourceDeleted()
                 || (released ? (!current_pgm || released != current_pgm->getProgramId())
-                    : (!source_pgm && !ns && ns_deleted))) {
+                    : (!source_pgm && ns_deleted.load(std::memory_order_acquire)))) {
             // the error is raised before the entry is released, as the source Program reference released with it
             // can be the last one (qore#8207)
             raiseDeletedOwnerMethodCall(nme, xsink);
@@ -16820,6 +16827,27 @@ QoreValue StaticMethodFunction::evalMethodTmpArgsNamed(ExceptionSink* xsink, Run
 
 const qore_class_private* MethodVariantBase::getClassPriv() const {
     return qore_class_private::get(*(qmethod->getClass()));
+}
+
+//! calls the check that the class registered with QoreClass::setVariantCallableCheck(), if any (qore#8285)
+static bool qore_external_variant_callable_now(const QoreMethod* qmethod, const void* ptr) {
+    assert(qmethod);
+    const QoreClass* qc = qmethod->getClass();
+    q_external_variant_callable_t f
+        = qore_class_private::get(*qc)->variant_callable_check.load(std::memory_order_acquire);
+    return !f || f(*qc, ptr);
+}
+
+bool BuiltinExternalNormalMethodValueVariant::isCallableNow() const {
+    return qore_external_variant_callable_now(qmethod, ptr);
+}
+
+bool BuiltinExternalStaticMethodValueVariant::isCallableNow() const {
+    return qore_external_variant_callable_now(qmethod, ptr);
+}
+
+bool BuiltinExternalConstructorValueVariant::isCallableNow() const {
+    return qore_external_variant_callable_now(qmethod, ptr);
 }
 
 const char* MethodVariantBase::getAbstractSignature() {

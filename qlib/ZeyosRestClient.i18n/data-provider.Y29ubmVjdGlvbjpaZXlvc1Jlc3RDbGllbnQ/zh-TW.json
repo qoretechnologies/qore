@@ -8,7 +8,7 @@
           "message": "使用 REST API 連線至 ZeyOS 實例"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ZeyOS Connection",
+          "source": "ZeyOS connection",
           "message": "ZeyOS 連線"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.desc": {

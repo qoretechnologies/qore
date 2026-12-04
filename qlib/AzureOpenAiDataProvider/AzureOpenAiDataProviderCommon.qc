@@ -110,7 +110,7 @@ public class AzureOpenAiDataProviderCommon inherits DataProvider::AbstractDataPr
                     "`https://cognitiveservices.azure.com/.default`.",
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "Pre-built RestClientIo to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {

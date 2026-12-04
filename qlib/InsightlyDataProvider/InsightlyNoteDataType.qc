@@ -32,12 +32,12 @@ public class InsightlyNoteDataType inherits HashDataType {
                 "allowed_values": LinkSubjectTypeAllowedValues,
             },
             "OWNER_USER_ID": {
-                "type": SoftIntOrNothingType, "display_name": "Owner User ID",
+                "type": SoftIntOrNothingType, "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this note",
             },
             "VISIBLE_TO": {
-                "type": SoftStringOrNothingType, "display_name": "Visible To",
+                "type": SoftStringOrNothingType, "display_name": "Visible to",
                 "short_desc": "Visibility setting",
                 "desc": "Who can see this note",
                 "allowed_values": VisibleToAllowedValues,
@@ -50,7 +50,7 @@ public class InsightlyNoteDataType inherits HashDataType {
                 "desc": "A list of links to related objects",
             },
             "DATE_CREATED_UTC": {
-                "type": SoftDateOrNothingType, "display_name": "Date Created",
+                "type": SoftDateOrNothingType, "display_name": "Date created",
                 "short_desc": "Creation timestamp (UTC)",
                 "desc": "The UTC timestamp when the note was created",
             },
@@ -68,7 +68,7 @@ public class InsightlyCreateNoteRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "PARENT_TYPE": {
-                "type": SoftStringType, "display_name": "Parent Type",
+                "type": SoftStringType, "display_name": "Parent type",
                 "required": True, "short_desc": "Parent record type",
                 "desc": "The type of record this note will be attached to. Insightly v3.1 "
                     "requires notes to be created under a parent record.",
@@ -98,13 +98,13 @@ public class InsightlyCreateNoteRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "OWNER_USER_ID": {
-                "type": SoftIntOrNothingType, "display_name": "Owner User ID",
+                "type": SoftIntOrNothingType, "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this note",
                 "ref_data": "users",
             },
             "VISIBLE_TO": {
-                "type": SoftStringOrNothingType, "display_name": "Visible To",
+                "type": SoftStringOrNothingType, "display_name": "Visible to",
                 "short_desc": "Visibility setting",
                 "desc": "Who can see this note",
                 "allowed_values": VisibleToAllowedValues,

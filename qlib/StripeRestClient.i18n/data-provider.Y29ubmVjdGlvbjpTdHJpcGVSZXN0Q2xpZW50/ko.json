@@ -8,7 +8,7 @@
           "message": "결제, 청구 및 연결된 계정을 위한 [Stripe](https://stripe.com) REST API에 연결합니다.\n\nStripe는 고객, 청구, 송금, 구독, 환불 및 지급과 같은 개체를 처리하므로, 카드 데이터를 직접 다루지 않고도 고객에게 청구하거나, 송금을 정산하거나, 연결된 계정을 등록할 수 있습니다.\n\n**인증**은 Bearer 토큰이며, 다음 중 하나입니다:\n- 통합 애플리케이션이 자신의 계정으로 작동할 때, Stripe 대시보드에서 가져온 비밀 또는 제한된 키로, `api_key`으로 설정됩니다.\n- 플랫폼이 권한을 부여한 계정을 대신하여 작동할 때, Stripe Connect의 OAuth2 흐름에서 가져온 액세스 토큰입니다.\n\n**제한된 키**는 통합 애플리케이션이 실제로 필요한 리소스에만 제한할 수 있으며, 프로덕션 환경에서 더 좋은 선택입니다. 비밀 키는 계정에 대한 전체 접근 권한을 부여합니다.\n\n**레이트 제한**은 라이브 모드에서 초당 100건의 읽기 및 100건의 쓰기 요청, 테스트 모드에서 각각 25건입니다. 제한을 초과하면 HTTP 429를 반환합니다.\n\nStripe는 Stripe, Inc.의 상표입니다."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Stripe REST Connection",
+          "source": "Stripe REST connection",
           "message": "Stripe REST 연결"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {

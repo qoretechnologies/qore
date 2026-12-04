@@ -412,7 +412,7 @@
           "message": "Príznaky, ktoré sa majú nastaviť na uloženej správe (napr.: `\\Seen`)"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.display_name": {
-          "source": "Internal Date",
+          "source": "Internal date",
           "message": "Interný dátum"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Kritériá vyhľadávania IMAP, ktoré určujú, ktoré nové správy sa ohlásia.\n\nPorovnávanie prebieha na serveri, takže správy, ktoré nevyhovujú, sa nikdy neprenášajú; napríklad `UNSEEN FROM \"orders@example.com\"` reaguje iba na neprečítanú poštu od jedného odosielateľa"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Kritériá vyhľadávania IMAP, ktoré určujú, ktoré nové správy sa ohlásia.\n\nPorovnávanie prebieha na serveri, takže správy, ktoré nevyhovujú, sa nikdy neprenášajú; napríklad `UNSEEN FROM \"orders@example.com\"` reaguje iba na neprečítanú poštu od jedného odosielateľa"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

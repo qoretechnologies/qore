@@ -41,7 +41,7 @@ public class SGLangDataProviderCommon inherits DataProvider::AbstractDataProvide
         #! Constructor options
         const ConstructorOptions = {
             "model": <DataProviderOptionInfo>{
-                "display_name": "Model Name",
+                "display_name": "Model name",
                 "short_desc": "Name of the model served by the target SGLang instance",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The model served by the target SGLang instance.  SGLang serves exactly "
@@ -66,7 +66,7 @@ public class SGLangDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "default_value": DefaultSGLangUrl,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {
@@ -75,7 +75,7 @@ public class SGLangDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "desc": "The REST client object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "The options to use when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,

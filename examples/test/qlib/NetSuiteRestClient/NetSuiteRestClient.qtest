@@ -64,6 +64,8 @@ public class Main inherits QUnit::Test {
 
     connectionTest() {
         checkModule();
+        assertEq("Oracle NetSuite REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("netsuite").display_name);
         hash<auto> fake_opts = {
             "oauth2_client_id": "x",
             "oauth2_client_secret": "x",

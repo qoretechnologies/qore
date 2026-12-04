@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "DeepSeek REST Connection",
-          "message": "DeepSeek REST Connection"
+          "source": "DeepSeek REST connection",
+          "message": "DeepSeek REST connection"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the DeepSeek REST API",

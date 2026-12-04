@@ -26,12 +26,12 @@ public class InsightlyCalendarEventDataType inherits HashDataType {
                 "desc": "Detailed description of the calendar event",
             },
             "START_DATE_UTC": {
-                "type": SoftDateOrNothingType, "display_name": "Start Date",
+                "type": SoftDateOrNothingType, "display_name": "Start date",
                 "short_desc": "Event start date/time (UTC)",
                 "desc": "The UTC start date and time of the event",
             },
             "END_DATE_UTC": {
-                "type": SoftDateOrNothingType, "display_name": "End Date",
+                "type": SoftDateOrNothingType, "display_name": "End date",
                 "short_desc": "Event end date/time (UTC)",
                 "desc": "The UTC end date and time of the event",
             },
@@ -56,7 +56,7 @@ public class InsightlyCalendarEventDataType inherits HashDataType {
                 "desc": "If `True`, the reminder has been sent. Read-only",
             },
             "OWNER_USER_ID": {
-                "type": SoftIntOrNothingType, "display_name": "Owner User ID",
+                "type": SoftIntOrNothingType, "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this event",
             },
@@ -68,7 +68,7 @@ public class InsightlyCalendarEventDataType inherits HashDataType {
                 "desc": "A list of links to related objects",
             },
             "DATE_CREATED_UTC": {
-                "type": SoftDateOrNothingType, "display_name": "Date Created",
+                "type": SoftDateOrNothingType, "display_name": "Date created",
                 "short_desc": "Creation timestamp (UTC)",
                 "desc": "The UTC timestamp when the event was created",
             },
@@ -104,13 +104,13 @@ public class InsightlyCreateCalendarEventRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "START_DATE_UTC": {
-                "type": SoftDateType, "display_name": "Start Date",
+                "type": SoftDateType, "display_name": "Start date",
                 "required": True,
                 "short_desc": "Event start date/time (UTC)",
                 "desc": "The UTC start date and time of the event (required)",
             },
             "END_DATE_UTC": {
-                "type": SoftDateType, "display_name": "End Date",
+                "type": SoftDateType, "display_name": "End date",
                 "required": True,
                 "short_desc": "Event end date/time (UTC)",
                 "desc": "The UTC end date and time of the event (required)",
@@ -131,7 +131,7 @@ public class InsightlyCreateCalendarEventRequestDataType inherits HashDataType {
                 "desc": "The UTC timestamp for the event reminder",
             },
             "OWNER_USER_ID": {
-                "type": SoftIntOrNothingType, "display_name": "Owner User ID",
+                "type": SoftIntOrNothingType, "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this event",
                 "ref_data": "users",

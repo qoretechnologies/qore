@@ -84,7 +84,7 @@
           "message": "Descripción opcional legible del campo"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.bmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Nombre del campo"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.bmFtZQ.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Una semilla entera para el generador de números aleatorios; cuando se proporciona, la misma semilla siempre producirá la misma secuencia de registros, lo que permite obtener datos de prueba reproducibles; solo tiene efecto con la estrategia `random`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.YmFzZV9kYXRl.display_name": {
-          "source": "Base Date",
+          "source": "Base date",
           "message": "Fecha base"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.YmFzZV9kYXRl.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Una semilla entera para el generador de números aleatorios para obtener resultados reproducibles; solo tiene efecto con la estrategia `random`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.YmFzZV9kYXRl.display_name": {
-          "source": "Base Date",
+          "source": "Base date",
           "message": "Fecha base"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.YmFzZV9kYXRl.short_desc": {

@@ -175,7 +175,7 @@ public class KlaviyoManifest {
         #! The page size argument, which Klaviyo spells with a JSON:API bracket
         const PageSizeOverlay = <RestSchemaFieldOverlayInfo>{
             "name": "pageSize",
-            "display_name": "Page Size",
+            "display_name": "Page size",
             "short_desc": "How many records to return in one page",
             "desc": "How many records to return in one page.\n\nKlaviyo caps this per endpoint and rejects "
                 "a larger value rather than clamping it; the maximum is in the argument's own description.",
@@ -251,15 +251,15 @@ public class KlaviyoManifest {
                 },
                 "country": <RestSchemaFieldOverlayInfo>{"display_name": "Country"},
                 "zip": <RestSchemaFieldOverlayInfo>{
-                    "display_name": "Postal Code",
+                    "display_name": "Postal code",
                     "short_desc": "The postal or ZIP code",
                 },
-                "address1": <RestSchemaFieldOverlayInfo>{"display_name": "Address Line 1"},
-                "address2": <RestSchemaFieldOverlayInfo>{"display_name": "Address Line 2"},
+                "address1": <RestSchemaFieldOverlayInfo>{"display_name": "Address line 1"},
+                "address2": <RestSchemaFieldOverlayInfo>{"display_name": "Address line 2"},
                 "latitude": <RestSchemaFieldOverlayInfo>{"display_name": "Latitude"},
                 "longitude": <RestSchemaFieldOverlayInfo>{"display_name": "Longitude"},
                 "timezone": <RestSchemaFieldOverlayInfo>{
-                    "display_name": "Time Zone",
+                    "display_name": "Time zone",
                     "short_desc": "The IANA time zone name",
                 },
                 "ip": <RestSchemaFieldOverlayInfo>{
@@ -282,7 +282,7 @@ public class KlaviyoManifest {
             },
             "phone_number": <RestSchemaFieldOverlayInfo>{
                 "name": "phoneNumber",
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The profile's phone number in E.164 format",
                 "desc": "The profile's phone number in E.164 format, ex: `+15005550006`.\n\nKlaviyo "
                     "rejects a number in any other format.",
@@ -290,12 +290,12 @@ public class KlaviyoManifest {
             },
             "first_name": <RestSchemaFieldOverlayInfo>{
                 "name": "firstName",
-                "display_name": "First Name",
+                "display_name": "First name",
                 "preselected": True,
             },
             "last_name": <RestSchemaFieldOverlayInfo>{
                 "name": "lastName",
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "preselected": True,
             },
             "external_id": <RestSchemaFieldOverlayInfo>{

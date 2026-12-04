@@ -8,7 +8,7 @@
           "message": "이메일을 수신하기 위한 POP3 서버에 대한 연결"
         },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.display_name": {
-          "source": "POP3 Connection",
+          "source": "POP3 connection",
           "message": "POP3 연결"
         },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

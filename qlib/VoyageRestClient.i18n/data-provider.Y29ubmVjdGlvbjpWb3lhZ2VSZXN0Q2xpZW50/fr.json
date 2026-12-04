@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST Voyage AI pour les embeddings texte et le reranking.\n\nNécessite une clé API (définie comme `apikey`) provenant du [Tableau de bord Voyage AI](https://dash.voyageai.com/). La connexion utilise le schéma d’URL `voyage://`.\n\nLes modèles utilisés lorsque cette connexion est sélectionnée pour les embeddings et le reranking sont définis indépendamment avec les options `embedding-model` et `rerank-model`"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
+          "source": "Voyage AI REST connection",
           "message": "Connexion REST Voyage AI"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {

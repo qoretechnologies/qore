@@ -8,7 +8,7 @@
           "message": "連接到 [Paddle](https://www.paddle.com) 的 REST API，用於計費、訂閱和付款。\n\nPaddle 是一名 **交易商**：它代表您銷售軟體，處理付款處理、銷售稅和發票，並支付剩餘款項。整合功能支援目錄產品與價格、客戶、交易、訂閱和報表。\n\n**驗證** 使用作為承載令牌的 API 金鑰；無需 OAuth2 流程。金鑰可在 Paddle 控制台的 **Paddle > 開發者工具 > 驗證** 中建立，並授予明確的權限，因此可精確地根據整合需求進行範圍設定。\n\n**沙盒與生產環境分開**，資料與金鑰皆不同。請將 `instance_type` 設為與金鑰相符。\n\nPaddle 是 Paddle.com Market Ltd. 的商標。"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Paddle REST Connection",
+          "source": "Paddle REST connection",
           "message": "Paddle REST 連接"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.allowed_values.c3RyaW5nOmFwaQ.desc": {

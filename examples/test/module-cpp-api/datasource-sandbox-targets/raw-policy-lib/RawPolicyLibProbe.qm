@@ -1,0 +1,54 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# library code for datasource-raw-policy-paths.qtest (qore#8320): it creates and opens datasources and pools of the
+# "dbitargetprobe" test driver for the code that calls it, so that the test sees whether library code acts for a
+# caller restricted with PO_NO_DATABASE
+
+%modern
+
+module RawPolicyLibProbe {
+    version = "1.0";
+    desc = "library code that opens datasources for the raw datasource policy tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace RawPolicyLibProbe {
+    #! the configuration of the datasources that it creates
+    public const DsConfig = {"type": "dbitargetprobe", "user": "u", "pass": "p", "db": "db", "host": "127.0.0.1"};
+
+    #! creates and opens a datasource; returns "ok" or the error
+    public string sub lib_open() {
+        try {
+            Datasource ds(DsConfig);
+            ds.open();
+            on_exit ds.close();
+            ds.select("checked");
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! creates and uses a pool; returns "ok" or the error
+    public string sub lib_pool() {
+        try {
+            DatasourcePool pool(DsConfig + {"options": {"min": 1, "max": 1}});
+            on_exit delete pool;
+            pool.select("checked");
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! the set-time answer and the open-time outcome for the calling code
+    public hash<auto> sub lib_probe() {
+        return {
+            "allowed": SandboxManager::isRawDatasourceCreationAllowed(),
+            "open": lib_open(),
+        };
+    }
+}

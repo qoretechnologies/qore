@@ -51,22 +51,22 @@ public class BigCommerceCartDataType inherits HashDataType {
                 "desc": "Currency object with code and name",
             },
             "created_time": {
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "type": SoftDateOrNothingType,
                 "desc": "Date/time the cart was created",
             },
             "updated_time": {
-                "display_name": "Updated Time",
+                "display_name": "Updated time",
                 "type": SoftDateOrNothingType,
                 "desc": "Date/time the cart was last updated",
             },
             "base_amount": {
-                "display_name": "Base Amount",
+                "display_name": "Base amount",
                 "type": SoftFloatOrNothingType,
                 "desc": "Base amount of the cart before discounts",
             },
             "discount_amount": {
-                "display_name": "Discount Amount",
+                "display_name": "Discount amount",
                 "type": SoftFloatOrNothingType,
                 "desc": "Total discount amount applied",
             },
@@ -76,7 +76,7 @@ public class BigCommerceCartDataType inherits HashDataType {
                 "desc": "Total cart amount after discounts",
             },
             "line_items": {
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "type": AutoHashOrNothingType,
                 "desc": "Line items in the cart, grouped by type",
             },

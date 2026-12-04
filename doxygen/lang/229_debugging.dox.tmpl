@@ -333,6 +333,10 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
     |\c connection, \c headers, \c proxy, \c timeout, \c connTimeout, \c respTimeout, \c maxRedir|attach|the connection to the debug server; a token of the server is given in \c headers as <tt>[{"name": "Authorization", "value": "Bearer &lt;token&gt;"}]</tt>
     |\c logFilename, \c appendToLog, \c verbosity, \c fullException|both|the log of the adapter and the exception information that it gives
 
+    For an attached program, \c qdbg-vsc-adapter waits 1500 milliseconds for each answer of the debug server by
+    default; its \c -w (\c --resp-timeout) option sets the time, and a negative value waits until the answer arrives.
+    The end of the connection ends a wait at once, with an error, also without a time limit.
+
     The exception breakpoints of the adapter stop at user, system or uncaught exceptions, and with the
     "Exceptions by code" filter at the exceptions with the codes of its condition, as in
     <tt>FILE-OPEN-ERROR, SOCKET-CONNECT-ERROR</tt>.
@@ -471,7 +475,9 @@ claude mcp add --transport http qore-debug http://127.0.0.1:8100/mcp
     declared but not assigned is marked as such.  A stop is given with its reason, such as \c breakpoint, \c step or
     \c exception; a small list, hash or object is given with its whole value, and a string as it is; the messages of
     logpoints are reported apart from the output of the program; and the end of a program reports the end of each of
-    its threads.  A tool rejects an argument that it does not have, so that a misspelled option is not ignored.
+    its threads.  A tool rejects an argument that it does not have, so that a misspelled option is not ignored.  An
+    attached session waits 15 seconds for each answer of the debug server, and the end of the connection ends a wait
+    at once, with an error.
 
     The tools can run code with the permissions of the server: a launched script, and expressions with the code of
     the debugged programs.  With \c -k, or the \c QDBG_MCP_TOKEN environment variable, the server requires a token,
@@ -504,6 +510,10 @@ qdbg-remote -H "Authorization=Bearer s3cret" myhost:8001
 qdbg-remote -v localhost:8001
 qdbg-remote localhost:8001 < commands.txt
     @endcode
+
+    \c qdbg-remote waits 1500 milliseconds for each answer of the debug server by default; \c -w (\c --resp-timeout)
+    sets the time, and a negative value, as in <tt>qdbg-remote -w -1 localhost:8001</tt>, waits until the answer
+    arrives.  The end of the connection ends a wait at once, with an error, also without a time limit.
 
     When the last client of a debug server disconnects, the stopped threads continue, and without a client a thread
     stops only at the start of a program, where the server holds it until a client connects.

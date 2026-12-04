@@ -30,7 +30,7 @@ public class BigCommerceCreateCustomerRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "first_name": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Customer first name",
                 "type": StringType,
                 "desc": "The customer's first name",
@@ -38,7 +38,7 @@ public class BigCommerceCreateCustomerRequestDataType inherits HashDataType {
                 "example_value": "John",
             },
             "last_name": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Customer last name",
                 "type": StringType,
                 "desc": "The customer's last name",
@@ -72,7 +72,7 @@ public class BigCommerceCreateCustomerRequestDataType inherits HashDataType {
                 "desc": "Admin notes about the customer",
             },
             "customer_group_id": {
-                "display_name": "Customer Group ID",
+                "display_name": "Customer group ID",
                 "short_desc": "Customer group ID",
                 "type": IntOrNothingType,
                 "desc": "ID of the customer group to assign",

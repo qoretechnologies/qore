@@ -61,7 +61,7 @@ public class ChargebeeUpdateSubscriptionRequestDataType inherits HashDataType {
             },
             "po_number": {
                 "type": StringOrNothingType,
-                "display_name": "PO Number",
+                "display_name": "PO number",
                 "short_desc": "Purchase order number",
                 "desc": "The purchase order number for this subscription",
             },

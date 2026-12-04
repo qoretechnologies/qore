@@ -768,6 +768,13 @@ public:
 
     //! frees the members of a hash that has no other reference and that no code can reach (an object's members when
     //! the object is released)
+    /** always inlined, as freeMembers(): its callers release every deleted object's members (qore_object_private::
+        cleanup() and QoreInternalDataSet::releaseIntern()), and GCC called it out of line once it had two callers in
+        two functions, which cost the deletion of every object 19 instructions (bench-internal.q:po, qore#6929)
+    */
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((always_inline))
+#endif
     DLLLOCAL static void clear(QoreHashNode& h, ExceptionSink* xsink, bool reverse = false) {
         assert(h.is_unique());
         h.priv->freeMembers(xsink, reverse);

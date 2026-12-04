@@ -232,7 +232,7 @@
           "message": "ID de contexto opcional por el cual filtrar las tareas"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Tamaño de página"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVNpemU.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Tamaño de página opcional para paginación basada en cursor"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token de página"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVRva2Vu.short_desc": {

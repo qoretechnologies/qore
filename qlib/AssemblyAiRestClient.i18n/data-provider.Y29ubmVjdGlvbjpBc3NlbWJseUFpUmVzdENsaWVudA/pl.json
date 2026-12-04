@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API przetwarzania mowy [AssemblyAI](https://www.assemblyai.com).\n\nAssemblyAI oferuje transkrypcję nagranych i czasu rzeczywistego, krótką transkrypcję głosową, modele językowe, agenty głosowe oraz analizę mowy (podsumowanie, sentyment, wykrywanie istot, bezpieczeństwo treści, wykrywanie tematów).\n\nWymaga klucza API do uwierzytelniania w nagłówku `Authorization` (zauważ: AssemblyAI wysyła klucz bez prefiksu `Bearer` / `Token`). Pobierz swój klucz API na [pulpicie AssemblyAI](https://www.assemblyai.com/app)."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AssemblyAI REST Connection",
+          "source": "AssemblyAI REST connection",
           "message": "Połączenie REST AssemblyAI"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.desc": {

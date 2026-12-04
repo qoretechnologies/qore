@@ -76,7 +76,7 @@
           "message": "Un entero que especifica la antigüedad mínima del archivo en segundos antes de que se sondee; esto está diseñado para solucionar operaciones de transferencia de archivos no atómicas.\n\nSi esta opción es necesaria, establézcala en un valor mayor que el tiempo máximo que debería tardar en transferirse un archivo"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervalo de sondeo"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Ordenar descendentemente; si no se indica, se asume una ordenación ascendente si se proporciona un `sort_type`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.display_name": {
-          "source": "Sort Type",
+          "source": "Sort type",
           "message": "Tipo de ordenación"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.short_desc": {

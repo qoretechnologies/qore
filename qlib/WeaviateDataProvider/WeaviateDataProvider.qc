@@ -34,14 +34,14 @@ public class WeaviateDataProviderCommon inherits DataProvider::AbstractDataProvi
                 "default_value": "http://localhost:8080",
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Optional Bearer token",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional API key (Weaviate Cloud Services / proxied).",
                 "sensitive": True,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {

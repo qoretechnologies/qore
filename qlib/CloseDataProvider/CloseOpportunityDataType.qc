@@ -62,7 +62,7 @@ public class CloseOpportunityDataType inherits HashDataType {
             },
             "status_type": {
                 "type": StringOrNothingType,
-                "display_name": "Status Type",
+                "display_name": "Status type",
                 "short_desc": "The opportunity status type",
                 "desc": "The type of the opportunity status: `active`, `won`, or `lost`",
                 "allowed_values": (
@@ -157,7 +157,7 @@ public class CloseOpportunityDataType inherits HashDataType {
             },
             "user_name": {
                 "type": StringOrNothingType,
-                "display_name": "User Name",
+                "display_name": "User name",
                 "short_desc": "The assigned user name",
                 "desc": "The display name of the user assigned to this opportunity",
             },
@@ -175,13 +175,13 @@ public class CloseOpportunityDataType inherits HashDataType {
             },
             "date_created": {
                 "type": StringOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "When the opportunity was created",
                 "desc": "The timestamp when the opportunity was created (ISO 8601 format)",
             },
             "date_updated": {
                 "type": StringOrNothingType,
-                "display_name": "Date Updated",
+                "display_name": "Date updated",
                 "short_desc": "When the opportunity was last updated",
                 "desc": "The timestamp when the opportunity was last updated (ISO 8601 format)",
             },
@@ -193,13 +193,13 @@ public class CloseOpportunityDataType inherits HashDataType {
             },
             "created_by": {
                 "type": StringOrNothingType,
-                "display_name": "Created By",
+                "display_name": "Created by",
                 "short_desc": "The user ID who created the opportunity",
                 "desc": "The unique identifier of the user who created this opportunity",
             },
             "updated_by": {
                 "type": StringOrNothingType,
-                "display_name": "Updated By",
+                "display_name": "Updated by",
                 "short_desc": "The user ID who last updated the opportunity",
                 "desc": "The unique identifier of the user who last updated this opportunity",
             },

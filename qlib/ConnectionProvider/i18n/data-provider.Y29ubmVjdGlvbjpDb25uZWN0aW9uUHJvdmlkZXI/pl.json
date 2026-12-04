@@ -8,7 +8,7 @@
           "message": "Połączenie z lokalnym systemem plików"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.display_name": {
-          "source": "Filesystem Connection",
+          "source": "Filesystem connection",
           "message": "Połączenie systemu plików"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.desc": {
@@ -32,7 +32,7 @@
           "message": "Połączenie z serwerem FTP przy użyciu protokołów `ftp` lub `ftps` (bezpiecznych, nie mylić z sftp)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.display_name": {
-          "source": "FTP Connection",
+          "source": "FTP connection",
           "message": "Połączenie FTP"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.cGFzc3dvcmQ.desc": {
@@ -68,7 +68,7 @@
           "message": "Połączenie z serwerem HTTP"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.display_name": {
-          "source": "HTTP Connection",
+          "source": "HTTP connection",
           "message": "Połączenie HTTP"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

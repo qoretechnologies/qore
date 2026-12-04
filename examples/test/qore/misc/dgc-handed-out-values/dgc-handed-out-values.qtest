@@ -125,6 +125,13 @@ class DgcHandedOutValuesTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     queueGetTest() {
         queueTest(False);
     }
@@ -135,6 +142,7 @@ class DgcHandedOutValuesTest inherits QUnit::Test {
 
     #! a value taken from a queue keeps the queue it refers to after the queue's last other reference is released
     private queueTest(bool use_pop) {
+        requireGc();
         int destroyed = Destroyed::count.getCount();
         Queue q();
         {
@@ -155,6 +163,7 @@ class DgcHandedOutValuesTest inherits QUnit::Test {
 
     #! a value taken from a TreeMap keeps the map it refers to after the map's last other reference is released
     treeMapTakeTest() {
+        requireGc();
         int destroyed = Destroyed::count.getCount();
         TreeMap tm();
         {
@@ -177,6 +186,7 @@ class DgcHandedOutValuesTest inherits QUnit::Test {
         it released the value, and debug builds aborted.
     */
     treeMapReplaceTest() {
+        requireGc();
         int destroyed = Destroyed::count.getCount();
         TreeMap tm();
         {
@@ -274,6 +284,7 @@ class DgcHandedOutValuesTest inherits QUnit::Test {
         collected.  See design/dgc.md, "Values handed out by a container".
     */
     releasedDuringScanTest() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("needs library debugging for the scan and dereference holds");
         }

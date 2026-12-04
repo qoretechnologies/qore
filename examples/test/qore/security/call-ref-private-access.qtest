@@ -52,6 +52,9 @@ class A6 {
 class D6 inherits A6 {
 }
 
+# E6::direct() calls A6's private method through D6 on purpose: the parser cannot resolve the call, as E6 may not
+# access D6's private members, and leaves it to run time, where it raises METHOD-IS-PRIVATE (qore#6806)
+%disable-warning non-existent-method-call
 #! a sibling of D6: its code may access A6, but not D6
 class E6 inherits A6 {
     static string direct(D6 d) {
@@ -75,6 +78,7 @@ class E6 inherits A6 {
         return self.getCallReference(name);
     }
 }
+%enable-warning non-existent-method-call
 
 #! a class outside the hierarchy
 class X {

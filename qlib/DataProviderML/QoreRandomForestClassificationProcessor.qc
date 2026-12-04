@@ -42,7 +42,7 @@ public class QoreRandomForestClassificationProcessor inherits AbstractDataProvid
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Input Fields",
+                "display_name": "Input fields",
                 "short_desc": "Which numeric fields to use for classification",
                 "desc": "The numeric fields the forest uses to classify records. For example, "
                     "to classify email as spam or not spam, select `word_count`, "
@@ -54,7 +54,7 @@ public class QoreRandomForestClassificationProcessor inherits AbstractDataProvid
                 "input_field_names": True,
             },
             "target_field": <DataProviderOptionInfo>{
-                "display_name": "Category Field",
+                "display_name": "Category field",
                 "short_desc": "Which numeric field contains the category code",
                 "desc": "The field that contains a **numeric** category code for each record. "
                     "For example, `spam` with values `0` (not spam) and `1` (spam) or "
@@ -66,7 +66,7 @@ public class QoreRandomForestClassificationProcessor inherits AbstractDataProvid
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "How many example records to learn from",
                 "desc": "How many labeled records to collect before the forest learns and "
                     "starts predicting. Each tree in the forest trains on a random subset "
@@ -77,7 +77,7 @@ public class QoreRandomForestClassificationProcessor inherits AbstractDataProvid
                 "example_value": 200,
             },
             "n_trees": <DataProviderOptionInfo>{
-                "display_name": "Number of Trees",
+                "display_name": "Number of trees",
                 "short_desc": "How many decision trees to grow in the forest",
                 "desc": "The number of decision trees to build. More trees generally improve "
                     "accuracy but increase computation time. Each tree sees a random subset "
@@ -87,7 +87,7 @@ public class QoreRandomForestClassificationProcessor inherits AbstractDataProvid
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "max_depth": <DataProviderOptionInfo>{
-                "display_name": "Maximum Tree Depth",
+                "display_name": "Maximum tree depth",
                 "short_desc": "How many levels of decision rules per tree",
                 "desc": "The maximum number of levels in each decision tree. Deeper trees can "
                     "capture more complex patterns but may overfit.\n\n"
@@ -96,7 +96,7 @@ public class QoreRandomForestClassificationProcessor inherits AbstractDataProvid
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "max_features": <DataProviderOptionInfo>{
-                "display_name": "Features per Tree",
+                "display_name": "Features per tree",
                 "short_desc": "How many fields each tree considers at each split",
                 "desc": "How many input fields each tree considers when deciding how to split "
                     "at each node. Using fewer features per tree increases diversity among "
@@ -105,13 +105,13 @@ public class QoreRandomForestClassificationProcessor inherits AbstractDataProvid
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "sqrt",
-                        "display_name": "Square Root of Fields (default)",
+                        "display_name": "Square root of fields (default)",
                         "desc": "Each tree considers the square root of the total number of "
                             "fields at each split. The standard choice for classification",
                     },
                     <AllowedValueInfo>{
                         "value": "log2",
-                        "display_name": "Log2 of Fields",
+                        "display_name": "Log2 of fields",
                         "desc": "Each tree considers log2 of the total number of fields at "
                             "each split. Uses fewer features, increasing tree diversity",
                     },

@@ -146,7 +146,7 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
                     "desc": "Whether to return vectors with results",
                 },
                 "lookup_from": <DataProviderOptionInfo>{
-                    "display_name": "Lookup From",
+                    "display_name": "Lookup from",
                     "short_desc": "Lookup vectors from another collection",
                     "type": AbstractDataProviderTypeMap."*hash",
                     "desc": "Configuration to look up vectors from another collection for the search",

@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API [Google Gemini](https://ai.google.dev) do usług AI generatywnych, w tym generowania tekstu, embeddings oraz treści wielomodalnych.\n\nDo uwierzytelniania wymagany jest klucz API. Aby go uzyskać, przejdź do [Google AI Studio](https://aistudio.google.com/apikey) i utwórz nowy klucz API"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Gemini REST Connection",
+          "source": "Google Gemini REST connection",
           "message": "Połączenie REST Google Gemini"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

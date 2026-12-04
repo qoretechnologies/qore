@@ -53,13 +53,13 @@ public class SquarespaceInventoryDataProvider inherits SquarespaceDataProviderBa
                 "desc": "Get inventory for specific variant ID(s)",
             },
             "modified_after": <DataProviderOptionInfo>{
-                "display_name": "Modified After",
+                "display_name": "Modified after",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter inventory modified after this datetime",
             },
             "modified_before": <DataProviderOptionInfo>{
-                "display_name": "Modified Before",
+                "display_name": "Modified before",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter inventory modified before this datetime",

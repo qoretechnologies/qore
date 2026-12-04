@@ -67,7 +67,7 @@ public class MailgunRouteDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the route was created",
                 "desc": "The date and time when the route was created",
                 "example_value": "Tue, 01 Jan 2025 09:00:00 GMT",

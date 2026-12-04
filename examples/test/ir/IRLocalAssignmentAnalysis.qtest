@@ -1,0 +1,275 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+
+%exec-class IRLocalAssignmentAnalysisTest
+
+#! Tests the definite-assignment analysis of the locals of a function's IR and its scaling (qore#8329)
+/** qore_ir_analyze_local_assignment() finds the locals that cannot use native scalar storage (native-unsafe locals):
+    a load may observe the local before it is assigned, an lvalue mutation bypasses its stores, or an outlined helper
+    writes it.  It kept a hash set of the assigned locals for each block, copied, intersected and compared element by
+    element, and the time and memory of a function with many locals and blocks grew with their product (a function
+    of 4096 locals took 55 seconds to compile with qcc).  The sets are now bitsets.
+
+    The cases check its results through the debug-build hook dbg_ir_local_assignment(), which analyzes the IR of a
+    function as the IR's own analysis does (the parameters are assigned on entry), and its steps (work units: the
+    instructions that it visits and the words of the sets that it processes) for generated functions of increasing
+    size, which must stay within a budget that the hash sets exceeded; skipped without library debugging.
+*/
+class IRLocalAssignmentAnalysisTest inherits QUnit::Test {
+    private {
+        #! the sizes of the generated functions of the scaling case
+        const ScalingSizes = (256, 1024, 2048);
+
+        #! the Programs of the functions analyzed
+        list<Program> programs = ();
+    }
+
+    constructor() : QUnit::Test("IRLocalAssignmentAnalysisTest", "1.0", \ARGV) {
+        addTestCase("straight-line assignment", \straightLineTest());
+        addTestCase("conditional assignment", \conditionalTest());
+        addTestCase("loops", \loopTest());
+        addTestCase("lvalue mutations", \lvalueMutationTest());
+        addTestCase("parameters", \parameterTest());
+        addTestCase("many locals", \manyLocalsTest());
+        addTestCase("functions made of IR", \syntheticTest());
+        addTestCase("sparse sets", \sparseSetsTest());
+        addTestCase("scaling", \scalingTest());
+        set_return_value(main());
+    }
+
+    private skipWithoutDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_ir_local_assignment() requires a debug build");
+        }
+    }
+
+    #! parses \a src in a new Program and returns the analysis of its function \c f()
+    private hash<auto> analyze(string src, bool all_storage = True) {
+        code f = parseFunction(src);
+        hash<auto> rv = call_function("dbg_ir_local_assignment", f);
+        assertTrue(rv.complete, "the analysis completes");
+        if (!all_storage) {
+            return rv;
+        }
+        # the results do not depend on how the sets of the blocks are stored
+        foreach string sets in (("dense", "sparse")) {
+            hash<auto> other = call_function("dbg_ir_local_assignment", f, sets);
+            if (sets == "dense") {
+                assertEq(0, other.list_set_stores, "dense: no set is a list");
+            }
+            assertEq(rv{"unsafe", "unassigned_loads", "complete"}, other{"unsafe", "unassigned_loads", "complete"},
+                sets + ": the same results");
+        }
+        return rv;
+    }
+
+    straightLineTest() {
+        skipWithoutDebug();
+        hash<auto> rv = analyze("int sub f(int i) { int a = i + 1; int b = a * 2; return a + b; }");
+        assertEq((), rv.unsafe);
+        assertEq(0, rv.unassigned_loads);
+
+        # a local read before its assignment
+        rv = analyze("auto sub f(int i) { auto a; auto b = a; a = i; return b + a; }");
+        assertEq(("a",), rv.unsafe);
+        assertTrue(rv.unassigned_loads > 0, "the load before the assignment may observe no value");
+    }
+
+    conditionalTest() {
+        skipWithoutDebug();
+        # assigned on one path only
+        hash<auto> rv = analyze("int sub f(int i) { int a; if (i > 1) { a = 2; } return a; }");
+        assertEq(("a",), rv.unsafe);
+        # a switch without a default case can leave it unassigned
+        rv = analyze("int sub f(int i) { int a; switch (i) { case 1: a = 1; break; case 2: a = 2; break; } "
+            "return a; }");
+        assertEq(("a",), rv.unsafe);
+        # another local assigned on every path stays safe
+        rv = analyze("int sub f(int i) { int b = i; int a; if (i > 1) { a = 2; } return a + b; }");
+        assertEq(("a",), rv.unsafe);
+    }
+
+    loopTest() {
+        skipWithoutDebug();
+        # assigned in a loop body that may not run, read after the loop
+        hash<auto> rv = analyze("int sub f(int i) { int a; while (i-- > 0) { a = i; } return a; }");
+        assertEq(("a",), rv.unsafe);
+        # assigned before the loop and in it
+        rv = analyze("int sub f(int i) { int a = 0; for (int j = 0; j < i; ++j) { a += j; } return a; }");
+        assertEq((), rv.unsafe);
+        # declared and assigned in the loop body before it is read there, on every iteration: its scope ends at the
+        # end of the body (UninstantiateLocal) and the back edge joins the unassigned state
+        rv = analyze("int sub f(int i) { int s = 0; while (i-- > 0) { int t = i * 2; s += t; } return s; }");
+        assertEq((), rv.unsafe);
+        # read in the loop body before its assignment, which only a later iteration observes
+        rv = analyze("int sub f(int i) { int a; int s = 0; while (i-- > 0) { if (i % 2) { s += a; } a = i; } "
+            "return s; }");
+        assertEq(("a",), rv.unsafe);
+    }
+
+    lvalueMutationTest() {
+        skipWithoutDebug();
+        # the root of an lvalue path is unsafe; another local is not
+        hash<auto> rv = analyze("auto sub f(int i) { list<auto> l = (i, 2); l[i] = 3; int b = i; "
+            "return l[0] + b; }");
+        assertEq(("l",), rv.unsafe);
+
+        # an operator that modifies its lvalue operand
+        rv = analyze("auto sub f(int i) { int a = i; auto s = 'ab '; trim s; return a + s; }");
+        assertEq(("s",), rv.unsafe);
+    }
+
+    parameterTest() {
+        skipWithoutDebug();
+        # parameters are assigned on entry
+        hash<auto> rv = analyze("int sub f(int i, int j) { return i + j; }");
+        assertEq((), rv.unsafe);
+        assertEq(0, rv.unassigned_loads);
+
+        # a function without parameters or declared locals
+        rv = analyze("int sub f() { return 1; }");
+        assertEq((), rv.unsafe);
+        assertEq(0, rv.unassigned_loads);
+    }
+
+    #! more locals than the bits of one word of a set, with unsafe locals in different words
+    manyLocalsTest() {
+        skipWithoutDebug();
+        string src = "auto sub f(int i) {\n";
+        for (int k = 0; k < 150; ++k) {
+            if (k == 3 || k == 70 || k == 149) {
+                src += sprintf("    int v%d; if (i > %d) { v%d = i; }\n", k, k, k);
+            } else {
+                src += sprintf("    int v%d = i %% 7;\n", k);
+            }
+        }
+        src += "    int s = 0;\n";
+        for (int k = 0; k < 150; ++k) {
+            src += sprintf("    s += v%d;\n", k);
+        }
+        src += "    return s;\n}\n";
+        hash<auto> rv = analyze(src);
+        assertEq(("v149", "v3", "v70"), rv.unsafe);
+    }
+
+    #! functions made of IR: a load that names no local the analysis knows may observe no value, also in a function
+    #! without locals, whose sets have no words; the assigned set where paths join is their intersection
+    syntheticTest() {
+        skipWithoutDebug();
+        # case -> [unsafe locals, unassigned loads, locals]
+        hash<string, list<auto>> cases = {
+            "unkeyed-load": ((), 1, 0),
+            "unkeyed-load-with-local": ((), 1, 1),
+            "join-one-path": (("a",), 1, 1),
+            "join-both-paths": ((), 0, 1),
+            "loop": (("a",), 1, 1),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            foreach string sets in (("auto", "dense", "sparse")) {
+                string what = sprintf("%s, %s", i.key, sets);
+                hash<auto> rv = call_function("dbg_ir_local_assignment_synthetic", i.key, sets);
+                assertTrue(rv.complete, what + ": the analysis completes");
+                assertEq(i.value[2], rv.locals, what + ": the locals");
+                assertEq(i.value[0], rv.unsafe, what + ": the unsafe locals");
+                assertEq(i.value[1], rv.unassigned_loads, what + ": the unassigned loads");
+                if (sets == "dense") {
+                    assertEq(0, rv.list_set_stores, what + ": no set is a list");
+                } else if (sets == "sparse") {
+                    assertTrue(rv.list_set_stores > 0, what + ": the sets are lists");
+                }
+            }
+        }
+    }
+
+    #! returns the call reference to the function \c f() of \a src parsed in a new Program, which the test keeps
+    private code parseFunction(string src) {
+        Program p(PO_NEW_STYLE | PO_STRICT_TYPES);
+        # a Program created at run time does not take the execution mode of the process; the IR needs %modern
+        p.setExecMode(EM_IR);
+        p.parse("%modern\n" + src + "\ncode sub get_f() { return \\f(); }\n", "IRLocalAssignmentAnalysis");
+        programs += p;
+        return p.callFunction("get_f");
+    }
+
+    #! each set takes the memory of a bitset or of a list of its locals, whichever is less: the sets of a function
+    #! whose blocks know few of its locals assigned take memory for those locals, not for every local in every block
+    sparseSetsTest() {
+        skipWithoutDebug();
+        # 1024 locals, each declared, assigned and read in a block of its own: each set has at most a few locals
+        string src = "int sub f(int i) {\n    int s = 0;\n";
+        for (int k = 0; k < 1024; ++k) {
+            src += sprintf("    if (i > %d) {\n        int v%d = i;\n        s += v%d;\n    }\n", k, k, k);
+        }
+        src += "    return s;\n}\n";
+        code f = parseFunction(src);
+        hash<string, hash<auto>> rv = map {$1: call_function("dbg_ir_local_assignment", f, $1)},
+            ("auto", "dense", "sparse");
+        foreach string sets in (("dense", "sparse")) {
+            assertEq(rv.auto{"unsafe", "unassigned_loads", "complete"}, rv{sets}{"unsafe", "unassigned_loads",
+                "complete"}, sets + ": the same results");
+        }
+        assertEq(0, rv.dense.list_set_stores, "dense: no set is a list");
+        assertTrue(rv.sparse.list_set_stores > 0, "sparse: the sets are lists");
+        assertTrue(rv.auto.list_set_stores > 0, "auto: sets with few locals are lists");
+        # linear in the size of the function: the locals in the sets, at 4 bytes each, and the rows themselves
+        int bound = 64 * (rv.auto.instructions + rv.auto.blocks);
+        assertTrue(rv.auto.set_storage_bytes <= bound, sprintf("blocks=%d locals=%d: auto storage %d <= %d",
+            rv.auto.blocks, rv.auto.locals, rv.auto.set_storage_bytes, bound));
+        assertTrue(rv.auto.set_storage_bytes * 4 < rv.dense.set_storage_bytes, sprintf("auto storage %d, dense "
+            "storage %d", rv.auto.set_storage_bytes, rv.dense.set_storage_bytes));
+
+        # the generated function of the scaling case, whose sets hold most of its locals: bitsets, not lists
+        rv = map {$1: call_function("dbg_ir_local_assignment", parseFunction(generatedSource(1024)), $1)},
+            ("auto", "dense", "sparse");
+        assertTrue(rv.auto.set_storage_bytes <= rv.dense.set_storage_bytes + 64 * rv.auto.blocks,
+            sprintf("dense facts: auto storage %d, dense storage %d", rv.auto.set_storage_bytes,
+            rv.dense.set_storage_bytes));
+        assertTrue(rv.auto.set_storage_bytes * 4 < rv.sparse.set_storage_bytes, sprintf("dense facts: auto storage "
+            "%d, sparse storage %d", rv.auto.set_storage_bytes, rv.sparse.set_storage_bytes));
+    }
+
+    #! the analysis of a function of \a n locals, each assigned with a conditional expression (three blocks each)
+    #! and then read once
+    private hash<auto> generated(int n) {
+        # the results with each storage are compared for the smallest size only: lists of most of the locals of the
+        # larger ones take much more time and memory
+        return analyze(generatedSource(n), n == ScalingSizes[0]);
+    }
+
+    #! the source of the function of generated()
+    private string generatedSource(int n) {
+        string src = "int sub f(int i) {\n";
+        for (int k = 0; k < n; ++k) {
+            src += sprintf("    int v%d = i > %d ? i : 1;\n", k, k);
+        }
+        src += "    int s = 0;\n";
+        for (int k = 0; k < n; ++k) {
+            src += sprintf("    s += v%d;\n", k);
+        }
+        src += "    return s;\n}\n";
+        return src;
+    }
+
+    scalingTest() {
+        skipWithoutDebug();
+        foreach int n in (ScalingSizes) {
+            hash<auto> rv = generated(n);
+            assertEq((), rv.unsafe, sprintf("n=%d: no unsafe locals", n));
+            # the steps of the analysis: the instructions that it visits (a few times each) and the words of the
+            # sets of each block (a few sets per block and pass); the hash sets, counted element by element, took
+            # 731924 steps at n=256 (769 blocks, 259 locals), almost six times this budget, and 30 times as many as
+            # the bitsets, and the ratio grows with n
+            int budget = 16 * (rv.instructions + rv.blocks * (rv.locals / 64 + 1));
+            assertTrue(rv.work_units <= budget, sprintf("n=%d: blocks=%d instructions=%d locals=%d: work %d <= "
+                "budget %d", n, rv.blocks, rv.instructions, rv.locals, rv.work_units, budget));
+        }
+    }
+}

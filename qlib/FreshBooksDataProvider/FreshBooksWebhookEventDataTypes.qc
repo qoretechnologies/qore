@@ -38,7 +38,7 @@ public class FreshBooksWebhookEventDataType inherits HashDataType {
             },
             "event_type": {
                 "type": StringOrNothingType,
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The type of event",
                 "desc": "The event type (e.g. invoice-created, client-created)",
             },

@@ -54,7 +54,7 @@ public class InstantlyBackgroundJobDataType inherits HashDataType {
                 "desc": "The result data of the background job",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "type": DateOrNothingType,
                 "desc": "The date and time the job was created",

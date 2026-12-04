@@ -1,0 +1,18 @@
+unrestricted caller:
+BP object: outside: 2 2 2 1 5
+BP object: BP: 2 2 2 1 5
+BP object: CP: 2 2 2 1 5
+BP object: X: 2 2 2 1 5
+CP object: outside: 2 2 2 1 5
+CP object: BP: 2 2 2 1 5
+CP object: CP: 2 2 2 1 5
+CP object: X: 2 2 2 1 5
+restricted caller:
+BP object: outside: METHOD-ERROR METHOD-ERROR METHOD-ERROR MEMBER-ERROR MEMBER-ERROR
+BP object: BP: 2 2 2 1 5
+BP object: CP: 2 2 2 1 5
+BP object: X: METHOD-ERROR METHOD-ERROR METHOD-ERROR MEMBER-ERROR MEMBER-ERROR
+CP object: outside: METHOD-ERROR METHOD-ERROR METHOD-ERROR MEMBER-ERROR MEMBER-ERROR
+CP object: BP: 2 2 2 1 5
+CP object: CP: 2 2 2 1 5
+CP object: X: METHOD-ERROR METHOD-ERROR METHOD-ERROR MEMBER-ERROR MEMBER-ERROR

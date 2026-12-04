@@ -228,7 +228,7 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("WooCommerceRestClient",
             "WooCommerceRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "WooCommerce REST Connection",
+            "display_name": "WooCommerce REST connection",
             "short_desc": "A connection to the WooCommerce REST API",
             "desc": "A connection to the WooCommerce REST API v3 for e-commerce management.\n\n"
                 "WooCommerce is the most popular open-source e-commerce platform built on WordPress. "

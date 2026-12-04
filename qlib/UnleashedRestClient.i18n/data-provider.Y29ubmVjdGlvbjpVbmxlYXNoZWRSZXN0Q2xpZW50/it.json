@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Unleashed Software per la gestione degli inventari.\n\nUnleashed è una potente piattaforma cloud per la gestione degli inventari che ti permette di gestire prodotti, ordini di vendita, ordini di acquisto, clienti, fornitori e livelli di magazzino.\n\n**Funzionalità:**\n- Gestisci clienti e contatti clienti\n- Crea e traccia ordini di vendita\n- Processa note di credito\n- Gestisci prodotti e inventario\n- Monitora i livelli di magazzino tra i magazzini\n\n**Autenticazione:**\nUnleashed utilizza l'autenticazione con firma HMAC-SHA256. Sono richiesti sia l'ID API che la chiave API."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unleashed REST Connection",
+          "source": "Unleashed REST connection",
           "message": "Connessione REST di Unleashed"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

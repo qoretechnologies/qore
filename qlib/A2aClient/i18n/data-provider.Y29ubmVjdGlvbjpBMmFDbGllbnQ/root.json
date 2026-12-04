@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.QTJhQ2xpZW50.scheme.QTJhQ29ubmVjdGlvbg.display_name": {
-          "source": "A2A Connection",
-          "message": "A2A Connection"
+          "source": "A2A connection",
+          "message": "A2A connection"
         },
         "connection.QTJhQ2xpZW50.scheme.QTJhQ29ubmVjdGlvbg.short_desc": {
           "source": "A connection to an A2A (Agent-to-Agent) agent",

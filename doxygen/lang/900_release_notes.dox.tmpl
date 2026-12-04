@@ -90,6 +90,11 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par The Garbage Collection Option Has the Name of Its Constant
+    The entry of @ref Qore::Option::HAVE_DETERMINISTIC_GC "HAVE_DETERMINISTIC_GC" in @ref Qore::get_qore_option_hash()
+    "get_qore_option_hash()" and @ref Qore::get_qore_option_list() "get_qore_option_list()" has the constant's name; it
+    was misspelled \c HAVE_DETEMINISTIC_GC (<a href="https://github.com/qoretechnologies/qore/issues/8357">issue 8357</a>).
+
     @par Reloading Modules During Process Shutdown Raises LOAD-MODULE-ERROR on Cycles
     Loading a module from a destructor during process teardown now tears down late-loaded modules in dependency order
     before their providers, and refuses reloading a module currently being unloaded or reloading an already-unloaded
@@ -1628,6 +1633,12 @@
     selecting those variants as a call in that code does, instead of the public variant of the object's class's method
     (<a href="https://github.com/qoretechnologies/qore/issues/7456">issue 7456</a>).
 
+    @par Datasources Chosen for Code Restricted from Databases Are Refused at Open
+    A datasource whose connection target was chosen for code restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE",
+    also by library code that it calls, raises \c DATASOURCE-ACCESS-DENIED when it opens; hosts create the datasources
+    that they serve to such code beforehand (see @ref sandbox_raw_datasource_host_duties;
+    <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Data Breakpoints
     A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local or closure-bound
@@ -2497,6 +2508,12 @@
     \c qore_get_startup_environment() and \c qore_get_startup_environment_value() return the environment as it was
     when the library was initialized, which later changes do not affect (issue #8215).
 
+    @par C++ API: Variants That Their Module Can Make Uncallable
+    The run-time search skips a builtin method variant with \c QCF_CONDITIONAL_ACCESS (\c CONDITIONAL_ACCESS in qpp)
+    while the check of its class (\c QoreClass::setVariantCallableCheck()) refuses it, and calls it only if no other
+    variant matches; parse time leaves such calls to run time (\c _QORE_HAS_QCF_CONDITIONAL_ACCESS;
+    <a href="https://github.com/qoretechnologies/qore/issues/8285">issue 8285</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
@@ -2938,6 +2955,8 @@
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
+      - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",
+        including one-click unsubscribe fields and file uploads
       - JSON and YAML bodies in another encoding are converted to UTF-8 before they are parsed
       - the Swagger module can be loaded first by code without terminal I/O
         (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
@@ -3401,7 +3420,8 @@
     - @ref unleashedrestclientintro "UnleashedRestClient": REST client for the Unleashed API
     - @ref unstructureddataproviderintro "UnstructuredDataProvider": Unstructured.io document, workflow and
       @ref unstructureddataproviderextract "structured data extraction" actions with processing
-      locality and billing metadata (issue #8146)
+      locality and billing metadata (issue #8146), including optional @ref unstructureddataproviderpartition
+      "expansion of typographic ligatures in partitioned text" (issue #8370)
     - @ref unstructuredrestclientintro "UnstructuredRestClient": REST client for the Unstructured.io APIs
     - @ref urldownloaderintro "UrlDownloader": URL downloads with progress, time limits and cancellation; the
       engine of \c qget
@@ -3432,6 +3452,23 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - integer arithmetic and shifts @ref integer_overflow "wrap" in every execution mode, a @ref range_operator "range"
+      (<tt>..</tt>), @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" and a list slice can end at the smallest or
+      the largest integer instead of running out of memory, and @ref <int>::toBase() "<int>::toBase()" converts the
+      smallest integer instead of crashing (<a href="https://github.com/qoretechnologies/qore/issues/8330">issue 8330</a>)
+
+    - @ref Qore::Option::HAVE_DETERMINISTIC_GC "HAVE_DETERMINISTIC_GC" is @ref False with <tt>qore -g</tt>, so code can
+      tell that cycles are not collected; @ref Qore::get_qore_option_hash() "the option lists" report it, and
+      @ref Qore::Option::HAVE_SIGNAL_HANDLING "HAVE_SIGNAL_HANDLING" with <tt>qore -b</tt>, as the constants do
+      (<a href="https://github.com/qoretechnologies/qore/issues/8357">issue 8357</a>)
+
+    - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
+      \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)
+
+    - \c qdbg-remote and \c qdbg-vsc-adapter end a wait for an answer of their debug server at once when the
+      connection ends, and <tt>-w -1</tt> waits for answers without a time limit (see @ref debugging_remote and
+      @ref debugging_vscode)
 
     - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
       its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"

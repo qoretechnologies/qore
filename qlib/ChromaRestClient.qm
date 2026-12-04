@@ -119,7 +119,7 @@ public class ChromaRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ChromaRestClient",
             "ChromaRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Chroma Vector Store Connection",
+            "display_name": "Chroma vector store connection",
             "short_desc": "A connection to a Chroma vector database",
             "desc": "A connection to a [Chroma](https://www.trychroma.com) vector database.\n\n"
                 "Chroma is a lightweight, local-first vector database that pairs naturally "

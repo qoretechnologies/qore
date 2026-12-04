@@ -1891,6 +1891,178 @@ static bool qore_ir_is_read_only_aggregate_use(const QoreIRInstruction& inst,
         || qore_ir_is_read_only_collection_pseudo_use(inst, value);
 }
 
+//! Returns true if \a inst uses the value \a id, which it visits \a visits times, only as the container of a read that
+//! cannot tell a complex type from a plain one (see qore_ir_collect_insensitive_read_params())
+static bool qore_ir_is_insensitive_read_use(const QoreIRInstruction& inst, uint32_t id, size_t visits) {
+    if (visits != 1) {
+        return false;
+    }
+    const bool first_operand = !inst.operands.empty() && inst.operands[0].id == id;
+    if (!first_operand) {
+        // a foreach source is the dedicated field 'iterable', not an operand
+        if (inst.opcode != QoreIROpcode::IteratorCreate && inst.opcode != QoreIROpcode::IteratorCreateIterate) {
+            return false;
+        }
+        for (const QoreIRValue& operand : inst.operands) {
+            if (operand.id == id) {
+                return false;
+            }
+        }
+        return static_cast<const QoreIRIteratorCreateInstruction&>(inst).iterable.id == id;
+    }
+    switch (inst.opcode) {
+        case QoreIROpcode::ListSize:
+        case QoreIROpcode::ListGetValue:
+        case QoreIROpcode::ListGetValueNoRef:
+        case QoreIROpcode::ListIndexDynamic:
+        case QoreIROpcode::HashKeyAccess:
+        case QoreIROpcode::HashKeyAccessHash:
+        case QoreIROpcode::HashKeyAccessHashGuarded:
+        case QoreIROpcode::KeysAny:
+        case QoreIROpcode::KeysList:
+        case QoreIROpcode::KeysHash:
+        case QoreIROpcode::ElementsAny:
+        case QoreIROpcode::ElementsInt:
+        case QoreIROpcode::ExistsAny:
+        case QoreIROpcode::ExistsBool:
+        case QoreIROpcode::ToBool:
+        case QoreIROpcode::Not:
+        case QoreIROpcode::IsNullOrNothing:
+        case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleasePlainLocalRead:
+            return true;
+        case QoreIROpcode::Invoke: {
+            const auto invoke_opcode = static_cast<const QoreIRInvokeInstruction&>(inst).invoke_opcode;
+            return invoke_opcode == QoreIROpcode::HashKeyAccess || invoke_opcode == QoreIROpcode::HashKeyAccessHash
+                || invoke_opcode == QoreIROpcode::HashKeyAccessHashGuarded;
+        }
+        case QoreIROpcode::DotEvalMethodDirect:
+        case QoreIROpcode::InvokeDotEvalMethodDirect: {
+            bool pseudo = false;
+            bool has_ref_args = true;
+            const QoreClass* qc = nullptr;
+            QoreIRIntrinsic intrinsic = QoreIRIntrinsic::None;
+            if (inst.opcode == QoreIROpcode::DotEvalMethodDirect) {
+                const auto& direct = static_cast<const QoreIRDotEvalMethodDirectInstruction&>(inst);
+                pseudo = direct.pseudo;
+                has_ref_args = direct.has_ref_args;
+                qc = direct.qc;
+                intrinsic = direct.intrinsic;
+            } else {
+                const auto& invoke = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction&>(inst);
+                pseudo = invoke.pseudo;
+                has_ref_args = invoke.has_ref_args;
+                qc = invoke.qc;
+                intrinsic = invoke.intrinsic;
+            }
+            if (!pseudo || has_ref_args || !qc || !qc->getName()) {
+                return false;
+            }
+            const bool list = !strcmp(qc->getName(), "<list>");
+            const bool hash = !strcmp(qc->getName(), "<hash>");
+            if (!list && !hash) {
+                return false;
+            }
+            return intrinsic == QoreIRIntrinsic::Size || intrinsic == QoreIRIntrinsic::Empty
+                || (list && (intrinsic == QoreIRIntrinsic::ListFirst || intrinsic == QoreIRIntrinsic::ListLast));
+        }
+        default:
+            return false;
+    }
+}
+
+bool qore_ir_collect_insensitive_read_params(const QoreIRFunction& func, std::unordered_set<const void*>& params) {
+    if (params.empty()) {
+        return true;
+    }
+    size_t check_count = 0;
+    // the values loaded from a parameter
+    std::unordered_map<uint32_t, const void*> origins;
+    for (const auto& block : func.blocks) {
+        for (const auto& inst_ptr : block->instructions) {
+            if (qore_ir_analysis_cancelled(check_count, "IR insensitive read parameter analysis")) {
+                params.clear();
+                return false;
+            }
+            const QoreIRInstruction* inst = inst_ptr.get();
+            if (inst && inst->opcode == QoreIROpcode::LoadLocal && inst->result.isValid()) {
+                const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
+                const void* key = reinterpret_cast<const void*>(load->local);
+                if (params.count(key)) {
+                    origins[inst->result.id] = key;
+                }
+            }
+        }
+    }
+    if (origins.empty()) {
+        return true;
+    }
+    std::unordered_set<const void*> denied;
+    auto deny = [&](uint32_t id) {
+        auto it = origins.find(id);
+        if (it != origins.end()) {
+            denied.insert(it->second);
+        }
+    };
+    for (const auto& block : func.blocks) {
+        for (const auto& inst_ptr : block->instructions) {
+            if (qore_ir_analysis_cancelled(check_count, "IR insensitive read parameter analysis")) {
+                params.clear();
+                return false;
+            }
+            const QoreIRInstruction* inst = inst_ptr.get();
+            if (!inst) {
+                continue;
+            }
+            // the incoming values of a Phi, which the operand walk does not visit
+            if (inst->opcode == QoreIROpcode::Phi) {
+                for (const QoreIRPhiIncoming& incoming : static_cast<const QoreIRPhiInstruction&>(*inst).incoming) {
+                    deny(incoming.value.id);
+                }
+            }
+            // the values that an exit releases, which are not operands
+            if (inst->opcode == QoreIROpcode::IteratorCreate || inst->opcode == QoreIROpcode::IteratorCreateIterate
+                    || inst->opcode == QoreIROpcode::IteratorCreateSelectors
+                    || inst->opcode == QoreIROpcode::IteratorCreateSource) {
+                for (const QoreIRValue& value : static_cast<const QoreIRIteratorCreateInstruction&>(*inst)
+                        .exit_release_values) {
+                    deny(value.id);
+                }
+            } else if (inst->opcode == QoreIROpcode::IteratorNext || inst->opcode == QoreIROpcode::IteratorNextSelectors) {
+                for (const QoreIRValue& value : static_cast<const QoreIRIteratorNextInstruction&>(*inst)
+                        .release_values) {
+                    deny(value.id);
+                }
+            } else if (inst->opcode == QoreIROpcode::DotEvalMethodDirect) {
+                deny(static_cast<const QoreIRDotEvalMethodDirectInstruction&>(*inst)
+                    .aot_object_scalar_projection_source.id);
+            }
+            std::vector<uint32_t> visited;
+            if (!qore_ir_visit_value_operands(*inst, [&](QoreIRValue operand) {
+                    if (origins.count(operand.id)) {
+                        visited.push_back(operand.id);
+                    }
+                }, &check_count, "IR insensitive read parameter analysis")) {
+                params.clear();
+                return false;
+            }
+            for (uint32_t id : visited) {
+                size_t visits = 0;
+                for (uint32_t other : visited) {
+                    visits += other == id;
+                }
+                if (!qore_ir_is_insensitive_read_use(*inst, id, visits)) {
+                    deny(id);
+                }
+            }
+        }
+    }
+    for (const void* key : denied) {
+        params.erase(key);
+    }
+    return true;
+}
+
 bool qore_ir_compute_function_effect_summaries(
         const std::vector<std::pair<const AbstractQoreFunctionVariant*, const QoreIRFunction*>>& functions,
         std::unordered_map<const AbstractQoreFunctionVariant*, QoreIRFunctionEffectSummary>& summaries) {
@@ -4219,6 +4391,71 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
     // true if an instruction has a handler: the graph has no exception edges, so it does not have every path to a
     // join, and a finite hash key, whose proof is the joins of a phi, is not projected
     bool has_exception_edges = false;
+    // the graph with the exception edges and the reachability of its blocks, built when a store_runs_before() check
+    // needs them
+    std::unique_ptr<QoreIRControlFlowGraph> exception_cfg;
+    std::unique_ptr<QoreIRBlockReachability> exception_reachability;
+    // true if \a store runs on every path to \a use: dominates() with exception edges and debugger flow requests
+    // (qore#8348)
+    /* dominates() is that of a graph without exception edges, and of blocks: an instruction before the store in its
+       block can raise an exception into a handler, whose end flows to the join after the try statement, which the
+       store's block still dominates.  A local declared without a value is safe from it only while the analyses count
+       the load of its declaration, which such a store does not dominate; ones that ignore that load use this check
+       instead.  The store's block must dominate the use's in the graph with exception edges, and no handler of an
+       instruction before the store, nor the path of a debugger's flow request that leaves the block before the
+       store, may reach the use without passing the store's block (whose entry leads to the store or back to those
+       paths); a handler that only ends the function, such as a cleanup that rethrows, does not.
+    */
+    auto store_runs_before = [&](const InstructionPosition& store, const InstructionPosition& use) -> bool {
+        if (store.block == use.block) {
+            return store.offset < use.offset;
+        }
+        const QoreIRControlFlowGraph* graph = &cfg;
+        if (has_exception_edges) {
+            if (!exception_cfg) {
+                exception_cfg = std::make_unique<QoreIRControlFlowGraph>(func, true);
+            }
+            graph = exception_cfg.get();
+        }
+        if (graph->cancelled || !graph->dominates(store.block, use.block)) {
+            return false;
+        }
+        const QoreIRBasicBlock* store_block = func.blocks[store.block].get();
+        const QoreIRBasicBlock* use_block = func.blocks[use.block].get();
+        // true if a path that leaves the store's block before the store into \a target can reach the use without
+        // passing the store's block again
+        auto bypasses = [&](const QoreIRBasicBlock* target) -> bool {
+            if (target == use_block || target == store_block) {
+                return true;
+            }
+            if (!exception_reachability) {
+                exception_reachability = std::make_unique<QoreIRBlockReachability>(func);
+            }
+            return exception_reachability->reachesAnyAvoiding(target, store_block, {use_block});
+        };
+        // each handler is checked once
+        std::unordered_set<const QoreIRBasicBlock*> checked_handlers;
+        const auto& instructions = store_block->instructions;
+        for (size_t offset = 0; offset < store.offset; ++offset) {
+            const QoreIRInstruction* inst = instructions[offset].get();
+            const QoreIRBasicBlock* handler = inst->exception_target;
+            if (!handler && (inst->opcode == QoreIROpcode::Throw || inst->opcode == QoreIROpcode::Rethrow)) {
+                handler = static_cast<const QoreIRThrowInstruction*>(inst)->exception_target;
+            }
+            if (handler && checked_handlers.insert(handler).second && bypasses(handler)) {
+                return false;
+            }
+        }
+        // the paths of the debugger's flow requests (a break, continue or return at a step event, in the debug IR of
+        // AOT code) that leave the block before the store
+        bool flow_bypasses = false;
+        qore_ir_visit_debug_flow_targets(*store_block, [&](size_t position, QoreIRBasicBlock* target) {
+            if (!flow_bypasses && position <= store.offset && bypasses(target)) {
+                flow_bypasses = true;
+            }
+        });
+        return !flow_bypasses;
+    };
     for (size_t block_id = 0; block_id < func.blocks.size(); ++block_id) {
         for (size_t offset = 0; offset < func.blocks[block_id]->instructions.size(); ++offset) {
             if (qore_ir_analysis_cancelled(check_count,
@@ -4332,15 +4569,37 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         if (!valid || !store) {
             continue;
         }
+        // the loads whose value something uses
+        std::vector<const InstructionPosition*> used_loads;
+        bool ignored_unused_load = false;
         for (const InstructionPosition& access : accesses) {
             if (qore_ir_analysis_cancelled(check_count,
                     "IR fixed-aggregate constant-local load analysis")) {
                 return {};
             }
-            if (access.inst->opcode == QoreIROpcode::LoadLocal
-                    && !dominates(*store, access, true)) {
+            if (access.inst->opcode != QoreIROpcode::LoadLocal) {
+                continue;
+            }
+            if (dominates(*store, access, true)) {
+                used_loads.push_back(&access);
+                continue;
+            }
+            // a load whose value nothing uses, such as the load of a statement that only declares the local
+            // (string key;), reads no value: the store need not dominate it (qore#8348)
+            auto load_uses = access.inst->result.isValid() ? uses.find(access.inst->result.id) : uses.end();
+            if (access.inst->exception_target || (load_uses != uses.end() && !load_uses->second.empty())) {
                 valid = false;
                 break;
+            }
+            ignored_unused_load = true;
+        }
+        // without that load, the store must run on every path to the other loads (see store_runs_before())
+        if (valid && ignored_unused_load) {
+            for (const InstructionPosition* load : used_loads) {
+                if (!store_runs_before(*store, *load)) {
+                    valid = false;
+                    break;
+                }
             }
         }
         if (valid) {
@@ -4570,6 +4829,11 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
 
         const InstructionPosition* store_pos = nullptr;
         std::vector<const InstructionPosition*> load_positions;
+        // the loads whose value nothing uses, such as the load of a statement that only declares the local
+        // (hash<string, int> h;): they read no value that the replacement must give, so no store has to dominate them,
+        // and they are removed with the local's other accesses (qore#8348)
+        std::vector<const QoreIRInstruction*> unused_loads;
+        std::vector<const InstructionPosition*> unused_load_positions;
         std::vector<const QoreIRInstruction*> local_cleanup;
         bool invalid = false;
         for (const InstructionPosition& position : accesses) {
@@ -4584,12 +4848,41 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 }
                 store_pos = &position;
             } else if (position.inst->opcode == QoreIROpcode::LoadLocal) {
-                load_positions.push_back(&position);
+                auto load_uses = position.inst->result.isValid() ? uses.find(position.inst->result.id) : uses.end();
+                if (!position.inst->exception_target
+                        && (load_uses == uses.end() || load_uses->second.empty())) {
+                    unused_loads.push_back(position.inst);
+                    unused_load_positions.push_back(&position);
+                } else {
+                    load_positions.push_back(&position);
+                }
             } else if (position.inst->opcode == QoreIROpcode::UninstantiateLocal) {
                 local_cleanup.push_back(position.inst);
             } else {
                 invalid = true;
                 break;
+            }
+        }
+        // without the loads that nothing uses, the store must run on every path to the local's other accesses (see
+        // store_runs_before())
+        // (only if the store does not dominate one of those loads, as in the constant-local analysis: otherwise the
+        // checks below are those of a local declared with its value)
+        if (!invalid && store_pos && std::any_of(unused_load_positions.begin(), unused_load_positions.end(),
+                [&](const InstructionPosition* load_pos) { return !dominates(*store_pos, *load_pos, true); })) {
+            for (const InstructionPosition* load_pos : load_positions) {
+                if (!store_runs_before(*store_pos, *load_pos)) {
+                    invalid = true;
+                    break;
+                }
+            }
+            auto path_operations = local_path_operations.find(local);
+            if (!invalid && path_operations != local_path_operations.end()) {
+                for (const InstructionPosition& path_pos : path_operations->second) {
+                    if (!store_runs_before(*store_pos, path_pos)) {
+                        invalid = true;
+                        break;
+                    }
+                }
             }
         }
         if (invalid || !store_pos || load_positions.empty()
@@ -6475,6 +6768,7 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         for (const InstructionPosition* load_pos : load_positions) {
             eliminated.insert(load_pos->inst);
         }
+        eliminated.insert(unused_loads.begin(), unused_loads.end());
         eliminated.insert(reads.begin(), reads.end());
         replacements.insert(candidate_replacements.begin(), candidate_replacements.end());
         scalarized_path_operations.insert(candidate_path_operations.begin(),
@@ -7197,12 +7491,16 @@ static const AbstractQoreFunctionVariant* qore_ir_pure_fold_resolve_variant(
         return variant;
     }
     ExceptionSink xsink;
-    variant = call->func->runtimeFindVariant(&xsink, args, false, nullptr);
+    // a call whose variant can depend on more than the values of its arguments (whether a variant with
+    // QCF_CONDITIONAL_ACCESS can be called now, qore#8285) is not folded
+    bool content_dependent = false;
+    variant = call->func->runtimeFindVariant(&xsink, args, false, nullptr, nullptr, nullptr, nullptr,
+        &content_dependent);
     if (xsink) {
         xsink.clear();
         return nullptr;
     }
-    return variant;
+    return call->func->searchDependsOnCallableCheck(content_dependent) ? nullptr : variant;
 }
 
 //! Evaluates the call and stores the result in \a constant; returns false when the call must be

@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur [Stripe](https://stripe.com) REST-API für Zahlungen, Abrechnung und verbundene Konten.\n\nStripe verarbeitet Zahlungen und verwaltet die dazugehörigen Objekte – Kunden, Belastungen, Rechnungen, Abonnements, Rückerstattungen und Auszahlungen – sodass eine Integration einen Kunden belasten, eine Rechnung ausstellen, eine Auszahlung abrechnen oder ein verbundenes Konto einrichten kann, ohne Karten-Daten selbst zu verarbeiten.\n\n**Authentifizierung** ist ein Bearer-Token, der entweder:\n- ein Geheimnis oder eingeschränkter Schlüssel aus dem Stripe-Dashboard, festgelegt als `api_key`, für eine Integration, die als Ihr eigenes Konto agiert; oder\n- ein Zugriffstoken aus dem OAuth2-Flow von Stripe Connect, für eine Plattform, die im Namen autorisierter Konten agiert.\n\nEin **eingeschränkter Schlüssel** kann auf die Ressourcen beschränkt werden, die die Integration tatsächlich benötigt, und ist in der Produktion die bessere Wahl; ein Geheimnis gewährt vollen Zugriff auf das Konto.\n\n**Rate Limits** betragen 100 Lese- und 100 Schreibanfragen pro Sekunde im Live-Modus und 25 von jeweils im Testmodus; Stripe gibt HTTP 429 zurück, wenn sie überschritten werden.\n\nStripe ist ein Warenzeichen von Stripe, Inc."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Stripe REST Connection",
+          "source": "Stripe REST connection",
           "message": "Stripe REST-Verbindung"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {

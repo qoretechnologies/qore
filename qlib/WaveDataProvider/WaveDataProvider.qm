@@ -126,13 +126,13 @@ module WaveDataProvider {
                     "example_value": "Acme Corp",
                 },
                 "firstName": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "The customer first name",
                     "desc": "The first name of the customer contact",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "lastName": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "The customer last name",
                     "desc": "The last name of the customer contact",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -157,7 +157,7 @@ module WaveDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "internalNotes": <ActionOptionInfo>{
-                    "display_name": "Internal Notes",
+                    "display_name": "Internal notes",
                     "short_desc": "Internal notes about the customer",
                     "desc": "Internal notes about the customer (not visible to the customer)",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -203,7 +203,7 @@ module WaveDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "unitPrice": <ActionOptionInfo>{
-                    "display_name": "Unit Price",
+                    "display_name": "Unit price",
                     "short_desc": "The unit price",
                     "desc": "The unit price of the product or service",
                     "type": AbstractDataProviderTypeMap."*float",
@@ -484,14 +484,14 @@ module WaveDataProvider {
                     "ref_data": "customers",
                 },
                 "invoiceDate": <ActionOptionInfo>{
-                    "display_name": "Invoice Date",
+                    "display_name": "Invoice date",
                     "short_desc": "The invoice date",
                     "desc": "The date of the invoice (YYYY-MM-DD format)",
                     "type": AbstractDataProviderTypeMap."*string",
                     "example_value": "2025-01-15",
                 },
                 "dueDate": <ActionOptionInfo>{
-                    "display_name": "Due Date",
+                    "display_name": "Due date",
                     "short_desc": "The due date",
                     "desc": "The payment due date of the invoice (YYYY-MM-DD format)",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -624,13 +624,13 @@ module WaveDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "firstName": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "The new first name",
                     "desc": "The new first name of the customer contact",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "lastName": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "The new last name",
                     "desc": "The new last name of the customer contact",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -654,7 +654,7 @@ module WaveDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "internalNotes": <ActionOptionInfo>{
-                    "display_name": "Internal Notes",
+                    "display_name": "Internal notes",
                     "short_desc": "The new internal notes",
                     "desc": "The new internal notes about the customer",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -697,7 +697,7 @@ module WaveDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "unitPrice": <ActionOptionInfo>{
-                    "display_name": "Unit Price",
+                    "display_name": "Unit price",
                     "short_desc": "The new unit price",
                     "desc": "The new unit price of the product",
                     "type": AbstractDataProviderTypeMap."*float",

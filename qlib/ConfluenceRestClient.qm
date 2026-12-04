@@ -490,7 +490,7 @@ public class ConfluenceRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ConfluenceRestClient",
             "ConfluenceRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Confluence REST Connection",
+            "display_name": "Confluence REST connection",
             "short_desc": "A connection to a Confluence Cloud site",
             "desc": "A connection to a [Confluence Cloud](https://www.atlassian.com/software/confluence) "
                 "site for pages, blog posts, spaces and tasks.\n\n"

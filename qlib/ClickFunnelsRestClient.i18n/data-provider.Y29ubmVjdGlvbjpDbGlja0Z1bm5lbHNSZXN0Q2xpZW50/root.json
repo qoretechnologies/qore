@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "ClickFunnels REST Connection",
-          "message": "ClickFunnels REST Connection"
+          "source": "ClickFunnels REST connection",
+          "message": "ClickFunnels REST connection"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the ClickFunnels REST API",

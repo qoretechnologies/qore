@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API Customer.io для маркетингової автоматизації, повідомлень та взаємодії з клієнтами.\n\nCustomer.io допомагає надсилати цільові електронні листи, повідомлення, SMS-повідомлення та інше на основі поведінки та характеристик клієнтів.\n\n**API:**\n- API додатка (Bearer-токен): читання даних, запуск розсилок та транзакційних повідомлень\n- API відстеження (Basic auth): створення/оновлення клієнтів, відстеження подій\n\n**Обмеження швидкості:**\n- API додатка: 10 запитів/секунду (стандартне)\n- API відстеження: 100 запитів/секунду"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Customer.io REST Connection",
+          "source": "Customer.io REST connection",
           "message": "З’єднання REST Customer.io"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

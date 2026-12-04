@@ -431,6 +431,8 @@ public class SharePointDataProviderTest inherits QUnit::Test {
     }
 
     dataTypesTest() {
+        assertEq("Display name",
+            SharePointSiteDataType.getFields(){"displayName"}.getDisplayName());
         checkModule();
         hash<auto> site_fields = SharePointSiteDataType.getFields();
         assertTrue(exists site_fields.id && exists site_fields.displayName && exists site_fields.webUrl);

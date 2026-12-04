@@ -5,6 +5,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires Logger
@@ -278,6 +279,8 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
     }
 
     sanityTest() {
+        assertEq("Anthropic REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("anthropic").display_name);
         checkModule();
         FakeAnthropicRestClientIo rest();
         AnthropicDataProvider prov(rest);
@@ -994,6 +997,8 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
     }
 
     dataTypesTest() {
+        assertEq("Created at",
+            AnthropicModelDataType.getFields(){"created_at"}.getDisplayName());
         checkModule();
         # verify AnthropicJsonSchemaDataType fields
         AnthropicJsonSchemaDataType schema_type();

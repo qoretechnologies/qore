@@ -246,6 +246,8 @@ class CdsRestDataProviderTest inherits QUnit::Test {
 
     #! Test Business Central connection class creation
     bcConnectionClassTests() {
+        assertEq("Microsoft Business Central REST server",
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("bcrests").display_name);
         checkModule(self);
         string url = "https://api.businesscentral.dynamics.com";
 
@@ -417,6 +419,8 @@ class CdsRestDataProviderTest inherits QUnit::Test {
 
     #! Test factory registration
     factoryTests() {
+        assertEq("API version",
+            (new BcRestDataProviderFactory()).getProviderInfo().constructor_options{"api"}.display_name);
         checkModule(self);
         # Test that factories are registered
         AbstractDataProviderFactory cds_factory = DataProvider::getFactory("cdsrest");

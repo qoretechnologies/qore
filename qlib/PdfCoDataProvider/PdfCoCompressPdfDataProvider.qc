@@ -86,7 +86,7 @@ public class PdfCoCompressPdfRequestDataType inherits HashDataType {
             },
             "outputDataFormat": {
                 "type": StringOrNothingType,
-                "display_name": "Output Data Format",
+                "display_name": "Output data format",
                 "short_desc": "Set to base64 to receive base64-encoded output content",
                 "desc": "Set to `base64` to receive the compressed file as base64-encoded content "
                     "in the response instead of as a URL",

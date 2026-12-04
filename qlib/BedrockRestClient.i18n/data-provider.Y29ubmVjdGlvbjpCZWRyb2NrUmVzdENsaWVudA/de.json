@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu [AWS Bedrock](https://aws.amazon.com/bedrock/) für Chat, Embeddings und Modellverwaltung über SigV4-signierte REST-Aufrufe.\n\nDer Laufzeit-Endpunkt wird aus `aws_region` abgeleitet. Die Authentifizierung erfolgt mit expliziten Zugriffsschlüsseln, falls angegeben, ansonsten mit der standardmäßigen AWS-Umgebung, ECS-Aufgabenrolle oder IMDSv2-Credential-Kette. Optional kann eine Rollen-ARN verwendet werden, um STS AssumeRole nach der Basis-Credential-Auflösung auszuführen. Der Verbindungstest sendet eine authentifizierte, inferencefreie `ListFoundationModels`-Anfrage."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AWS Bedrock Connection",
+          "source": "AWS Bedrock connection",
           "message": "AWS Bedrock-Verbindung"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.desc": {

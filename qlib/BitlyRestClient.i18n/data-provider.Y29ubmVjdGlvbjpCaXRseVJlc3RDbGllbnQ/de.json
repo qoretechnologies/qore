@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Bitly REST-API für URL-Verkürzung, Marken-Links, QR-Codes, Kampagnen und Klick-Analytik"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Bitly REST Connection",
+          "source": "Bitly REST connection",
           "message": "Bitly REST-Verbindung"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

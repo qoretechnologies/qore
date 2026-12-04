@@ -1,0 +1,623 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "dbitargetprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%append-module-path "${SCRIPT_DIR}/raw-policy-lib"
+%requires dbitargetprobe
+%requires QUnit
+%requires RawPolicyLibProbe
+
+%exec-class DatasourceRawPolicyPathsTest
+
+#! the configuration of the datasources that the tests create
+const DsConfig = {"type": "dbitargetprobe", "user": "u", "pass": "p", "db": "db", "host": "127.0.0.1"};
+
+#! the configuration of the pools that the tests create
+const PoolConfig = DsConfig + {"options": {"min": 1, "max": 1}};
+
+#! creates and opens a datasource in the calling context; returns "ok" or the error
+string sub try_open() {
+    try {
+        Datasource ds(DsConfig);
+        ds.open();
+        on_exit ds.close();
+        ds.select("checked");
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! opens the given datasource; returns "ok" or the error
+string sub try_open_ds(AbstractDatasource ds) {
+    try {
+        if (ds instanceof Datasource) {
+            Datasource d = cast<Datasource>(ds);
+            d.open();
+            on_exit d.close();
+            d.select("checked");
+        } else {
+            ds.select("checked");
+        }
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! creates a pool in the calling context and uses it; returns "ok" or the error
+string sub try_pool() {
+    try {
+        DatasourcePool pool(PoolConfig);
+        on_exit delete pool;
+        pool.select("checked");
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! makes a datasource from the given one with newDatasource() and opens it; returns "ok" or the error
+string sub new_ds(AbstractDatasource ds) {
+    try {
+        return try_open_ds(ds.newDatasource());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! makes a pool from the given datasource with newPool() and uses it; returns "ok" or the error
+string sub new_pool(AbstractDatasource ds) {
+    try {
+        AbstractDatasource pool = ds.newPool(1, 1);
+        on_exit delete pool;
+        return try_open_ds(pool);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! deserializes a datasource or pool and opens it; returns "ok" or the error
+string sub trusted_deser_open(binary data) {
+    try {
+        AbstractDatasource ds = Serializable::deserialize(data);
+        return try_open_ds(ds);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! what the calling context may do: the set-time answer and the open-time outcome
+hash<auto> sub probe_context() {
+    return {
+        "allowed": SandboxManager::isRawDatasourceCreationAllowed(),
+        "open": try_open(),
+    };
+}
+
+#! a trusted class that the sandboxed Program imports and instantiates
+class Runner {
+    auto run(code c) {
+        return c();
+    }
+}
+
+#! Tests the paths through the raw datasource policy of a sandbox that the other tests do not cover (qore#8320)
+/** Each case asserts the outcome of the open (refused with DATASOURCE-ACCESS-DENIED, with the driver never
+    connecting, or opened) for one way that code reaches a datasource whose target it may or may not choose.
+*/
+public class DatasourceRawPolicyPathsTest inherits QUnit::Test {
+    public {
+        #! the code of the sandboxed Programs
+        const Source = '
+string sub try_open() {
+    try {
+        Datasource ds({"type": "dbitargetprobe", "user": "u", "pass": "p", "db": "db", "host": "127.0.0.1"});
+        ds.open();
+        on_exit ds.close();
+        ds.select("checked");
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub try_open_ds(AbstractDatasource ds) {
+    try {
+        if (ds instanceof Datasource) {
+            Datasource d = cast<Datasource>(ds);
+            d.open();
+            on_exit d.close();
+            d.select("checked");
+        } else {
+            ds.select("checked");
+        }
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+Datasource sub make() {
+    return new Datasource({"type": "dbitargetprobe", "user": "u", "pass": "p", "db": "db", "host": "127.0.0.1"});
+}
+
+DatasourcePool sub make_pool(int min, int max) {
+    return new DatasourcePool({"type": "dbitargetprobe", "db": "db", "host": "127.0.0.1", "options": {"min": min,
+        "max": max}});
+}
+
+auto sub call(code c) {
+    return c();
+}
+
+DatasourceCreatorProof sub make_proof() {
+    return new DatasourceCreatorProof();
+}
+
+DatasourceCreatorProof sub copy_proof(DatasourceCreatorProof p) {
+    return p.copy();
+}
+
+string sub proof_ds_hash(DatasourceCreatorProof p) {
+    try {
+        return try_open_ds(p.newDatasource({"type": "dbitargetprobe", "db": "db", "host": "127.0.0.1"}));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub proof_ds_string(DatasourceCreatorProof p) {
+    try {
+        return try_open_ds(p.newDatasource("dbitargetprobe:u/p@db%127.0.0.1"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub proof_pool(DatasourceCreatorProof p) {
+    try {
+        AbstractDatasource pool = p.newPool({"type": "dbitargetprobe", "db": "db", "host": "127.0.0.1",
+            "options": {"min": 1, "max": 1}});
+        on_exit delete pool;
+        return try_open_ds(pool);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub new_ds(AbstractDatasource ds) {
+    try {
+        return try_open_ds(ds.newDatasource());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub new_pool(AbstractDatasource ds) {
+    try {
+        AbstractDatasource pool = ds.newPool(1, 1);
+        on_exit delete pool;
+        return try_open_ds(pool);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub in_thread(*code c) {
+    Queue q();
+    background sub () {
+        try {
+            q.push(c ? c() : try_open());
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }();
+    return q.get(10s);
+}
+
+auto sub confined(string root, *code c) {
+    try {
+        return SandboxManager::callWithFilesystemRoot(root, QSEC_READ, c ?? \try_open());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+auto sub system_policy(code c) {
+    try {
+        return SandboxManager::callWithSystemPolicy(c);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+hash<auto> sub probe_context() {
+    return {
+        "allowed": SandboxManager::isRawDatasourceCreationAllowed(),
+        "open": try_open(),
+    };
+}
+
+Runner sub make_runner() {
+    return new Runner();
+}
+
+code sub make_closure() {
+    return string sub () { return try_open(); };
+}
+
+class SandboxOpener {
+    string run() {
+        return try_open();
+    }
+}
+
+SandboxOpener sub make_opener() {
+    return new SandboxOpener();
+}
+
+string sub deser_open(binary data) {
+    try {
+        AbstractDatasource ds = Serializable::deserialize(data);
+        return try_open_ds(ds);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+hash<auto> sub nested(string child_source) {
+    hash<auto> rv;
+    SandboxManager sm();
+    sm.setNetworkDefaultPolicy(True);
+    sm.setFilesystemDefaultPolicy(True);
+    try {
+        sm.setRawDatasourcePolicy(True);
+        rv.set = "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.set = ex.err;
+    }
+    rv.policy = sm.getRawDatasourcePolicy();
+    try {
+        Program child(PO_NO_CHILD_PO_RESTRICTIONS);
+        child.loadModule("dbitargetprobe");
+        child.parse("%modern\n" + child_source, "nested-child");
+        child.setSandboxManager(sm);
+        rv += child.callFunction("probe_context");
+    } catch (hash<ExceptionInfo> ex) {
+        rv.child = ex.err;
+        rv.desc = ex.desc;
+    }
+    return rv;
+}
+';
+
+        #! the code of a Program that a sandboxed Program creates
+        const ChildSource = '
+hash<auto> sub probe_context() {
+    string open;
+    try {
+        Datasource ds({"type": "dbitargetprobe", "user": "u", "pass": "p", "db": "db", "host": "127.0.0.1"});
+        ds.open();
+        on_exit ds.close();
+        ds.select("checked");
+        open = "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        open = ex.err;
+    }
+    return {"allowed": SandboxManager::isRawDatasourceCreationAllowed(), "open": open};
+}
+';
+    }
+
+    constructor() : QUnit::Test("DatasourceRawPolicyPathsTest", "1.0", \ARGV) {
+        addTestCase("creator proofs", \testProof());
+        addTestCase("newDatasource() and newPool()", \testNewFromSource());
+        addTestCase("a caller restricted by PO_NO_DATABASE", \testNoDatabase());
+        addTestCase("a host closure that serves sandboxed code", \testHostClosure());
+        addTestCase("confinement with callWithFilesystemRoot()", \testConfinement());
+        addTestCase("background threads", \testThreads());
+        addTestCase("pool growth after the policy is denied", \testPoolGrowth());
+        addTestCase("a nested sandbox", \testNested());
+        addTestCase("deserialization", \testDeserialization());
+        addTestCase("set-time and open-time answers agree", \testParity());
+        set_return_value(main());
+    }
+
+    #! returns a Program governed by the sandbox
+    static Program sandboxed(SandboxManager sm) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("dbitargetprobe");
+        p.importClass("Runner");
+        p.parse("%modern\n" + Source, "datasource-raw-policy-paths");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! a sandbox that allows every network and filesystem access, so that only the raw policy decides
+    static SandboxManager open(*bool raw) {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        if (exists raw) {
+            sm.setRawDatasourcePolicy(raw);
+        }
+        return sm;
+    }
+
+    #! asserts that the call is refused before the driver connects
+    denied(code c, string label) {
+        DbiTargetProbe::reset();
+        assertEq("DATASOURCE-ACCESS-DENIED", c(), label);
+        assertEq(0, DbiTargetProbe::opens(), label + ": the driver did not connect");
+    }
+
+    #! returns the error of the code, or "ok"
+    static string run(code c) {
+        try {
+            c();
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    testProof() {
+        Program p = sandboxed(open());
+        # a proof that trusted code made, lent to sandboxed code: its datasources and pools are the trusted code's
+        # choice
+        DatasourceCreatorProof trusted();
+        assertEq("ok", p.callFunction("proof_ds_hash", trusted), "a trusted proof, hash");
+        assertEq("ok", p.callFunction("proof_ds_string", trusted), "a trusted proof, string");
+        assertEq("ok", p.callFunction("proof_pool", trusted), "a trusted proof, pool");
+        # a copy of the trusted proof that the sandboxed code makes is still the trusted code's proof
+        DatasourceCreatorProof sb_copy = p.callFunction("copy_proof", trusted);
+        assertEq("ok", p.callFunction("proof_ds_hash", sb_copy), "a sandboxed copy of a trusted proof");
+        assertEq("ok", try_open_ds(sb_copy.newDatasource(DsConfig)),
+            "a sandboxed copy of a trusted proof used by trusted code");
+
+        # a proof that the sandboxed code made captures it
+        DatasourceCreatorProof own = p.callFunction("make_proof");
+        denied(auto sub () { return p.callFunction("proof_ds_hash", own); }, "a sandboxed proof, hash");
+        denied(auto sub () { return p.callFunction("proof_ds_string", own); }, "a sandboxed proof, string");
+        denied(auto sub () { return p.callFunction("proof_pool", own); }, "a sandboxed proof, pool");
+        # also when trusted code uses it
+        denied(auto sub () { return try_open_ds(own.newDatasource(DsConfig)); }, "a sandboxed proof used by trusted code");
+        denied(auto sub () { return try_open_ds(own.newDatasource("dbitargetprobe:u/p@db%127.0.0.1")); },
+            "a sandboxed proof used by trusted code, string");
+        denied(auto sub () { return run(sub () { own.newPool(PoolConfig); }); },
+            "a sandboxed proof's pool created by trusted code");
+        # a copy that trusted code makes of the sandboxed proof is still the sandboxed code's proof
+        DatasourceCreatorProof copy = own.copy();
+        denied(auto sub () { return try_open_ds(copy.newDatasource(DsConfig)); }, "a trusted copy of a sandboxed proof");
+        denied(auto sub () { return run(sub () { copy.newPool(PoolConfig); }); },
+            "a trusted copy of a sandboxed proof, pool");
+    }
+
+    testNewFromSource() {
+        SandboxManager sm = open();
+        Program p = sandboxed(sm);
+        # lent objects: the sandboxed code gets a connection of its own to the trusted target
+        Datasource ds(DsConfig);
+        assertEq("ok", p.callFunction("new_ds", ds), "Datasource::newDatasource() on a lent datasource");
+        assertEq("ok", p.callFunction("new_pool", ds), "Datasource::newPool() on a lent datasource");
+        DatasourcePool pool(PoolConfig);
+        on_exit delete pool;
+        assertEq("ok", p.callFunction("new_ds", pool), "DatasourcePool::newDatasource() on a lent pool");
+        assertEq("ok", p.callFunction("new_pool", pool), "DatasourcePool::newPool() on a lent pool");
+
+        # objects whose target the sandboxed code chose: trusted code that copies them repeats that choice
+        Datasource own = p.callFunction("make");
+        denied(auto sub () { return new_ds(own); }, "Datasource::newDatasource() on a sandbox-created datasource");
+        denied(auto sub () { return new_pool(own); }, "Datasource::newPool() on a sandbox-created datasource");
+        # a pool can only be created by the sandboxed code while its sandbox allows raw datasources
+        sm.setRawDatasourcePolicy(True);
+        DatasourcePool own_pool = p.callFunction("make_pool", 1, 1);
+        on_exit delete own_pool;
+        sm.setRawDatasourcePolicy(False);
+        denied(auto sub () { return new_ds(own_pool); }, "DatasourcePool::newDatasource() on a sandbox-created pool");
+        denied(auto sub () { return new_pool(own_pool); }, "DatasourcePool::newPool() on a sandbox-created pool");
+        # the sandboxed code itself as well
+        denied(auto sub () { return p.callFunction("new_ds", own_pool); }, "sandboxed newDatasource() of its own pool");
+    }
+
+    #! returns a Program without a sandbox whose code is restricted from the database domain and calls library code
+    static Program noDatabase() {
+        Program nd(PO_NO_DATABASE);
+        nd.loadModule("RawPolicyLibProbe");
+        nd.parse("%modern\nauto sub call(code c) { return c(); }\n"
+            "string sub lib_open_call() { return lib_open(); }\n"
+            "string sub lib_pool_call() { return lib_pool(); }\n"
+            "hash<auto> sub lib_probe_call() { return lib_probe(); }\n", "no-database");
+        return nd;
+    }
+
+    testNoDatabase() {
+        Program nd = noDatabase();
+        # library code that creates and opens a datasource for the restricted code acts for it
+        denied(auto sub () { return nd.callFunction("lib_open_call"); }, "library code called by PO_NO_DATABASE code");
+        denied(auto sub () { return nd.callFunction("lib_pool_call"); },
+            "library pool code called by PO_NO_DATABASE code");
+        assertFalse(nd.callFunction("lib_probe_call").allowed, "the set-time answer for PO_NO_DATABASE code");
+        # the same library code called by trusted code
+        assertEq("ok", lib_open(), "library code called by trusted code");
+        assertEq("ok", lib_pool(), "library pool code called by trusted code");
+        # the code of the host Program that the restricted code calls back runs as its own Program, as for every
+        # functional domain (SandboxManager::isCallerRestricted()); a sandbox governs it (testHostClosure())
+        assertEq("ok", nd.callFunction("call", \try_open()), "a host callback called by PO_NO_DATABASE code");
+    }
+
+    testHostClosure() {
+        # created at startup, by trusted code, before any sandboxed code runs
+        code capability = SandboxManager::createSystemPolicyCall(\try_open());
+        DatasourceCreatorProof proof();
+        code make_open = \try_open();
+
+        Program p = sandboxed(open());
+        # a host closure that creates a datasource lazily while it serves the sandboxed code acts for it
+        code lazy = auto sub () { return try_open(); };
+        denied(auto sub () { return p.callFunction("call", lazy); }, "a host closure called from sandboxed code");
+        # a policy barrier in the closure: the host deliberately acts as trusted code
+        code barrier = auto sub () { return SandboxManager::callWithSystemPolicy(make_open); };
+        assertEq("ok", p.callFunction("call", barrier), "a host closure with callWithSystemPolicy() called from sandboxed code");
+        # a capability registered at startup creates the datasource as trusted code
+        code with_cap = auto sub () { return capability(); };
+        assertEq("ok", p.callFunction("call", with_cap), "a system-policy capability made at startup");
+        # as does a creator proof made at startup
+        code with_proof = auto sub () { return try_open_ds(proof.newDatasource(DsConfig)); };
+        assertEq("ok", p.callFunction("call", with_proof), "a creator proof made at startup");
+        # a barrier of the host lends trust to the host's own code only: the code and the objects of the sandboxed code
+        # that run inside it stay governed by its sandbox
+        code sb_closure = p.callFunction("make_closure");
+        denied(auto sub () { return SandboxManager::callWithSystemPolicy(sb_closure); },
+            "a sandbox-created closure inside a host barrier");
+        object sb_opener = p.callFunction("make_opener");
+        denied(auto sub () { return SandboxManager::callWithSystemPolicy(auto sub () { return sb_opener.run(); }); },
+            "a method of a sandbox-created object inside a host barrier");
+        # nor can the host make a capability of the sandboxed code
+        assertEq("SANDBOX-CAPABILITY-ERROR", run(sub () { SandboxManager::createSystemPolicyCall(sb_closure); }),
+            "a capability made of a sandbox-created closure");
+        # the sandboxed code cannot establish a barrier itself
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("system_policy", make_open),
+            "callWithSystemPolicy() from sandboxed code");
+    }
+
+    testConfinement() {
+        string root = realpath(get_script_dir());
+        # trusted code inside a confinement keeps raw datasources
+        assertEq("ok", SandboxManager::callWithFilesystemRoot(root, QSEC_READ, \try_open()), "trusted, confined");
+        assertTrue(SandboxManager::callWithFilesystemRoot(root, QSEC_READ,
+            \SandboxManager::isRawDatasourceCreationAllowed()), "trusted, confined: the set-time answer");
+        # sandboxed code that confines itself stays denied, with its own code or a trusted closure
+        Program p = sandboxed(open());
+        denied(auto sub () { return p.callFunction("confined", root); }, "sandboxed code, confined");
+        denied(auto sub () { return p.callFunction("confined", root, \try_open()); },
+            "sandboxed code, confined, calling trusted code");
+        # a sandbox that allows raw datasources keeps them in a confinement
+        assertEq("ok", sandboxed(open(True)).callFunction("confined", root), "an allowing sandbox, confined");
+    }
+
+    testThreads() {
+        Program p = sandboxed(open());
+        # a thread that the sandboxed code starts keeps its sandbox
+        denied(auto sub () { return p.callFunction("in_thread"); }, "a thread started by sandboxed code");
+        denied(auto sub () { return p.callFunction("in_thread", \try_open()); },
+            "trusted code in a thread started by sandboxed code");
+        # a thread that trusted code starts
+        Queue q();
+        background sub () {
+            q.push(try_open());
+        }();
+        assertEq("ok", q.get(10s), "a thread started by trusted code");
+        # the sandboxed code's thread under a sandbox that allows raw datasources
+        assertEq("ok", sandboxed(open(True)).callFunction("in_thread"), "a thread of an allowing sandbox");
+    }
+
+    testPoolGrowth() {
+        SandboxManager sm = open(True);
+        Program p = sandboxed(sm);
+        DatasourcePool pool = p.callFunction("make_pool", 1, 2);
+        on_exit delete pool;
+        sm.setRawDatasourcePolicy(False);
+        DbiTargetProbe::reset();
+        # this thread holds the pool's only open connection
+        pool.beginTransaction();
+        on_exit pool.rollback();
+        # another thread needs a new connection: the pool's chooser may not choose the target now
+        Queue q();
+        background sub () {
+            try {
+                pool.select("checked");
+                q.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        assertEq("DATASOURCE-ACCESS-DENIED", q.get(10s), "a new connection of the pool");
+        assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
+        # the connection that is open stays usable (it is not revoked)
+        assertEq(NOTHING, pool.select("checked"), "the open connection");
+        # allowed again: the pool grows
+        sm.setRawDatasourcePolicy(True);
+        background sub () {
+            try {
+                pool.select("checked");
+                q.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        assertEq("ok", q.get(10s), "a new connection once allowed again");
+        assertEq(1, DbiTargetProbe::opens(), "the driver connected once");
+    }
+
+    testNested() {
+        Program p = sandboxed(open());
+        hash<auto> rv = p.callFunction("nested", ChildSource);
+        # the sandboxed code may allow raw datasources in a sandbox of its own, but the outer sandbox that denies them
+        # still governs the child Program: the composition denies
+        assertEq("ok", rv.set, "allowing raw datasources in a nested sandbox");
+        assertTrue(rv.policy, "the inner sandbox's own policy");
+        assertEq(NOTHING, rv.child, "the child Program runs: " + (rv.desc ?? ""));
+        assertFalse(rv.allowed, "the set-time answer in the child");
+        assertEq("DATASOURCE-ACCESS-DENIED", rv.open, "the child's open");
+    }
+
+    testDeserialization() {
+        Datasource ds(DsConfig);
+        DatasourcePool pool(PoolConfig);
+        on_exit delete pool;
+        binary ds_data = Serializable::serialize(ds);
+        binary pool_data = Serializable::serialize(pool);
+        Program p = sandboxed(open());
+        # the deserializing code is the creator: sandboxed code, and trusted code that the sandbox governs
+        denied(auto sub () { return p.callFunction("deser_open", ds_data); }, "a datasource deserialized by sandboxed code");
+        denied(auto sub () { return p.callFunction("deser_open", pool_data); }, "a pool deserialized by sandboxed code");
+        denied(auto sub () { return SandboxManager::callGovernedComposed(\trusted_deser_open(), p, ds_data); },
+            "a datasource deserialized by governed trusted code");
+        denied(auto sub () { return SandboxManager::callGovernedComposed(\trusted_deser_open(), p, pool_data); },
+            "a pool deserialized by governed trusted code");
+        # trusted code, and a sandbox that allows raw datasources
+        assertEq("ok", trusted_deser_open(ds_data), "a datasource deserialized by trusted code");
+        assertEq("ok", trusted_deser_open(pool_data), "a pool deserialized by trusted code");
+        assertEq("ok", sandboxed(open(True)).callFunction("deser_open", ds_data), "an allowing sandbox");
+    }
+
+    #! asserts that the set-time answer agrees with the open-time outcome and with the expected one
+    checkParity(hash<auto> h, bool expected, string label) {
+        assertEq(h.allowed, h.open == "ok", label + ": the set-time and open-time answers agree; open: " + h.open);
+        assertEq(expected, h.allowed, label);
+        assertEq(expected ? "ok" : "DATASOURCE-ACCESS-DENIED", h.open, label + ": the open");
+    }
+
+    testParity() {
+        checkParity(probe_context(), True, "trusted code");
+        Program deny = sandboxed(open());
+        Program allow = sandboxed(open(True));
+        checkParity(deny.callFunction("probe_context"), False, "a denying sandbox");
+        checkParity(allow.callFunction("probe_context"), True, "an allowing sandbox");
+        checkParity(deny.callFunction("call", \probe_context()), False, "trusted code serving a denying sandbox");
+        checkParity(allow.callFunction("call", \probe_context()), True, "trusted code serving an allowing sandbox");
+        # trusted code under the composition of both sandboxes, and of the allowing one only
+        checkParity(SandboxManager::callGovernedComposed(auto sub () {
+            return SandboxManager::callGovernedComposed(\probe_context(), deny);
+        }, allow), False, "a composition of allow and deny");
+        checkParity(SandboxManager::callGovernedComposed(\probe_context(), allow), True,
+            "a composition of an allowing sandbox");
+        # trusted code calling a method of an object that the denying sandbox created
+        Runner r = deny.callFunction("make_runner");
+        checkParity(r.run(\probe_context()), False, "a method of a sandbox-created object");
+        Runner r2 = allow.callFunction("make_runner");
+        checkParity(r2.run(\probe_context()), True, "a method of an object created by an allowing sandbox");
+        # library code for a caller restricted by PO_NO_DATABASE
+        checkParity(noDatabase().callFunction("lib_probe_call"), False, "library code for PO_NO_DATABASE code");
+    }
+}

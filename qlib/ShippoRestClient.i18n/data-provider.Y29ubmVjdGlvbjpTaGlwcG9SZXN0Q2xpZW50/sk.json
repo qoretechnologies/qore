@@ -8,7 +8,7 @@
           "message": "Pripojenie k REST API Shippo pre doručovanie, vytváranie štítkov a správu objednávok.\n\nShippo je viacnásobný API pre doručovanie, ktorý vám umožňuje pripojiť sa k viacerým dopravcom (USPS, UPS, FedEx, DHL a viac ako 85 ďalších) prostredníctvom jedného integrátora.\n\n**Funkcie:**\n- Porovnávať ceny doručovania medzi dopravcami\n- Vytvárať doručovacie štítky\n- Sledovať doručovanie\n- Overovať adresy\n- Spravovať objednávky\n\n**Overenie:**\nMôžete sa overiť pomocou:\n- **API tokenu**: Odporúčané pre integrácie medzi servermi\n- **OAuth2**: Pre užívateľské povolenia"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Shippo REST Connection",
+          "source": "Shippo REST connection",
           "message": "Pripojenie k REST API Shippo"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

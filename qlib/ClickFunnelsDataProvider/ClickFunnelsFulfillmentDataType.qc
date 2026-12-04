@@ -66,7 +66,7 @@ public class ClickFunnelsFulfillmentDataType inherits HashDataType {
             },
             "tracking_code": {
                 "type": StringOrNothingType,
-                "display_name": "Tracking Code",
+                "display_name": "Tracking code",
                 "short_desc": "The shipment tracking code",
                 "desc": "The tracking code for the shipment",
             },
@@ -90,13 +90,13 @@ public class ClickFunnelsFulfillmentDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the fulfillment was created",
                 "desc": "The timestamp when the fulfillment was created",
             },
             "updated_at": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the fulfillment was last updated",
                 "desc": "The timestamp when the fulfillment was last updated",
             },

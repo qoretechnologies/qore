@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Confluence REST Connection",
-          "message": "Confluence REST Connection"
+          "source": "Confluence REST connection",
+          "message": "Confluence REST connection"
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to a Confluence Cloud site",

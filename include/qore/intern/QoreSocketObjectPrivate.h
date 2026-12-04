@@ -553,9 +553,10 @@ public:
 
     //! Has the stream credit of an HTTP/2 client stream's response data granted as the action's consumer takes it
     /** Installs a consume hook (see HttpStreamConsumeHook) on @p action if it is a streaming action that delivers
-        the data to a consumer (ChannelAction) or discards it (StreamingHeadersPromiseNotifierAction,
-        FrameStateAction), and then defers the stream's credit (issue #5820); with any other action, the stream's
-        credit is granted as the data is received.  Called before the action is registered for the stream.
+        the data to a consumer (ChannelAction, which hands the hook to a WebSocket frame state installed on it later)
+        or discards it (StreamingHeadersPromiseNotifierAction), and then defers the stream's credit (issue #5820);
+        with any other action, the stream's credit is granted as the data is received.  Called before the action is
+        registered for the stream.
 
         @since %Qore 3.0
     */

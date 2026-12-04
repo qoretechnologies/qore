@@ -8,7 +8,7 @@
           "message": "Gmail 클라우드 REST API에 연결"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R21haWxSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Gmail REST Connection",
+          "source": "Gmail REST connection",
           "message": "Gmail REST 연결"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R21haWxSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmdtYWls.desc": {
@@ -24,7 +24,7 @@
           "message": "Google Calendar 클라우드 REST API에 연결"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlQ2FsZW5kYXJSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Google Calendar REST Connection",
+          "source": "Google Calendar REST connection",
           "message": "Google Calendar REST 연결"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlQ2FsZW5kYXJSZXN0Q29ubmVjdGlvbg.short_desc": {
@@ -36,7 +36,7 @@
           "message": "[Google Drive](https://www.google.com/drive/) 클라우드 REST API에 연결"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Google Drive REST Connection",
+          "source": "Google Drive REST connection",
           "message": "Google Drive REST 연결"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZl.desc": {
@@ -72,7 +72,7 @@
           "message": "Google 클라우드 REST API 서비스에 연결"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google REST Connection",
+          "source": "Google REST connection",
           "message": "Google REST 연결"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOm5vbmU.desc": {

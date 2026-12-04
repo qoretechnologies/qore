@@ -8,7 +8,7 @@
           "message": "구독 요금 및 수익 관리용 Chargebee REST API에 연결합니다.\n\nChargebee는 기업이 반복 수익을 관리하는 데 도움을 주는 구독 요금 및 수익 관리 플랫폼입니다. 이 통합을 통해 구독, 고객, 송장, 쿠폰 관리 및 이벤트 알림 수신이 가능합니다.\n\n**요청 제한:**\n- 테스트 사이트: 분당 약 150건\n- 실사이트: 계획에 따라 제한 다름\n- 초과 시 HTTP 429 응답 및 Retry-After 헤더 제공"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Chargebee REST 연결"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

@@ -505,6 +505,9 @@ public class ZohoBooksDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Item name",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("ZohoBooks", "create-item")
+                .options{"name"}.display_name);
         checkJson();
         # Test invoice data type
         ZohoBooksDataProvider::ZohoBooksInvoiceDataType invoiceType();
@@ -1035,7 +1038,7 @@ public class ZohoBooksDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("zohobooks");
-        assertEq("Zoho Books REST Connection", scheme.display_name);
+        assertEq("Zoho Books REST connection", scheme.display_name);
         assertTrue(scheme.short_desc.val());
         assertTrue(scheme.desc.val());
 

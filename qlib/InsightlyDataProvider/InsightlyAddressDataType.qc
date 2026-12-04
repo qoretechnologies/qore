@@ -32,7 +32,7 @@ public class InsightlyAddressDataType inherits HashDataType {
         const Fields = {
             "ADDRESS_TYPE": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Address Type",
+                "display_name": "Address type",
                 "short_desc": "The type of address",
                 "desc": "The type of address",
                 "allowed_values": (

@@ -1247,7 +1247,7 @@ public class DataStreamConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("DataStreamClient",
             "DataStreamConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "DataStream REST Connection",
+            "display_name": "DataStream REST connection",
             "short_desc": "A connection to a DataStream API server",
             "desc": "A connection to a DataStream API server",
             "cls": Class::forName("DataStreamConnection"),

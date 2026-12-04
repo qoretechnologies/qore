@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API Chargebee для обліку підписок і управління доходами.\n\nChargebee — це платформа для обліку підписок і управління доходами, яка допомагає бізнесам керувати їх повторюваними доходами. Ця інтеграція дозволяє керувати підписками, клієнтами, рахунками, купонами та отримувати повідомлення про події.\n\n**Обмеження швидкості:**\n- ~150 запитів на хвилину для тестових сайтів\n- Залежні від тарифу обмеження для живих сайтів\n- HTTP 429 з заголовком Retry-After при перевищенні"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "З’єднання REST Chargebee"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

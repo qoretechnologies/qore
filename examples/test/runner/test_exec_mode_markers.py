@@ -281,6 +281,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   process of the qore interpreter started without an execution mode, whose output the test checks
         # - module-init-frames (#7289): its probes run in child processes that set their own --exec-mode, with the
         #   modules loaded from source and compiled with qcc, as a module is initialized once in a process
+        # - EnumDeclCopyOutlivesOriginal (#8351): each of the four Valgrind children runs its shard in IR.
+        #   The in-process reflection case runs separately in each selected execution mode.
         # - type-retirement-aot-parent (#7464): its script runs in child processes without an execution mode, with the
         #   modules loaded from source and compiled with qcc
         # - self-held-program-module-decls-exit (#7533): its scripts run in child processes without an execution mode,
@@ -312,6 +314,10 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
                                  "examples/test/ir/AOTGuardedMethodEntryReturnKind.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-1.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-2.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-3.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-4.qtest",
                                  "examples/test/qore/classes/type-retirement-aot-parent.qtest",
                                  "examples/test/ir/AOTModuleBuiltinApiIdentity.qtest",
                                  "examples/test/qore/security/aot-cross-module-caller-mask.qtest",
@@ -331,6 +337,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/ir/JITFinalizeCancellation.qtest",
                                  "examples/test/ir/ir-guard-profile-types/ir-guard-profile-types.qtest",
                                  "examples/test/ir/AOTInstanceOfTypePath.qtest",
+                                 "examples/test/ir/AOTDumpInfoAmbientDate.qtest",
                                  "examples/test/ir/AOTDumpInfoPendingConstants.qtest",
                                  "examples/test/ir/AOTDumpInfoFindCallRef.qtest",
                                  "examples/test/qore/misc/process-end-callbacks/process-end-callbacks.qtest",

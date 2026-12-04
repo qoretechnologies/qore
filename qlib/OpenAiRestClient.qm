@@ -307,7 +307,7 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("OpenAiRestClient",
             "OpenAiRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "OpenAi REST Connection",
+            "display_name": "OpenAi REST connection",
             "short_desc": "A connection to the OpenAi REST API",
             "desc": "A connection to the OpenAi REST API",
             "cls": Class::forName("OpenAiRestConnection"),

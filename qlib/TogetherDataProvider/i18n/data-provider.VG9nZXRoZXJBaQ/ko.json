@@ -28,7 +28,7 @@
           "message": "구성된 연결의 인증을 사용하여 **Together AI**에 사용자 정의 HTTP / REST API 호출을 수행합니다.\n\nHTTP 메서드, URI 경로(연결의 API 기본 URL 기준 상대 경로), 선택적 쿼리 매개변수, 헤더 및 요청 본문을 지정합니다. 응답은 상태 코드, 응답 헤더 및 응답 본문을 포함하는 해시로 반환됩니다.\n\n이 앱에서 아직 기본 액션으로 제공되지 않는 엔드포인트에 이 액션을 사용하세요."
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTP 메서드"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "URI 경로"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "연결의 API 기본 URL에 대한 상대 URI 경로입니다. `path_vars`에서 대체되는 `{name}` 자리 표시자가 포함될 수 있습니다. 예: `/users/{id}/comments`."
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "본문 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "본문이 직렬화되는 방식 및 전송되는 Content-Type"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "본문 직렬화 모드 및 해당되는 `Content-Type` 헤더를 선택합니다. 이 필드를 변경하면 `body` 에디터의 형태가 변경됩니다. JSON을 선택하면 JSON 에디터가 표시되고, 멀티파트 폼을 선택하면 파일 선택기가 표시되는 방식입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "폼 필드의 해시를 `application/x-www-form-urlencoded`(으)로 직렬화합니다. 본문은 값이 스칼라(문자열/숫자/불리언)인 해시여야 합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "멀티파트 폼"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "본문을 YAML로 전송합니다. 본문이 해시인 경우 YAML로 직렬화되고, 문자열인 경우 그대로 전송됩니다. `Content-Type: application/x-yaml`을(를) 설정합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "일반 텍스트"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "본문을 일반 텍스트로 전송합니다. 본문은 문자열이어야 합니다. `Content-Type: text/plain`을(를) 설정합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "원시 바이너리"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "요청 본문입니다. 유효한 유형은 `body_type`에 따라 달라집니다. JSON/form/YAML은 해시를, XML/text는 문자열을, multipart는 파일 구조를, binary는 원시 바이트를 요구합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "경로 변수"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "URI 경로의 `{name}` 자리 표시자에 대체되는 값의 해시입니다. 예: `path = /users/{id}` 및 `path_vars = {id: 123}`이 있으면 프레임워크가 `/users/123`을(를) 전송합니다. 값은 URL 인코딩됩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "쿼리 인수"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "URI 경로에 추가할 쿼리 문자열 매개변수 해시입니다. 값은 URL 인코딩되며, 목록 값은 `,`(으)로 연결됩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "사용자 지정 헤더"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "요청에 추가되는 사용자 지정 헤더의 해시입니다. 이는 `body_type`에 의해 설정된 기본 헤더보다 우선합니다(예: 여기에 `Content-Type`을(를) 제공하면 본문 유형 기본값보다 우선 적용됨)."
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "예상되는 상태 코드"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "성공으로 처리되는 HTTP 상태 코드의 선택적 목록입니다. 설정되어 있고 응답 상태가 이 목록에 없는 경우 작업이 `REST-STATUS-ERROR` 예외를 발생시킵니다. 설정되지 않은 경우 REST 클라이언트의 기본 동작이 적용됩니다(일반적으로 2xx는 성공, 2xx 이외는 예외 발생)."
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "오류를 데이터로 반환"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "`True`인 경우, 2xx가 아닌 HTTP 응답은 `REST-RESPONSE-ERROR`을(를) 발생시키는 대신 (실제 상태 코드와 함께) 일반 응답 해시로 반환됩니다. 리소스 존재 여부 확인 등 4xx/5xx를 데이터로 처리할 때 유용합니다. 이 호출에 대해서만 연결의 `error_passthru` 설정을 재정의합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "디버그 정보 포함"
         },
         "app.VG9nZXRoZXJBaQ.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -524,7 +524,7 @@
           "message": "명령은 컨테이너의 ENTRYPOINT를 덮습니다. 배열로 제공 (예: [\"/빈/쉬\", \"-c\"])"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Y3B1.display_name": {
-          "source": "Cpu",
+          "source": "CPU",
           "message": "₢ 킹"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Y3B1.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Description is aOptional human-readable description 의 당신의 배포"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.ZW52aXJvbm1lbnRfdmFyaWFibGVz.display_name": {
-          "source": "Environment Variables",
+          "source": "Environment variables",
           "message": "환경 변수"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.ZW52aXJvbm1lbnRfdmFyaWFibGVz.short_desc": {
@@ -596,7 +596,7 @@
           "message": "ValueFromSecret은 이름 또는 ID로 비밀을 참조하여 값을 사용합니다. API 키나 비밀번호와 같은 민감한 값에 사용하세요. Value 또는 ValueFromSecret 중 하나만 설정해야 하며, 둘 다 설정하면 안 됩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X2NvdW50.display_name": {
-          "source": "GPU Count",
+          "source": "GPU count",
           "message": "GPU 개수"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X2NvdW50.short_desc": {
@@ -608,7 +608,7 @@
           "message": "GPUCount는 컨테이너 인스턴스 당 할당하는 GPU의 수입니다. 지정하지 않은 경우 0으로 기본값"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.display_name": {
-          "source": "GPU Type",
+          "source": "GPU type",
           "message": "GPU 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.short_desc": {
@@ -620,23 +620,23 @@
           "message": "GPUType은 지정합니다. GPU 하드웨어 사용 (예 : \"h100-80gb\")."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgxMDAtODBnYg.display_name": {
-          "source": "H100 80gb",
+          "source": "H100 80GB",
           "message": "크기: H100 80GB"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgxMDAtNDBnYi1taWc.display_name": {
-          "source": "H100 40gb Mig",
+          "source": "H100 40GB MIG",
           "message": "H100 40기가바이트 Mig"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgyMDAtMTQwZ2I.display_name": {
-          "source": "H200 140gb",
+          "source": "H200 140GB",
           "message": "H200 140 기가 바이트"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmIyMDAtMTkyZ2I.display_name": {
-          "source": "B200 192gb",
+          "source": "B200 192GB",
           "message": "크기: B200 192GB"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.aGVhbHRoX2NoZWNrX3BhdGg.display_name": {
-          "source": "Health Check Path",
+          "source": "Health check path",
           "message": "건강검진"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.aGVhbHRoX2NoZWNrX3BhdGg.short_desc": {
@@ -660,7 +660,7 @@
           "message": "이미지는 registry.together.ai에서 배포하는 컨테이너 이미지입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.bWF4X3JlcGxpY2Fz.display_name": {
-          "source": "Max Replicas",
+          "source": "Max replicas",
           "message": "최대 Replicas"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.bWF4X3JlcGxpY2Fz.short_desc": {
@@ -684,7 +684,7 @@
           "message": "메모리는 GiB (예, 0.5 = 512MiB)에서 컨테이너 인스턴스 당 할당하는 RAM의 양입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.bWluX3JlcGxpY2Fz.display_name": {
-          "source": "Min Replicas",
+          "source": "Min replicas",
           "message": "민 Replicas"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.bWluX3JlcGxpY2Fz.short_desc": {
@@ -732,7 +732,7 @@
           "message": "저장은 컨테이너 인스턴스 (예 : 10 = 10GiB) 당 할당하는 ephemeral 디스크 저장소의 양입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.dGVybWluYXRpb25fZ3JhY2VfcGVyaW9kX3NlY29uZHM.display_name": {
-          "source": "Termination Grace Period Seconds",
+          "source": "Termination grace period seconds",
           "message": "종료 그레이스 시대 초"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.dGVybWluYXRpb25fZ3JhY2VfcGVyaW9kX3NlY29uZHM.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "명령은 컨테이너의 ENTRYPOINT를 덮습니다. 배열로 제공 (예: [\"/빈/쉬\", \"-c\"])"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Y3B1.display_name": {
-          "source": "Cpu",
+          "source": "CPU",
           "message": "₢ 킹"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Y3B1.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "Description is aOptional human-readable description 의 당신의 배포"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZW52aXJvbm1lbnRfdmFyaWFibGVz.display_name": {
-          "source": "Environment Variables",
+          "source": "Environment variables",
           "message": "환경 변수"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZW52aXJvbm1lbnRfdmFyaWFibGVz.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "ValueFromSecret은 이름 또는 ID로 비밀을 참조하여 값을 사용합니다. API 키나 비밀번호와 같은 민감한 값에 사용하세요. Value 또는 ValueFromSecret 중 하나만 설정해야 하며, 둘 다 설정하면 안 됩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X2NvdW50.display_name": {
-          "source": "GPU Count",
+          "source": "GPU count",
           "message": "GPU 개수"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X2NvdW50.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "GPUCount는 컨테이너 인스턴스 당 할당하는 GPU의 수입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.display_name": {
-          "source": "GPU Type",
+          "source": "GPU type",
           "message": "GPU 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.short_desc": {
@@ -1120,23 +1120,23 @@
           "message": "GPUType은 지정합니다. GPU 하드웨어 사용 (예 : \"h100-80gb\")"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgxMDAtODBnYg.display_name": {
-          "source": "H100 80gb",
+          "source": "H100 80GB",
           "message": "크기: H100 80GB"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgxMDAtNDBnYi1taWc.display_name": {
-          "source": "H100 40gb Mig",
+          "source": "H100 40GB MIG",
           "message": "H100 40기가바이트 Mig"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgyMDAtMTQwZ2I.display_name": {
-          "source": "H200 140gb",
+          "source": "H200 140GB",
           "message": "H200 140 기가 바이트"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmIyMDAtMTkyZ2I.display_name": {
-          "source": "B200 192gb",
+          "source": "B200 192GB",
           "message": "크기: B200 192GB"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.aGVhbHRoX2NoZWNrX3BhdGg.display_name": {
-          "source": "Health Check Path",
+          "source": "Health check path",
           "message": "건강검진"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.aGVhbHRoX2NoZWNrX3BhdGg.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "이미지는 registry.together.ai에서 배포하는 컨테이너 이미지입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4X3JlcGxpY2Fz.display_name": {
-          "source": "Max Replicas",
+          "source": "Max replicas",
           "message": "최대 Replicas"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4X3JlcGxpY2Fz.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "메모리는 GiB (예, 0.5 = 512MiB)에서 컨테이너 인스턴스 당 할당하는 RAM의 양입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWluX3JlcGxpY2Fz.display_name": {
-          "source": "Min Replicas",
+          "source": "Min replicas",
           "message": "민 Replicas"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWluX3JlcGxpY2Fz.short_desc": {
@@ -1232,7 +1232,7 @@
           "message": "저장은 컨테이너 인스턴스 (예 : 10 = 10GiB) 당 할당하는 ephemeral 디스크 저장소의 양입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGVybWluYXRpb25fZ3JhY2VfcGVyaW9kX3NlY29uZHM.display_name": {
-          "source": "Termination Grace Period Seconds",
+          "source": "Termination grace period seconds",
           "message": "종료 그레이스 시대 초"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGVybWluYXRpb25fZ3JhY2VfcGVyaW9kX3NlY29uZHM.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "모델의 이름은 쿼리합니다.<br> <br> [모든 것 Together AI's 채팅 모델](https://docs.together.ai/docs/serverless-models#chat-models)\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "최대 토큰 수"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "0-1의 소수 번호는 응답에 무작위의 정도를 결정합니다. 온도 1개 미만은 더 정확한 호의를 베풀고 질문 응답 또는 요약을 위해 적당합니다. 1에 가까운 값은 출력에 더 임의성을 소개합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9wX3A.display_name": {
-          "source": "Top P",
+          "source": "Top p",
           "message": "Top P"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9wX3A.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "역학적으로 누클러스 매개 변수라고도 함)의 비율은 누클러스 매개 변수에 따라 각 예측된 토큰에 대한 선택의 수를 조정하는 데 사용됩니다. 모든 토큰이 꺼져 있는 확률 임계값을 지정합니다. 이 기술은 다양성을 유지하고 더 유창하고 자연스러운 텍스트를 생성합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9wX2s.display_name": {
-          "source": "Top K",
+          "source": "Top k",
           "message": "Top K"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9wX2s.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "다음 예측된 단어 또는 토큰에 대한 선택의 수를 제한하는 정수입니다. 각 단계에서 고려할 수 있는 토큰의 최대 수를 지정하여 발생 확률을 기반으로 합니다. 이 기술은 세대 프로세스를 가속화하고 가장 가능성이 높은 옵션에 초점을 맞추고 생성 된 텍스트의 품질을 향상시킬 수 있습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29udGV4dF9sZW5ndGhfZXhjZWVkZWRfYmVoYXZpb3I.display_name": {
-          "source": "Context Length Exceeded Behavior",
+          "source": "Context length exceeded behavior",
           "message": "컨텍스트 길이 초과 시 동작"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29udGV4dF9sZW5ndGhfZXhjZWVkZWRfYmVoYXZpb3I.short_desc": {
@@ -2232,7 +2232,7 @@
           "message": "오류"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVwZXRpdGlvbl9wZW5hbHR5.display_name": {
-          "source": "Repetition Penalty",
+          "source": "Repetition penalty",
           "message": "반복 페널티"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVwZXRpdGlvbl9wZW5hbHR5.short_desc": {
@@ -2280,7 +2280,7 @@
           "message": "각 프롬프트를 생성하기 위한 수의 완료."
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWluX3A.display_name": {
-          "source": "Min P",
+          "source": "Min p",
           "message": "Min P"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWluX3A.short_desc": {
@@ -2292,7 +2292,7 @@
           "message": "0과 1 사이의 숫자는 대안으로 사용할 수 있습니다. top_p 그리고 topk."
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "존재 페널티"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -2304,7 +2304,7 @@
           "message": "-2.0과 2.0 사이의 숫자는 긍정적 인 값이 새로운 주제에 대해 이야기하는 모델의 likelihood를 증가시킵니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "빈도 페널티"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "긍정적 인 가치가 이미 언급 된 토큰을 반복하는 것을 줄이는 -2.0 및 2.0 사이의 수."
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "로짓 바이어스"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bG9naXRfYmlhcw.short_desc": {
@@ -2340,7 +2340,7 @@
           "message": "reproducibility를 위한 씨앗 가치."
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZnVuY3Rpb25fY2FsbA.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "함수 호출"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZnVuY3Rpb25fY2FsbA.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "이름"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "응답 형식"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -2512,7 +2512,7 @@
           "message": "유형"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "도구 선택"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "뚱 베어"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2hhdF90ZW1wbGF0ZV9rd2FyZ3M.display_name": {
-          "source": "Chat Template Kwargs",
+          "source": "Chat template kwargs",
           "message": "채팅 템플릿 Kwargs"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2hhdF90ZW1wbGF0ZV9rd2FyZ3M.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "모델 엔진에 전달하는 추가 구성."
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2FmZXR5X21vZGVs.display_name": {
-          "source": "Safety Model",
+          "source": "Safety model",
           "message": "안전 모형"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2FmZXR5X21vZGVs.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "토큰을 검증하는 데 사용되는 모의 모델의 이름. 사용 가능한 모멘트 모델에서 선택하십시오. [으로](https://docs.together.ai/docs/inference-models#moderation-models)."
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "추론 노력"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -2656,7 +2656,7 @@
           "message": "모델의 이름은 쿼리합니다.<br> <br> [모든 것 Together AI's 채팅 모델](https://docs.together.ai/docs/serverless-models#chat-models)\n"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "최대 토큰 수"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.short_desc": {
@@ -2692,7 +2692,7 @@
           "message": "0-1의 소수 번호는 응답에 무작위의 정도를 결정합니다. 온도 1개 미만은 더 정확한 호의를 베풀고 질문 응답 또는 요약을 위해 적당합니다. 1에 가까운 값은 출력에 더 임의성을 소개합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.dG9wX3A.display_name": {
-          "source": "Top P",
+          "source": "Top p",
           "message": "Top P"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.dG9wX3A.short_desc": {
@@ -2704,7 +2704,7 @@
           "message": "역학적으로 누클러스 매개 변수라고도 함)의 비율은 누클러스 매개 변수에 따라 각 예측된 토큰에 대한 선택의 수를 조정하는 데 사용됩니다. 모든 토큰이 꺼져 있는 확률 임계값을 지정합니다. 이 기술은 다양성을 유지하고 더 유창하고 자연스러운 텍스트를 생성합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.dG9wX2s.display_name": {
-          "source": "Top K",
+          "source": "Top k",
           "message": "Top K"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.dG9wX2s.short_desc": {
@@ -2716,7 +2716,7 @@
           "message": "다음 예측된 단어 또는 토큰에 대한 선택의 수를 제한하는 정수입니다. 각 단계에서 고려할 수 있는 토큰의 최대 수를 지정하여 발생 확률을 기반으로 합니다. 이 기술은 세대 프로세스를 가속화하고 가장 가능성이 높은 옵션에 초점을 맞추고 생성 된 텍스트의 품질을 향상시킬 수 있습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.cmVwZXRpdGlvbl9wZW5hbHR5.display_name": {
-          "source": "Repetition Penalty",
+          "source": "Repetition penalty",
           "message": "반복 페널티"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.cmVwZXRpdGlvbl9wZW5hbHR5.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "각 프롬프트를 생성하기 위한 수의 완료."
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.c2FmZXR5X21vZGVs.display_name": {
-          "source": "Safety Model",
+          "source": "Safety model",
           "message": "안전 모형"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.c2FmZXR5X21vZGVs.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "토큰을 검증하는 데 사용되는 모의 모델의 이름. 사용 가능한 모멘트 모델에서 선택하십시오. [으로](https://docs.together.ai/docs/inference-models#moderation-models)."
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bWluX3A.display_name": {
-          "source": "Min P",
+          "source": "Min p",
           "message": "Min P"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bWluX3A.short_desc": {
@@ -2788,7 +2788,7 @@
           "message": "0과 1 사이의 숫자는 top-p 및 top-k에 대안으로 사용할 수 있습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "존재 페널티"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -2800,7 +2800,7 @@
           "message": "-2.0과 2.0 사이의 숫자는 긍정적 인 값이 새로운 주제에 대해 이야기하는 모델의 likelihood를 증가시킵니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "빈도 페널티"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "긍정적 인 가치가 이미 언급 된 토큰을 반복하는 것을 줄이는 -2.0 및 2.0 사이의 수."
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "로짓 바이어스"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bG9naXRfYmlhcw.short_desc": {
@@ -2904,7 +2904,7 @@
           "message": "사용자 정의 모델 또는 어댑터를 업로드 Hugging Face 또는 S3. **사용 요금이 부과될 수 있습니다.** 제출하기 전에 모델, 학습 또는 리소스 설정을 확인하세요."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfbmFtZQ.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "모델 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfbmFtZQ.short_desc": {
@@ -2916,7 +2916,7 @@
           "message": "업로드 된 모델에주는 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfc291cmNl.display_name": {
-          "source": "Model Source",
+          "source": "Model source",
           "message": "모형 근원"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfc291cmNl.short_desc": {
@@ -2928,7 +2928,7 @@
           "message": "모델의 소스 위치 (Hugging Face repo 또는 S3 경로)"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfdHlwZQ.display_name": {
-          "source": "Model Type",
+          "source": "Model type",
           "message": "모델 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfdHlwZQ.short_desc": {
@@ -2948,7 +2948,7 @@
           "message": "제품정보"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.aGZfdG9rZW4.display_name": {
-          "source": "Hugging Face Token",
+          "source": "Hugging Face token",
           "message": "Hugging Face 토큰"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.aGZfdG9rZW4.short_desc": {
@@ -2972,7 +2972,7 @@
           "message": "당신의 모형의 묘사"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.YmFzZV9tb2RlbA.display_name": {
-          "source": "Base Model",
+          "source": "Base model",
           "message": "기본 모델"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.YmFzZV9tb2RlbA.short_desc": {
@@ -2984,7 +2984,7 @@
           "message": "Serverless Pool에 대해 실행하려면 어댑터를 사용하는 기본 모델. 사용 중 model_type `adapter`."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bG9yYV9tb2RlbA.display_name": {
-          "source": "LoRA Model",
+          "source": "LoRA model",
           "message": "LoRA 모델"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bG9yYV9tb2RlbA.short_desc": {
@@ -3140,7 +3140,7 @@
           "message": "이미지의 너비는 픽셀 수를 생성합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.bmVnYXRpdmVfcHJvbXB0.display_name": {
-          "source": "Negative Prompt",
+          "source": "Negative prompt",
           "message": "부정적 프롬프트"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.bmVnYXRpdmVfcHJvbXB0.short_desc": {
@@ -3152,7 +3152,7 @@
           "message": "이미지 생성을 안내하지 않는 신속한 또는 프롬프트."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "응답 형식"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -3172,7 +3172,7 @@
           "message": "URL"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.Z3VpZGFuY2Vfc2NhbGU.display_name": {
-          "source": "Guidance Scale",
+          "source": "Guidance scale",
           "message": "가이던스 스케일"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.Z3VpZGFuY2Vfc2NhbGU.short_desc": {
@@ -3184,7 +3184,7 @@
           "message": "입력 프롬프트로 생성된 이미지의 정렬을 조정합니다. 더 높은 값 (예 : 8-10)은 출력을 더 충실하게 만듭니다. 더 낮은 값 (예 : 1-5)은 더 창의적인 자유를 격려합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "출력 형식"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -3196,15 +3196,15 @@
           "message": "이미지 응답의 형식. 일 수 있습니다 `jpeg` 또는 `png`. 기본값으로 `jpeg`."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOmpwZWc.display_name": {
-          "source": "Jpeg",
+          "source": "JPEG",
           "message": "뚱 베어"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOnBuZw.display_name": {
-          "source": "Png",
+          "source": "PNG",
           "message": "뚱 베어"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.aW1hZ2VfbG9yYXM.display_name": {
-          "source": "Image Loras",
+          "source": "Image LoRAs",
           "message": "이미지 Loras"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.aW1hZ2VfbG9yYXM.short_desc": {
@@ -3240,7 +3240,7 @@
           "message": "LoRA의 영향력 강도. 대부분의 LoRA는 1을 권장합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.cmVmZXJlbmNlX2ltYWdlcw.display_name": {
-          "source": "Reference Images",
+          "source": "Reference images",
           "message": "참고 이미지"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.cmVmZXJlbmNlX2ltYWdlcw.short_desc": {
@@ -3252,7 +3252,7 @@
           "message": "이미지 URL의 배열은 생성된 이미지의 전반적인 외관 그리고 작풍을 인도합니다. 이 참조 이미지는 생성에 걸쳐 지속적으로 시각적 특성에 영향을 미칩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.ZGlzYWJsZV9zYWZldHlfY2hlY2tlcg.display_name": {
-          "source": "Disable Safety Checker",
+          "source": "Disable safety checker",
           "message": "안전 검수원"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.ZGlzYWJsZV9zYWZldHlfY2hlY2tlcg.short_desc": {
@@ -3372,7 +3372,7 @@
           "message": "파일 용도"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmZpbmUtdHVuZQ.display_name": {
-          "source": "Fine Tune",
+          "source": "Fine tune",
           "message": "미세 조정"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmV2YWw.display_name": {
@@ -3384,7 +3384,7 @@
           "message": "배치 API"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9uYW1l.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "파일 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9uYW1l.short_desc": {
@@ -3396,7 +3396,7 @@
           "message": "업로드 된 파일의 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.display_name": {
-          "source": "File Type",
+          "source": "File type",
           "message": "파일 형식"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.short_desc": {
@@ -3408,11 +3408,11 @@
           "message": "파일의 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.allowed-value.c3RyaW5nOmNzdg.display_name": {
-          "source": "Csv",
+          "source": "CSV",
           "message": "Csv의"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.allowed-value.c3RyaW5nOmpzb25s.display_name": {
-          "source": "Jsonl",
+          "source": "JSONL",
           "message": "Jsonl, 영국"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.allowed-value.c3RyaW5nOnBhcnF1ZXQ.display_name": {
@@ -3444,7 +3444,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
@@ -3564,7 +3564,7 @@
           "message": "제공된 모델과 교육 데이터로 잘 다루는 작업을 만듭니다. **사용 요금이 부과될 수 있습니다.** 제출하기 전에 모델, 학습 또는 리소스 설정을 확인하세요."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfZmlsZQ.display_name": {
-          "source": "Training File",
+          "source": "Training file",
           "message": "교육 파일"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfZmlsZQ.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "File-ID 교육 파일 업로드 Together API"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dmFsaWRhdGlvbl9maWxl.display_name": {
-          "source": "Validation File",
+          "source": "Validation file",
           "message": "Validation 파일"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dmFsaWRhdGlvbl9maWxl.short_desc": {
@@ -3600,7 +3600,7 @@
           "message": "훈련을 위한 순서 패킹을 이용하든. 이 플래그는 교육 데이터가 Parquet 형식의 경우 효과가 없습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bWF4X3NlcV9sZW5ndGg.display_name": {
-          "source": "Max Seq Length",
+          "source": "Max seq length",
           "message": "최대 Seq 길이"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bWF4X3NlcV9sZW5ndGg.short_desc": {
@@ -3624,7 +3624,7 @@
           "message": "기본 모델의 이름에서 고급 직업을 실행"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9lcG9jaHM.display_name": {
-          "source": "N Epochs",
+          "source": "N epochs",
           "message": "N 에포크"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9lcG9jaHM.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "교육 데이터 세트를 통해 완전한 패스의 수 (고속 값은 결과를 개선하지만 과잉의 비용과 위험을 증가시킬 수 있음)"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9jaGVja3BvaW50cw.display_name": {
-          "source": "N Checkpoints",
+          "source": "N checkpoints",
           "message": "N 체크포인트"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9jaGVja3BvaW50cw.short_desc": {
@@ -3648,7 +3648,7 @@
           "message": "평가를 위한 훈련 도중 저장된 중간 모형의 수"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9ldmFscw.display_name": {
-          "source": "N Evals",
+          "source": "N evals",
           "message": "N 타원형"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9ldmFscw.short_desc": {
@@ -3660,7 +3660,7 @@
           "message": "훈련 중에 주어진 유효성 검사를 실행할 수 있는 평가의 수"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.YmF0Y2hfc2l6ZQ.short_desc": {
@@ -3672,7 +3672,7 @@
           "message": "함께 처리 된 훈련 예 수 (대형 배치는 더 많은 메모리를 사용하지만 더 빨리 훈련 할 수 있습니다). 기본값은 \"max\"입니다. 우리는 패킹 같이 훈련 최적화를 이용합니다, 그래서 효과적인 배치 크기는 당신이 놓는 가치 보다는 다를지도 모릅니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.Z3JhZGllbnRfYWNjdW11bGF0aW9uX3N0ZXBz.display_name": {
-          "source": "Gradient Accumulation Steps",
+          "source": "Gradient accumulation steps",
           "message": "그래디언트 누적 단계"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.Z3JhZGllbnRfYWNjdW11bGF0aW9uX3N0ZXBz.short_desc": {
@@ -3684,7 +3684,7 @@
           "message": "중량 업데이트를 수행하기 전에 윤활제를 축적하는 단계 수. omitted 또는 0로 설정하면, 모델 기본값은 사용됩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bGVhcm5pbmdfcmF0ZQ.display_name": {
-          "source": "Learning Rate",
+          "source": "Learning rate",
           "message": "학습률"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bGVhcm5pbmdfcmF0ZQ.short_desc": {
@@ -3696,7 +3696,7 @@
           "message": "빠르게 모델이 새로운 정보에 적응하는 방법을 제어합니다 (too high may cause instability, too low may slow integrationence)"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bHJfc2NoZWR1bGVy.display_name": {
-          "source": "Lr Scheduler",
+          "source": "LR scheduler",
           "message": "학습률 스케줄러"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bHJfc2NoZWR1bGVy.short_desc": {
@@ -3756,7 +3756,7 @@
           "message": "코사인"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FybXVwX3JhdGlv.display_name": {
-          "source": "Warmup Ratio",
+          "source": "Warmup ratio",
           "message": "워밍업 비율"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FybXVwX3JhdGlv.short_desc": {
@@ -3768,7 +3768,7 @@
           "message": "교육의 시작에 단계의 %는 선형으로 학습 속도를 증가시킵니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bWF4X2dyYWRfbm9ybQ.display_name": {
-          "source": "Max Grad Norm",
+          "source": "Max grad norm",
           "message": "최대 그라드 Norm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bWF4X2dyYWRfbm9ybQ.short_desc": {
@@ -3780,7 +3780,7 @@
           "message": "그라디언트 클립핑에 사용 될 최대 gradient norm. 0으로 설정하여 비활성화합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2VpZ2h0X2RlY2F5.display_name": {
-          "source": "Weight Decay",
+          "source": "Weight decay",
           "message": "무게 Decay"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2VpZ2h0X2RlY2F5.short_desc": {
@@ -3792,7 +3792,7 @@
           "message": "무게 감퇴. 낙관자를 위한 정기화 모수."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.cmFuZG9tX3NlZWQ.display_name": {
-          "source": "Random Seed",
+          "source": "Random seed",
           "message": "랜덤 시드"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.cmFuZG9tX3NlZWQ.short_desc": {
@@ -3804,7 +3804,7 @@
           "message": "reproducible 훈련을 위한 무작위씨. 설정할 때 동일한 씨앗은 동일한 실행(예: data shuffle, init)을 생성합니다. omitted 또는 null이면 서버는 기본 씨앗(e.g. 42)을 적용합니다.\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfZW5hYmxlZA.display_name": {
-          "source": "Early Stopping Enabled",
+          "source": "Early stopping enabled",
           "message": "초기 Stopping 사용"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfZW5hYmxlZA.short_desc": {
@@ -3816,7 +3816,7 @@
           "message": "검증 손실이 향상 될 때 조기 훈련을 중지 여부. 자주 묻는 질문 validation_file, 및 n_evals 더 이상 early_stopping_patience + early_stopping_warmup_evals + 1 그래서 plateau는 검출될 수 있습니다.\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfcGF0aWVuY2U.display_name": {
-          "source": "Early Stopping Patience",
+          "source": "Early stopping patience",
           "message": "초기 정지 Patience"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfcGF0aWVuY2U.short_desc": {
@@ -3828,7 +3828,7 @@
           "message": "유효성 검사에 대한 개선에 대한 지속적인 평가의 수를 중지하기 전에 허용. 만 적용할 때 early_stopping_enabled 진정한.\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfbWluX2RlbHRh.display_name": {
-          "source": "Early Stopping Min Delta",
+          "source": "Early stopping min delta",
           "message": "초기 정지 최소 델타"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfbWluX2RlbHRh.short_desc": {
@@ -3840,7 +3840,7 @@
           "message": "평가에 대한 검증 손실의 최소 감소는 개선으로 계산합니다. 더 큰 가치는 더 빨리 멈추기 위하여 훈련을 일으키는 원인이 되는 non-improvements로 작은 이익을 대우합니다. 만 적용할 때 early_stopping_enabled 진정한.\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfd2FybXVwX2V2YWxz.display_name": {
-          "source": "Early Stopping Warmup Evals",
+          "source": "Early stopping warmup evals",
           "message": "얼리 멈춤 워밍업 시대"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfd2FybXVwX2V2YWxz.short_desc": {
@@ -3864,7 +3864,7 @@
           "message": "Suffix는 고급 모델 이름에 추가합니다. 최대 64자 길이에 있어야 합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfYXBpX2tleQ.display_name": {
-          "source": "Wandb API Key",
+          "source": "Wandb API key",
           "message": "팟캐스트 API 키"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfYXBpX2tleQ.short_desc": {
@@ -3876,7 +3876,7 @@
           "message": "W&B 플랫폼에서 실험 및 모델 메트릭을 위한 통합 키"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfYmFzZV91cmw.display_name": {
-          "source": "Wandb Base URL",
+          "source": "Wandb base URL",
           "message": "Wandb 기본 URL"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfYmFzZV91cmw.short_desc": {
@@ -3888,7 +3888,7 @@
           "message": "전용 무게 및 Biases 인스턴스의 기본 URL."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfcHJvamVjdF9uYW1l.display_name": {
-          "source": "Wandb Project Name",
+          "source": "Wandb project name",
           "message": "Wandb 프로젝트 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfcHJvamVjdF9uYW1l.short_desc": {
@@ -3900,7 +3900,7 @@
           "message": "당신의 뛰기를 위한 무게 & Biases 프로젝트. 지정되지 않은 경우, 사용 `together` 프로젝트 이름으로."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfbmFtZQ.display_name": {
-          "source": "Wandb Name",
+          "source": "Wandb name",
           "message": "Wandb 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfbmFtZQ.short_desc": {
@@ -3912,7 +3912,7 @@
           "message": "당신의 런을 위한 무게 & Biases 이름."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfZW50aXR5.display_name": {
-          "source": "Wandb Entity",
+          "source": "Wandb entity",
           "message": "Wandb 환경"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfZW50aXR5.short_desc": {
@@ -3924,7 +3924,7 @@
           "message": "당신의 런을 위한 무게 & Biases entity."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5fb25faW5wdXRz.display_name": {
-          "source": "Train On Inputs",
+          "source": "Train on inputs",
           "message": "입력에 기차"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5fb25faW5wdXRz.short_desc": {
@@ -3936,7 +3936,7 @@
           "message": "대화 데이터의 사용자 메시지 또는 명령 데이터의 프롬프트 여부."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfbWV0aG9k.display_name": {
-          "source": "Training Method",
+          "source": "Training method",
           "message": "교육 방법"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfbWV0aG9k.short_desc": {
@@ -3996,7 +3996,7 @@
           "message": "Simpo Gamma"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfdHlwZQ.display_name": {
-          "source": "Training Type",
+          "source": "Training type",
           "message": "교육 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfdHlwZQ.short_desc": {
@@ -4080,7 +4080,7 @@
           "message": "LoRA"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bXVsdGltb2RhbF9wYXJhbXM.display_name": {
-          "source": "Multimodal Params",
+          "source": "Multimodal params",
           "message": "Multimodal 파라스"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bXVsdGltb2RhbF9wYXJhbXM.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "모델의 비전 인코더를 훈련할지 여부. 멀티모달 모델에서만 사용 가능합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZnJvbV9jaGVja3BvaW50.display_name": {
-          "source": "From Checkpoint",
+          "source": "From checkpoint",
           "message": "Checkpoint에서"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZnJvbV9jaGVja3BvaW50.short_desc": {
@@ -4112,7 +4112,7 @@
           "message": "체크포인트 식별자는 이전의 미세 조정 작업에서 훈련을 계속합니다. 형식은 `{$JOB_ID}` 또는 `{$OUTPUT_MODEL_NAME}` 또는 `{$JOB_ID}:{$STEP}` 또는 `{$OUTPUT_MODEL_NAME}:{$STEP}`. 단계 가치는 선택적입니다; 그것 없이, 마지막 체크포인트를 이용합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZnJvbV9oZl9tb2RlbA.display_name": {
-          "source": "From Hugging Face Model",
+          "source": "From Hugging Face model",
           "message": "시작일 Hugging Face 모델"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZnJvbV9oZl9tb2RlbA.short_desc": {
@@ -4124,7 +4124,7 @@
           "message": "더 많은 정보 Hugging Face Hub repo에서 훈련을 시작합니다. 기본 모델에 가능한 한 닫아야 (에 의해 지정 됨) `model` 인자) 건축과 크기의 관점에서."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfbW9kZWxfcmV2aXNpb24.display_name": {
-          "source": "Hugging Face Model Revision",
+          "source": "Hugging Face model revision",
           "message": "Hugging Face 모형 개정"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfbW9kZWxfcmV2aXNpb24.short_desc": {
@@ -4136,7 +4136,7 @@
           "message": "의 개정 Hugging Face 허브 모델에서 훈련을 계속합니다. E.g., hf_model_revision=main (default, 인수가 제공되지 않는 경우 사용) 또는 hf_model_revision='607a30d783dfa663caf39e06633721c8d4cfcd7e' (특정 커밋)."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfYXBpX3Rva2Vu.display_name": {
-          "source": "Hugging Face API Token",
+          "source": "Hugging Face API token",
           "message": "Hugging Face API 토큰"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfYXBpX3Rva2Vu.short_desc": {
@@ -4148,7 +4148,7 @@
           "message": "더 많은 정보 API 토큰을 위한 Hugging Face 허브."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfb3V0cHV0X3JlcG9fbmFtZQ.display_name": {
-          "source": "Hugging Face Output Repo Name",
+          "source": "Hugging Face output repo name",
           "message": "Hugging Face 산출 Repo 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfb3V0cHV0X3JlcG9fbmFtZQ.short_desc": {
@@ -4184,7 +4184,7 @@
           "message": "고급 작업의 가격을 추정합니다. **사용 요금이 부과될 수 있습니다.** 제출하기 전에 모델, 학습 또는 리소스 설정을 확인하세요."
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfZmlsZQ.display_name": {
-          "source": "Training File",
+          "source": "Training file",
           "message": "교육 파일"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfZmlsZQ.short_desc": {
@@ -4196,7 +4196,7 @@
           "message": "File-ID 교육 파일 업로드 Together API"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dmFsaWRhdGlvbl9maWxl.display_name": {
-          "source": "Validation File",
+          "source": "Validation file",
           "message": "Validation 파일"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dmFsaWRhdGlvbl9maWxl.short_desc": {
@@ -4220,7 +4220,7 @@
           "message": "기본 모델의 이름에서 고급 직업을 실행"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.bl9lcG9jaHM.display_name": {
-          "source": "N Epochs",
+          "source": "N epochs",
           "message": "N 에포크"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.bl9lcG9jaHM.short_desc": {
@@ -4232,7 +4232,7 @@
           "message": "교육 데이터 세트를 통해 완전한 패스의 수 (고속 값은 결과를 개선하지만 과잉의 비용과 위험을 증가시킬 수 있음)"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.bl9ldmFscw.display_name": {
-          "source": "N Evals",
+          "source": "N evals",
           "message": "N 타원형"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.bl9ldmFscw.short_desc": {
@@ -4244,7 +4244,7 @@
           "message": "훈련 중에 주어진 유효성 검사를 실행할 수 있는 평가의 수"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfbWV0aG9k.display_name": {
-          "source": "Training Method",
+          "source": "Training method",
           "message": "교육 방법"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfbWV0aG9k.short_desc": {
@@ -4304,7 +4304,7 @@
           "message": "Simpo Gamma"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfdHlwZQ.display_name": {
-          "source": "Training Type",
+          "source": "Training type",
           "message": "교육 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfdHlwZQ.short_desc": {
@@ -4388,7 +4388,7 @@
           "message": "LoRA"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.ZnJvbV9jaGVja3BvaW50.display_name": {
-          "source": "From Checkpoint",
+          "source": "From checkpoint",
           "message": "Checkpoint에서"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.ZnJvbV9jaGVja3BvaW50.short_desc": {
@@ -4424,7 +4424,7 @@
           "message": "Tokenizer 및 채팅 템플릿이 사용되는 기본 모델의 이름."
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5pbmdfZmlsZQ.display_name": {
-          "source": "Training File",
+          "source": "Training file",
           "message": "교육 파일"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5pbmdfZmlsZQ.short_desc": {
@@ -4436,7 +4436,7 @@
           "message": "파일 ID 업로드 JSONL 미리 샘플에 훈련 파일."
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5pbmdfbWV0aG9k.display_name": {
-          "source": "Training Method",
+          "source": "Training method",
           "message": "교육 방법"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5pbmdfbWV0aG9k.short_desc": {
@@ -4452,7 +4452,7 @@
           "message": "SFT의 특징"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5fb25faW5wdXRz.display_name": {
-          "source": "Train On Inputs",
+          "source": "Train on inputs",
           "message": "입력에 기차"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5fb25faW5wdXRz.short_desc": {
@@ -4464,7 +4464,7 @@
           "message": "선명하고 사용자 크기의 토큰이 미리 훈련하는 데 기여해야 합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dG9wX2s.display_name": {
-          "source": "Top K",
+          "source": "Top k",
           "message": "Top K"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dG9wX2s.short_desc": {
@@ -4620,7 +4620,7 @@
           "message": "압축 된 미세 조정 모델 또는 체크 포인트를 받으십시오."
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.ZnRfaWQ.display_name": {
-          "source": "Ft ID",
+          "source": "FT ID",
           "message": "Ft ID를 입력하십시오."
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.ZnRfaWQ.short_desc": {
@@ -4632,7 +4632,7 @@
           "message": "Fine-tune ID를 다운로드합니다. 시작된 문자열 `ft-`."
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.Y2hlY2twb2ludF9zdGVw.display_name": {
-          "source": "Checkpoint Step",
+          "source": "Checkpoint step",
           "message": "Checkpoint 단계"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.Y2hlY2twb2ludF9zdGVw.short_desc": {
@@ -4664,7 +4664,7 @@
           "message": "제품정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.Y2hlY2twb2ludA.allowed-value.c3RyaW5nOm1vZGVsX291dHB1dF9wYXRo.display_name": {
-          "source": "Model Output Path",
+          "source": "Model output path",
           "message": "모델 출력 경로"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2FuY2VsLWZpbmUtdHVuZQ.display_name": {
@@ -4716,7 +4716,7 @@
           "message": "고급 직업 ID. 시작된 문자열 `ft-`."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.Z2xvYmFsX3N0ZXBfZnJvbQ.display_name": {
-          "source": "Global Step From",
+          "source": "Global step from",
           "message": "글로벌 단계"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.Z2xvYmFsX3N0ZXBfZnJvbQ.short_desc": {
@@ -4728,7 +4728,7 @@
           "message": "metrics만 반환합니다. global_step >= 이 값."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.Z2xvYmFsX3N0ZXBfdG8.display_name": {
-          "source": "Global Step To",
+          "source": "Global step to",
           "message": "글로벌 단계"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.Z2xvYmFsX3N0ZXBfdG8.short_desc": {
@@ -4740,7 +4740,7 @@
           "message": "metrics만 반환합니다. global_step <= 이 값."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.bG9nZ2VkX2F0X2Zyb20.display_name": {
-          "source": "Logged At From",
+          "source": "Logged at from",
           "message": "로그아웃"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.bG9nZ2VkX2F0X2Zyb20.short_desc": {
@@ -4752,7 +4752,7 @@
           "message": "이 ISO-8601 타임스탬프 후에만 미터를 기록합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.bG9nZ2VkX2F0X3Rv.display_name": {
-          "source": "Logged At To",
+          "source": "Logged at to",
           "message": "로그아웃"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.bG9nZ2VkX2F0X3Rv.short_desc": {
@@ -4800,7 +4800,7 @@
           "message": "특정 미세 조정 모델에 대한 모델 제한을 가져옵니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tb2RlbC1saW1pdHM.option.bW9kZWxfbmFtZQ.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "모델 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tb2RlbC1saW1pdHM.option.bW9kZWxfbmFtZQ.short_desc": {
@@ -4860,7 +4860,7 @@
           "message": "문서의 목록, 어느 문자열 또는 개체 수 있습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.dG9wX24.display_name": {
-          "source": "Top N",
+          "source": "Top n",
           "message": "상위 N개"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.dG9wX24.short_desc": {
@@ -4872,7 +4872,7 @@
           "message": "반환하는 최고 결과의 수."
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
+          "source": "Return documents",
           "message": "문서 반환"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
@@ -4884,7 +4884,7 @@
           "message": "응답을 가진 공급한 문서를 돌려보내는 것."
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.cmFua19maWVsZHM.display_name": {
-          "source": "Rank Fields",
+          "source": "Rank fields",
           "message": "순위 지정 필드"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.cmFua19maWVsZHM.short_desc": {
@@ -4944,7 +4944,7 @@
           "message": "오디오를 생성하기 위한 목소리. 지원되는 음성은 각 모형을 위해 다릅니다. 예를 들어 - canopylabs/orpheus-3b-0.1-ft를 위해, 지원되는 음성 중 하나는 hexgrad/Kokoro-82M를 위해, 지원되는 음성 중 하나는 입니다 af_alloy 그리고 cartesia/sonic를 위해, 지원하는 음성 중 하나는 “친절한 sidekick”입니다. <br> <br> /v1/voices endpoint를 사용하여 각 모델에 대해 지원되는 음성을 쿼리 매개 변수로 전송할 수 있습니다. [지원되는 모든 목소리 보기 here](https://docs.together.ai/docs/text-to-speech#supported-voices). <br> <br> `hexgrad/Kokoro-82M` 추가적으로 음성 믹싱을 지원, 두 개 이상의 목소리가 단일 혼합 된 목소리로 결합하여 이름을 결합하여 `+` (예 :) `af_bella+af_heart`). 선택 청구서 무게는 보호자에서 제공될 수 있습니다 (예를들면. `af_bella(2)+af_heart(1)`). 다른 모델은 단일 음성 이름을 요구합니다.\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "응답 형식"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -4956,11 +4956,11 @@
           "message": "오디오 출력의 형식. 지원된 체재는 mp3, wav, 스트리밍이 거짓을 경우에 익지않는 입니다. 스트리밍이 true인 경우, 오직 지원되는 형식은 원시입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOm1wMw.display_name": {
-          "source": "Mp3",
+          "source": "MP3",
           "message": "Mp3"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOndhdg.display_name": {
-          "source": "Wav",
+          "source": "WAV",
           "message": "Wav"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnJhdw.display_name": {
@@ -4980,7 +4980,7 @@
           "message": "입력 텍스트의 언어 또는 Locale. ISO 639-1 언어 코드 허용 (예 :, `en`, `fr`, `es`, `zh`) 뿐만 아니라 지역별 변형에 대한 Locale 코드. Locale 코드는 더 낮은 케이스 (예를들면, `zh-hk` 광동을 위해).\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.display_name": {
-          "source": "Response Encoding",
+          "source": "Response encoding",
           "message": "응답 인코딩"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.short_desc": {
@@ -4992,23 +4992,23 @@
           "message": "응답의 오디오 인코딩. 적용 가능한 경우 response_format 원료 또는 pcm입니다. Cartesia 모델은이 매개 변수를 존중하고 모든 값을 지원합니다. Orpheus, Kokoro 및 Minimax 모델은 항상 돌아갑니다. pcm_s16le 이 설정에 관계 없이."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.allowed-value.c3RyaW5nOnBjbV9mMzJsZQ.display_name": {
-          "source": "Pcm F32le",
+          "source": "PCM f32le",
           "message": "Pcm의 F32le"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.allowed-value.c3RyaW5nOnBjbV9zMTZsZQ.display_name": {
-          "source": "Pcm S16le",
+          "source": "PCM s16le",
           "message": "Pcm의 S16le"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.allowed-value.c3RyaW5nOnBjbV9tdWxhdw.display_name": {
-          "source": "Pcm Mulaw",
+          "source": "PCM mulaw",
           "message": "Pcm 무법"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.allowed-value.c3RyaW5nOnBjbV9hbGF3.display_name": {
-          "source": "Pcm Alaw",
+          "source": "PCM alaw",
           "message": "Pcm 알러그"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.c2FtcGxlX3JhdGU.display_name": {
-          "source": "Sample Rate",
+          "source": "Sample rate",
           "message": "샘플 레이트"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.c2FtcGxlX3JhdGU.short_desc": {
@@ -5020,7 +5020,7 @@
           "message": "출력 오디오의 Hz에서 샘플링 속도. Cartesia 및 Minimax 모델은이 매개 변수를 존중합니다. Orpheus 및 Kokoro 모델은 항상이 설정에 관계없이 24000 Hz에서 출력됩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.Yml0X3JhdGU.display_name": {
-          "source": "Bit Rate",
+          "source": "Bit rate",
           "message": "비트 전송률"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.Yml0X3JhdGU.short_desc": {
@@ -5052,7 +5052,7 @@
           "message": "192000"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.ZXh0cmFfcGFyYW1z.display_name": {
-          "source": "Extra Params",
+          "source": "Extra params",
           "message": "추가 Params"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.ZXh0cmFfcGFyYW1z.short_desc": {
@@ -5112,7 +5112,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
@@ -5232,7 +5232,7 @@
           "message": "transcription를 위한 사용을 위한 모형"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bW9kZWw.allowed-value.c3RyaW5nOm9wZW5haS93aGlzcGVyLWxhcmdlLXYz.display_name": {
-          "source": "Openai Whisper Large V3",
+          "source": "OpenAI Whisper large v3",
           "message": "Openai Whisper 큰 V3"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bGFuZ3VhZ2U.display_name": {
@@ -5260,7 +5260,7 @@
           "message": "bias decoding에 선택적인 원본. Whisper-family 모델에서만 지원 (예를 들어. `openai/whisper-large-v3`). 다른 STT 모델 (예 : `nvidia/parakeet-tdt-0.6b-v3`)를 위한 분야를 받아들입니다 API 호환성하지만 무시합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "응답 형식"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -5292,7 +5292,7 @@
           "message": "0.0와 1.0 사이 표본 추출 온도"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "시간 스탬프 상세도"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
@@ -5316,7 +5316,7 @@
           "message": "스피커를 사용할 수 있는지 여부. 활성화되면 각 단어에 대해 스피커 ID를 얻을 수 있습니다. 응답에서, 단어 배열에서, 당신은 각 단어에 대한 스피커 ID를 얻을 것이다. 또한, 우리는 또한 반환 speaker_segments 세그먼트의 시작과 끝 시간과 함께 각 스피커 세그먼트에 대한 스피커 ID를 포함하는 배열은 세그먼트의 모든 단어와 함께. <br> <br> 예를 들어 - ... \"speaker_segments\": [\n  \"speaker_id\": \"SPEAKER_00\",\n  \"시작\": 0,\n  \"끝\": 30.02,\n  \"문자\": [\n    {\n      \"id\": 0,\n      \"word\": \"Tijana\",\n      \"start\": 0,\n      \"end\": 11.475,\n      \"speaker_id\": \"SPEAKER_00\"\n    },\n    ...\n"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bWluX3NwZWFrZXJz.display_name": {
-          "source": "Min Speakers",
+          "source": "Min speakers",
           "message": "제품 소개"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bWluX3NwZWFrZXJz.short_desc": {
@@ -5328,7 +5328,7 @@
           "message": "오디오에서 예상되는 최소 스피커 수. 대략적인 수의 스피커가 알려져 있을 때 diarization 정확도를 개량하기 위하여 사용해."
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bWF4X3NwZWFrZXJz.display_name": {
-          "source": "Max Speakers",
+          "source": "Max speakers",
           "message": "최대 스피커"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bWF4X3NwZWFrZXJz.short_desc": {
@@ -5376,7 +5376,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
@@ -5496,7 +5496,7 @@
           "message": "번역을 위한 모델"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.bW9kZWw.allowed-value.c3RyaW5nOm9wZW5haS93aGlzcGVyLWxhcmdlLXYz.display_name": {
-          "source": "Openai Whisper Large V3",
+          "source": "OpenAI Whisper large v3",
           "message": "Openai Whisper 큰 V3"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.bGFuZ3VhZ2U.display_name": {
@@ -5524,7 +5524,7 @@
           "message": "bias decoding에 선택적인 원본. Whisper-family 모델에서만 지원 (예를 들어. `openai/whisper-large-v3`). 다른 STT 모델 (예 : `nvidia/parakeet-tdt-0.6b-v3`)를 위한 분야를 받아들입니다 API 호환성하지만 무시합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "응답 형식"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -5556,7 +5556,7 @@
           "message": "0.0와 1.0 사이 표본 추출 온도"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "시간 스탬프 상세도"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
@@ -5604,7 +5604,7 @@
           "message": "즉시 클러스터 만들기 Together높은 성능 GPU 클러스터. **사용 요금이 부과될 수 있습니다.** 제출하기 전에 모델, 학습 또는 리소스 설정을 확인하세요."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl90eXBl.display_name": {
-          "source": "Cluster Type",
+          "source": "Cluster type",
           "message": "Cluster 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl90eXBl.short_desc": {
@@ -5636,7 +5636,7 @@
           "message": "지역 만들기 GPU 클러스터 Usable 지구는에서 찾아낼 수 있습니다 `client.clusters.list_regions()`"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.display_name": {
-          "source": "GPU Type",
+          "source": "GPU type",
           "message": "GPU 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.short_desc": {
@@ -5648,35 +5648,35 @@
           "message": "유형의 GPU 클러스터에서 사용"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgxMDBfU1hN.display_name": {
-          "source": "H100 Sxm",
+          "source": "H100 SXM",
           "message": "H100의 Sxm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgyMDBfU1hN.display_name": {
-          "source": "H200 Sxm",
+          "source": "H200 SXM",
           "message": "H200의 Sxm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOlJUWF82MDAwX1BDSQ.display_name": {
-          "source": "Rtx 6000 Pci",
+          "source": "RTX 6000 PCI",
           "message": "Rtx 6000 펀치"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkw0MF9QQ0lF.display_name": {
-          "source": "L40 Pcie",
+          "source": "L40 PCIe",
           "message": "L40 도시"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkIyMDBfU1hN.display_name": {
-          "source": "B200 Sxm",
+          "source": "B200 SXM",
           "message": "B200의 Sxm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgxMDBfU1hNX0lORg.display_name": {
-          "source": "H100 Sxm Inf",
+          "source": "H100 SXM inf",
           "message": "H100 Sxm 인프"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkIzMDBfU1hN.display_name": {
-          "source": "B300 Sxm",
+          "source": "B300 SXM",
           "message": "B300의 Sxm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX2dwdXM.display_name": {
-          "source": "Num Gpus",
+          "source": "Num GPUs",
           "message": "Num Gpus, 중국"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX2dwdXM.short_desc": {
@@ -5688,7 +5688,7 @@
           "message": "클러스터에 할당하는 GPU의 수. 이것은 8의 배수이어야한다. 예를 들어, 8, 16 또는 24"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9uYW1l.display_name": {
-          "source": "Cluster Name",
+          "source": "Cluster name",
           "message": "Cluster 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9uYW1l.short_desc": {
@@ -5700,7 +5700,7 @@
           "message": "이름의 GPU 클러스터."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.ZHVyYXRpb25fZGF5cw.display_name": {
-          "source": "Duration Days",
+          "source": "Duration days",
           "message": "기간 일"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.ZHVyYXRpb25fZGF5cw.short_desc": {
@@ -5712,7 +5712,7 @@
           "message": "클러스터 실행을 유지하기 위해 일의 지속 시간."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2hhcmVkX3ZvbHVtZQ.display_name": {
-          "source": "Shared Volume",
+          "source": "Shared volume",
           "message": "공유 볼륨"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2hhcmVkX3ZvbHVtZQ.short_desc": {
@@ -5792,7 +5792,7 @@
           "message": "클러스터 생성에 사용하려면 기존 볼륨의 ID."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YmlsbGluZ190eXBl.display_name": {
-          "source": "Billing Type",
+          "source": "Billing type",
           "message": "청구 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YmlsbGluZ190eXBl.short_desc": {
@@ -5808,15 +5808,15 @@
           "message": "(주)에이치엘"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YmlsbGluZ190eXBl.allowed-value.c3RyaW5nOk9OX0RFTUFORA.display_name": {
-          "source": "On Demand",
+          "source": "On demand",
           "message": "주문하기"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YmlsbGluZ190eXBl.allowed-value.c3RyaW5nOlNDSEVEVUxFRF9DQVBBQ0lUWQ.display_name": {
-          "source": "Scheduled Capacity",
+          "source": "Scheduled capacity",
           "message": "계획된 수용량"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZWQ.display_name": {
-          "source": "Auto Scaled",
+          "source": "Auto scaled",
           "message": "자동 스케일"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZWQ.short_desc": {
@@ -5828,7 +5828,7 @@
           "message": "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? GPU 클러스터는 작업 부하에 따라 자동 확장되어야 합니다. 기본적으로 자동 확장되지 않습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZV9tYXhfZ3B1cw.display_name": {
-          "source": "Auto Scale Max Gpus",
+          "source": "Auto scale max GPUs",
           "message": "자동 가늠자 최대 Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZV9tYXhfZ3B1cw.short_desc": {
@@ -5840,7 +5840,7 @@
           "message": "클러스터가 자동 확장 될 수있는 GPU의 최대 수는. 이 필드는 필요한 경우 auto_scaled 진정한."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2x1cm1fc2htX3NpemVfZ2li.display_name": {
-          "source": "Slurm Shm Size Gib",
+          "source": "Slurm shm size GiB",
           "message": "Slurm Shm 크기 지브"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2x1cm1fc2htX3NpemVfZ2li.short_desc": {
@@ -5852,7 +5852,7 @@
           "message": "Slurm 클러스터에 대한 GiB의 공유 메모리 크기. 이 필드는 필요한 경우 cluster_type SLURM입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2FwYWNpdHlfcG9vbF9pZA.display_name": {
-          "source": "Capacity Pool ID",
+          "source": "Capacity pool ID",
           "message": "용량 풀 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2FwYWNpdHlfcG9vbF9pZA.short_desc": {
@@ -5864,7 +5864,7 @@
           "message": "클러스터에 사용할 수있는 용량 풀의 ID. 이 필드는 선택 사항이며 클러스터가 용량 풀에서 생성되는 경우에만 적용 가능합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fc3RhcnRfdGltZQ.display_name": {
-          "source": "Reservation Start Time",
+          "source": "Reservation start time",
           "message": "예약 시작 시간"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fc3RhcnRfdGltZQ.short_desc": {
@@ -5876,7 +5876,7 @@
           "message": "클러스터의 예약 시작 시간. 이 필드는 SCHEDULED 청구에 필요한 클러스터의 예약 시작 시간을 지정합니다. 제공되지 않은 경우, 클러스터는 즉시 제공됩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fZW5kX3RpbWU.display_name": {
-          "source": "Reservation End Time",
+          "source": "Reservation end time",
           "message": "예약 종료 시간"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fZW5kX3RpbWU.short_desc": {
@@ -5900,7 +5900,7 @@
           "message": "클러스터의 Traefik ingress 컨트롤러를 설치 여부. 이 필드는 해당 분야에만 적용 Kubernetes 클러스터는 기본적으로 false입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y3VkYV92ZXJzaW9u.display_name": {
-          "source": "Cuda Version",
+          "source": "CUDA version",
           "message": "Cuda 버전"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y3VkYV92ZXJzaW9u.short_desc": {
@@ -5912,7 +5912,7 @@
           "message": "팟캐스트 CUDA 이 클러스터의 선택자. 12.5과 같은 Bare semantic 값은 ubuntu-22.04를 선택합니다. 기존 OS-suffixed 값은 호환성을 위해 허용됩니다. 와 함께 묶어 nvidia_driver_version. (주)태프 nvidia_version_id 새로운 통합을 위해."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnZpZGlhX2RyaXZlcl92ZXJzaW9u.display_name": {
-          "source": "Nvidia Driver Version",
+          "source": "NVIDIA driver version",
           "message": "Nvidia 드라이버 버전"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnZpZGlhX2RyaXZlcl92ZXJzaW9u.short_desc": {
@@ -5924,7 +5924,7 @@
           "message": "팟캐스트 NVIDIA 이 클러스터의 드라이버 선택기. 예를 들어, 550. 와 함께 묶어 cuda_version. (주)태프 nvidia_version_id 새로운 통합을 위해."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnZpZGlhX3ZlcnNpb25faWQ.display_name": {
-          "source": "Nvidia Version ID",
+          "source": "NVIDIA version ID",
           "message": "Nvidia 버전 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnZpZGlhX3ZlcnNpb25faWQ.short_desc": {
@@ -5936,7 +5936,7 @@
           "message": "Canonical 지역 별 NVIDIA 버전 ID. 이름 * cuda_version 그리고, nvidia_driver_version 또한 설정, 그들은 같은 카탈로그 항목에 해결해야합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2x1cm1faW1hZ2U.display_name": {
-          "source": "Slurm Image",
+          "source": "Slurm image",
           "message": "Slurm 이미지"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2x1cm1faW1hZ2U.short_desc": {
@@ -5948,7 +5948,7 @@
           "message": "Slurm 클러스터에 대한 사용자 정의 Slurm 이미지."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.b2lkY19jb25maWc.display_name": {
-          "source": "Oidc Config",
+          "source": "OIDC config",
           "message": "Oidc 컨피그"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.b2lkY19jb25maWc.short_desc": {
@@ -6052,7 +6052,7 @@
           "message": "클러스터의 프로젝트 ID. 설정하지 않은 경우, 요청 컨텍스트의 프로젝트가 사용됩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.display_name": {
-          "source": "Acceptance Tests Params",
+          "source": "Acceptance tests params",
           "message": "합격 시험 Params"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.short_desc": {
@@ -6076,19 +6076,19 @@
           "message": "DCGM 진단 깊이. SHORT = 준비성; MEDIUM = 기본값; LONG = 시스템 검증; EXTENDED = 메모리 테스트. 누락된 값은 활성화된 경우 MEDIUM을 선택합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX2xldmVs.allowed-value.c3RyaW5nOkRDR01fRElBR19MRVZFTF9TSE9SVA.display_name": {
-          "source": "Dcgm Diag Level Short",
+          "source": "DCGM diag level short",
           "message": "Dcgm 진단 수준 단축"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX2xldmVs.allowed-value.c3RyaW5nOkRDR01fRElBR19MRVZFTF9NRURJVU0.display_name": {
-          "source": "Dcgm Diag Level Medium",
+          "source": "DCGM diag level medium",
           "message": "Dcgm Diag Level Medium"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX2xldmVs.allowed-value.c3RyaW5nOkRDR01fRElBR19MRVZFTF9MT05H.display_name": {
-          "source": "Dcgm Diag Level Long",
+          "source": "DCGM diag level long",
           "message": "Dcgm Diag Level Long"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX2xldmVs.allowed-value.c3RyaW5nOkRDR01fRElBR19MRVZFTF9FWFRFTkRFRA.display_name": {
-          "source": "Dcgm Diag Level Extended",
+          "source": "DCGM diag level extended",
           "message": "Dcgm Diag Level Extended"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX3NraXBwZWQ.display_name": {
@@ -6176,7 +6176,7 @@
           "message": "저장소 성능 수락 테스트를 건너뜁니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.display_name": {
-          "source": "Cluster Config",
+          "source": "Cluster config",
           "message": "클러스터 Config"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.short_desc": {
@@ -6224,7 +6224,7 @@
           "message": "Traefik"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.field.bG9hZF9iYWxhbmNlcg.allowed-value.c3RyaW5nOk5HSU5Y.display_name": {
-          "source": "Nginx",
+          "source": "NGINX",
           "message": "Nginx"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.field.bG9hZF9iYWxhbmNlcg.allowed-value.c3RyaW5nOklTVElP.display_name": {
@@ -6360,7 +6360,7 @@
           "message": "이 클러스터가 OIDC 서명된 SSH 액세스를 위한 클러스터별 SSH 인증 기관을 사용하는지 여부."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX2NhcGFjaXR5X3Bvb2xfZ3B1cw.display_name": {
-          "source": "Num Capacity Pool Gpus",
+          "source": "Num capacity pool GPUs",
           "message": "Num 수용량 수영장 Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX2NhcGFjaXR5X3Bvb2xfZ3B1cw.short_desc": {
@@ -6372,7 +6372,7 @@
           "message": "용량 풀에서 할당하는 GPU의 수. 8의 여러 가지가 있어야하며 초과하지 않습니다. num_gpus."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZQ.display_name": {
-          "source": "Auto Scale",
+          "source": "Auto scale",
           "message": "자동 가늠자"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZQ.short_desc": {
@@ -6384,7 +6384,7 @@
           "message": "클러스터에 대한 자동 확장을 할 수 있는지 여부. true이면 클러스터는 자동적으로 수를 늘릴 것입니다. GPU worker 노드 사이 num_gpus 그리고, auto_scale_max_gpus workload에 기초를 두어."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX3ByZWVtcHRpYmxlX2dwdXM.display_name": {
-          "source": "Num Preemptible Gpus",
+          "source": "Num preemptible GPUs",
           "message": "Num Preemptible Gpus, 중국"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX3ByZWVtcHRpYmxlX2dwdXM.short_desc": {
@@ -6396,7 +6396,7 @@
           "message": "주문형 용량에 따라 요청할 수 있는 GPU의 수. 8의 여러 가지가 있어야합니다. Preemptible 노드는 저렴하지만 주문형 용량이 다른 곳에서 필요할 때 다시 투표 할 수 있습니다. 시스템은이 비동기적으로 표면이 실제적인 수를 충족시킵니다. allocated_preemptible_gpus."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX3Jlc2VydmVkX2dwdXM.display_name": {
-          "source": "Num Reserved Gpus",
+          "source": "Num reserved GPUs",
           "message": "Num 관련 Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX3Jlc2VydmVkX2dwdXM.short_desc": {
@@ -6408,7 +6408,7 @@
           "message": "선불(PLG)의 수는 이 클러스터에 대한 GPU를 예약했습니다. 생성에 대한 청구에 대한 omitted 경우, 서버 기본값이 num_gpus."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWRkX29ucw.display_name": {
-          "source": "Add Ons",
+          "source": "Add ons",
           "message": "Ons에 추가"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWRkX29ucw.short_desc": {
@@ -6592,7 +6592,7 @@
           "message": "클러스터의 ID를 업데이트합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl90eXBl.display_name": {
-          "source": "Cluster Type",
+          "source": "Cluster type",
           "message": "Cluster 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl90eXBl.short_desc": {
@@ -6612,7 +6612,7 @@
           "message": "담당자: Slurm"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX2dwdXM.display_name": {
-          "source": "Num Gpus",
+          "source": "Num GPUs",
           "message": "Num Gpus, 중국"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX2dwdXM.short_desc": {
@@ -6624,7 +6624,7 @@
           "message": "대상 GPU 클러스터를 계산합니다. omitted 경우, 서버는 현재 유지 GPU 클러스터 메타데이터(config-only 또는 decommission-time-only update)에서 계산합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fZW5kX3RpbWU.display_name": {
-          "source": "Reservation End Time",
+          "source": "Reservation end time",
           "message": "예약 종료 시간"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fZW5kX3RpbWU.short_desc": {
@@ -6636,7 +6636,7 @@
           "message": "클러스터가 거부되어야하는 Timestamp. 선불된 클러스터에서만 허용됩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.display_name": {
-          "source": "Cluster Config",
+          "source": "Cluster config",
           "message": "클러스터 Config"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.short_desc": {
@@ -6684,7 +6684,7 @@
           "message": "Traefik"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.field.bG9hZF9iYWxhbmNlcg.allowed-value.c3RyaW5nOk5HSU5Y.display_name": {
-          "source": "Nginx",
+          "source": "NGINX",
           "message": "Nginx"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.field.bG9hZF9iYWxhbmNlcg.allowed-value.c3RyaW5nOklTVElP.display_name": {
@@ -6820,7 +6820,7 @@
           "message": "이 클러스터가 OIDC 서명된 SSH 액세스를 위한 클러스터별 SSH 인증 기관을 사용하는지 여부."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX3Jlc2VydmVkX2dwdXM.display_name": {
-          "source": "Num Reserved Gpus",
+          "source": "Num reserved GPUs",
           "message": "Num 관련 Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX3Jlc2VydmVkX2dwdXM.short_desc": {
@@ -6832,7 +6832,7 @@
           "message": "관련 GPU의 수를 업데이트합니다. 이 필드는 클러스터에만 적용 가능합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX3ByZWVtcHRpYmxlX2dwdXM.display_name": {
-          "source": "Num Preemptible Gpus",
+          "source": "Num preemptible GPUs",
           "message": "Num Preemptible Gpus, 중국"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX3ByZWVtcHRpYmxlX2dwdXM.short_desc": {
@@ -6844,7 +6844,7 @@
           "message": "클러스터에 대한 preemptible GPU의 원하는 수를 업데이트하십시오. omitted 때, 현재 값은 보존됩니다. 8의 여러 가지가 있어야합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX2NhcGFjaXR5X3Bvb2xfZ3B1cw.display_name": {
-          "source": "Num Capacity Pool Gpus",
+          "source": "Num capacity pool GPUs",
           "message": "Num 수용량 수영장 Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX2NhcGFjaXR5X3Bvb2xfZ3B1cw.short_desc": {
@@ -6856,7 +6856,7 @@
           "message": "클러스터의 용량 풀에서 그리기 위해 GPU의 수. 클러스터에 대한 유효성 capacity_pool_id. 8의 여러 가지가 있어야하며 초과하지 않습니다. num_gpus. omitted 때, 현재 값은 보존됩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.YWRkX29ucw.display_name": {
-          "source": "Add Ons",
+          "source": "Add ons",
           "message": "Ons에 추가"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.YWRkX29ucw.short_desc": {
@@ -7064,7 +7064,7 @@
           "message": "볼륨의 ID."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLXNoYXJlZC12b2x1bWU.option.c2l6ZV90aWI.display_name": {
-          "source": "Size Tib",
+          "source": "Size TiB",
           "message": "크기 Tib"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLXNoYXJlZC12b2x1bWU.option.c2l6ZV90aWI.short_desc": {
@@ -7088,7 +7088,7 @@
           "message": "Instant Clusters는 사용자 데이터 persistence와 함께 긴 라이브, 재시동 가능한 in-DC 공유 저장소를 지원합니다. **사용 요금이 부과될 수 있습니다.** 제출하기 전에 모델, 학습 또는 리소스 설정을 확인하세요."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.dm9sdW1lX25hbWU.display_name": {
-          "source": "Volume Name",
+          "source": "Volume name",
           "message": "볼륨 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.dm9sdW1lX25hbWU.short_desc": {
@@ -7100,7 +7100,7 @@
           "message": "사용자의 볼륨의 이름을 제공."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.c2l6ZV90aWI.display_name": {
-          "source": "Size Tib",
+          "source": "Size TiB",
           "message": "크기 Tib"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.c2l6ZV90aWI.short_desc": {
@@ -7124,7 +7124,7 @@
           "message": "지역 이름. Usable 지구는에서 찾아낼 수 있습니다 `clusters.list_regions()`"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.aXNfbGlmZWN5Y2xlX2luZGVwZW5kZW50.display_name": {
-          "source": "Is Lifecycle Independent",
+          "source": "Is lifecycle independent",
           "message": "Lifecycle 독립적인 것"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.aXNfbGlmZWN5Y2xlX2luZGVwZW5kZW50.short_desc": {
@@ -7240,7 +7240,7 @@
           "message": "서버리스"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1lbmRwb2ludHM.option.dXNhZ2VfdHlwZQ.display_name": {
-          "source": "Usage Type",
+          "source": "Usage type",
           "message": "사용 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1lbmRwb2ludHM.option.dXNhZ2VfdHlwZQ.short_desc": {
@@ -7252,7 +7252,7 @@
           "message": "사용 유형에 의한 필터 엔드포인트"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1lbmRwb2ludHM.option.dXNhZ2VfdHlwZQ.allowed-value.c3RyaW5nOm9uLWRlbWFuZA.display_name": {
-          "source": "On Demand",
+          "source": "On demand",
           "message": "주문하기"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1lbmRwb2ludHM.option.dXNhZ2VfdHlwZQ.allowed-value.c3RyaW5nOnJlc2VydmVk.display_name": {
@@ -7284,7 +7284,7 @@
           "message": "서빙 모델에 대한 새로운 헌신적인 엔드포인트를 만듭니다. **사용 요금이 부과될 수 있습니다.** 제출하기 전에 모델, 학습 또는 리소스 설정을 확인하세요. 이것은 v1 엔드포인트를 사용합니다. API. Dedicated Inference 작업은 현재 프로젝트-경로 v2 리소스를 관리합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "표시 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -7356,7 +7356,7 @@
           "message": "부하가 없을 때도 유지해야 하는 최소 복제본 수"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzYWJsZV9wcm9tcHRfY2FjaGU.display_name": {
-          "source": "Disable Prompt Cache",
+          "source": "Disable prompt cache",
           "message": "Prompt 캐시 사용"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzYWJsZV9wcm9tcHRfY2FjaGU.short_desc": {
@@ -7368,7 +7368,7 @@
           "message": "이 모수는 deprecated이고 더 이상 아무 효력도 없습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzYWJsZV9zcGVjdWxhdGl2ZV9kZWNvZGluZw.display_name": {
-          "source": "Disable Speculative Decoding",
+          "source": "Disable speculative decoding",
           "message": "추측 디코딩 비활성화"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzYWJsZV9zcGVjdWxhdGl2ZV9kZWNvZGluZw.short_desc": {
@@ -7400,7 +7400,7 @@
           "message": "중지됨"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.aW5hY3RpdmVfdGltZW91dA.display_name": {
-          "source": "Inactive Timeout",
+          "source": "Inactive timeout",
           "message": "Inactive 타임아웃"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.aW5hY3RpdmVfdGltZW91dA.short_desc": {
@@ -7412,7 +7412,7 @@
           "message": "endpoint가 자동으로 중지 한 후의 inactivity의 수. null, omit 또는 0으로 설정하여 자동 타임아웃을 비활성화합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.YXZhaWxhYmlsaXR5X3pvbmU.display_name": {
-          "source": "Availability Zone",
+          "source": "Availability zone",
           "message": "Availability 지역"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.YXZhaWxhYmlsaXR5X3pvbmU.short_desc": {
@@ -7472,7 +7472,7 @@
           "message": "endpoint의 ID를 업데이트합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWVuZHBvaW50.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "표시 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWVuZHBvaW50.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -7540,7 +7540,7 @@
           "message": "부하가 없을 때도 유지해야 하는 최소 복제본 수"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWVuZHBvaW50.option.aW5hY3RpdmVfdGltZW91dA.display_name": {
-          "source": "Inactive Timeout",
+          "source": "Inactive timeout",
           "message": "Inactive 타임아웃"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWVuZHBvaW50.option.aW5hY3RpdmVfdGltZW91dA.short_desc": {
@@ -7836,19 +7836,19 @@
           "message": "일괄 처리에 사용하기위한 엔드 포인트. 업로드된 입력 파일의 각 라인은 이 엔드포인트에 대해 파견됩니다.\n- `/v1/chat/completions` - 채팅 완료 배치\n- `/v1/audio/transcriptions` - 오디오 transcription 배치 (e.g. `openai/whisper-large-v3`)\n- `/v1/audio/translations` — 오디오 번역 배치\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9jaGF0L2NvbXBsZXRpb25z.display_name": {
-          "source": "V1 Chat Completions",
+          "source": "v1 chat completions",
           "message": "V1 채팅 완료"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2NyaXB0aW9ucw.display_name": {
-          "source": "V1 Audio Transcriptions",
+          "source": "v1 audio transcriptions",
           "message": "V1 오디오 알림"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2xhdGlvbnM.display_name": {
-          "source": "V1 Audio Translations",
+          "source": "v1 audio translations",
           "message": "V1 오디오 번역"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.display_name": {
-          "source": "Input File ID",
+          "source": "Input file ID",
           "message": "입력 파일 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.short_desc": {
@@ -7860,7 +7860,7 @@
           "message": "일괄 처리 요청을 포함하는 업로드된 입력 파일의 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.display_name": {
-          "source": "Completion Window",
+          "source": "Completion window",
           "message": "Completion 창"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.short_desc": {
@@ -8996,7 +8996,7 @@
           "message": "모형 명부를 얻으십시오."
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1ldmFsdWF0aW9uLW1vZGVscw.option.bW9kZWxfc291cmNl.display_name": {
-          "source": "Model Source",
+          "source": "Model source",
           "message": "모형 근원"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1ldmFsdWF0aW9uLW1vZGVscw.option.bW9kZWxfc291cmNl.short_desc": {
@@ -9284,7 +9284,7 @@
           "message": "페이지 매김 커서"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1tb2RlbC1yZXNvdXJjZXM.option.Y3JlYXRlZF9ieQ.display_name": {
-          "source": "Created By",
+          "source": "Created by",
           "message": "생성한 사용자"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1tb2RlbC1yZXNvdXJjZXM.option.Y3JlYXRlZF9ieQ.short_desc": {
@@ -9308,7 +9308,7 @@
           "message": "교육 세션을 첨부할 수 있는 독립형 모델 리소스를 제공합니다. **사용 요금이 부과될 수 있습니다.** 제출하기 전에 모델, 학습 또는 리소스 설정을 확인하세요."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.YmFzZV9tb2RlbA.display_name": {
-          "source": "Base Model",
+          "source": "Base model",
           "message": "기본 모델"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.YmFzZV9tb2RlbA.short_desc": {
@@ -9320,7 +9320,7 @@
           "message": "기본 모델은 리소스를 제공"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.display_name": {
-          "source": "Compute Config",
+          "source": "Compute config",
           "message": "컴퓨터 Config"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.short_desc": {
@@ -9344,11 +9344,11 @@
           "message": "할당할 GPU 유형. 생략 시 모델의 기본 GPU 유형 사용"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.field.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgxMDAtODBHQg.display_name": {
-          "source": "H100 80 Gb",
+          "source": "H100 80 GB",
           "message": "H100 80 Gb"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.field.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkIyMDAtU1hN.display_name": {
-          "source": "B200 Sxm",
+          "source": "B200 SXM",
           "message": "B200의 Sxm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.field.bnVtX2dlbmVyYXRvcl9yZXBsaWNhcw.display_name": {
@@ -9364,7 +9364,7 @@
           "message": "생성기 복제본 수. 0은 트레이너만 실행하고 생성기는 실행하지 않습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.bG9yYV9lbmFibGVk.display_name": {
-          "source": "LoRA Enabled",
+          "source": "LoRA enabled",
           "message": "LoRA 사용"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.bG9yYV9lbmFibGVk.short_desc": {
@@ -9376,7 +9376,7 @@
           "message": "리소스 호스트 여부 LoRA 세션 또는 단일 풀 무게 세션"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.b3B0aW1pemVyX2NvbmZpZw.display_name": {
-          "source": "Optimizer Config",
+          "source": "Optimizer config",
           "message": "최적화 Config"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.b3B0aW1pemVyX2NvbmZpZw.short_desc": {
@@ -9416,15 +9416,15 @@
           "message": "스케일링 전략"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnNMWEpsYzI5MWNtTmxjdzoqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Muon Scaling Strategy Unspecified",
+          "source": "Muon scaling strategy unspecified",
           "message": "Muon 스케일링 전략: 미지정"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnNMWEpsYzI5MWNtTmxjdzoqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9NQVRDSF9BREFNVw.display_name": {
-          "source": "Muon Scaling Strategy Match Adamw",
+          "source": "Muon scaling strategy match AdamW",
           "message": "Muon 스케일링 전략: Adamw 매칭"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnNMWEpsYzI5MWNtTmxjdzoqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9PUklHSU5BTA.display_name": {
-          "source": "Muon Scaling Strategy Original",
+          "source": "Muon scaling strategy original",
           "message": "Muon 스케일링 전략: 원본"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.display_name": {
@@ -9440,7 +9440,7 @@
           "message": "작성하지 않고 모델 리소스의 주문 시간별 가격을 추정합니다. **사용 요금이 부과될 수 있습니다.** 제출하기 전에 모델, 학습 또는 리소스 설정을 확인하세요."
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.YmFzZV9tb2RlbA.display_name": {
-          "source": "Base Model",
+          "source": "Base model",
           "message": "기본 모델"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.YmFzZV9tb2RlbA.short_desc": {
@@ -9452,7 +9452,7 @@
           "message": "기본 모델은 리소스를 제공"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.display_name": {
-          "source": "Compute Config",
+          "source": "Compute config",
           "message": "컴퓨터 Config"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.short_desc": {
@@ -9476,11 +9476,11 @@
           "message": "할당할 GPU 유형. 생략 시 모델의 기본 GPU 유형 사용"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.field.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgxMDAtODBHQg.display_name": {
-          "source": "H100 80 Gb",
+          "source": "H100 80 GB",
           "message": "H100 80 Gb"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.field.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkIyMDAtU1hN.display_name": {
-          "source": "B200 Sxm",
+          "source": "B200 SXM",
           "message": "B200의 Sxm"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.field.bnVtX2dlbmVyYXRvcl9yZXBsaWNhcw.display_name": {
@@ -9496,7 +9496,7 @@
           "message": "생성기 복제본 수. 0은 트레이너만 실행하고 생성기는 실행하지 않습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.bG9yYV9lbmFibGVk.display_name": {
-          "source": "LoRA Enabled",
+          "source": "LoRA enabled",
           "message": "LoRA 사용"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.bG9yYV9lbmFibGVk.short_desc": {
@@ -9508,7 +9508,7 @@
           "message": "리소스 호스트 여부 LoRA 세션 또는 단일 풀 무게 세션"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.b3B0aW1pemVyX2NvbmZpZw.display_name": {
-          "source": "Optimizer Config",
+          "source": "Optimizer config",
           "message": "최적화 Config"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.b3B0aW1pemVyX2NvbmZpZw.short_desc": {
@@ -9548,15 +9548,15 @@
           "message": "스케일링 전략"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpYTjBhVzFoZEdVdGIyNHRaR1Z0WVc1a0xXMXZaR1ZzTFhKbGMyOTFjbU5sTFdOdmMzUToqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Muon Scaling Strategy Unspecified",
+          "source": "Muon scaling strategy unspecified",
           "message": "Muon 스케일링 전략: 미지정"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpYTjBhVzFoZEdVdGIyNHRaR1Z0WVc1a0xXMXZaR1ZzTFhKbGMyOTFjbU5sTFdOdmMzUToqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9NQVRDSF9BREFNVw.display_name": {
-          "source": "Muon Scaling Strategy Match Adamw",
+          "source": "Muon scaling strategy match AdamW",
           "message": "Muon 스케일링 전략: Adamw 매칭"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpYTjBhVzFoZEdVdGIyNHRaR1Z0WVc1a0xXMXZaR1ZzTFhKbGMyOTFjbU5sTFdOdmMzUToqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9PUklHSU5BTA.display_name": {
-          "source": "Muon Scaling Strategy Original",
+          "source": "Muon scaling strategy original",
           "message": "Muon 스케일링 전략: 원본"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LW1vZGVsLXJlc291cmNlcw.display_name": {
@@ -9572,7 +9572,7 @@
           "message": "ID로 모델 리소스를 얻고 세부 사항을 반환합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LW1vZGVsLXJlc291cmNlcw.option.bW9kZWxfcmVzb3VyY2VzX2lk.display_name": {
-          "source": "Model Resources ID",
+          "source": "Model resources ID",
           "message": "모델 리소스 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LW1vZGVsLXJlc291cmNlcw.option.bW9kZWxfcmVzb3VyY2VzX2lk.short_desc": {
@@ -9596,7 +9596,7 @@
           "message": "자원에 첨부 된 모든 세션을 중지하고 그 아래로 눈물 GPU 팟. **사용 요금이 부과될 수 있습니다.** 제출하기 전에 모델, 학습 또는 리소스 설정을 확인하세요."
         },
         "app.VG9nZXRoZXJBaQ.action.c3RvcC1tb2RlbC1yZXNvdXJjZXM.option.bW9kZWxfcmVzb3VyY2VzX2lk.display_name": {
-          "source": "Model Resources ID",
+          "source": "Model resources ID",
           "message": "모델 리소스 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.c3RvcC1tb2RlbC1yZXNvdXJjZXM.option.bW9kZWxfcmVzb3VyY2VzX2lk.short_desc": {
@@ -9668,7 +9668,7 @@
           "message": "질에 대한 커서 (이전 페이지의 마지막 세션의 ID)"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC10cmFpbmluZy1zZXNzaW9ucw.option.bW9kZWxfcmVzb3VyY2VzX2lk.display_name": {
-          "source": "Model Resources ID",
+          "source": "Model resources ID",
           "message": "모델 리소스 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC10cmFpbmluZy1zZXNzaW9ucw.option.bW9kZWxfcmVzb3VyY2VzX2lk.short_desc": {
@@ -9680,7 +9680,7 @@
           "message": "모델 리소스에 의해 필터 세션 그들은 붙어"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC10cmFpbmluZy1zZXNzaW9ucw.option.Y3JlYXRlZF9ieQ.display_name": {
-          "source": "Created By",
+          "source": "Created by",
           "message": "생성한 사용자"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC10cmFpbmluZy1zZXNzaW9ucw.option.Y3JlYXRlZF9ieQ.short_desc": {
@@ -9704,7 +9704,7 @@
           "message": "교육 세션을 만들고 그 세부 사항을 반환합니다. **사용 요금이 부과될 수 있습니다.** 제출하기 전에 모델, 학습 또는 리소스 설정을 확인하세요."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.cmVzdW1lX2Zyb21fY2hlY2twb2ludF9pZA.display_name": {
-          "source": "Resume From Checkpoint ID",
+          "source": "Resume from checkpoint ID",
           "message": "Checkpoint ID에서 이력서"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.cmVzdW1lX2Zyb21fY2hlY2twb2ludF9pZA.short_desc": {
@@ -9716,7 +9716,7 @@
           "message": "Checkpoint ID에서 이력서"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.cmVzdW1lX2Zyb21faGZfY2hlY2twb2ludA.display_name": {
-          "source": "Resume From Hugging Face Checkpoint",
+          "source": "Resume from Hugging Face checkpoint",
           "message": "이력서에서 Hugging Face 자주 묻는 질문"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.cmVzdW1lX2Zyb21faGZfY2hlY2twb2ludA.short_desc": {
@@ -9728,7 +9728,7 @@
           "message": "HuggingFace repo (또는 hf://)에서 모델 무게를 재개합니다. 전체 모델 또는 PEFT 어댑터 디렉토리를 수락합니다. Mutually 독점 resume_from_checkpoint_id."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bG9yYV9jb25maWc.display_name": {
-          "source": "LoRA Config",
+          "source": "LoRA config",
           "message": "LoRA 구성"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bG9yYV9jb25maWc.short_desc": {
@@ -9800,7 +9800,7 @@
           "message": "출력 헤드에 LoRA 어댑터를 추가로 훈련할지 여부. 기본값은 true입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bW9kZWxfcmVzb3VyY2VzX2lk.display_name": {
-          "source": "Model Resources ID",
+          "source": "Model resources ID",
           "message": "모델 리소스 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bW9kZWxfcmVzb3VyY2VzX2lk.short_desc": {
@@ -9812,7 +9812,7 @@
           "message": "세션을 첨부하는 모델 리소스. 세션은 그 자원의 실행 GPU 팟."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "표시 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -9920,7 +9920,7 @@
           "message": "Weights & Biases 실행용 HTTPS URL"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bG9hZF9vcHRpbWl6ZXI.display_name": {
-          "source": "Load Optimizer",
+          "source": "Load optimizer",
           "message": "로드 Optimizer"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bG9hZF9vcHRpbWl6ZXI.short_desc": {
@@ -9992,7 +9992,7 @@
           "message": "교육 세션의 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLXRyYWluaW5nLXNlc3Npb24.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "표시 이름"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLXRyYWluaW5nLXNlc3Npb24.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -10476,19 +10476,19 @@
           "message": "집계 유형"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YWdnX3R5cGU.allowed-value.c3RyaW5nOkdSUE9fTE9TU19BR0dSRUdBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Grpo Loss Aggregation Type Unspecified",
+          "source": "GRPO loss aggregation type unspecified",
           "message": "Grpo 손실 집계 유형 미지정"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YWdnX3R5cGU.allowed-value.c3RyaW5nOkdSUE9fTE9TU19BR0dSRUdBVElPTl9UWVBFX0ZJWEVEX0hPUklaT04.display_name": {
-          "source": "Grpo Loss Aggregation Type Fixed Horizon",
+          "source": "GRPO loss aggregation type fixed horizon",
           "message": "Grpo 손실 집계 유형 고정 수평"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YWdnX3R5cGU.allowed-value.c3RyaW5nOkdSUE9fTE9TU19BR0dSRUdBVElPTl9UWVBFX1RPS0VOX01FQU4.display_name": {
-          "source": "Grpo Loss Aggregation Type Token Mean",
+          "source": "GRPO loss aggregation type token mean",
           "message": "Grpo 손실 집계 유형 토큰 평균"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YWdnX3R5cGU.allowed-value.c3RyaW5nOkdSUE9fTE9TU19BR0dSRUdBVElPTl9UWVBFX1NFUVVFTkNFX01FQU4.display_name": {
-          "source": "Grpo Loss Aggregation Type Sequence Mean",
+          "source": "GRPO loss aggregation type sequence mean",
           "message": "Grpo 손실 집계 유형 시퀀스 평균"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YmV0YQ.display_name": {
@@ -10540,11 +10540,11 @@
           "message": "GRPO 손실에서 토큰 수준 또는 시퀀스 수준의 중요도 비율을 사용할지 여부를 제어합니다."
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.cmF0aW9fdHlwZQ.allowed-value.c3RyaW5nOkdSUE9fTE9TU19SQVRJT19UWVBFX1RPS0VO.display_name": {
-          "source": "Grpo Loss Ratio Type Token",
+          "source": "GRPO loss ratio type token",
           "message": "Grpo 손실 비율 유형 토큰"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.cmF0aW9fdHlwZQ.allowed-value.c3RyaW5nOkdSUE9fTE9TU19SQVRJT19UWVBFX1NFUVVFTkNF.display_name": {
-          "source": "Grpo Loss Ratio Type Sequence",
+          "source": "GRPO loss ratio type sequence",
           "message": "Grpo 손실 비율 유형 시퀀스"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.cHBvX3BhcmFtcw.display_name": {
@@ -10588,31 +10588,31 @@
           "message": "RL 학습에 사용되는 손실 함수 유형."
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Loss Type Unspecified",
+          "source": "Loss type unspecified",
           "message": "손실 유형 미지정"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9DUk9TU19FTlRST1BZ.display_name": {
-          "source": "Loss Type Cross Entropy",
+          "source": "Loss type cross entropy",
           "message": "손실 유형 교차 엔트로피"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9HUlBP.display_name": {
-          "source": "Loss Type Grpo",
+          "source": "Loss type GRPO",
           "message": "손실 유형 Grpo"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9JTVBPUlRBTkNFX1NBTVBMSU5H.display_name": {
-          "source": "Loss Type Importance Sampling",
+          "source": "Loss type importance sampling",
           "message": "손실 유형 중요도 샘플링"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9QUE8.display_name": {
-          "source": "Loss Type Ppo",
+          "source": "Loss type PPO",
           "message": "손실 유형 Ppo"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9DSVNQTw.display_name": {
-          "source": "Loss Type Cispo",
+          "source": "Loss type CISPO",
           "message": "손실 유형 Cispo"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9EUk8.display_name": {
-          "source": "Loss Type Dro",
+          "source": "Loss type DRO",
           "message": "손실 유형 Dro"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.display_name": {
@@ -10780,19 +10780,19 @@
           "message": "데이터 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.option.Z3JhZGllbnRz.field.ZHR5cGU.allowed-value.c3RyaW5nOkRfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "D Type Unspecified",
+          "source": "D type unspecified",
           "message": "D 유형 미지정"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.option.Z3JhZGllbnRz.field.ZHR5cGU.allowed-value.c3RyaW5nOkRfVFlQRV9JTlQ2NA.display_name": {
-          "source": "D Type Int64",
+          "source": "D type int64",
           "message": "D 유형 Int64"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.option.Z3JhZGllbnRz.field.ZHR5cGU.allowed-value.c3RyaW5nOkRfVFlQRV9GTE9BVDMy.display_name": {
-          "source": "D Type Float32",
+          "source": "D type float32",
           "message": "D 유형 Float32"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.option.Z3JhZGllbnRz.field.ZHR5cGU.allowed-value.c3RyaW5nOkRfVFlQRV9CRkxPQVQxNg.display_name": {
-          "source": "D Type Bfloat16",
+          "source": "D type bfloat16",
           "message": "D 유형 Bfloat16"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWN1c3RvbS1mb3J3YXJkLWJhY2t3YXJkLW9wZXJhdGlvbg.display_name": {
@@ -11028,7 +11028,7 @@
           "message": "교육 세션 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.b3B0aW1pemVyLXN0ZXA.option.YWRhbV9wYXJhbXM.display_name": {
-          "source": "Adam Params",
+          "source": "Adam params",
           "message": "아담 패러ms"
         },
         "app.VG9nZXRoZXJBaQ.action.b3B0aW1pemVyLXN0ZXA.option.YWRhbV9wYXJhbXM.short_desc": {
@@ -11112,7 +11112,7 @@
           "message": "가중치 감쇠 계수"
         },
         "app.VG9nZXRoZXJBaQ.action.b3B0aW1pemVyLXN0ZXA.option.bXVvbl9wYXJhbXM.display_name": {
-          "source": "Muon Params",
+          "source": "Muon params",
           "message": "무온 패러ms"
         },
         "app.VG9nZXRoZXJBaQ.action.b3B0aW1pemVyLXN0ZXA.option.bXVvbl9wYXJhbXM.short_desc": {
@@ -11292,7 +11292,7 @@
           "message": "교육 세션 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.display_name": {
-          "source": "Weight Sync Type",
+          "source": "Weight sync type",
           "message": "무게 Sync 유형"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.short_desc": {
@@ -11304,15 +11304,15 @@
           "message": "업데이트 된 정책 매개 변수는 샘플링에 사용할 수 있습니다. SYNCHRONOUS는 반환의 앞에 정책 갱신을 기다립니다; BACKGROUND_PUBLISH 업데이트 후 반환; PIPELINE overlaps는 in-flight 샘플링으로 업데이트 할 수 있습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.allowed-value.c3RyaW5nOldFSUdIVF9TWU5DX1RZUEVfU1lOQ0hST05PVVM.display_name": {
-          "source": "Weight Sync Type Synchronous",
+          "source": "Weight sync type synchronous",
           "message": "무게 Sync 유형 동시"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.allowed-value.c3RyaW5nOldFSUdIVF9TWU5DX1RZUEVfQkFDS0dST1VORF9QVUJMSVNI.display_name": {
-          "source": "Weight Sync Type Background Publish",
+          "source": "Weight sync type background publish",
           "message": "Weight Sync Type 배경 게시"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.allowed-value.c3RyaW5nOldFSUdIVF9TWU5DX1RZUEVfUElQRUxJTkU.display_name": {
-          "source": "Weight Sync Type Pipeline",
+          "source": "Weight sync type pipeline",
           "message": "무게 Sync 유형 파이프라인"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.display_name": {
@@ -11340,7 +11340,7 @@
           "message": "교육 세션 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.bW9kZWxfaW5wdXRz.display_name": {
-          "source": "Model Inputs",
+          "source": "Model inputs",
           "message": "모델 입력"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.bW9kZWxfaW5wdXRz.short_desc": {
@@ -11388,7 +11388,7 @@
           "message": "사전 토큰화된 텍스트 입력"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
-          "source": "Sampling Params",
+          "source": "Sampling params",
           "message": "샘플링 패러ms"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.c2FtcGxpbmdfcGFyYW1z.short_desc": {
@@ -11468,7 +11468,7 @@
           "message": "핵심 샘플링 확률 임계값"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.bnVtX3NhbXBsZXM.display_name": {
-          "source": "Num Samples",
+          "source": "Num samples",
           "message": "Num 샘플"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.bnVtX3NhbXBsZXM.short_desc": {
@@ -11480,7 +11480,7 @@
           "message": "신속한 당 생성하는 완료 수"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cHJvbXB0X2xvZ3Byb2Jz.display_name": {
-          "source": "Prompt Logprobs",
+          "source": "Prompt logprobs",
           "message": "Prompt 로그 프로브"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cHJvbXB0X2xvZ3Byb2Jz.short_desc": {
@@ -11492,7 +11492,7 @@
           "message": "사실, 또한 모델 입력 토큰에 대한 교사 강화 로그 프로브 기능을 준수하고 그들을 반환 `SampleResult.prompt_logprobs`."
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.dG9wa19wcm9tcHRfbG9ncHJvYnM.display_name": {
-          "source": "Topk Prompt Logprobs",
+          "source": "Topk prompt logprobs",
           "message": "Topk Prompt 로그 프로브"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.dG9wa19wcm9tcHRfbG9ncHJvYnM.short_desc": {
@@ -11504,7 +11504,7 @@
           "message": "모델 입력 토큰 당 반환 할 수있는 가장 가능성이있는 토큰 수 `SampleResult.topk_prompt_logprobs`. 0 은 top-k 의 신속한 로그 프로브 를 비활성화 합니다. 최대 20."
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cmV0dXJuX3JvdXRlZF9leHBlcnRz.display_name": {
-          "source": "Return Routed Experts",
+          "source": "Return routed experts",
           "message": "Routed 전문가를 반환"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cmV0dXJuX3JvdXRlZF9leHBlcnRz.short_desc": {
@@ -11516,7 +11516,7 @@
           "message": "진정한 때, 생성하고 돌려보내는 동안 만든 혼합물의 폭발 방지 결정을 캡처 `SampledSequence.routed_experts`, 그래서 훈련은 동일한 전문가 선택을 재사용할 수 있습니다. mix-of-experts 모델에서만 사용할 수 있습니다. 그렇지 않으면 무시됩니다. 순서 길이를 가진 붙잡힌 완충기 가늠자, 그래서 훈련 도중 routing를 재생하지 않는 한 그것을 떠나십시오."
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cmV0dXJuX3JvdXRlZF9leHBlcnRzX29iamVjdF91cmk.display_name": {
-          "source": "Return Routed Experts Object Uri",
+          "source": "Return routed experts object URI",
           "message": "Routed Experts 개체 Uri를 반환"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cmV0dXJuX3JvdXRlZF9leHBlcnRzX29iamVjdF91cmk.short_desc": {
@@ -11708,15 +11708,15 @@
           "message": "체크포인트 변형: 합병 (전체 모델) 또는 어댑터 (LoRA 무게 만)"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtY2hlY2twb2ludA.option.dmFyaWFudA.allowed-value.c3RyaW5nOkNIRUNLUE9JTlRfVkFSSUFOVF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Checkpoint Variant Unspecified",
+          "source": "Checkpoint variant unspecified",
           "message": "Checkpoint Variant 지정"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtY2hlY2twb2ludA.option.dmFyaWFudA.allowed-value.c3RyaW5nOkNIRUNLUE9JTlRfVkFSSUFOVF9NRVJHRUQ.display_name": {
-          "source": "Checkpoint Variant Merged",
+          "source": "Checkpoint variant merged",
           "message": "Checkpoint Variant 합병"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtY2hlY2twb2ludA.option.dmFyaWFudA.allowed-value.c3RyaW5nOkNIRUNLUE9JTlRfVkFSSUFOVF9BREFQVEVS.display_name": {
-          "source": "Checkpoint Variant Adapter",
+          "source": "Checkpoint variant adapter",
           "message": "Checkpoint Variant 어댑터"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1hZGRvbnM.display_name": {
@@ -11780,7 +11780,7 @@
           "message": "이 add-on 인스턴스에 대한 인간 읽기 가능한 이름."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWFkZG9u.option.YWRkX29uX3R5cGU.display_name": {
-          "source": "Add On Type",
+          "source": "Add on type",
           "message": "유형에 추가"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWFkZG9u.option.YWRkX29uX3R5cGU.short_desc": {
@@ -12132,7 +12132,7 @@
           "message": "특정 노드의 재약을 나열하려면 노드의 인스턴스 ID를 전달합니다.\n클러스터의 모든 노드에 대한 구제, 패스 `-` 인스턴스 ID에 대한 와일드카드로.\n"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.cGFnZV9zaXpl.short_desc": {
@@ -12144,7 +12144,7 @@
           "message": "반환에 대한 최대 결과."
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "페이지 토큰"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.cGFnZV90b2tlbg.short_desc": {
@@ -12168,7 +12168,7 @@
           "message": "state(s)에 의해 필터. 지정된 주 중 어떤 것과 일치하는 재약을 반환합니다.\n\n- `PENDING_APPROVAL`: 처리하기 전에 Awaiting 승인이 시작될 수 있습니다.\n- `PENDING`: 처리에 대한 승인 및 규제.\n- `RUNNING`: Actively 처리됩니다.\n- `SUCCEEDED`: 성공적으로 완료되었습니다.\n- `FAILED`: 오류가 발생했습니다.\n- `CANCELLED`: 사용자 또는 시스템에 의해 취소.\n- `AUTO_RESOLVED`: 처리하기 전에 자동적인 문제점이 해결되었습니다.\n- `QUARANTINING`: 구제하기 전에 호스트를 준비하거나 준비합니다.\n- `QUARANTINED`: 호스트는 구제 또는 구제에 대한 격리되었습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.b3JkZXJfYnk.short_desc": {
@@ -12244,23 +12244,23 @@
           "message": "구제 모드는 구제가 수행되어야하는 방법을 지정합니다.\n\n- `REMEDIATION_MODE_VM_ONLY`: VM을 삭제하고 사용 가능한 호스트에 새로운 것을 제공합니다.\n- `REMEDIATION_MODE_HOST_AWARE`: 호스트를 Cordons, VM을 삭제하고 다른 호스트에 새로운 것을 제공합니다.\n- `REMEDIATION_MODE_EVICT_WITHOUT_REPLACEMENT`: 대체를 제공하지 않고 VM을 Evicts.\n- `REMEDIATION_MODE_REBOOT_VM`: VM을 배치합니다.\n- `REMEDIATION_MODE_HOST_POWER_CYCLE`: Cordons 및 Power-cycles bare-metal host를 유지하면서 호스트 및 노드 정체성을 보존합니다.\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfVk1fT05MWQ.display_name": {
-          "source": "Remediation Mode Vm Only",
+          "source": "Remediation mode VM only",
           "message": "구제 형태 Vm 전용"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfSE9TVF9BV0FSRQ.display_name": {
-          "source": "Remediation Mode Host Aware",
+          "source": "Remediation mode host aware",
           "message": "Remediation 모드 호스트 Aware"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfRVZJQ1RfV0lUSE9VVF9SRVBMQUNFTUVOVA.display_name": {
-          "source": "Remediation Mode Evict Without Replacement",
+          "source": "Remediation mode evict without replacement",
           "message": "보충 없이 Remediation 형태 Evict"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfUkVCT09UX1ZN.display_name": {
-          "source": "Remediation Mode Reboot Vm",
+          "source": "Remediation mode reboot VM",
           "message": "구제 형태 Reboot Vm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfSE9TVF9QT1dFUl9DWUNMRQ.display_name": {
-          "source": "Remediation Mode Host Power Cycle",
+          "source": "Remediation mode host power cycle",
           "message": "Remediation 형태 주인 힘 주기"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.cmVhc29u.display_name": {
@@ -12384,23 +12384,23 @@
           "message": "승인 후 사용 하는 치료 모드. omitted 경우, 요법은 기존의 모드를 유지합니다.\n\n- `REMEDIATION_MODE_VM_ONLY`: VM을 삭제하고 사용 가능한 호스트에 새로운 것을 제공합니다.\n- `REMEDIATION_MODE_HOST_AWARE`: 호스트를 Cordons, VM을 삭제하고 다른 호스트에 새로운 것을 제공합니다.\n- `REMEDIATION_MODE_EVICT_WITHOUT_REPLACEMENT`: 대체를 제공하지 않고 VM을 Evicts.\n- `REMEDIATION_MODE_REBOOT_VM`: VM을 배치합니다.\n- `REMEDIATION_MODE_HOST_POWER_CYCLE`: 전원 사이클링 후 벌거 벗은 금속 호스트. 이 모드는 승인 오버라이드로 설정할 수 없습니다. 호스트 전원 사이클을 직접 만들 수 있습니다.\n"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfVk1fT05MWQ.display_name": {
-          "source": "Remediation Mode Vm Only",
+          "source": "Remediation mode VM only",
           "message": "구제 형태 Vm 전용"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfSE9TVF9BV0FSRQ.display_name": {
-          "source": "Remediation Mode Host Aware",
+          "source": "Remediation mode host aware",
           "message": "Remediation 모드 호스트 Aware"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfRVZJQ1RfV0lUSE9VVF9SRVBMQUNFTUVOVA.display_name": {
-          "source": "Remediation Mode Evict Without Replacement",
+          "source": "Remediation mode evict without replacement",
           "message": "보충 없이 Remediation 형태 Evict"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfUkVCT09UX1ZN.display_name": {
-          "source": "Remediation Mode Reboot Vm",
+          "source": "Remediation mode reboot VM",
           "message": "구제 형태 Reboot Vm"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfSE9TVF9QT1dFUl9DWUNMRQ.display_name": {
-          "source": "Remediation Mode Host Power Cycle",
+          "source": "Remediation mode host power cycle",
           "message": "Remediation 형태 주인 힘 주기"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2FuY2VsLXJlbWVkaWF0aW9u.display_name": {
@@ -12548,7 +12548,7 @@
           "message": "선택된 인스턴스 클러스터 ID로 필터링합니다. non-admin 콜러에 필요한 경우."
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.cGFnZV9zaXpl.short_desc": {
@@ -12560,7 +12560,7 @@
           "message": "반환에 대한 최대 결과 수."
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "페이지 토큰"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.cGFnZV90b2tlbg.short_desc": {
@@ -12584,19 +12584,19 @@
           "message": "Lifecycle 여과기. 경고를 반환하는 Omit."
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9TVEFUVVNfRklSSU5H.display_name": {
-          "source": "Phc Alert Status Firing",
+          "source": "PHC alert status firing",
           "message": "Phc Alert 상태 Firing"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9TVEFUVVNfUkVTT0xWRUQ.display_name": {
-          "source": "Phc Alert Status Resolved",
+          "source": "PHC alert status resolved",
           "message": "Phc Alert 상태 해결"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9TVEFUVVNfQUxM.display_name": {
-          "source": "Phc Alert Status All",
+          "source": "PHC alert status all",
           "message": "Phc Alert 상태 모두"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c2V2ZXJpdHlfZmlsdGVy.display_name": {
-          "source": "Severity Filter",
+          "source": "Severity filter",
           "message": "Severity 필터"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c2V2ZXJpdHlfZmlsdGVy.short_desc": {
@@ -12608,7 +12608,7 @@
           "message": "Severity tiers는 다음을 포함합니다. Omit 또는 모든 severities를 포함 하 여 빈 배열을 전달 합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.b3JkZXJfYnk.short_desc": {
@@ -12620,11 +12620,11 @@
           "message": "반환된 경고를 위한 정렬 순서. 최신 경고를 위한 Omit."
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9PUkRFUl9TVEFSVEVEX0FUX0FTQw.display_name": {
-          "source": "Phc Alert Order Started At Asc",
+          "source": "PHC alert order started at asc",
           "message": "Phc Alert 주문 시작 at Asc"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9PUkRFUl9TVEFSVEVEX0FUX0RFU0M.display_name": {
-          "source": "Phc Alert Order Started At Desc",
+          "source": "PHC alert order started at desc",
           "message": "Phc Alert 주문 시작 Desc"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWFwaS1rZXktaWRlbnRpdHk.display_name": {
@@ -12768,7 +12768,7 @@
           "message": "이전 목록 응답에서 Cursor."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtb3JnYW5pemF0aW9uLWVuZHBvaW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtb3JnYW5pemF0aW9uLWVuZHBvaW50cw.option.b3JkZXJCeQ.short_desc": {
@@ -12864,7 +12864,7 @@
           "message": "프로젝트 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtbW9kZWwtY29uZmlndXJhdGlvbnM.option.cmVmZXJlbmNlTW9kZWxJZA.display_name": {
-          "source": "Reference Model ID",
+          "source": "Reference model ID",
           "message": "참조 모델 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtbW9kZWwtY29uZmlndXJhdGlvbnM.option.cmVmZXJlbmNlTW9kZWxJZA.short_desc": {
@@ -12876,7 +12876,7 @@
           "message": "인기 있는 제품 정보 `referenceModel`. 참조 모델 식별 필터; 둘 다 설정되면, 그들은 동의해야합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtbW9kZWwtY29uZmlndXJhdGlvbnM.option.cmVmZXJlbmNlTW9kZWw.display_name": {
-          "source": "Reference Model",
+          "source": "Reference model",
           "message": "참고 모델"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtbW9kZWwtY29uZmlndXJhdGlvbnM.option.cmVmZXJlbmNlTW9kZWw.short_desc": {
@@ -12996,7 +12996,7 @@
           "message": "이전 응답에서 커서."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnRz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnRz.option.b3JkZXJCeQ.short_desc": {
@@ -13068,11 +13068,11 @@
           "message": "누가 끝점을 발견 할 수 있습니다. `VISIBILITY_PRIVATE` 프로젝트에 제한; `VISIBILITY_INTERNAL` 조직과 공유합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1lbmRwb2ludA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfUFJJVkFURQ.display_name": {
-          "source": "Visibility Private",
+          "source": "Visibility private",
           "message": "Visibility 개인"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1lbmRwb2ludA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfSU5URVJOQUw.display_name": {
-          "source": "Visibility Internal",
+          "source": "Visibility internal",
           "message": "가시성 내부"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.display_name": {
@@ -13124,7 +13124,7 @@
           "message": "endpoint 문자열을 업데이트합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.ZXRhZw.short_desc": {
@@ -13136,7 +13136,7 @@
           "message": "현재 엔드포인트 버전. 이 값이 더 이상 일치하지 않으면 업데이트가 거부됩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dHJhZmZpY1NwbGl0.display_name": {
-          "source": "Traffic Split",
+          "source": "Traffic split",
           "message": "교통 분할"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dHJhZmZpY1NwbGl0.short_desc": {
@@ -13184,15 +13184,15 @@
           "message": "누가 끝점을 발견 할 수 있습니다. `VISIBILITY_PRIVATE` 프로젝트에 제한; `VISIBILITY_INTERNAL` 조직과 공유합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfUFJJVkFURQ.display_name": {
-          "source": "Visibility Private",
+          "source": "Visibility private",
           "message": "Visibility 개인"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfSU5URVJOQUw.display_name": {
-          "source": "Visibility Internal",
+          "source": "Visibility internal",
           "message": "가시성 내부"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "업데이트 마스크"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dXBkYXRlTWFzaw.short_desc": {
@@ -13276,7 +13276,7 @@
           "message": "Endpoint 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1lbmRwb2ludA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1lbmRwb2ludA.option.ZXRhZw.short_desc": {
@@ -13348,7 +13348,7 @@
           "message": "Cursor 에서 이전 배포 목록 응답."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZGVwbG95bWVudHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZGVwbG95bWVudHM.option.b3JkZXJCeQ.short_desc": {
@@ -13432,7 +13432,7 @@
           "message": "인기 있는 제품 정보 `model`. 모델 식별자 역할을 할 때 허용 `model` 설정되지 않습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.bW9kZWxSZXZpc2lvbklk.display_name": {
-          "source": "Model Revision ID",
+          "source": "Model revision ID",
           "message": "모델 개정 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.bW9kZWxSZXZpc2lvbklk.short_desc": {
@@ -13564,35 +13564,35 @@
           "message": "서버 허용 목록에서 가져온 자동 스케일링 메트릭 이름."
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmNhY2hlX2hpdF9yYXRl.display_name": {
-          "source": "Cache Hit Rate",
+          "source": "Cache hit rate",
           "message": "캐시 히트 비율"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmRlY29kaW5nX3NwZWVk.display_name": {
-          "source": "Decoding Speed",
+          "source": "Decoding speed",
           "message": "디코딩 속도"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmUyZV9sYXRlbmN5.display_name": {
-          "source": "E2e Latency",
+          "source": "E2E latency",
           "message": "E2E 지연"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmdwdV91dGlsaXphdGlvbg.display_name": {
-          "source": "GPU Utilization",
+          "source": "GPU utilization",
           "message": "GPU 활용률"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmluZmxpZ2h0X3JlcXVlc3Rz.display_name": {
-          "source": "Inflight Requests",
+          "source": "Inflight requests",
           "message": "비행 중 요청"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnRocm91Z2hwdXRfcGVyX3JlcGxpY2E.display_name": {
-          "source": "Throughput Per Replica",
+          "source": "Throughput per replica",
           "message": "레플리카당 처리량"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnRva2VuX3V0aWxpemF0aW9u.display_name": {
-          "source": "Token Utilization",
+          "source": "Token utilization",
           "message": "토큰 활용도"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnR0ZnQ.display_name": {
-          "source": "Ttft",
+          "source": "TTFT",
           "message": "Ttft"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.cGVyY2VudGlsZQ.display_name": {
@@ -13632,15 +13632,15 @@
           "message": "`target`이 절대값인지, 활용률 백분율인지, 또는 리플리카당 평균인지 여부."
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9WQUxVRQ.display_name": {
-          "source": "Metric Target Type Value",
+          "source": "Metric target type value",
           "message": "메트릭 대상 유형 값"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9VVElMSVpBVElPTg.display_name": {
-          "source": "Metric Target Type Utilization",
+          "source": "Metric target type utilization",
           "message": "메트릭 대상 유형 활용률"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9BVkVSQUdFX1ZBTFVF.display_name": {
-          "source": "Metric Target Type Average Value",
+          "source": "Metric target type average value",
           "message": "메트릭 대상 유형 평균 값"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.Y29uZmln.display_name": {
@@ -13704,7 +13704,7 @@
           "message": "저장된 배치 프로파일의 UID."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.dmFsaWRhdGVPbmx5.display_name": {
-          "source": "Validate Only",
+          "source": "Validate only",
           "message": "검증만 수행"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.dmFsaWRhdGVPbmx5.short_desc": {
@@ -13872,35 +13872,35 @@
           "message": "서버 허용 목록에서 가져온 자동 스케일링 메트릭 이름."
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmNhY2hlX2hpdF9yYXRl.display_name": {
-          "source": "Cache Hit Rate",
+          "source": "Cache hit rate",
           "message": "캐시 히트 비율"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmRlY29kaW5nX3NwZWVk.display_name": {
-          "source": "Decoding Speed",
+          "source": "Decoding speed",
           "message": "디코딩 속도"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmUyZV9sYXRlbmN5.display_name": {
-          "source": "E2e Latency",
+          "source": "E2E latency",
           "message": "E2E 지연"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmdwdV91dGlsaXphdGlvbg.display_name": {
-          "source": "GPU Utilization",
+          "source": "GPU utilization",
           "message": "GPU 활용률"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmluZmxpZ2h0X3JlcXVlc3Rz.display_name": {
-          "source": "Inflight Requests",
+          "source": "Inflight requests",
           "message": "비행 중 요청"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnRocm91Z2hwdXRfcGVyX3JlcGxpY2E.display_name": {
-          "source": "Throughput Per Replica",
+          "source": "Throughput per replica",
           "message": "레플리카당 처리량"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnRva2VuX3V0aWxpemF0aW9u.display_name": {
-          "source": "Token Utilization",
+          "source": "Token utilization",
           "message": "토큰 활용도"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnR0ZnQ.display_name": {
-          "source": "Ttft",
+          "source": "TTFT",
           "message": "Ttft"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.cGVyY2VudGlsZQ.display_name": {
@@ -13940,19 +13940,19 @@
           "message": "`target`이 절대값인지, 활용률 백분율인지, 또는 리플리카당 평균인지 여부."
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9WQUxVRQ.display_name": {
-          "source": "Metric Target Type Value",
+          "source": "Metric target type value",
           "message": "메트릭 대상 유형 값"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9VVElMSVpBVElPTg.display_name": {
-          "source": "Metric Target Type Utilization",
+          "source": "Metric target type utilization",
           "message": "메트릭 대상 유형 활용률"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9BVkVSQUdFX1ZBTFVF.display_name": {
-          "source": "Metric Target Type Average Value",
+          "source": "Metric target type average value",
           "message": "메트릭 대상 유형 평균 값"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50.option.ZXRhZw.short_desc": {
@@ -13964,7 +13964,7 @@
           "message": "현재 배포판. 이 값이 더 이상 일치하지 않으면 업데이트가 거부됩니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "업데이트 마스크"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50.option.dXBkYXRlTWFzaw.short_desc": {
@@ -14072,7 +14072,7 @@
           "message": "배포 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1kZXBsb3ltZW50.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1kZXBsb3ltZW50.option.ZXRhZw.short_desc": {
@@ -14204,7 +14204,7 @@
           "message": "배포 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWFkZC1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlck1vZGVsSWQ.display_name": {
-          "source": "Adapter Model ID",
+          "source": "Adapter model ID",
           "message": "접합기 모형 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWFkZC1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlck1vZGVsSWQ.short_desc": {
@@ -14216,7 +14216,7 @@
           "message": "어댑터 모델 식별자 첨부."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWFkZC1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlclJldmlzaW9uSWQ.display_name": {
-          "source": "Adapter Revision ID",
+          "source": "Adapter revision ID",
           "message": "접합기 개정 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWFkZC1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlclJldmlzaW9uSWQ.short_desc": {
@@ -14360,7 +14360,7 @@
           "message": "어댑터 모델 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXJlbW92ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXJlbW92ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.ZXRhZw.short_desc": {
@@ -14432,7 +14432,7 @@
           "message": "어댑터 모델 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlclJldmlzaW9uSWQ.display_name": {
-          "source": "Adapter Revision ID",
+          "source": "Adapter revision ID",
           "message": "접합기 개정 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlclJldmlzaW9uSWQ.short_desc": {
@@ -14444,7 +14444,7 @@
           "message": "핀에 새로운 어댑터 개정."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.ZXRhZw.short_desc": {
@@ -14528,11 +14528,11 @@
           "message": "활성 또는 터미널 롤아웃에 대한 좁은 결과. 모든 롤아웃을 나열하는 Omit."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtcm9sbG91dHM.option.ZmlsdGVy.allowed-value.c3RyaW5nOlJPTExPVVRfRklMVEVSX0FDVElWRQ.display_name": {
-          "source": "Rollout Filter Active",
+          "source": "Rollout filter active",
           "message": "Rollout 필터 활성"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtcm9sbG91dHM.option.ZmlsdGVy.allowed-value.c3RyaW5nOlJPTExPVVRfRklMVEVSX1RFUk1JTkFM.display_name": {
-          "source": "Rollout Filter Terminal",
+          "source": "Rollout filter terminal",
           "message": "Rollout 필터 터미널"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.display_name": {
@@ -14572,7 +14572,7 @@
           "message": "Endpoint 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.c291cmNlRGVwbG95bWVudElk.display_name": {
-          "source": "Source Deployment ID",
+          "source": "Source deployment ID",
           "message": "소스 배포 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.c291cmNlRGVwbG95bWVudElk.short_desc": {
@@ -14584,7 +14584,7 @@
           "message": "트래픽이 멀리 이동하도록 배포합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.dGFyZ2V0RGVwbG95bWVudElk.display_name": {
-          "source": "Target Deployment ID",
+          "source": "Target deployment ID",
           "message": "대상 배포 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.dGFyZ2V0RGVwbG95bWVudElk.short_desc": {
@@ -14656,7 +14656,7 @@
           "message": "이 단계에서 대상 배포에 대한 트래픽 비율."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.Ymx1ZUdyZWVu.display_name": {
-          "source": "Blue Green",
+          "source": "Blue green",
           "message": "블루 그린"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.Ymx1ZUdyZWVu.short_desc": {
@@ -14704,15 +14704,15 @@
           "message": "게이트 조건을 위한 필수 카탈로그 키. `serving_latency`는 폐기되었습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOmluZmxpZ2h0X3JlcXVlc3Rz.display_name": {
-          "source": "Inflight Requests",
+          "source": "Inflight requests",
           "message": "비행 중 요청"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOnJvdXRlcl9lcnJvcl9yYXRl.display_name": {
-          "source": "Router Error Rate",
+          "source": "Router error rate",
           "message": "라우터 오류율"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOnJvdXRlcl9sYXRlbmN5.display_name": {
-          "source": "Router Latency",
+          "source": "Router latency",
           "message": "라우터 지연"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.cGVyY2VudGlsZQ.display_name": {
@@ -14752,19 +14752,19 @@
           "message": "지표에 사용할 필수 집계."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfQVZH.display_name": {
-          "source": "Metric Stat Type Avg",
+          "source": "Metric stat type avg",
           "message": "메트릭 통계 유형 평균"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfTUlO.display_name": {
-          "source": "Metric Stat Type Min",
+          "source": "Metric stat type min",
           "message": "메트릭 통계 유형 최소값"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfTUFY.display_name": {
-          "source": "Metric Stat Type Max",
+          "source": "Metric stat type max",
           "message": "메트릭 통계 유형 최대값"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfUEVSQ0VOVElMRQ.display_name": {
-          "source": "Metric Stat Type Percentile",
+          "source": "Metric stat type percentile",
           "message": "메트릭 통계 유형 백분위수"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.dGhyZXNob2xkQ2hlY2s.display_name": {
@@ -14792,7 +14792,7 @@
           "message": "메트릭에 대한 선택적 쿼리 윈도우. 기본값은 단계 소aks 기간입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.ZmluYWxTb3VyY2VSZXBsaWNhcw.display_name": {
-          "source": "Final Source Replicas",
+          "source": "Final source replicas",
           "message": "최종 소스 Replicas"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.ZmluYWxTb3VyY2VSZXBsaWNhcw.short_desc": {
@@ -14804,7 +14804,7 @@
           "message": "소스 배포에 대한 선택적 최종 복제 수. 기본값은 0이며, 배출을 중지하고 소스를 중지합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.ZmluYWxUYXJnZXRSZXBsaWNhcw.display_name": {
-          "source": "Final Target Replicas",
+          "source": "Final target replicas",
           "message": "최종 목표 Replicas"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.ZmluYWxUYXJnZXRSZXBsaWNhcw.short_desc": {
@@ -14852,7 +14852,7 @@
           "message": "Endpoint 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.c291cmNlRGVwbG95bWVudElk.display_name": {
-          "source": "Source Deployment ID",
+          "source": "Source deployment ID",
           "message": "소스 배포 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.c291cmNlRGVwbG95bWVudElk.short_desc": {
@@ -14864,7 +14864,7 @@
           "message": "트래픽이 멀리 이동하도록 배포합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.dGFyZ2V0RGVwbG95bWVudElk.display_name": {
-          "source": "Target Deployment ID",
+          "source": "Target deployment ID",
           "message": "대상 배포 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.dGFyZ2V0RGVwbG95bWVudElk.short_desc": {
@@ -14936,7 +14936,7 @@
           "message": "이 단계에서 대상 배포에 대한 트래픽 비율."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.Ymx1ZUdyZWVu.display_name": {
-          "source": "Blue Green",
+          "source": "Blue green",
           "message": "블루 그린"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.Ymx1ZUdyZWVu.short_desc": {
@@ -14984,15 +14984,15 @@
           "message": "게이트 조건을 위한 필수 카탈로그 키. `serving_latency`는 폐기되었습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOmluZmxpZ2h0X3JlcXVlc3Rz.display_name": {
-          "source": "Inflight Requests",
+          "source": "Inflight requests",
           "message": "비행 중 요청"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOnJvdXRlcl9lcnJvcl9yYXRl.display_name": {
-          "source": "Router Error Rate",
+          "source": "Router error rate",
           "message": "라우터 오류율"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOnJvdXRlcl9sYXRlbmN5.display_name": {
-          "source": "Router Latency",
+          "source": "Router latency",
           "message": "라우터 지연"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.cGVyY2VudGlsZQ.display_name": {
@@ -15032,19 +15032,19 @@
           "message": "지표에 사용할 필수 집계."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfQVZH.display_name": {
-          "source": "Metric Stat Type Avg",
+          "source": "Metric stat type avg",
           "message": "메트릭 통계 유형 평균"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfTUlO.display_name": {
-          "source": "Metric Stat Type Min",
+          "source": "Metric stat type min",
           "message": "메트릭 통계 유형 최소값"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfTUFY.display_name": {
-          "source": "Metric Stat Type Max",
+          "source": "Metric stat type max",
           "message": "메트릭 통계 유형 최대값"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfUEVSQ0VOVElMRQ.display_name": {
-          "source": "Metric Stat Type Percentile",
+          "source": "Metric stat type percentile",
           "message": "메트릭 통계 유형 백분위수"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.dGhyZXNob2xkQ2hlY2s.display_name": {
@@ -15072,7 +15072,7 @@
           "message": "메트릭에 대한 선택적 쿼리 윈도우. 기본값은 단계 소aks 기간입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.ZmluYWxTb3VyY2VSZXBsaWNhcw.display_name": {
-          "source": "Final Source Replicas",
+          "source": "Final source replicas",
           "message": "최종 소스 Replicas"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.ZmluYWxTb3VyY2VSZXBsaWNhcw.short_desc": {
@@ -15084,7 +15084,7 @@
           "message": "소스 배포에 대한 선택적 최종 복제 수. 기본값은 0이며, 배출을 중지하고 소스를 중지합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.ZmluYWxUYXJnZXRSZXBsaWNhcw.display_name": {
-          "source": "Final Target Replicas",
+          "source": "Final target replicas",
           "message": "최종 목표 Replicas"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.ZmluYWxUYXJnZXRSZXBsaWNhcw.short_desc": {
@@ -15192,7 +15192,7 @@
           "message": "롤아웃 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1yb2xsb3V0.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1yb2xsb3V0.option.ZXRhZw.short_desc": {
@@ -15300,7 +15300,7 @@
           "message": "롤아웃 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXBhdXNlLXJvbGxvdXQ.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXBhdXNlLXJvbGxvdXQ.option.ZXRhZw.short_desc": {
@@ -15372,7 +15372,7 @@
           "message": "롤아웃 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXJlc3VtZS1yb2xsb3V0.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXJlc3VtZS1yb2xsb3V0.option.ZXRhZw.short_desc": {
@@ -15444,7 +15444,7 @@
           "message": "롤아웃 감사 트레일에 기록 된 필수 인적 자원."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNhbmNlbC1yb2xsb3V0.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNhbmNlbC1yb2xsb3V0.option.ZXRhZw.short_desc": {
@@ -15468,11 +15468,11 @@
           "message": "선택 취소 행동. Absent는 현재 트래픽을 나누는 것을 동결하는 과태를 과태합니다. Revert는 제거되고 rejected FAILED_PRECONDITION; 동결으로 취소, 다음 소스로 역 롤아웃을 실행."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNhbmNlbC1yb2xsb3V0.option.ZGlzcG9zaXRpb24.allowed-value.c3RyaW5nOkNBTkNFTF9ESVNQT1NJVElPTl9GUkVFWkU.display_name": {
-          "source": "Cancel Disposition Freeze",
+          "source": "Cancel disposition freeze",
           "message": "의논하기"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNhbmNlbC1yb2xsb3V0.option.ZGlzcG9zaXRpb24.allowed-value.c3RyaW5nOkNBTkNFTF9ESVNQT1NJVElPTl9SRVZFUlQ.display_name": {
-          "source": "Cancel Disposition Revert",
+          "source": "Cancel disposition revert",
           "message": "분쟁 해결"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByb21vdGUtcm9sbG91dA.display_name": {
@@ -15524,7 +15524,7 @@
           "message": "롤아웃 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByb21vdGUtcm9sbG91dA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByb21vdGUtcm9sbG91dA.option.ZXRhZw.short_desc": {
@@ -15704,11 +15704,11 @@
           "message": "A/B 실험 내 이 배포의 역할."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1hLWItZXhwZXJpbWVudA.option.bWVtYmVycw.field.cm9sZQ.allowed-value.c3RyaW5nOkFCX0VYUEVSSU1FTlRfTUVNQkVSX1JPTEVfQ09OVFJPTA.display_name": {
-          "source": "A/B Experiment Member Role Control",
+          "source": "A/B experiment member role control",
           "message": "A/B 실험 멤버 역할 제어"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1hLWItZXhwZXJpbWVudA.option.bWVtYmVycw.field.cm9sZQ.allowed-value.c3RyaW5nOkFCX0VYUEVSSU1FTlRfTUVNQkVSX1JPTEVfVkFSSUFOVA.display_name": {
-          "source": "A/B Experiment Member Role Variant",
+          "source": "A/B experiment member role variant",
           "message": "A/B 실험 멤버 역할 변형"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.display_name": {
@@ -15820,15 +15820,15 @@
           "message": "A/B 실험 내 이 배포의 역할."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.bWVtYmVycw.field.cm9sZQ.allowed-value.c3RyaW5nOkFCX0VYUEVSSU1FTlRfTUVNQkVSX1JPTEVfQ09OVFJPTA.display_name": {
-          "source": "A/B Experiment Member Role Control",
+          "source": "A/B experiment member role control",
           "message": "A/B 실험 멤버 역할 제어"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.bWVtYmVycw.field.cm9sZQ.allowed-value.c3RyaW5nOkFCX0VYUEVSSU1FTlRfTUVNQkVSX1JPTEVfVkFSSUFOVA.display_name": {
-          "source": "A/B Experiment Member Role Variant",
+          "source": "A/B experiment member role variant",
           "message": "A/B 실험 멤버 역할 변형"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.ZXRhZw.short_desc": {
@@ -15840,7 +15840,7 @@
           "message": "Opaque 버전 태그는 낙관적인 concurrency에 대한 사전 읽습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "업데이트 마스크"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.dXBkYXRlTWFzaw.short_desc": {
@@ -15948,7 +15948,7 @@
           "message": "A/B 실험 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1hLWItZXhwZXJpbWVudA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1hLWItZXhwZXJpbWVudA.option.ZXRhZw.short_desc": {
@@ -16020,7 +16020,7 @@
           "message": "이전 그림자 실험 목록 응답에서 Cursor."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc2hhZG93LWV4cGVyaW1lbnRz.option.aW5jbHVkZVRhcmdldHM.display_name": {
-          "source": "Include Targets",
+          "source": "Include targets",
           "message": "대상 포함"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc2hhZG93LWV4cGVyaW1lbnRz.option.aW5jbHVkZVRhcmdldHM.short_desc": {
@@ -16332,7 +16332,7 @@
           "message": "목표 QPS로 향한 적응형 스티키 키 샘플링."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.ZXRhZw.short_desc": {
@@ -16344,7 +16344,7 @@
           "message": "Opaque 버전 태그는 낙관적인 concurrency에 대한 사전 읽습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "업데이트 마스크"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.dXBkYXRlTWFzaw.short_desc": {
@@ -16452,7 +16452,7 @@
           "message": "Shadow 실험 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.ZXRhZw.short_desc": {
@@ -16596,7 +16596,7 @@
           "message": "Human-readable target name, 그림자 실험에서 독특합니다. 최대 256자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dGFyZ2V0RGVwbG95bWVudElk.display_name": {
-          "source": "Target Deployment ID",
+          "source": "Target deployment ID",
           "message": "대상 배포 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dGFyZ2V0RGVwbG95bWVudElk.short_desc": {
@@ -16692,7 +16692,7 @@
           "message": "업데이트 된 인간 읽기 대상 이름."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dGFyZ2V0RGVwbG95bWVudElk.display_name": {
-          "source": "Target Deployment ID",
+          "source": "Target deployment ID",
           "message": "대상 배포 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dGFyZ2V0RGVwbG95bWVudElk.short_desc": {
@@ -16716,7 +16716,7 @@
           "message": "Free-form 대상 설명 업데이트."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.ZXRhZw.short_desc": {
@@ -16728,7 +16728,7 @@
           "message": "Opaque 버전 태그는 낙관적인 concurrency에 대한 사전 읽습니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "업데이트 마스크"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dXBkYXRlTWFzaw.short_desc": {
@@ -16860,7 +16860,7 @@
           "message": "Shadow 실험 대상 식별자."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "Etag 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.ZXRhZw.short_desc": {
@@ -16920,7 +16920,7 @@
           "message": "이 endpoint에서 단일 배포에 제한합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "시작 시간"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.c3RhcnRUaW1l.short_desc": {
@@ -16932,7 +16932,7 @@
           "message": "시간 범위의 포괄적 인 시작. 기본값은 24시간 전입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "종료 시간"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.ZW5kVGltZQ.short_desc": {
@@ -16944,7 +16944,7 @@
           "message": "시간 범위의 독점적 인 끝. 기본값은 이제 설정되지 않은 경우입니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.aW5jbHVkZVRpbWVTZXJpZXM.display_name": {
-          "source": "Include Time Series",
+          "source": "Include time series",
           "message": "시간 시리즈를 포함"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.aW5jbHVkZVRpbWVTZXJpZXM.short_desc": {
@@ -17040,7 +17040,7 @@
           "message": "이벤트 유형 등 `deployment.scaled` 또는 `condition.set`. 다른 필터를 사용하여 결합하고."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.display_name": {
-          "source": "Min Level",
+          "source": "Min level",
           "message": "최소 레벨"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.short_desc": {
@@ -17052,19 +17052,19 @@
           "message": "최소한 severity. severity 필터링을 비활성화하는 Omit."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.allowed-value.c3RyaW5nOkxFVkVMX0RFQlVH.display_name": {
-          "source": "Level Debug",
+          "source": "Level debug",
           "message": "레벨 디버그"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.allowed-value.c3RyaW5nOkxFVkVMX0lORk8.display_name": {
-          "source": "Level Info",
+          "source": "Level info",
           "message": "레벨 정보"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.allowed-value.c3RyaW5nOkxFVkVMX1dBUk4.display_name": {
-          "source": "Level Warn",
+          "source": "Level warn",
           "message": "레벨 워런"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.allowed-value.c3RyaW5nOkxFVkVMX0VSUk9S.display_name": {
-          "source": "Level Error",
+          "source": "Level error",
           "message": "레벨 오류"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.c2luY2U.display_name": {
@@ -17092,7 +17092,7 @@
           "message": "이 시간 전에 만 이벤트를 엄격히 반환합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.ZGVwbG95bWVudElkcw.display_name": {
-          "source": "Deployment Ids",
+          "source": "Deployment IDs",
           "message": "배포 Ids"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.ZGVwbG95bWVudElkcw.short_desc": {
@@ -17104,7 +17104,7 @@
           "message": "이벤트가 포함되어야 하는 ID를 배포합니다. 모든 ID는 엔드포인트에 속해야 합니다. 이 필터를 공급하지 않는 한 endpoint-scoped 이벤트 제외 `SOURCE_KIND_ENDPOINT` 또한에 포함 `sourceKinds`."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.c291cmNlS2luZHM.display_name": {
-          "source": "Source Kinds",
+          "source": "Source kinds",
           "message": "소스 Kinds"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.c291cmNlS2luZHM.short_desc": {
@@ -17164,11 +17164,11 @@
           "message": "모형 시정. 개인은 프로젝트에 따라 달라집니다. 내부는 조직에 따라 달라집니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHJvamVjdC1tb2RlbHM.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfUFJJVkFURQ.display_name": {
-          "source": "Visibility Private",
+          "source": "Visibility private",
           "message": "Visibility 개인"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHJvamVjdC1tb2RlbHM.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfSU5URVJOQUw.display_name": {
-          "source": "Visibility Internal",
+          "source": "Visibility internal",
           "message": "가시성 내부"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHJvamVjdC1tb2RlbHM.option.b3JnYW5pemF0aW9uSWQ.display_name": {
@@ -17268,7 +17268,7 @@
           "message": "모델과 그 의도한 사용의 인간 읽기 쉬운 설명."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1tb2RlbA.option.YmFzZU1vZGVsSWQ.display_name": {
-          "source": "Base Model ID",
+          "source": "Base model ID",
           "message": "기본 모델 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1tb2RlbA.option.YmFzZU1vZGVsSWQ.short_desc": {
@@ -17424,15 +17424,15 @@
           "message": "누가 모델을 발견 할 수 있습니다. `VISIBILITY_PRIVATE` 프로젝트에 제한; `VISIBILITY_INTERNAL` 조직과 공유합니다."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1tb2RlbA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfUFJJVkFURQ.display_name": {
-          "source": "Visibility Private",
+          "source": "Visibility private",
           "message": "Visibility 개인"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1tb2RlbA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfSU5URVJOQUw.display_name": {
-          "source": "Visibility Internal",
+          "source": "Visibility internal",
           "message": "가시성 내부"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1tb2RlbA.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "업데이트 마스크"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1tb2RlbA.option.dXBkYXRlTWFzaw.short_desc": {
@@ -17900,7 +17900,7 @@
           "message": "이전 목록 응답에서 Cursor."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHVibGljLWVuZHBvaW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHVibGljLWVuZHBvaW50cw.option.b3JkZXJCeQ.short_desc": {
@@ -17984,19 +17984,19 @@
           "message": "입력 modality에 의한 필터 모델."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.bW9kYWxpdHk.allowed-value.c3RyaW5nOk1PREFMSVRZX1RFWFQ.display_name": {
-          "source": "Modality Text",
+          "source": "Modality text",
           "message": "Modality 텍스트"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.bW9kYWxpdHk.allowed-value.c3RyaW5nOk1PREFMSVRZX0lNQUdF.display_name": {
-          "source": "Modality Image",
+          "source": "Modality image",
           "message": "Modality 이미지"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.bW9kYWxpdHk.allowed-value.c3RyaW5nOk1PREFMSVRZX0FVRElP.display_name": {
-          "source": "Modality Audio",
+          "source": "Modality audio",
           "message": "Modality 오디오"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.bW9kYWxpdHk.allowed-value.c3RyaW5nOk1PREFMSVRZX1ZJREVP.display_name": {
-          "source": "Modality Video",
+          "source": "Modality video",
           "message": "Modality 비디오"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.cHJvZHVjdA.display_name": {
@@ -18012,15 +18012,15 @@
           "message": "제품 표면으로 필터 모델."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlBST0RVQ1RfU0VSVkVSTEVTUw.display_name": {
-          "source": "Product Serverless",
+          "source": "Product serverless",
           "message": "제품 Serverless"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlBST0RVQ1RfREVESUNBVEVE.display_name": {
-          "source": "Product Dedicated",
+          "source": "Product dedicated",
           "message": "제품 전용"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlBST0RVQ1RfRklORV9UVU5JTkc.display_name": {
-          "source": "Product Fine Tuning",
+          "source": "Product fine tuning",
           "message": "제품 Fine Tuning"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.c2VhcmNo.display_name": {
@@ -18196,7 +18196,7 @@
           "message": "몇 초 안에 클립 내구."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.ZnBz.display_name": {
-          "source": "Fps",
+          "source": "FPS",
           "message": "뚱 베어"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.ZnBz.short_desc": {
@@ -18232,7 +18232,7 @@
           "message": "비디오 생성을 초기화하기 위해 씨앗. 같은 씨앗을 사용하여 신중한 비디오 생성을 허용합니다. 임의 씨앗이 각 요청에 대해 생성되지 않는 경우."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.Z3VpZGFuY2Vfc2NhbGU.display_name": {
-          "source": "Guidance Scale",
+          "source": "Guidance scale",
           "message": "가이던스 스케일"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.Z3VpZGFuY2Vfc2NhbGU.short_desc": {
@@ -18244,7 +18244,7 @@
           "message": "비디오 생성에 얼마나 밀접한 제어는 당신의 프롬프트를 따릅니다. 높은 값은 모델은 텍스트 설명에 더 엄격하게 준수하며, 더 낮은 값은 더 많은 크리에이티브 자유를 허용합니다. guidence_scale 시각적인 내용 및 temporal 견실함 둘 다에 영향을 미칩니다. 추천된 범위는 대부분의 영상 모형을 위한 6.0-10.0입니다. 12 위 가치는 과도한 artifacts 또는 unnatural 운동 본을 일으키는 원인이 될지도 모릅니다."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "출력 형식"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -18252,15 +18252,15 @@
           "message": "출력 영상의 형식을 지정"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOk1QNA.display_name": {
-          "source": "Mp4",
+          "source": "MP4",
           "message": "사이트맵"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOldFQk0.display_name": {
-          "source": "Webm",
+          "source": "WebM",
           "message": "웹 사이트"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X3F1YWxpdHk.display_name": {
-          "source": "Output Quality",
+          "source": "Output quality",
           "message": "산출 질"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X3F1YWxpdHk.short_desc": {
@@ -18272,7 +18272,7 @@
           "message": "압축 질. 기본값은 20."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.bmVnYXRpdmVfcHJvbXB0.display_name": {
-          "source": "Negative Prompt",
+          "source": "Negative prompt",
           "message": "부정적 프롬프트"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.bmVnYXRpdmVfcHJvbXB0.short_desc": {
@@ -18284,7 +18284,7 @@
           "message": ", 그러나 어떤 것을 포함하지 않는 것을 피하는 것을 추측한다."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.Z2VuZXJhdGVfYXVkaW8.display_name": {
-          "source": "Generate Audio",
+          "source": "Generate audio",
           "message": "생성 오디오"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.Z2VuZXJhdGVfYXVkaW8.short_desc": {
@@ -18440,7 +18440,7 @@
           "message": "비디오의 URL."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.ZnJhbWVfaW1hZ2Vz.display_name": {
-          "source": "Frame Images",
+          "source": "Frame images",
           "message": "프레임 이미지"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.ZnJhbWVfaW1hZ2Vz.short_desc": {
@@ -18476,7 +18476,7 @@
           "message": "프레임에 사용되는 호스팅된 이미지의 URL 경로"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.cmVmZXJlbmNlX2ltYWdlcw.display_name": {
-          "source": "Reference Images",
+          "source": "Reference images",
           "message": "참고 이미지"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.cmVmZXJlbmNlX2ltYWdlcw.short_desc": {
@@ -18500,11 +18500,11 @@
           "message": "지역 목록이 얼마나 엄격하게 적용되는지."
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5JbmxpbmVQbGFjZW1lbnQjZGZmZTE2YTVlODczM2ZlNzA0MmExNDlmMGU3OGIyNTg1ODRkZTIxOWQ1MjA5NTYwODdmNDFiNjU0MjZiNjJiZQ.field.Y29uc3RyYWludA.allowed-value.c3RyaW5nOkVORk9SQ0VNRU5UX1JFUVVJUkVE.display_name": {
-          "source": "Enforcement Required",
+          "source": "Enforcement required",
           "message": "강제 적용 필요"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5JbmxpbmVQbGFjZW1lbnQjZGZmZTE2YTVlODczM2ZlNzA0MmExNDlmMGU3OGIyNTg1ODRkZTIxOWQ1MjA5NTYwODdmNDFiNjU0MjZiNjJiZQ.field.Y29uc3RyYWludA.allowed-value.c3RyaW5nOkVORk9SQ0VNRU5UX1BSRUZFUlJFRA.display_name": {
-          "source": "Enforcement Preferred",
+          "source": "Enforcement preferred",
           "message": "강제 적용 선호"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5JbmxpbmVQbGFjZW1lbnQjZGZmZTE2YTVlODczM2ZlNzA0MmExNDlmMGU3OGIyNTg1ODRkZTIxOWQ1MjA5NTYwODdmNDFiNjU0MjZiNjJiZQ.field.cmVnaW9ucw.display_name": {
@@ -18532,11 +18532,11 @@
           "message": "높은 값이 더 나쁜지, 낮은 값이 더 나쁜지 나타내는 필수 방향."
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5SZWdyZXNzaW9uQ2hlY2sjMzVmNDYxYmI0MDBjYzNhZjZjMjlhNTA0ODUwY2YwY2VhNDRkMmJhMmU3YzdkMjdiMWNlZDMzNzIyODRkODhkZQ.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOlJFR1JFU1NJT05fRElSRUNUSU9OX0hJR0hFUl9JU19XT1JTRQ.display_name": {
-          "source": "Regression Direction Higher Is Worse",
+          "source": "Regression direction higher is worse",
           "message": "높은 값이 더 나쁜 회귀 방향"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5SZWdyZXNzaW9uQ2hlY2sjMzVmNDYxYmI0MDBjYzNhZjZjMjlhNTA0ODUwY2YwY2VhNDRkMmJhMmU3YzdkMjdiMWNlZDMzNzIyODRkODhkZQ.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOlJFR1JFU1NJT05fRElSRUNUSU9OX0xPV0VSX0lTX1dPUlNF.display_name": {
-          "source": "Regression Direction Lower Is Worse",
+          "source": "Regression direction lower is worse",
           "message": "낮은 값이 더 나쁜 회귀 방향"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5SZWdyZXNzaW9uQ2hlY2sjMzVmNDYxYmI0MDBjYzNhZjZjMjlhNTA0ODUwY2YwY2VhNDRkMmJhMmU3YzdkMjdiMWNlZDMzNzIyODRkODhkZQ.field.bWF4UmVncmVzc2lvblBlcmNlbnQ.display_name": {
@@ -18564,19 +18564,19 @@
           "message": "대상 지표 값에 적용할 필수 비교 연산자."
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9HVA.display_name": {
-          "source": "Threshold Operator Gt",
+          "source": "Threshold operator gt",
           "message": "임계값 연산자 Gt"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9HVEU.display_name": {
-          "source": "Threshold Operator Gte",
+          "source": "Threshold operator gte",
           "message": "임계값 연산자 Gte"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9MVA.display_name": {
-          "source": "Threshold Operator Lt",
+          "source": "Threshold operator lt",
           "message": "임계값 연산자 Lt"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9MVEU.display_name": {
-          "source": "Threshold Operator Lte",
+          "source": "Threshold operator lte",
           "message": "임계값 연산자 Lte"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.dmFsdWU.display_name": {
@@ -18604,11 +18604,11 @@
           "message": "높은 값이 더 나쁜지, 낮은 값이 더 나쁜지 나타내는 필수 방향."
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlJlZ3Jlc3Npb25DaGVjayMzNWY0NjFiYjQwMGNjM2FmNmMyOWE1MDQ4NTBjZjBjZWE0NGQyYmEyZTdjN2QyN2IxY2VkMzM3MjI4NGQ4OGRl.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOlJFR1JFU1NJT05fRElSRUNUSU9OX0hJR0hFUl9JU19XT1JTRQ.display_name": {
-          "source": "Regression Direction Higher Is Worse",
+          "source": "Regression direction higher is worse",
           "message": "높은 값이 더 나쁜 회귀 방향"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlJlZ3Jlc3Npb25DaGVjayMzNWY0NjFiYjQwMGNjM2FmNmMyOWE1MDQ4NTBjZjBjZWE0NGQyYmEyZTdjN2QyN2IxY2VkMzM3MjI4NGQ4OGRl.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOlJFR1JFU1NJT05fRElSRUNUSU9OX0xPV0VSX0lTX1dPUlNF.display_name": {
-          "source": "Regression Direction Lower Is Worse",
+          "source": "Regression direction lower is worse",
           "message": "낮은 값이 더 나쁜 회귀 방향"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlJlZ3Jlc3Npb25DaGVjayMzNWY0NjFiYjQwMGNjM2FmNmMyOWE1MDQ4NTBjZjBjZWE0NGQyYmEyZTdjN2QyN2IxY2VkMzM3MjI4NGQ4OGRl.field.bWF4UmVncmVzc2lvblBlcmNlbnQ.display_name": {
@@ -18636,19 +18636,19 @@
           "message": "대상 지표 값에 적용할 필수 비교 연산자."
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9HVA.display_name": {
-          "source": "Threshold Operator Gt",
+          "source": "Threshold operator gt",
           "message": "임계값 연산자 Gt"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9HVEU.display_name": {
-          "source": "Threshold Operator Gte",
+          "source": "Threshold operator gte",
           "message": "임계값 연산자 Gte"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9MVA.display_name": {
-          "source": "Threshold Operator Lt",
+          "source": "Threshold operator lt",
           "message": "임계값 연산자 Lt"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9MVEU.display_name": {
-          "source": "Threshold Operator Lte",
+          "source": "Threshold operator lte",
           "message": "임계값 연산자 Lte"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.dmFsdWU.display_name": {

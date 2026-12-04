@@ -1,0 +1,35 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a datasource provider module for datasource-raw-provider.qtest (qore#8361) that the environment names by its module
+# name and that resolves names for the calling code, but does not declare that its targets are the host's choice:
+# get_ds_string_ex() gives no snapshot for its datasources
+
+%modern
+
+module NoHostDsProvider {
+    version = "1.0";
+    desc = "a caller-scoped datasource provider module without host targets for the raw datasource policy tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace NoHostDsProvider {
+    #! declares that every datasource that the module returns is one that the calling code may use
+    public bool sub get_mod_caller_scoped() {
+        return True;
+    }
+
+    public string sub get_mod_ds_string(string str) {
+        if (str != "nohost-provider-ds") {
+            throw "NOHOST-PROVIDER-UNKNOWN", sprintf("unknown datasource %y", str);
+        }
+        # the same target as RawPolicyDsProvider's, so that only the module's declaration differs
+        return "dbitargetprobe:u/p@db%127.0.0.1";
+    }
+
+    public *hash<string, string> sub get_mod_ds_hash() {
+        return {"nohost-provider-ds": "dbitargetprobe:u/p@db%127.0.0.1"};
+    }
+}

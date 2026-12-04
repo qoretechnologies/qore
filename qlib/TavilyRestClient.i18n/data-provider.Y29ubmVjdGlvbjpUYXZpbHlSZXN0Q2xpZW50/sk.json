@@ -8,7 +8,7 @@
           "message": "Pripojenie k [Tavily](https://www.tavily.com) — rozhraniu pre vyhľadávanie navrhnuté pre programy: sémantické prehľadávanie webu, extrakcia stránok, prehľadávanie a mapovanie webových stránok a výskumné agenty, ktoré vyhľadávajú, čítajú a uvažujú, kým dokážu odpovedať.\n\nVyžaduje kľúč API, odoslaný ako nosič Bearer. Získajte ho z [panelu Tavily](https://app.tavily.com/)."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Tavily Connection",
+          "source": "Tavily connection",
           "message": "Pripojenie Tavily"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

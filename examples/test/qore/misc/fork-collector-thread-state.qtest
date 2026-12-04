@@ -143,10 +143,18 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
         assertTrue(r.waited, "fork() waited for the thread holding the lock");
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! The parent forks while scan S waits for the lock-free release of thread R, which a hook holds
     /** Each child is created from the same state of the parent.
     */
     hazardWaiterTest() {
+        requireGc();
         checkHooks();
         hx = new FcHzX();
         hq = new FcHzQ();
@@ -204,6 +212,7 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
         its TID if the child gave it out again.  Each child is created from the same state of the parent.
     */
     hazardPublishedTest() {
+        requireGc();
         checkHooks();
         hx = new FcHzX();
         hq = new FcHzQ();
@@ -248,6 +257,7 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
         again.
     */
     scanWaitTest() {
+        requireGc();
         checkHooks();
         graph = makeCycle(new FcScanX(), new FcScanY(), new FcScanZ());
         Counter a_held(1);
@@ -300,6 +310,7 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
         again.
     */
     releaseWaitTest() {
+        requireGc();
         checkHooks();
         graph = makeCycle(new FcScanX(), new FcScanY(), new FcScanZ());
         Counter h_held(1);

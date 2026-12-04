@@ -8,7 +8,7 @@
           "message": "Una connessione a un server MCP per accedere a strumenti, risorse e prompt basati sull'IA"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.display_name": {
-          "source": "MCP Connection",
+          "source": "MCP connection",
           "message": "Connessione MCP"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.desc": {

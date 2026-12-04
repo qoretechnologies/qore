@@ -252,7 +252,7 @@ public class GrokRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GrokRestClient",
             "GrokRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "xAI Grok REST Connection",
+            "display_name": "xAI Grok REST connection",
             "short_desc": "A connection to the xAI Grok REST API",
             "desc": "A connection to the xAI Grok REST API.\n\n"
                 "Requires an API key for Bearer authentication. "

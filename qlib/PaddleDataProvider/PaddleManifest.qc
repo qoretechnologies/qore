@@ -173,7 +173,7 @@ public class PaddleManifest {
 
         #! Overlay shared by the \c per_page option of every listing action except the transaction listing
         const PerPageOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Per Page",
+            "display_name": "Per page",
             "short_desc": "How many records to return, up to 200",
             "desc": "How many records to return in one request, up to Paddle's maximum of `200` for this "
                 "listing; a larger value is rejected before the request is sent.\n\n"
@@ -208,7 +208,7 @@ public class PaddleManifest {
             description of the parameter, which the derived option carries.
         */
         const OrderByOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Order By",
+            "display_name": "Order by",
             "short_desc": "Order by a field and direction, ex: \"id[ASC]\"",
             "example_value": "id[ASC]",
         };
@@ -423,7 +423,7 @@ public class PaddleManifest {
                 "fields": {
                     "customer_id": CustomerOverlay,
                     "currency_code": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Currency Code",
+                        "display_name": "Currency code",
                         "short_desc": "Return only balances in these currencies",
                         "preselected": True,
                     },

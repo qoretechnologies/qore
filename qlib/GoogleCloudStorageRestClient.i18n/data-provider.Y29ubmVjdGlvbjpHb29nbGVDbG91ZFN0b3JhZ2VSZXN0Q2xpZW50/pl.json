@@ -8,7 +8,7 @@
           "message": "Połączenie z [Google Cloud Storage](https://cloud.google.com/storage) — usługą przechowywania obiektów Google. Uwierzytelnianie odbywa się za pomocą `GcpAuth` przy użyciu jawnej klucza JSON konta usługi lub domyślnych poświadczeń aplikacji."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Cloud Storage Connection",
+          "source": "Google Cloud Storage connection",
           "message": "Połączenie z Google Cloud Storage"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX2FjY2Vzc190b2tlbg.desc": {

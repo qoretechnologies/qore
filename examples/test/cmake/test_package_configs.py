@@ -108,7 +108,8 @@ file(WRITE "${CMAKE_BINARY_DIR}/result.txt"
         config = build / "cmake/install/QoreConfig.cmake"
         text = config.read_text()
         # <libdir>/cmake/Qore is three levels below the prefix
-        self.assertIn('get_filename_component(_qore_install_prefix "${CMAKE_CURRENT_LIST_DIR}/../../../" ABSOLUTE)',
+        self.assertIn('get_filename_component(_qore_config_real_dir "${CMAKE_CURRENT_LIST_DIR}" REALPATH)\n'
+                      'get_filename_component(_qore_install_prefix "${_qore_config_real_dir}/../../../" ABSOLUTE)',
                       text)
         installed = self.prefix / "lib/cmake/Qore"
         shutil.copyfile(config, installed / "QoreConfig.cmake")
@@ -117,6 +118,31 @@ file(WRITE "${CMAKE_BINARY_DIR}/result.txt"
         self.assertEqual(["FALSE", str(installed), str(self.prefix / "include"),
                           str(self.prefix / "bin/qore"), str(self.prefix / "bin/qcc"),
                           str(self.prefix / "lib/libqore.so")], report)
+
+    def test_installed_config_through_symlinked_directory(self):
+        """The installed file derives its prefix from where it really is when it is loaded through a symbolic link
+        (qore#8403: on Fedora, /lib64 is a link to usr/lib64, and a Qore_DIR of /lib64/cmake/Qore gave the prefix /)"""
+        _, build = self.generate("symlinked-libdir", empty_prefix=True)
+        config = build / "cmake/install/QoreConfig.cmake"
+        # a system tree whose lib directory is a link to usr/lib, where Qore is installed with the prefix <system>/usr
+        system = self.root / "system"
+        usr = system / "usr"
+        shutil.copytree(self.prefix, usr, symlinks=True)
+        (usr / "share/qore").mkdir(parents=True)
+        (usr / "share/qore/Doxyfile.in").write_text("# module documentation template\n")
+        shutil.copyfile(config, usr / "lib/cmake/Qore/QoreConfig.cmake")
+        (system / "lib").symlink_to("usr/lib", target_is_directory=True)
+        shutil.rmtree(build.parent)
+        linked = system / "lib/cmake/Qore"
+        self.assertTrue((linked / "QoreConfig.cmake").is_file())
+        real_usr = usr.resolve(strict=True)
+        report = self.consume(linked, "symlinked-libdir")
+        self.assertEqual(["FALSE", str(linked), str(real_usr / "include"),
+                          str(real_usr / "bin/qore"), str(real_usr / "bin/qcc"),
+                          str(real_usr / "lib/libqore.so")], report)
+        # the documentation template that a module's docs target needs is found in the real prefix
+        self.assertEqual(str(real_usr / "share/qore/Doxyfile.in"),
+                         self.doc_inputs(linked, "symlinked-libdir")[0])
 
     def doc_inputs(self, config, name, *args):
         """Returns the documentation template and the language reference index a module consumer sees."""

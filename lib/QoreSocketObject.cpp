@@ -7533,6 +7533,7 @@ int qore_socket_object_private::setQuicStreamSendLimit(int64_t session_id, int64
 //! Installs the consume hook on a client streaming action; returns false if the action takes none
 static bool qore_socket_object_set_action_consume_hook(AbstractAsyncAction* action,
         const std::shared_ptr<QoreConsumeHook>& hook) {
+    // a WebSocket frame state installed on the ChannelAction later (installFrameState()) takes over its hook
     if (ChannelAction* a = dynamic_cast<ChannelAction*>(action)) {
         a->setConsumeHook(hook);
         return true;
@@ -7540,9 +7541,6 @@ static bool qore_socket_object_set_action_consume_hook(AbstractAsyncAction* acti
     if (StreamingHeadersPromiseNotifierAction* a = dynamic_cast<StreamingHeadersPromiseNotifierAction*>(action)) {
         a->setConsumeHook(hook);
         return true;
-    }
-    if (FrameStateAction* a = dynamic_cast<FrameStateAction*>(action)) {
-        return a->setConsumeHook(hook);
     }
     // startSseStreaming(): the events are taken from the action's Queue
     if (SseAction* a = dynamic_cast<SseAction*>(action)) {

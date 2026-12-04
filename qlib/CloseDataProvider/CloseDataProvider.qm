@@ -306,7 +306,7 @@ module CloseDataProvider {
                     "desc": "A list of email address objects, each with `type` and `email` fields",
                 },
                 "phones": <ActionOptionInfo>{
-                    "display_name": "Phone Numbers",
+                    "display_name": "Phone numbers",
                     "short_desc": "The contact phone numbers",
                     "type": new SoftListDataType("Phones", new ClosePhoneEntryDataType(), True),
                     "desc": "A list of phone number objects, each with `type` and `phone` fields",
@@ -360,7 +360,7 @@ module CloseDataProvider {
                     "desc": "The new list of email address objects",
                 },
                 "phones": <ActionOptionInfo>{
-                    "display_name": "Phone Numbers",
+                    "display_name": "Phone numbers",
                     "short_desc": "The contact phone numbers",
                     "type": new SoftListDataType("Phones", new ClosePhoneEntryDataType(), True),
                     "desc": "The new list of phone number objects",
@@ -1770,7 +1770,7 @@ module CloseDataProvider {
             "action_val": EVENT_LEAD_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1793,7 +1793,7 @@ module CloseDataProvider {
             "action_val": EVENT_LEAD_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1816,7 +1816,7 @@ module CloseDataProvider {
             "action_val": EVENT_LEAD_DELETED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1839,7 +1839,7 @@ module CloseDataProvider {
             "action_val": EVENT_CONTACT_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1862,7 +1862,7 @@ module CloseDataProvider {
             "action_val": EVENT_CONTACT_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1885,7 +1885,7 @@ module CloseDataProvider {
             "action_val": EVENT_CONTACT_DELETED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1908,7 +1908,7 @@ module CloseDataProvider {
             "action_val": EVENT_OPPORTUNITY_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1931,7 +1931,7 @@ module CloseDataProvider {
             "action_val": EVENT_OPPORTUNITY_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1954,7 +1954,7 @@ module CloseDataProvider {
             "action_val": EVENT_OPPORTUNITY_DELETED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",

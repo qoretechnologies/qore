@@ -141,7 +141,7 @@ public class OpenAiModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "The type of object",
                 "desc": "The type of object",
                 "type": AbstractDataProviderTypeMap."string",

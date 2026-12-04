@@ -8,7 +8,7 @@
           "message": "與 [Stability AI](https://stability.ai) REST API 的連接，用於影像生成與編輯、音訊及 3D 資產。\n\n需要 Bearer 驗證的 API 金鑰。請從 [Stability AI 控制台](https://platform.stability.ai) 取得您的 API 金鑰。"
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Stability AI Connection",
+          "source": "Stability AI connection",
           "message": "Stability AI 連接"
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

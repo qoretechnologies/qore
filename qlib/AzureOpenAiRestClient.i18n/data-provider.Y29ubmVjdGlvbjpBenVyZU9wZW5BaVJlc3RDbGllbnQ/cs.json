@@ -8,7 +8,7 @@
           "message": "Připojte se k prostředku Azure OpenAI pro inferenci modelů, soubory, dávky a vyhledávání. Ověřte pomocí klíče prostředku nebo Microsoft Entra ID. Ověření připojení potvrzuje ověření bez generování obsahu."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Azure OpenAI Connection",
+          "source": "Azure OpenAI connection",
           "message": "Připojení k Azure OpenAI"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.desc": {

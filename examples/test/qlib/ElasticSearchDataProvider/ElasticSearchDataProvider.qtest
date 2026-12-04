@@ -522,6 +522,8 @@ public class ElasticSearchDataProviderTest inherits QUnit::Test {
     }
 
     testActionDataDependentOptions() {
+        assertEq("REST client",
+            (new ElasticSearchDataProviderFactory()).getProviderInfo().constructor_options{"restclient"}.display_name);
         list<string> expected_actions = (
             "search-index", "create-document", "bulk-operations",
             "scroll-search", "aggregate",

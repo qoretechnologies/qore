@@ -42,14 +42,14 @@ public class GitLabCommitActionDataType inherits HashDataType {
             },
             "file_path": {
                 "type": StringType,
-                "display_name": "File Path",
+                "display_name": "File path",
                 "short_desc": "The full path of the file, relative to the repository root",
                 "desc": "The full path of the file, relative to the repository root",
                 "example_value": "lib/example.rb",
             },
             "previous_path": {
                 "type": StringOrNothingType,
-                "display_name": "Previous Path",
+                "display_name": "Previous path",
                 "short_desc": "The file's original path, for a \"move\" action",
                 "desc": "The file's original path; required for a `move` action and ignored otherwise",
             },
@@ -184,7 +184,7 @@ public class GitLabCreateCommitRequestDataType inherits HashDataType {
             },
             "author_name": {
                 "type": StringOrNothingType,
-                "display_name": "Author Name",
+                "display_name": "Author name",
                 "short_desc": "Record a different author for the commit",
                 "desc": "The name recorded as the commit author; defaults to the authenticated user",
             },

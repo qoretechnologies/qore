@@ -12,6 +12,7 @@
 %requires json
 %requires DebugMcpServer
 %requires McpClient
+%requires ../../qore/debug/ClosingDebugServer.qm
 
 %try-module process >= 2.2
 %define NoProcess
@@ -94,6 +95,10 @@ public class DebugMcpServerTest inherits QUnit::Test {
 
     constructor() : Test("DebugMcpServer", "1.0", \ARGV) {
         addTestCase("reports of a session", \reportTest());
+        addTestCase("an attached session: the connection ends before the welcome",
+            \remoteClosedBeforeWelcomeTest());
+        addTestCase("an attached session: the connection ends without an answer to a command",
+            \remoteClosedBeforeAnswerTest());
         addTestCase("tools of the server", \toolListTest());
         addTestCase("a launched script: breakpoints, stack, variables and expressions", \launchTest());
         addTestCase("an exception that matches a common pitfall", \trapTest());
@@ -119,6 +124,8 @@ public class DebugMcpServerTest inherits QUnit::Test {
 
     # the report of a session: events, output and the end of the program, as JSON objects
     reportTest() {
+        assertEq("Time zone",
+            DebugMcpFields{"time_zone"}.display_name);
         hash<auto> o = DebugMcpSession::summarizeEvent({"type": "event", "event": "interrupt",
             "text": "Paused at exception E at a.q:4 (thread 2)", "hint": "hint (X): h",
             "data": {"func": "exception", "tid": 2, "file": "a.q", "line": 4, "uncaught": True,
@@ -204,6 +211,31 @@ public class DebugMcpServerTest inherits QUnit::Test {
         hash<auto> ex = DebugMcpLocalSession::summarizeException(<ExceptionInfo>{"err": "E", "desc": "d",
             "file": "a.q", "line": 3, "arg": 1, "callstack": ()});
         assertEq({"err": "E", "desc": "d", "file": "a.q", "line": 3, "arg": 1}, ex);
+    }
+
+    # with no time limit for the answers of the debug server, the end of the connection before the welcome ends the
+    # connect at once, as no timer would
+    remoteClosedBeforeWelcomeTest() {
+        ClosingDebugServer server(False);
+        on_exit server.finish();
+        DebugMcpRemoteSession remote(sprintf("127.0.0.1:%d", server.getPort()), NOTHING, NOTHING, -1);
+        on_exit remote.close();
+        assertThrows("QORE-DEBUG", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection "
+            "without a welcome", \remote.connect());
+        assertTrue(server.finish(), "the session connected to the server");
+    }
+
+    # with no time limit for the answers of the debug server, the end of the connection after the welcome ends the
+    # first command at once, and every later command fails
+    remoteClosedBeforeAnswerTest() {
+        ClosingDebugServer server(True);
+        on_exit server.finish();
+        DebugMcpRemoteSession remote(sprintf("127.0.0.1:%d", server.getPort()), NOTHING, NOTHING, -1);
+        on_exit remote.close();
+        assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection "
+            "without an answer to the command \"session/get\"", \remote.connect());
+        assertThrows("DEBUG-MCP-ERROR", "closed the connection", \remote.doCommandImpl(), {"cmd": "session/get"});
+        assertTrue(server.finish(), "the session connected to the server");
     }
 
 %ifdef NoProcess

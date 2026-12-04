@@ -134,6 +134,44 @@ class ComparedMemberReadsTest inherits QUnit::Test {
         assertLine(out, "derived own trust: null");
         assertLine(out, "wide kept: True");
         assertLine(out, "wide twice: [True, False, True]");
+        # a member that holds a reference is compared with the value of the reference, which a change of the local,
+        # of the member, of the hash member or of the other member of self that the reference refers to changes
+        assertLine(out, "ref local: [True, True, False, False, True, True, True, False, True, 3, True, True, True, "
+            "False, 4, True, False, False]");
+        assertLine(out, "ref member: [True, True, True, True, False, True, True, 3, True, False]");
+        assertLine(out, "ref key: [True, True, True, False, True, True, False, True, True, False]");
+        # the reference to a local that holds an object: the object, and nothing once it is deleted
+        assertLine(out, "ref object: [True, True, False, False, True, True, True, True, False]");
+        # a reference to a local of a frame that has ended
+        assertLine(out, "ref kept: [True, False, False, True]");
+        # unqualified self calls on objects of classes that inherit the method's class privately (private) or
+        # private:internal: a private:internal method is found from the code of its class, also beside a
+        # method of the same name of a subclass
+        foreach hash<auto> k in (({"kind": "private", "cls": "CmPrivate", "v": 1},
+            {"kind": "private child", "cls": "CmPrivateChild", "v": 2},
+            {"kind": "internal", "cls": "CmInternal", "v": 3})) {
+            string kind = k.kind;
+            assertLine(out, sprintf("%s pin: \"CmAccess::pin %d\"", kind, k.v));
+            assertLine(out, sprintf("%s pfin: \"CmAccess::pfin %d\"", kind, k.v));
+            # a final method called from the code of a subclass
+            assertLine(out, sprintf("%s own fin: \"CmAccess::fin %d\"", kind, k.v));
+            # negative: a deleted object
+            foreach string m in (("pin", "fin")) {
+                assertLine(out, sprintf("%s %s deleted: OBJECT-ALREADY-DELETED: cannot call %s::%s() on an object "
+                    "that has already been deleted", kind, m, k.cls, m));
+            }
+            if (kind =~ /^private/) {
+                assertLine(out, sprintf("%s fin: \"CmAccess::fin %d\"", kind, k.v));
+                assertLine(out, sprintf("%s prv: \"CmAccess::prv %d\"", kind, k.v));
+            } else {
+                # negative: from the code of the parent class, the public and private methods of the class are not
+                # found by name on an object of a class that inherits it private:internal, a final one neither
+                foreach string m in (("fin", "prv")) {
+                    assertLine(out, sprintf("%s %s: METHOD-DOES-NOT-EXIST: no method %s::%s() has been defined and "
+                        "no pseudo-method <object>::%s() is available (class lang: Qore)", kind, m, k.cls, m, m));
+                }
+            }
+        }
         # negative: the exceptions
         assertLine(out, "raises between: CM-ERROR: between");
         assertLine(out, "deleted member: False");
@@ -238,6 +276,21 @@ class ComparedMemberReadsTest inherits QUnit::Test {
                 assertEq(on ? 1 : 0, countInMethod(dump, method, "qore_rt_call_target_is_valid_object"),
                     control.name + " " + method);
             }
+            # the self calls of private:internal methods on objects of classes that inherit privately
+            foreach string method in (("accPin", "accPfin")) {
+                assertEq(on ? 0 : 1, countInMethod(dump, method, "qore_rt_call_target_needs_no_check_aot"),
+                    control.name + " " + method);
+                assertEq(on ? 1 : 0, countInMethod(dump, method, "qore_rt_call_target_is_valid_object"),
+                    control.name + " " + method);
+            }
+            # negative: a final method that is not private:internal is found by name on an object of another class,
+            # which can miss it (a class that inherits its class private:internal): the call target is checked
+            foreach string method in (("accFin", "privFin", "internalFin")) {
+                assertEq(1, countInMethod(dump, method, "qore_rt_call_target_needs_no_check_aot"),
+                    control.name + " " + method);
+                assertEq(0, countInMethod(dump, method, "qore_rt_call_target_is_valid_object"),
+                    control.name + " " + method);
+            }
             # the second and third reads of the member in one expression take the first read's value
             assertEq(on ? 1 : 3, countInMethod(dump, "twice", "qore_rt_load_self_member_cached"),
                 control.name + " twice");
@@ -250,6 +303,15 @@ class ComparedMemberReadsTest inherits QUnit::Test {
                 control.name + " changedBetween");
             assertEq(on ? 1 : 0, countInMethod(dump, "changedBetween", "qore_rt_self_member_cached_hard_eq"),
                 control.name + " changedBetween fused");
+            # the comparisons of members that hold references are fused: the reference is evaluated after the read
+            foreach string method in (("refLocal", "refMember", "refKey", "refObject", "keptEq", "keptNe")) {
+                int fused = countInMethod(dump, method, "qore_rt_self_member_cached_hard_eq");
+                if (on) {
+                    assertGt(0, fused, control.name + " " + method);
+                } else {
+                    assertEq(0, fused, control.name + " " + method);
+                }
+            }
             # negative: a member that admits any value (a weak reference to a hash or a list) keeps its reference
             assertEq(0, countInMethod(dump, "anyMember", "qore_rt_hashdecl_member_peek_slot"),
                 control.name + " anyMember");

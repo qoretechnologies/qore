@@ -30,7 +30,7 @@ public class FhirReadResourceRequestDataType inherits HashDataType {
         const Fields = {
             "resource_type": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "FHIR resource type, for example `Patient` or `Observation`",
                 "example_value": "Patient",
@@ -57,7 +57,7 @@ public class FhirSearchResourcesRequestDataType inherits HashDataType {
         const Fields = {
             "resource_type": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "FHIR resource type to search",
                 "example_value": "Patient",
@@ -80,7 +80,7 @@ public class FhirSearchResourcesRequestDataType inherits HashDataType {
             },
             "last_updated": {
                 "type": StringOrNothingType,
-                "display_name": "Last Updated",
+                "display_name": "Last updated",
                 "short_desc": "FHIR _lastUpdated search parameter",
                 "desc": "Convenience field mapped to the FHIR `_lastUpdated` search parameter",
                 "example_value": "ge2026-05-01",
@@ -185,7 +185,7 @@ public class FhirCreateResourceRequestDataType inherits HashDataType {
         const Fields = {
             "resource_type": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "FHIR resource type to create",
                 "example_value": "Patient",
@@ -246,7 +246,7 @@ public class FhirUpdateResourceRequestDataType inherits HashDataType {
         const Fields = {
             "resource_type": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "FHIR resource type to update",
                 "example_value": "Patient",
@@ -289,7 +289,7 @@ public class FhirConditionalUpdateResourceRequestDataType inherits HashDataType 
         const Fields = {
             "resource_type": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "FHIR resource type to update conditionally",
                 "example_value": "Patient",
@@ -324,7 +324,7 @@ public class FhirPatchResourceRequestDataType inherits HashDataType {
         const Fields = {
             "resource_type": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "FHIR resource type to patch",
                 "example_value": "Patient",
@@ -346,7 +346,7 @@ public class FhirPatchResourceRequestDataType inherits HashDataType {
             },
             "content_type": {
                 "type": StringOrNothingType,
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "Patch document content type",
                 "desc": "Patch document content type; defaults to `application/json-patch+json`",
                 "example_value": "application/json-patch+json",
@@ -373,7 +373,7 @@ public class FhirDeleteResourceRequestDataType inherits HashDataType {
         const Fields = {
             "resource_type": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "FHIR resource type to delete",
                 "example_value": "Patient",
@@ -415,7 +415,7 @@ public class FhirValidateResourceRequestDataType inherits HashDataType {
             },
             "resource_type": {
                 "type": StringOrNothingType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "Optional FHIR resource type for type-level or instance-level validation",
                 "example_value": "Patient",

@@ -52,7 +52,7 @@
           "message": "Si `true`, l'objet analysera les noms d'en-tête à partir de la première ligne d'en-tête ; dans ce cas, si `header_lines` n'est pas explicitement défini, il sera considéré comme `1`"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Format de date"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -308,7 +308,7 @@
           "message": "Si `true` (par défaut), les espaces en début et en fin des champs sans guillemets sont supprimés ; les champs entre guillemets ne sont jamais modifiés"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Format de nombre"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -476,7 +476,7 @@
           "message": "Si `true`, l'objet analysera les noms d'en-tête à partir de la première ligne d'en-tête ; dans ce cas, si `header_lines` n'est pas explicitement défini, il sera considéré comme `1`"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Format de date"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -732,7 +732,7 @@
           "message": "Si `true` (par défaut), les espaces en début et en fin des champs sans guillemets sont supprimés ; les champs entre guillemets ne sont jamais modifiés"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Format de nombre"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "Définit un hash mappant les noms réels des clés de données vers les noms des champs de sortie, à utiliser si les noms des champs de données diffèrent ; ne nécessite pas d'inclure chaque clé de données ou de sortie ; les clés non présentes seront supposées mappées 1:1"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Format de date"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "La chaîne séparant les champs dans les données de sortie (par défaut : `,`)"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Fuseau horaire"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "Définit un hash mappant les noms réels des clés de données vers les noms des champs de sortie, à utiliser si les noms des champs de données diffèrent ; ne nécessite pas d'inclure chaque clé de données ou de sortie ; les clés non présentes seront supposées mappées 1:1"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Format de date"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "La chaîne séparant les champs dans les données de sortie (par défaut : `,`)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Fuseau horaire"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.short_desc": {

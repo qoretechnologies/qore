@@ -1,0 +1,152 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# The fixture of SelfCallPrivateInternalParent.qtest (qore#8359): unqualified self calls of private:internal,
+# private:internal final and private methods from the code of their class on objects of classes that inherit the
+# class with private and private:internal inheritance and of their subclasses, also when self is deleted before the
+# call or by its arguments, with positional and named arguments; each line of output is compared with the AST
+# interpreter's
+
+%modern
+
+class ScAccess {
+    private:internal string pin(int v) {
+        return sprintf("ScAccess::pin %d", v);
+    }
+
+    private:internal final string pfin(int v) {
+        return sprintf("ScAccess::pfin %d", v);
+    }
+
+    private string prv(int v) {
+        return sprintf("ScAccess::prv %d", v);
+    }
+
+    string accPin(int v) {
+        return pin(v);
+    }
+
+    string accPfin(int v) {
+        return pfin(v);
+    }
+
+    string accPrv(int v) {
+        return prv(v);
+    }
+
+    string accPinDeleted() {
+        delete self;
+        return pin(1);
+    }
+
+    #! the arguments delete the object
+    string accPinArgs() {
+        return pin(deleteSelf());
+    }
+
+    string accPfinArgs() {
+        return pfin(deleteSelf());
+    }
+
+    #! named arguments, also one that deletes the object
+    string accPinNamed(int v) {
+        return pin(v: v);
+    }
+
+    string accPinNamedArgs() {
+        return pin(v: deleteSelf());
+    }
+
+    private:internal int deleteSelf() {
+        delete self;
+        return 1;
+    }
+
+    #! the call made through a closure, which keeps the class context of the method
+    string accPinClosure(int v) {
+        code c = string sub () { return pin(v); };
+        return c();
+    }
+}
+
+#! a class that inherits privately
+class ScPrivate inherits private ScAccess {
+    string call(string name, int v) {
+        switch (name) {
+            case "pin": return accPin(v);
+            case "pfin": return accPfin(v);
+            case "prv": return accPrv(v);
+            case "pin deleted": return accPinDeleted();
+            case "pin args": return accPinArgs();
+            case "pfin args": return accPfinArgs();
+            case "pin closure": return accPinClosure(v);
+            case "pin named": return accPinNamed(v);
+            case "pin named args": return accPinNamedArgs();
+        }
+        throw "SC-ERROR", name;
+    }
+}
+
+#! a class that inherits private:internal: a public method of the parent class is not found by name from its code
+class ScInternal inherits private:internal ScAccess {
+    string call(string name, int v) {
+        switch (name) {
+            case "pin": return accPin(v);
+            case "pfin": return accPfin(v);
+            case "prv": return accPrv(v);
+            case "pin deleted": return accPinDeleted();
+            case "pin args": return accPinArgs();
+            case "pfin args": return accPfinArgs();
+            case "pin closure": return accPinClosure(v);
+            case "pin named": return accPinNamed(v);
+            case "pin named args": return accPinNamedArgs();
+        }
+        throw "SC-ERROR", name;
+    }
+}
+
+#! subclasses of the classes that inherit privately; the class context of ScAccess has no private access to
+#! ScInternalChild (it reaches it only through the private:internal inheritance of ScInternal)
+class ScPrivateChild inherits ScPrivate {
+    string pin(int v) {
+        return "ScPrivateChild::pin";
+    }
+}
+
+class ScInternalChild inherits ScInternal {
+}
+
+#! a subclass that declares a public method of the name of the private:internal one
+class ScInternalChildPin inherits ScInternal {
+    string pin(int v) {
+        return "ScInternalChildPin::pin";
+    }
+}
+
+sub show_error(string label, code c) {
+    try {
+        printf("%s: %y\n", label, c());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s: %s\n", label, ex.err, ex.desc);
+    }
+}
+
+foreach string name in (("pin", "pfin", "prv", "pin deleted", "pin args", "pfin args", "pin closure",
+        "pin named", "pin named args")) {
+    show_error("private " + name, string sub () { return (new ScPrivate()).call(name, 1); });
+    show_error("private child " + name, string sub () { return (new ScPrivateChild()).call(name, 2); });
+    show_error("internal " + name, string sub () { return (new ScInternal()).call(name, 3); });
+    show_error("internal child " + name, string sub () { return (new ScInternalChild()).call(name, 4); });
+    show_error("internal child pin " + name, string sub () { return (new ScInternalChildPin()).call(name, 5); });
+}
+# repeated calls, so that the call site caches of the checks are used
+ScInternalChild c();
+int n = 0;
+for (int i = 0; i < 50; ++i) {
+    if (c.call("pin", i) == sprintf("ScAccess::pin %d", i)) {
+        ++n;
+    }
+}
+printf("repeated: %d\n", n);

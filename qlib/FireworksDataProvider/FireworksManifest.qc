@@ -444,12 +444,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -458,11 +458,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                 },
             },
@@ -480,7 +480,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -511,15 +511,15 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "startTime": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Start Time",
+                        "display_name": "Start time",
                         "codec": "iso-8601-utc",
                     },
                     "endTime": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "End Time",
+                        "display_name": "End time",
                         "codec": "iso-8601-utc",
                     },
                     "usageType": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Usage Type",
+                        "display_name": "Usage type",
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "USAGE_TYPE_UNSPECIFIED",
@@ -531,7 +531,7 @@ public class FireworksManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "DEDICATED_DEPLOYMENT",
-                                "display_name": "Dedicated Deployment",
+                                "display_name": "Dedicated deployment",
                             },
                             <AllowedValueInfo>{
                                 "value": "TRAINING",
@@ -568,23 +568,23 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "startTime": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Start Time",
+                        "display_name": "Start time",
                         "codec": "iso-8601-utc",
                     },
                     "endTime": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "End Time",
+                        "display_name": "End time",
                         "codec": "iso-8601-utc",
                     },
                     "email": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Email",
                     },
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -593,11 +593,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -628,12 +628,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -642,11 +642,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -677,7 +677,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "batchInferenceJobId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Batch Inference Job ID",
+                        "display_name": "Batch inference job ID",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -759,11 +759,11 @@ public class FireworksManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "FP4_BLOCKSCALED_MM",
-                                "display_name": "FP4 Blockscaled MM",
+                                "display_name": "FP4 blockscaled MM",
                             },
                             <AllowedValueInfo>{
                                 "value": "FP4_MX_MOE",
-                                "display_name": "FP4 Mx MOE",
+                                "display_name": "FP4 MX MOE",
                             },
                         ),
                     },
@@ -976,7 +976,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -992,7 +992,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "batch_inference_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Batch Inference Job ID",
+                        "display_name": "Batch inference job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -1032,7 +1032,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "batch_inference_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Batch Inference Job ID",
+                        "display_name": "Batch inference job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -1059,11 +1059,11 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "startTime": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Start Time",
+                        "display_name": "Start time",
                         "codec": "iso-8601-utc",
                     },
                     "endTime": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "End Time",
+                        "display_name": "End time",
                         "codec": "iso-8601-utc",
                     },
                     "granularity": <RestSchemaFieldOverlayInfo>{
@@ -1170,7 +1170,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -1201,15 +1201,15 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "startTime": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Start Time",
+                        "display_name": "Start time",
                         "codec": "iso-8601-utc",
                     },
                     "endTime": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "End Time",
+                        "display_name": "End time",
                         "codec": "iso-8601-utc",
                     },
                     "usageType": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Usage Type",
+                        "display_name": "Usage type",
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "USAGE_TYPE_UNSPECIFIED",
@@ -1221,7 +1221,7 @@ public class FireworksManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "DEDICATED_DEPLOYMENT",
-                                "display_name": "Dedicated Deployment",
+                                "display_name": "Dedicated deployment",
                             },
                             <AllowedValueInfo>{
                                 "value": "TRAINING",
@@ -1233,7 +1233,7 @@ public class FireworksManifest {
                         "display_name": "Timezone",
                     },
                     "groupBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Group By",
+                        "display_name": "Group by",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Filter",
@@ -1269,12 +1269,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -1283,11 +1283,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -1356,7 +1356,7 @@ public class FireworksManifest {
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "RL",
-                                                "display_name": "Reinforcement Learning",
+                                                "display_name": "Reinforcement learning",
                                             },
                                         ),
                                     },
@@ -1378,7 +1378,7 @@ public class FireworksManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "RL",
-                                        "display_name": "Reinforcement Learning",
+                                        "display_name": "Reinforcement learning",
                                     },
                                 ),
                             },
@@ -1403,7 +1403,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -1494,7 +1494,7 @@ public class FireworksManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "RL",
-                                        "display_name": "Reinforcement Learning",
+                                        "display_name": "Reinforcement learning",
                                     },
                                 ),
                             },
@@ -1516,7 +1516,7 @@ public class FireworksManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "RL",
-                                "display_name": "Reinforcement Learning",
+                                "display_name": "Reinforcement learning",
                             },
                         ),
                     },
@@ -1582,10 +1582,10 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "downloadLineage": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Download Lineage",
+                        "display_name": "Download lineage",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -1748,12 +1748,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -1762,11 +1762,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -1797,7 +1797,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "replaceMergedAddon": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Replace Merged Addon",
+                        "display_name": "Replace merged addon",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -1849,7 +1849,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -1865,7 +1865,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "deployed_model_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployed Model ID",
+                        "display_name": "Deployed model ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -1905,7 +1905,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "deployed_model_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployed Model ID",
+                        "display_name": "Deployed model ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -1966,7 +1966,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "deployed_model_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployed Model ID",
+                        "display_name": "Deployed model ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -1993,12 +1993,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -2007,14 +2007,14 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "targetModel": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Target Model",
+                        "display_name": "Target model",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -2045,10 +2045,10 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "skipShapeValidation": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Skip Shape Validation",
+                        "display_name": "Skip shape validation",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -2064,7 +2064,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "deployment_shape_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployment Shape ID",
+                        "display_name": "Deployment shape ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -2091,12 +2091,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -2105,11 +2105,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -2125,7 +2125,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "deployment_shape_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployment Shape ID",
+                        "display_name": "Deployment shape ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -2152,7 +2152,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -2168,7 +2168,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "deployment_shape_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployment Shape ID",
+                        "display_name": "Deployment shape ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -2208,12 +2208,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -2222,14 +2222,14 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "showDeleted": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Show Deleted",
+                        "display_name": "Show deleted",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -2260,22 +2260,22 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "disableAutoDeploy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Disable Auto Deploy",
+                        "display_name": "Disable auto deploy",
                     },
                     "disableSpeculativeDecoding": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Disable Speculative Decoding",
+                        "display_name": "Disable speculative decoding",
                     },
                     "deploymentId": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Deployment ID",
                     },
                     "validateOnly": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Validate Only",
+                        "display_name": "Validate only",
                     },
                     "skipShapeValidation": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Skip Shape Validation",
+                        "display_name": "Skip shape validation",
                     },
                     "skipImageTagValidation": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Skip Image Tag Validation",
+                        "display_name": "Skip image tag validation",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -2419,11 +2419,11 @@ public class FireworksManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "FP4_BLOCKSCALED_MM",
-                                "display_name": "FP4 Blockscaled MM",
+                                "display_name": "FP4 blockscaled MM",
                             },
                             <AllowedValueInfo>{
                                 "value": "FP4_MX_MOE",
-                                "display_name": "FP4 Mx MOE",
+                                "display_name": "FP4 MX MOE",
                             },
                         ),
                     },
@@ -2661,7 +2661,7 @@ public class FireworksManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "FW_HOSTED",
-                                "display_name": "Fireworks Hosted",
+                                "display_name": "Fireworks hosted",
                             },
                         ),
                     },
@@ -2710,7 +2710,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -2753,7 +2753,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "skipShapeValidation": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Skip Shape Validation",
+                        "display_name": "Skip shape validation",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -2909,11 +2909,11 @@ public class FireworksManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "FP4_BLOCKSCALED_MM",
-                                "display_name": "FP4 Blockscaled MM",
+                                "display_name": "FP4 blockscaled MM",
                             },
                             <AllowedValueInfo>{
                                 "value": "FP4_MX_MOE",
-                                "display_name": "FP4 Mx MOE",
+                                "display_name": "FP4 MX MOE",
                             },
                         ),
                     },
@@ -3151,7 +3151,7 @@ public class FireworksManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "FW_HOSTED",
-                                "display_name": "Fireworks Hosted",
+                                "display_name": "Fireworks hosted",
                             },
                         ),
                     },
@@ -3203,7 +3203,7 @@ public class FireworksManifest {
                         "display_name": "Hard",
                     },
                     "ignoreChecks": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Ignore Checks",
+                        "display_name": "Ignore checks",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -3326,12 +3326,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -3340,11 +3340,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -3427,10 +3427,10 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "timeRange": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Time Range",
+                        "display_name": "Time range",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -3553,12 +3553,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -3567,14 +3567,14 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "includeArchived": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Archived",
+                        "display_name": "Include archived",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -3605,7 +3605,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "dpoJobId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "DPO Job ID",
+                        "display_name": "DPO job ID",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -3674,7 +3674,7 @@ public class FireworksManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "GSPO_TOKEN",
-                                        "display_name": "Gspo Token",
+                                        "display_name": "GSPO token",
                                     },
                                 ),
                             },
@@ -3725,7 +3725,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -3741,7 +3741,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "dpo_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "DPO Job ID",
+                        "display_name": "DPO job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -3781,7 +3781,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "dpo_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "DPO Job ID",
+                        "display_name": "DPO job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -3821,7 +3821,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "dpo_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "DPO Job ID",
+                        "display_name": "DPO job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -3861,7 +3861,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "dpo_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "DPO Job ID",
+                        "display_name": "DPO job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -3901,7 +3901,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "dpo_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "DPO Job ID",
+                        "display_name": "DPO job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -3928,12 +3928,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -3942,11 +3942,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -4029,7 +4029,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -4045,7 +4045,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "evaluation_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Evaluation Job ID",
+                        "display_name": "Evaluation job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -4085,7 +4085,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "evaluation_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Evaluation Job ID",
+                        "display_name": "Evaluation job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -4125,7 +4125,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "evaluation_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Evaluation Job ID",
+                        "display_name": "Evaluation job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -4152,12 +4152,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -4166,11 +4166,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -4228,11 +4228,11 @@ public class FireworksManifest {
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "ASSERTION_TYPE_LLM",
-                                                "display_name": "Assertion Type Llm",
+                                                "display_name": "Assertion type LLM",
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "ASSERTION_TYPE_CODE",
-                                                "display_name": "Assertion Type Code",
+                                                "display_name": "Assertion type code",
                                             },
                                         ),
                                     },
@@ -4256,7 +4256,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -4403,11 +4403,11 @@ public class FireworksManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "ASSERTION_TYPE_LLM",
-                                        "display_name": "Assertion Type Llm",
+                                        "display_name": "Assertion type LLM",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "ASSERTION_TYPE_CODE",
-                                        "display_name": "Assertion Type Code",
+                                        "display_name": "Assertion type code",
                                     },
                                 ),
                             },
@@ -4429,12 +4429,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -4443,11 +4443,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -4478,7 +4478,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -4521,7 +4521,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "prepareCodeUpload": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Prepare Code Upload",
+                        "display_name": "Prepare code upload",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -4561,7 +4561,7 @@ public class FireworksManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "CODE_SNIPPETS",
-                                        "display_name": "Code Snippets",
+                                        "display_name": "Code snippets",
                                     },
                                 ),
                             },
@@ -4580,15 +4580,15 @@ public class FireworksManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "TYPE_UPLOAD",
-                                        "display_name": "Type Upload",
+                                        "display_name": "Type upload",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "TYPE_GITHUB",
-                                        "display_name": "Type Github",
+                                        "display_name": "Type GitHub",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "TYPE_TEMPORARY",
-                                        "display_name": "Type Temporary",
+                                        "display_name": "Type temporary",
                                     },
                                 ),
                             },
@@ -4656,12 +4656,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -4670,11 +4670,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -4717,7 +4717,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -4920,7 +4920,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -4963,7 +4963,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -5114,7 +5114,7 @@ public class FireworksManifest {
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "CODE_SNIPPETS",
-                                                "display_name": "Code Snippets",
+                                                "display_name": "Code snippets",
                                             },
                                         ),
                                     },
@@ -5133,15 +5133,15 @@ public class FireworksManifest {
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "TYPE_UPLOAD",
-                                                "display_name": "Type Upload",
+                                                "display_name": "Type upload",
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "TYPE_GITHUB",
-                                                "display_name": "Type Github",
+                                                "display_name": "Type GitHub",
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "TYPE_TEMPORARY",
-                                                "display_name": "Type Temporary",
+                                                "display_name": "Type temporary",
                                             },
                                         ),
                                     },
@@ -5195,7 +5195,7 @@ public class FireworksManifest {
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "CODE_SNIPPETS",
-                                                "display_name": "Code Snippets",
+                                                "display_name": "Code snippets",
                                             },
                                         ),
                                     },
@@ -5214,15 +5214,15 @@ public class FireworksManifest {
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "TYPE_UPLOAD",
-                                                "display_name": "Type Upload",
+                                                "display_name": "Type upload",
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "TYPE_GITHUB",
-                                                "display_name": "Type Github",
+                                                "display_name": "Type GitHub",
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "TYPE_TEMPORARY",
-                                                "display_name": "Type Temporary",
+                                                "display_name": "Type temporary",
                                             },
                                         ),
                                     },
@@ -5249,12 +5249,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -5263,11 +5263,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -5326,43 +5326,43 @@ public class FireworksManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "HF_BASE_MODEL",
-                                        "display_name": "Hugging Face Base Model",
+                                        "display_name": "Hugging Face base model",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "HF_PEFT_ADDON",
-                                        "display_name": "Hugging Face PEFT Add-on",
+                                        "display_name": "Hugging Face PEFT add-on",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "HF_TEFT_ADDON",
-                                        "display_name": "Hugging Face TEFT Add-on",
+                                        "display_name": "Hugging Face TEFT add-on",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "FLUMINA_BASE_MODEL",
-                                        "display_name": "Flumina Base Model",
+                                        "display_name": "Flumina base model",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "FLUMINA_ADDON",
-                                        "display_name": "Flumina Add-on",
+                                        "display_name": "Flumina add-on",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "DRAFT_ADDON",
-                                        "display_name": "Draft Add-on",
+                                        "display_name": "Draft add-on",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "LIVE_MERGE",
-                                        "display_name": "Live Merge",
+                                        "display_name": "Live merge",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "CUSTOM_MODEL",
-                                        "display_name": "Custom Model",
+                                        "display_name": "Custom model",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "EMBEDDING_MODEL",
-                                        "display_name": "Embedding Model",
+                                        "display_name": "Embedding model",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "SNAPSHOT_MODEL",
-                                        "display_name": "Snapshot Model",
+                                        "display_name": "Snapshot model",
                                     },
                                 ),
                             },
@@ -5380,7 +5380,7 @@ public class FireworksManifest {
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "HUGGINGFACE",
-                                                "display_name": "Huggingface",
+                                                "display_name": "Hugging Face",
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "UNINITIALIZED",
@@ -5405,11 +5405,11 @@ public class FireworksManifest {
                                 "allowed_values": (
                                     <AllowedValueInfo>{
                                         "value": "FULL_SNAPSHOT",
-                                        "display_name": "Full Snapshot",
+                                        "display_name": "Full snapshot",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "INCREMENTAL_SNAPSHOT",
-                                        "display_name": "Incremental Snapshot",
+                                        "display_name": "Incremental snapshot",
                                     },
                                 ),
                             },
@@ -5435,7 +5435,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -5516,43 +5516,43 @@ public class FireworksManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "HF_BASE_MODEL",
-                                "display_name": "Hugging Face Base Model",
+                                "display_name": "Hugging Face base model",
                             },
                             <AllowedValueInfo>{
                                 "value": "HF_PEFT_ADDON",
-                                "display_name": "Hugging Face PEFT Add-on",
+                                "display_name": "Hugging Face PEFT add-on",
                             },
                             <AllowedValueInfo>{
                                 "value": "HF_TEFT_ADDON",
-                                "display_name": "Hugging Face TEFT Add-on",
+                                "display_name": "Hugging Face TEFT add-on",
                             },
                             <AllowedValueInfo>{
                                 "value": "FLUMINA_BASE_MODEL",
-                                "display_name": "Flumina Base Model",
+                                "display_name": "Flumina base model",
                             },
                             <AllowedValueInfo>{
                                 "value": "FLUMINA_ADDON",
-                                "display_name": "Flumina Add-on",
+                                "display_name": "Flumina add-on",
                             },
                             <AllowedValueInfo>{
                                 "value": "DRAFT_ADDON",
-                                "display_name": "Draft Add-on",
+                                "display_name": "Draft add-on",
                             },
                             <AllowedValueInfo>{
                                 "value": "LIVE_MERGE",
-                                "display_name": "Live Merge",
+                                "display_name": "Live merge",
                             },
                             <AllowedValueInfo>{
                                 "value": "CUSTOM_MODEL",
-                                "display_name": "Custom Model",
+                                "display_name": "Custom model",
                             },
                             <AllowedValueInfo>{
                                 "value": "EMBEDDING_MODEL",
-                                "display_name": "Embedding Model",
+                                "display_name": "Embedding model",
                             },
                             <AllowedValueInfo>{
                                 "value": "SNAPSHOT_MODEL",
-                                "display_name": "Snapshot Model",
+                                "display_name": "Snapshot model",
                             },
                         ),
                     },
@@ -5570,7 +5570,7 @@ public class FireworksManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "HUGGINGFACE",
-                                        "display_name": "Huggingface",
+                                        "display_name": "Hugging Face",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "UNINITIALIZED",
@@ -5595,11 +5595,11 @@ public class FireworksManifest {
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "FULL_SNAPSHOT",
-                                "display_name": "Full Snapshot",
+                                "display_name": "Full snapshot",
                             },
                             <AllowedValueInfo>{
                                 "value": "INCREMENTAL_SNAPSHOT",
-                                "display_name": "Incremental Snapshot",
+                                "display_name": "Incremental snapshot",
                             },
                         ),
                     },
@@ -5761,7 +5761,7 @@ public class FireworksManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "ROLLOUT_STRATEGY_HOT_RELOAD",
-                                "display_name": "Hot Reload",
+                                "display_name": "Hot reload",
                             },
                         ),
                     },
@@ -5821,7 +5821,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -6038,11 +6038,11 @@ public class FireworksManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "FP4_BLOCKSCALED_MM",
-                                "display_name": "FP4 Blockscaled MM",
+                                "display_name": "FP4 blockscaled MM",
                             },
                             <AllowedValueInfo>{
                                 "value": "FP4_MX_MOE",
-                                "display_name": "FP4 Mx MOE",
+                                "display_name": "FP4 MX MOE",
                             },
                         ),
                     },
@@ -6062,13 +6062,13 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "skipHfConfigValidation": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Skip Hf Config Validation",
+                        "display_name": "Skip HF config validation",
                     },
                     "trustRemoteCode": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Trust Remote Code",
+                        "display_name": "Trust remote code",
                     },
                     "configOnly": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Config Only",
+                        "display_name": "Config only",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -6111,12 +6111,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -6125,11 +6125,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -6160,7 +6160,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -6176,7 +6176,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "pricing_plan_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Pricing Plan ID",
+                        "display_name": "Pricing plan ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -6203,12 +6203,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -6217,11 +6217,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -6252,7 +6252,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -6295,12 +6295,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -6309,11 +6309,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -6344,7 +6344,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "reinforcementFineTuningJobId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reinforcement Fine Tuning Job ID",
+                        "display_name": "Reinforcement fine tuning job ID",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -6444,7 +6444,7 @@ public class FireworksManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "GSPO_TOKEN",
-                                        "display_name": "Gspo Token",
+                                        "display_name": "GSPO token",
                                     },
                                 ),
                             },
@@ -6484,7 +6484,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -6500,7 +6500,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "reinforcement_fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reinforcement Fine Tuning Job ID",
+                        "display_name": "Reinforcement fine tuning job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -6540,7 +6540,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "reinforcement_fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reinforcement Fine Tuning Job ID",
+                        "display_name": "Reinforcement fine tuning job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -6636,7 +6636,7 @@ public class FireworksManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "GSPO_TOKEN",
-                                        "display_name": "Gspo Token",
+                                        "display_name": "GSPO token",
                                     },
                                 ),
                             },
@@ -6689,7 +6689,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "reinforcement_fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reinforcement Fine Tuning Job ID",
+                        "display_name": "Reinforcement fine tuning job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -6729,7 +6729,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "reinforcement_fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reinforcement Fine Tuning Job ID",
+                        "display_name": "Reinforcement fine tuning job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -6769,7 +6769,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "reinforcement_fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reinforcement Fine Tuning Job ID",
+                        "display_name": "Reinforcement fine tuning job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -6809,7 +6809,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "reinforcement_fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reinforcement Fine Tuning Job ID",
+                        "display_name": "Reinforcement fine tuning job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -6836,12 +6836,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -6850,11 +6850,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -6930,7 +6930,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -7067,12 +7067,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -7081,11 +7081,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -7169,10 +7169,10 @@ public class FireworksManifest {
                         "display_name": "Interval",
                     },
                     "includePeakTokensPerMinuteByBaseModel": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Peak Tokens Per Minute By Base Model",
+                        "display_name": "Include peak tokens per minute by base model",
                     },
                     "includeAverageTokensPerMinuteByBaseModel": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Average Tokens Per Minute By Base Model",
+                        "display_name": "Include average tokens per minute by base model",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -7203,12 +7203,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -7217,11 +7217,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -7252,7 +7252,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "supervisedFineTuningJobId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Supervised Fine Tuning Job ID",
+                        "display_name": "Supervised fine tuning job ID",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -7352,7 +7352,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -7368,7 +7368,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "supervised_fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Supervised Fine Tuning Job ID",
+                        "display_name": "Supervised fine tuning job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -7408,7 +7408,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "supervised_fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Supervised Fine Tuning Job ID",
+                        "display_name": "Supervised fine tuning job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -7448,7 +7448,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "supervised_fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Supervised Fine Tuning Job ID",
+                        "display_name": "Supervised fine tuning job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -7488,7 +7488,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "supervised_fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Supervised Fine Tuning Job ID",
+                        "display_name": "Supervised fine tuning job ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -7613,12 +7613,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -7627,11 +7627,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -7662,7 +7662,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -7678,7 +7678,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "training_shape_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Training Shape ID",
+                        "display_name": "Training shape ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -7705,12 +7705,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -7719,11 +7719,11 @@ public class FireworksManifest {
                         "preselected": True,
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "desc": "Order results by supported resource fields, for example `name`.",
                     },
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -7739,7 +7739,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "training_shape_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Training Shape ID",
+                        "display_name": "Training shape ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -7766,7 +7766,7 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "readMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Read Mask",
+                        "display_name": "Read mask",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
@@ -7782,7 +7782,7 @@ public class FireworksManifest {
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
                     },
                     "training_shape_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Training Shape ID",
+                        "display_name": "Training shape ID",
                         "preselected": True,
                         "supports_custom_values": True,
                         "codec": "fireworks-resource-id",
@@ -7901,12 +7901,12 @@ public class FireworksManifest {
                 "flatten_body": True,
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "preselected": True,
                         "example_value": 20,
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "desc": "Use `nextPageToken` from the previous result to fetch another page.",
                     },
                     "account_id": <RestSchemaFieldOverlayInfo>{

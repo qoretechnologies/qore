@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.WWFtbFJwY0NsaWVudElv.scheme.WWFtbFJwY0lvQ29ubmVjdGlvbg.display_name": {
-          "source": "YAML-RPC (Async I/O) Connection",
-          "message": "YAML-RPC (Async I/O) Connection"
+          "source": "YAML-RPC (async I/O) connection",
+          "message": "YAML-RPC (async I/O) connection"
         },
         "connection.WWFtbFJwY0NsaWVudElv.scheme.WWFtbFJwY0lvQ29ubmVjdGlvbg.short_desc": {
           "source": "A connection to a YAML-RPC server using async I/O",

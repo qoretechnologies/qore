@@ -39,7 +39,7 @@ public class ShipStationMarkAsShippedRequestDataType inherits HashDataType {
             },
             "carrierCode": {
                 "type": StringType,
-                "display_name": "Carrier Code",
+                "display_name": "Carrier code",
                 "short_desc": "The shipping carrier code",
                 "desc": "The carrier code (e.g., `ups`, `fedex`, `stamps_com`)",
                 "required": True,
@@ -47,25 +47,25 @@ public class ShipStationMarkAsShippedRequestDataType inherits HashDataType {
             },
             "shipDate": {
                 "type": DateOrNothingType,
-                "display_name": "Ship Date",
+                "display_name": "Ship date",
                 "short_desc": "The date the order was shipped",
                 "desc": "The ship date. Defaults to current date if not specified.",
             },
             "trackingNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "The shipment tracking number",
                 "desc": "The tracking number for the shipment",
             },
             "notifyCustomer": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Notify Customer",
+                "display_name": "Notify customer",
                 "short_desc": "Send shipment notification email",
                 "desc": "Whether to send a shipment notification email to the customer",
             },
             "notifySalesChannel": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Notify Sales Channel",
+                "display_name": "Notify sales channel",
                 "short_desc": "Notify the selling channel",
                 "desc": "Whether to notify the sales channel (marketplace) of the shipment",
             },
@@ -89,7 +89,7 @@ public class ShipStationMarkAsShippedResponseDataType inherits HashDataType {
             },
             "orderNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "The order number",
                 "desc": "The order number",
             },

@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu [GitLab](https://gitlab.com) für Quellcode, Issues, Merge Requests, CI/CD-Variablen und Wikis.\n\n**Die Instanz ist die Verbindung.** `hostname` benennt die GitLab-Installation, gegen die diese Verbindung arbeitet – `https://gitlab.com` oder eine selbst gehostete Instanz – und die Ziel-URL sowie beide OAuth2-Endpunkte werden daraus abgeleitet. GitLab.com und eine selbst gehostete Instanz führen die gleiche API über völlig unterschiedliche Daten aus, sodass eine Integration, die an der falschen Instanz ausgerichtet ist, nicht fehlschlägt; sie schlägt erfolgreich bei den falschen Repositories fehl.\n\n**Authentifizierung** ist entweder ein Zugriffstoken oder der OAuth2-Autorisierungscode-Fluss:\n- ein persönlicher, projekt- oder gruppenweiter Zugriffstoken mit dem `api`-Berechtigungsgruppe, erstellt unter **Benutzereinstellungen > Zugriffstoken**, gesendet als Bearer-Token; oder\n- `oauth2_client_id` und `oauth2_client_secret` aus einer in der Instanz selbst registrierten OAuth-Anwendung. Es gibt keine gemeinsame Anwendung, daher benötigt eine selbst gehostete Instanz ihre eigene.\n\nGitLab ist ein Warenzeichen von GitLab B.V."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitLab REST Connection",
+          "source": "GitLab REST connection",
           "message": "GitLab REST-Verbindung"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {

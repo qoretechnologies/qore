@@ -62,7 +62,7 @@ public class JotformSubmissionWebhookEventDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the submission was created",
                 "desc": "The date and time when the submission was created",
                 "example_value": "2025-01-15 10:30:45",
@@ -124,21 +124,21 @@ public class JotformPaymentWebhookEventDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the payment was made",
                 "desc": "The date and time when the payment was completed",
                 "example_value": "2025-01-15 10:30:45",
             },
             "paymentType": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Type",
+                "display_name": "Payment type",
                 "short_desc": "The payment processor used",
                 "desc": "The payment processor/gateway used (e.g., PayPal, Stripe, Square)",
                 "example_value": "stripe",
             },
             "paymentAmount": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Amount",
+                "display_name": "Payment amount",
                 "short_desc": "The total payment amount",
                 "desc": "The total amount of the payment",
                 "example_value": "99.99",
@@ -152,7 +152,7 @@ public class JotformPaymentWebhookEventDataType inherits HashDataType {
             },
             "paymentStatus": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Status",
+                "display_name": "Payment status",
                 "short_desc": "The status of the payment",
                 "desc": "The status of the payment (e.g., COMPLETED, PENDING)",
                 "example_value": "COMPLETED",

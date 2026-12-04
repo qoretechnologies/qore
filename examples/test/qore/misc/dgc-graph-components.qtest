@@ -104,7 +104,15 @@ class DgcGraphComponentsTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     externalList() {
+        requireGc();
         DestructorLog log();
         list<auto> l = makeListCycle(log);
         # the objects in the cycle are still reachable through the list
@@ -118,6 +126,7 @@ class DgcGraphComponentsTest inherits QUnit::Test {
     }
 
     externalObject() {
+        requireGc();
         DestructorLog log();
         hash<string, GraphNode> h = {"s": makeObjectCycle(log)};
         # an assignment to a member of the outside object scans the graph from it
@@ -133,6 +142,7 @@ class DgcGraphComponentsTest inherits QUnit::Test {
     }
 
     externalClosure() {
+        requireGc();
         DestructorLog log();
         list<code> registry = ();
         makeClosureCycle(log, \registry);
@@ -145,6 +155,7 @@ class DgcGraphComponentsTest inherits QUnit::Test {
     }
 
     externalQueue() {
+        requireGc();
         DestructorLog log();
         hash<string, Queue> h = {"q": makeQueueCycle(log)};
         assertEq((), log.names);
@@ -159,6 +170,7 @@ class DgcGraphComponentsTest inherits QUnit::Test {
     }
 
     longCycle() {
+        requireGc();
         inThread(sub () {
             ChainNode::destroyed = 0;
             ChainNode head(0);
@@ -204,6 +216,7 @@ class DgcGraphComponentsTest inherits QUnit::Test {
         the shared list again.
     */
     sharedContainerScans() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("scan counts require a debug build");
         }

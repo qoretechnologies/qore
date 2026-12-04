@@ -37,19 +37,19 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "OrderNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "Sales order number",
                 "desc": "The sales order number",
             },
             "OrderDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Order Date",
+                "display_name": "Order date",
                 "short_desc": "Order date",
                 "desc": "The date the order was placed",
             },
             "OrderStatus": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Order Status",
+                "display_name": "Order status",
                 "short_desc": "Status of the order",
                 "desc": "The current status of the sales order (Open, Parked, Backordered, Placed, Completed, Deleted)",
                 "allowed_values": (
@@ -63,13 +63,13 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "CompletedDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Completed Date",
+                "display_name": "Completed date",
                 "short_desc": "Completion date",
                 "desc": "The date the order was completed",
             },
             "RequiredDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Required Date",
+                "display_name": "Required date",
                 "short_desc": "Required delivery date",
                 "desc": "The required delivery date",
             },
@@ -93,13 +93,13 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "ExchangeRate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Exchange Rate",
+                "display_name": "Exchange rate",
                 "short_desc": "Currency exchange rate",
                 "desc": "The exchange rate for this order",
             },
             "DiscountRate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Discount Rate",
+                "display_name": "Discount rate",
                 "short_desc": "Order discount rate",
                 "desc": "The discount rate applied to this order",
             },
@@ -111,7 +111,7 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "TaxRate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Tax Rate",
+                "display_name": "Tax rate",
                 "short_desc": "Tax rate",
                 "desc": "The tax rate applied to this order",
             },
@@ -123,7 +123,7 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "TaxTotal": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Tax Total",
+                "display_name": "Tax total",
                 "short_desc": "Total tax",
                 "desc": "The total tax amount",
             },
@@ -147,13 +147,13 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "DeliveryName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Name",
+                "display_name": "Delivery name",
                 "short_desc": "Delivery contact name",
                 "desc": "The name for delivery",
             },
             "DeliveryStreetAddress": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Street Address",
+                "display_name": "Delivery street address",
                 "short_desc": "Delivery street address",
                 "desc": "The street address for delivery",
             },
@@ -171,7 +171,7 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "DeliveryRegion": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Region",
+                "display_name": "Delivery region",
                 "short_desc": "Delivery region/state",
                 "desc": "The region/state for delivery",
             },
@@ -195,7 +195,7 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "CustomerRef": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Customer Reference",
+                "display_name": "Customer reference",
                 "short_desc": "Customer reference",
                 "desc": "Customer's reference number for this order",
             },
@@ -232,7 +232,7 @@ public class UnleashedSalesOrderLineDataType inherits HashDataType {
             },
             "LineNumber": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Line Number",
+                "display_name": "Line number",
                 "short_desc": "Line number",
                 "desc": "The line number within the order",
             },
@@ -244,31 +244,31 @@ public class UnleashedSalesOrderLineDataType inherits HashDataType {
             },
             "OrderQuantity": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Order Quantity",
+                "display_name": "Order quantity",
                 "short_desc": "Quantity ordered",
                 "desc": "The quantity ordered",
             },
             "UnitPrice": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Unit Price",
+                "display_name": "Unit price",
                 "short_desc": "Price per unit",
                 "desc": "The price per unit",
             },
             "DiscountRate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Discount Rate",
+                "display_name": "Discount rate",
                 "short_desc": "Line discount rate",
                 "desc": "The discount rate for this line",
             },
             "TaxRate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Tax Rate",
+                "display_name": "Tax rate",
                 "short_desc": "Line tax rate",
                 "desc": "The tax rate for this line",
             },
             "LineTotal": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Line Total",
+                "display_name": "Line total",
                 "short_desc": "Total for line",
                 "desc": "The total amount for this line before tax",
             },

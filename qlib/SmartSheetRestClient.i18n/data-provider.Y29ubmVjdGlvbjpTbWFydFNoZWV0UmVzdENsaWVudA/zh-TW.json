@@ -8,7 +8,7 @@
           "message": "連線至 Smartsheet REST API，用於試算表與工作管理，包含試算表、資料列、欄位、工作區、資料夾、報表、使用者與群組"
         },
         "connection.U21hcnRTaGVldFJlc3RDbGllbnQ.scheme.U21hcnRTaGVldFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Smartsheet REST Connection",
+          "source": "Smartsheet REST connection",
           "message": "Smartsheet REST 連線"
         },
         "connection.U21hcnRTaGVldFJlc3RDbGllbnQ.scheme.U21hcnRTaGVldFJlc3RDb25uZWN0aW9u.option.ZG9tYWlu.allowed_values.c3RyaW5nOi5hdQ.desc": {

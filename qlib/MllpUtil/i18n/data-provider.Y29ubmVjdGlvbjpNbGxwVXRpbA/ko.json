@@ -8,7 +8,7 @@
           "message": "HL7 v2 메시지 교환을 위한 MLLP 엔드포인트로의 TCP 또는 TLS 연결"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.display_name": {
-          "source": "MLLP Connection",
+          "source": "MLLP connection",
           "message": "MLLP 연결"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

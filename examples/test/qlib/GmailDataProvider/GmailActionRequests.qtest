@@ -266,6 +266,8 @@ public class GmailActionRequestsTest inherits QUnit::Test {
 
     #! send-message must post the thread ID beside the MIME message and nothing else new
     sendMessageRequestTest() {
+        assertEq("Page token",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Gmail", "list").options{"pageToken"}.display_name);
         MockGmailApiRestClient rest();
         GmailMessageSendDataProvider prov(rest);
 

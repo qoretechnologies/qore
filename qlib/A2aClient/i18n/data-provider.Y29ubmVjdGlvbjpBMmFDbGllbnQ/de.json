@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einem A2A-Agenten für die Zusammenarbeit zwischen Agenten über JSON-RPC 2.0"
         },
         "connection.QTJhQ2xpZW50.scheme.QTJhQ29ubmVjdGlvbg.display_name": {
-          "source": "A2A Connection",
+          "source": "A2A connection",
           "message": "A2A-Verbindung"
         },
         "connection.QTJhQ2xpZW50.scheme.QTJhQ29ubmVjdGlvbg.short_desc": {

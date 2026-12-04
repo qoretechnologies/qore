@@ -8,7 +8,7 @@
           "message": "Spojenie s REST rozhraním Mailgun pre odosielanie a správu e-mailov.\n\n**Na získanie vášho API kľúča:**\n1. Prihláste sa do svojho účtu Mailgun na https://app.mailgun.com\n2. Prejdite na bezpečnosť API v nastaveniach\n3. Vytvorte nový API kľúč alebo skopírujte existujúci súkromný kľúč\n\n**Výber oblasti:**\n- **US**: Pre účty umiestnené v USA (api.mailgun.net)\n- **EÚ**: Pre účty umiestnené v Európe s úložiskom dát v Európe (api.eu.mailgun.net)"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mailgun REST Connection",
+          "source": "Mailgun REST connection",
           "message": "Spojenie Mailgun REST"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

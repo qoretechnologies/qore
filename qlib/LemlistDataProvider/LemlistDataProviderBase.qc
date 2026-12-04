@@ -43,7 +43,7 @@ public class LemlistDataProviderBase inherits DataProvider::AbstractDataProvider
                 "desc": "Options for creating a `LemlistRestClientIo` object if one is not provided directly",
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Lemlist API key",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Lemlist API key for authentication (used as Basic Auth password with empty username)",

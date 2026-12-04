@@ -53,7 +53,7 @@ public class KitSubscribersDataProvider inherits KitDataProviderBase {
                 "desc": "Filter by subscriber ID for single record lookup",
             },
             "email_address": <DataProviderOptionInfo>{
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "Filter by email address",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter subscribers by email address",
@@ -73,25 +73,25 @@ public class KitSubscribersDataProvider inherits KitDataProviderBase {
                 "ref_data": "tags",
             },
             "created_after": <DataProviderOptionInfo>{
-                "display_name": "Created After",
+                "display_name": "Created after",
                 "short_desc": "Filter by creation date (after)",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter subscribers created after this date",
             },
             "created_before": <DataProviderOptionInfo>{
-                "display_name": "Created Before",
+                "display_name": "Created before",
                 "short_desc": "Filter by creation date (before)",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter subscribers created before this date",
             },
             "updated_after": <DataProviderOptionInfo>{
-                "display_name": "Updated After",
+                "display_name": "Updated after",
                 "short_desc": "Filter by update date (after)",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter subscribers updated after this date",
             },
             "updated_before": <DataProviderOptionInfo>{
-                "display_name": "Updated Before",
+                "display_name": "Updated before",
                 "short_desc": "Filter by update date (before)",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter subscribers updated before this date",
@@ -104,7 +104,7 @@ public class KitSubscribersDataProvider inherits KitDataProviderBase {
                 "allowed_values": (<AllowedValueInfo>{"value": "created_at"}, <AllowedValueInfo>{"value": "updated_at"}),
             },
             "sort_order": <DataProviderOptionInfo>{
-                "display_name": "Sort Order",
+                "display_name": "Sort order",
                 "short_desc": "Sort order",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "The sort order for results",

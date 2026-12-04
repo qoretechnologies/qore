@@ -722,18 +722,10 @@ DiscordWebSocketClient ws();
     destructor() {
         # the heartbeat thread, if it runs this destructor, is detached when it is stopped (see stopHeartbeatThread())
         destructor_tid = gettid();
-        # cancel watchdogs before teardown so a pending timer cannot
-        # fire on an already-deleted object
+        # Cancel timers still on the controller, then drain callbacks already dispatched under this owner.
+        # A timer can move between those stages during teardown; its closure also checks the client's lifetime.
         cancelHelloWatchdog();
         cancelResumeWatchdog();
-        # cancelTimer() above removes a not-yet-fired timer, but a watchdog that
-        # already fired may have its callback dispatched to a worker and not yet
-        # run; drain those deterministically via the watchdog owner tag so a
-        # callback cannot touch destroyed members.  Safe from self-deadlock: the
-        # watchdog callbacks (helloWatchdogFired/resumeWatchdogFired) hold a self
-        # ref while running, so the destructor cannot run on a watchdog worker
-        # mid-callback, and the worker decrements the owner count before its
-        # final self-deref that could trigger this destructor.
         if (watchdog_owner.val()) {
             try {
                 AsyncSocketIo::AsyncSocketIoController controller =
@@ -1034,6 +1026,26 @@ hash<auto> h = ws.getInfo();
         return WebSocketClient::connectIntern(opts, \info, reconnect);
     }
 
+    #! Creates the timer outside the client's object scope so ordinary method-entry lifetime checks apply
+    private static code<auto()> watchdogCallback(code dispatch, code<auto()> wrapped) {
+        return sub () {
+            bool entered = False;
+            try {
+                dispatch(wrapped, \entered);
+            } catch (hash<ExceptionInfo> ex) {
+                if (entered || ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        };
+    }
+
+    #! Enters the service's execution context only after the worker has acquired the client for this call
+    private:internal dispatchWatchdog(code<auto()> wrapped, reference<bool> entered) {
+        entered = True;
+        wrapped();
+    }
+
     #! Cancels the HELLO watchdog if it was armed for a connection that is no longer the client's
     /** @since DiscordWebSocketClient 1.2
     */
@@ -1081,7 +1093,8 @@ hash<auto> h = ws.getInfo();
         # the timer's callback carries its generation (closures do not keep the client alive)
         int gen = ++hello_watchdog_gen;
         hello_watchdog_timer = controller.addTimerDelay(milliseconds(HelloWatchdogTimeoutMs),
-            wrapAsyncCallback(sub () { helloWatchdogFired(gen); }), watchdog_owner);
+            watchdogCallback(\dispatchWatchdog(), wrapAsyncCallback(sub () { helloWatchdogFired(gen); })),
+            watchdog_owner);
     }
 
     #! Cancels the HELLO watchdog (HELLO received, or connection closing / shutting down)
@@ -1181,7 +1194,8 @@ hash<auto> h = ws.getInfo();
         # the timer's callback carries its generation (closures do not keep the client alive)
         int gen = ++resume_watchdog_gen;
         resume_watchdog_timer = controller.addTimerDelay(milliseconds(ResumeWatchdogTimeoutMs),
-            wrapAsyncCallback(sub () { resumeWatchdogFired(gen); }), watchdog_owner);
+            watchdogCallback(\dispatchWatchdog(), wrapAsyncCallback(sub () { resumeWatchdogFired(gen); })),
+            watchdog_owner);
     }
 
     #! Cancels the RESUME watchdog (RESUMED/DISPATCH or INVALID_SESSION received, or teardown)
@@ -1701,7 +1715,7 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("DiscordWebSocketClient",
             "DiscordWebSocketConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Discord WebSocket Connection",
+            "display_name": "Discord WebSocket connection",
             "short_desc": "A connection to Discord WebSocket server services",
             "desc": "A connection to Discord WebSocket server services",
             "cls": Class::forName("DiscordWebSocketConnection"),

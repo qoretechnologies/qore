@@ -139,6 +139,8 @@ class ZeyosTest inherits QUnit::Test {
     }
 
     connectionTest() {
+        assertEq("ZeyOS connection",
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("zeyosrests").display_name);
 
         string url = "http://user:pass@localhost:" + port;
         ZeyosRestConnection zeyosrc("test", "test", url, NOTHING, {"appsecret": "a", "instance": "x"});

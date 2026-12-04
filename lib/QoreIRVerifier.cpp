@@ -4435,6 +4435,28 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
     }
     unreferenced_params_computed = true;
 
+    // the parameters of the type hash<auto> or list<auto> that the function only reads in a way that cannot tell a
+    // container with a complex type from a plain one (qore#8015, step 2b): the same exclusions as above, the walk of
+    // their uses decides the rest
+    insensitive_read_param_locals.clear();
+    if (!has_delegate_to_ast && !unknown_node_found && !reference_created
+            && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY")) {
+        std::unordered_set<const void*> candidates;
+        for (const auto& [idx, param] : param_local_vars) {
+            const void* key = reinterpret_cast<const void*>(param);
+            if (idx >= 0 && param && !param->closureUse() && !param->isTopLevel()
+                    && (param->getTypeInfo() == autoHashTypeInfo || param->getTypeInfo() == autoListTypeInfo)
+                    && !ast_referenced_locals.count(key) && !cow_container_locals.count(key)
+                    && !lvalue_path_locals.count(key) && !stored_locals.count(key)
+                    && !weak_store_locals.count(key) && !reference_store_locals.count(key)) {
+                candidates.insert(key);
+            }
+        }
+        if (qore_ir_collect_insensitive_read_params(*this, candidates)) {
+            insensitive_read_param_locals = std::move(candidates);
+        }
+    }
+
     // If the function has delegate-to-AST statements, ALL locals are AST-visible
     // because the AST execution could access any local through the thread-local stack.
     if (has_delegate_to_ast) {

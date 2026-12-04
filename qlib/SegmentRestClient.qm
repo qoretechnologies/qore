@@ -211,7 +211,7 @@ public class SegmentRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SegmentRestClient",
             "SegmentRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Segment REST Connection",
+            "display_name": "Segment REST connection",
             "short_desc": "A connection to the Twilio Segment REST API",
             "desc": "A connection to the Twilio Segment Public API for managing your Customer Data Platform "
                 "workspace.\n\n"

@@ -8,7 +8,7 @@
           "message": "Google Vertex AI への接続で、リージョンごとの REST エンドポイントを通じて生成モデルにアクセスします。認証はアプリケーションデフォルト資格情報または明示的なサービスアカウント JSON キーファイルを使用します。"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Google Vertex AI Connection",
+          "source": "Google Vertex AI connection",
           "message": "Google Vertex AI 接続"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {

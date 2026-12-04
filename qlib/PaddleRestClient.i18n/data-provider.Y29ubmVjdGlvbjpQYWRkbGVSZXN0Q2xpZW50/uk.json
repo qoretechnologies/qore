@@ -8,7 +8,7 @@
           "message": "З'єднання з REST API [Paddle](https://www.paddle.com) для обліку, підписок і платежів.\n\nPaddle — це **торговець-посередник**: він продає ваше програмне забезпечення від вашого імені, тому він обробляє оплату, податки та рахунки, а також виплачує залишок. Інтеграція працює з каталогом продуктів і цін, клієнтами, транзакціями, підписками та звітами.\n\n**Аутентифікація** — це ключ API, який надсилається як носій токену; немає потоку OAuth2. Ключ створюється в панелі керування Paddle у розділі **Paddle > Інструменти розробника > Аутентифікація** і надається набір явних дозволів, тому його можна встановити точно під потреби інтеграції.\n\n**Середовища тестування та виробництва — це окремі середовища** з окремими даними та окремими ключами. Встановіть `instance_type` відповідно до ключа.\n\nPaddle — це торговельна марка компанії Paddle.com Market Ltd."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Paddle REST Connection",
+          "source": "Paddle REST connection",
           "message": "Paddle REST-з’єднання"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.allowed_values.c3RyaW5nOmFwaQ.desc": {

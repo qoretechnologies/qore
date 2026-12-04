@@ -2512,7 +2512,7 @@ public:
     DLLLOCAL int64 preIncrementBigInt(const char* desc = "<lvalue>");
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE int64 preIncrementBigIntInline(const char* desc) {
         if (intResultNeedsConversion()) {
-            return storeIntResult(getAsBigInt() + 1, desc);
+            return storeIntResult(qore_int_add(getAsBigInt(), 1), desc);
         }
         if (val) {
             if (makeIntVal(desc)) {
@@ -2528,8 +2528,9 @@ public:
         int64 oldVal = qv->getAsBigInt();
         // the value stays in the slot until it is overwritten (qore#8081)
         saveTempKept(*qv);
-        qv->set(oldVal + 1);
-        return oldVal + 1;
+        int64 newVal = qore_int_add(oldVal, 1);
+        qv->set(newVal);
+        return newVal;
     }
     DLLLOCAL int64 preDecrementBigInt(const char* desc = "<lvalue>");
     DLLLOCAL int64 postIncrementBigInt(const char* desc = "<lvalue>");

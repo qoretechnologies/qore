@@ -8,7 +8,7 @@
           "message": "게시물, 댓글, 회원, 공간, 이벤트 및 메시징을 포함한 커뮤니티 관리를 위한 Circle REST API에 대한 연결"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Circle REST Connection",
+          "source": "Circle REST connection",
           "message": "Circle REST 연결"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

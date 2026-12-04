@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.T25lUmVjb3JkQ2xpZW50.scheme.T25lUmVjb3JkQ29ubmVjdGlvbg.display_name": {
-          "source": "ONE Record Connection",
-          "message": "ONE Record Connection"
+          "source": "ONE Record connection",
+          "message": "ONE Record connection"
         },
         "connection.T25lUmVjb3JkQ2xpZW50.scheme.T25lUmVjb3JkQ29ubmVjdGlvbg.short_desc": {
           "source": "A connection to an IATA ONE Record server",

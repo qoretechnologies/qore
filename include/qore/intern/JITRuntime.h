@@ -780,7 +780,17 @@ uint8_t qore_rt_value_is_reference(uint64_t value);
 /** Takes the reference of \a value and returns a reference: a container with a complex type is copied with a plain
     one, as QoreTypeInfo::acceptInputParam() does for an `any` parameter; any other value is returned as it is
 */
-uint64_t qore_rt_strip_any_param(uint64_t value);
+uint64_t qore_rt_strip_any_param(uint64_t value, ExceptionSink* xsink);
+
+//! Takes the reference of \a value and returns a reference: a hash (\a is_list zero) or list given to a parameter of the
+//! plain type hash (list) is bound as binding on the runtime stack binds it, which copies a container with a complex type
+//! (also a hashdecl) with a plain one at every level of nesting; any other value is returned as it is (qore#8015)
+uint64_t qore_rt_strip_plain_container_param(uint64_t value, int32_t is_list, ExceptionSink* xsink);
+
+//! As qore_rt_strip_plain_container_param(), for an entry that borrows its argument (it holds no reference of its own to
+//! it): returns NOTHING if the argument is bound as it is, otherwise the copy with a reference that the entry owns
+//! (qore#8015)
+uint64_t qore_rt_strip_plain_borrowed_param(uint64_t value, int32_t is_list, ExceptionSink* xsink);
 
 //! As qore_rt_load_local(), except that a reference held by the variable is returned itself
 uint64_t qore_rt_load_local_raw(LocalVar* var, ExceptionSink* xsink);

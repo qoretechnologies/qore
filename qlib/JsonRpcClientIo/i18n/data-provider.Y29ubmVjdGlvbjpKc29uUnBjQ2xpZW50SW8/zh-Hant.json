@@ -8,7 +8,7 @@
           "message": "透過 HttpClientIo 使用非同步 I/O 連接到 JSON-RPC 伺服器，並自動協商協定（HTTP/3、HTTP/2、HTTP/1.1）"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.display_name": {
-          "source": "JSON-RPC (Async I/O) Connection",
+          "source": "JSON-RPC (async I/O) connection",
           "message": "JSON-RPC（非同步 I/O）連線"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.desc": {

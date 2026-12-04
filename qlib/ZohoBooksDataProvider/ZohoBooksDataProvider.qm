@@ -337,19 +337,19 @@ module ZohoBooksDataProvider {
                     "desc": "Bill issue date in `yyyy-mm-dd` format",
                 },
                 "due_date": <ActionOptionInfo>{
-                    "display_name": "Due Date",
+                    "display_name": "Due date",
                     "short_desc": "Payment due date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Payment due date in `yyyy-mm-dd` format",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "External vendor reference",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Vendor's reference number for this bill",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Bill line items",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `account_id`, `tax_id`",
@@ -413,18 +413,18 @@ module ZohoBooksDataProvider {
                     "desc": "Bill issue date in `yyyy-mm-dd` format",
                 },
                 "due_date": <ActionOptionInfo>{
-                    "display_name": "Due Date",
+                    "display_name": "Due date",
                     "short_desc": "Payment due date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Payment due date in `yyyy-mm-dd` format",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "External vendor reference",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Bill line items",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `account_id`, `tax_id`",
@@ -583,13 +583,13 @@ module ZohoBooksDataProvider {
                     "preselected": True,
                 },
                 "date": <ActionOptionInfo>{
-                    "display_name": "Payment Date",
+                    "display_name": "Payment date",
                     "short_desc": "Date of payment",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Payment date in `yyyy-mm-dd` format",
                 },
                 "payment_mode": <ActionOptionInfo>{
-                    "display_name": "Payment Mode",
+                    "display_name": "Payment mode",
                     "short_desc": "Mode of payment",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The mode of payment used",
@@ -603,7 +603,7 @@ module ZohoBooksDataProvider {
                     ),
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Transaction reference",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Reference number for the payment transaction",
@@ -668,18 +668,18 @@ module ZohoBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*float",
                 },
                 "date": <ActionOptionInfo>{
-                    "display_name": "Payment Date",
+                    "display_name": "Payment date",
                     "short_desc": "Date of payment",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Payment date in `yyyy-mm-dd` format",
                 },
                 "payment_mode": <ActionOptionInfo>{
-                    "display_name": "Payment Mode",
+                    "display_name": "Payment mode",
                     "short_desc": "Mode of payment",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Transaction reference",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -783,14 +783,14 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "contact_name": <ActionOptionInfo>{
-                    "display_name": "Contact Name",
+                    "display_name": "Contact name",
                     "short_desc": "Name of the contact",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "preselected": True,
                 },
                 "contact_type": <ActionOptionInfo>{
-                    "display_name": "Contact Type",
+                    "display_name": "Contact type",
                     "short_desc": "Type of contact",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -801,7 +801,7 @@ module ZohoBooksDataProvider {
                     ),
                 },
                 "company_name": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Legal company name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Legal name of the company (max 200 characters)",
@@ -818,13 +818,13 @@ module ZohoBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "billing_address": <ActionOptionInfo>{
-                    "display_name": "Billing Address",
+                    "display_name": "Billing address",
                     "short_desc": "Billing address details",
                     "type": AbstractDataProviderTypeMap."*hash",
                     "desc": "Billing address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
                 },
                 "shipping_address": <ActionOptionInfo>{
-                    "display_name": "Shipping Address",
+                    "display_name": "Shipping address",
                     "short_desc": "Shipping address details",
                     "type": AbstractDataProviderTypeMap."*hash",
                     "desc": "Shipping address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
@@ -879,12 +879,12 @@ module ZohoBooksDataProvider {
                     "ref_data": "contacts",
                 },
                 "contact_name": <ActionOptionInfo>{
-                    "display_name": "Contact Name",
+                    "display_name": "Contact name",
                     "short_desc": "Name of the contact",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "contact_type": <ActionOptionInfo>{
-                    "display_name": "Contact Type",
+                    "display_name": "Contact type",
                     "short_desc": "Type of contact",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
@@ -893,7 +893,7 @@ module ZohoBooksDataProvider {
                     ),
                 },
                 "company_name": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Legal company name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -909,13 +909,13 @@ module ZohoBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "billing_address": <ActionOptionInfo>{
-                    "display_name": "Billing Address",
+                    "display_name": "Billing address",
                     "short_desc": "Billing address details",
                     "type": AbstractDataProviderTypeMap."*hash",
                     "desc": "Billing address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
                 },
                 "shipping_address": <ActionOptionInfo>{
-                    "display_name": "Shipping Address",
+                    "display_name": "Shipping address",
                     "short_desc": "Shipping address details",
                     "type": AbstractDataProviderTypeMap."*hash",
                     "desc": "Shipping address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
@@ -959,7 +959,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "contact_type": <ActionOptionInfo>{
-                    "display_name": "Contact Type",
+                    "display_name": "Contact type",
                     "short_desc": "Filter by contact type",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
@@ -1056,7 +1056,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "vendors",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1131,7 +1131,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "vendors",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1226,7 +1226,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "name": <ActionOptionInfo>{
-                    "display_name": "Item Name",
+                    "display_name": "Item name",
                     "short_desc": "Name of the item",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1256,7 +1256,7 @@ module ZohoBooksDataProvider {
                     "desc": "Unit of measurement (e.g., `pcs`, `kg`, `hrs`)",
                 },
                 "product_type": <ActionOptionInfo>{
-                    "display_name": "Product Type",
+                    "display_name": "Product type",
                     "short_desc": "Type of product",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
@@ -1370,13 +1370,13 @@ module ZohoBooksDataProvider {
                     "preselected": True,
                 },
                 "expiry_date": <ActionOptionInfo>{
-                    "display_name": "Expiry Date",
+                    "display_name": "Expiry date",
                     "short_desc": "Estimate expiry date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Date in `yyyy-mm-dd` format",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Estimate line items",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `tax_id`",
@@ -1398,7 +1398,7 @@ module ZohoBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1446,13 +1446,13 @@ module ZohoBooksDataProvider {
                     "desc": "Date in `yyyy-mm-dd` format",
                 },
                 "expiry_date": <ActionOptionInfo>{
-                    "display_name": "Expiry Date",
+                    "display_name": "Expiry date",
                     "short_desc": "Estimate expiry date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Date in `yyyy-mm-dd` format",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Estimate line items",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of line items",
@@ -1473,7 +1473,7 @@ module ZohoBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1572,13 +1572,13 @@ module ZohoBooksDataProvider {
                     "preselected": True,
                 },
                 "shipment_date": <ActionOptionInfo>{
-                    "display_name": "Shipment Date",
+                    "display_name": "Shipment date",
                     "short_desc": "Expected shipment date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Date in `yyyy-mm-dd` format",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Sales order line items",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `tax_id`",
@@ -1600,12 +1600,12 @@ module ZohoBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "delivery_method": <ActionOptionInfo>{
-                    "display_name": "Delivery Method",
+                    "display_name": "Delivery method",
                     "short_desc": "Delivery method",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1633,7 +1633,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order ID",
+                    "display_name": "Sales order ID",
                     "short_desc": "The sales order to update",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1653,13 +1653,13 @@ module ZohoBooksDataProvider {
                     "desc": "Date in `yyyy-mm-dd` format",
                 },
                 "shipment_date": <ActionOptionInfo>{
-                    "display_name": "Shipment Date",
+                    "display_name": "Shipment date",
                     "short_desc": "Expected shipment date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Date in `yyyy-mm-dd` format",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Sales order line items",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of line items",
@@ -1680,12 +1680,12 @@ module ZohoBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "delivery_method": <ActionOptionInfo>{
-                    "display_name": "Delivery Method",
+                    "display_name": "Delivery method",
                     "short_desc": "Delivery method",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1713,7 +1713,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order ID",
+                    "display_name": "Sales order ID",
                     "short_desc": "The sales order to delete",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1767,7 +1767,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order ID",
+                    "display_name": "Sales order ID",
                     "short_desc": "The sales order to retrieve",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1823,7 +1823,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "purchaseorder_id": <ActionOptionInfo>{
-                    "display_name": "Purchase Order ID",
+                    "display_name": "Purchase order ID",
                     "short_desc": "The purchase order to retrieve",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1881,7 +1881,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new invoices (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -1910,7 +1910,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new bills (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -1939,7 +1939,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new payments (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -1968,7 +1968,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new customers (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -1997,7 +1997,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new expenses (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -2026,7 +2026,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new sales orders (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -2055,7 +2055,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new estimates (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -2084,7 +2084,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new items (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -2113,7 +2113,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new purchase orders (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,
@@ -2142,7 +2142,7 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new vendors (seconds)",
                     "type": AbstractDataProviderTypeMap."int",
                     "default_value": DefaultPollInterval,

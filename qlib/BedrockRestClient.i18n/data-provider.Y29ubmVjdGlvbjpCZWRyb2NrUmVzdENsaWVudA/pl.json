@@ -8,7 +8,7 @@
           "message": "Połączenie z [AWS Bedrock](https://aws.amazon.com/bedrock/) do czatu, embeddings i zarządzania modelami poprzez podpisane REST wywołania SigV4.\n\nPunkt końcowy uruchomieniowy jest wyprowadzany z `aws_region`. Uwierzytelnianie używa jawnych kluczy dostępu, gdy są podane, w przeciwnym razie standardowego środowiska AWS, roli zadania ECS lub łańcucha poświadczeń IMDSv2. Opcjonalny ARN roli stosuje STS AssumeRole po rozwiązaniu podstawowych poświadczeń. Test połączenia wykonuje uwierzytelnione, bez wykonywania wnioskowania żądanie `ListFoundationModels`."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AWS Bedrock Connection",
+          "source": "AWS Bedrock connection",
           "message": "Połączenie AWS Bedrock"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.desc": {

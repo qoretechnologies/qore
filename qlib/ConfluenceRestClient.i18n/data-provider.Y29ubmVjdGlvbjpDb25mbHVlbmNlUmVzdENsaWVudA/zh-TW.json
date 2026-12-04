@@ -8,7 +8,7 @@
           "message": "連接到 [Confluence Cloud](https://www.atlassian.com/software/confluence) 站點，用於頁面、部落格文章、空間和任務。\n\n**站點即為連接。** 使用 OAuth2 授權碼流程時，站點會自動填入 — `cloud_id` 在憑證發出後從憑證中讀取 — 而使用 API 金鑰時則為 `site`（例如 `example.atlassian.net`）。目標 URL 由其中任一設定決定，若儲存的 URL 與之衝突，則會被忽略而非用來決定要連接到哪個站點。\n\n**驗證方式** 為：\n- **API 金鑰** 放在 `password`，帳戶電子郵件放在 `username`，以基本驗證方式傳送 — 在 **id.atlassian.com > 安全性 > API 金鑰** 建立；或\n- **OAuth2 授權碼流程**，使用 `oauth2_client_id` 和 `oauth2_client_secret`，來自 Atlassian 開發者控制台中建立的應用程式。\n\n此連接針對 Confluence **雲端版**；Confluence Data Center 使用不同的 API。\n\nConfluence 是 Atlassian Pty Ltd 的商標。"
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Confluence REST Connection",
+          "source": "Confluence REST connection",
           "message": "Confluence REST 連接"
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.option.Y2xvdWRfaWQ.desc": {

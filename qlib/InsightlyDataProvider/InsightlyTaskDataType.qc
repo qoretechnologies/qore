@@ -28,7 +28,7 @@ public class InsightlyTaskDataType inherits HashDataType {
             },
             "DUE_DATE": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Task due date",
                 "desc": "The date the task is due",
             },
@@ -76,7 +76,7 @@ public class InsightlyTaskDataType inherits HashDataType {
             },
             "START_DATE": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Task start date",
                 "desc": "The date the task was or will be started",
             },
@@ -104,7 +104,7 @@ public class InsightlyTaskDataType inherits HashDataType {
             },
             "OWNER_USER_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Owner User ID",
+                "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this task",
             },
@@ -147,7 +147,7 @@ public class InsightlyTaskDataType inherits HashDataType {
             },
             "DATE_CREATED_UTC": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "Creation timestamp (UTC)",
                 "desc": "The UTC timestamp when the task was created",
             },
@@ -183,7 +183,7 @@ public class InsightlyCreateTaskRequestDataType inherits HashDataType {
             },
             "DUE_DATE": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Task due date",
                 "desc": "The date the task is due",
                 "preselected": True,
@@ -222,7 +222,7 @@ public class InsightlyCreateTaskRequestDataType inherits HashDataType {
             },
             "START_DATE": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Task start date",
                 "desc": "The date the task was or will be started",
             },
@@ -257,7 +257,7 @@ public class InsightlyCreateTaskRequestDataType inherits HashDataType {
             },
             "OWNER_USER_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Owner User ID",
+                "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this task",
                 "ref_data": "users",

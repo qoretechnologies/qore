@@ -116,7 +116,7 @@ public class LinkedInOrganizationDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "organization_type": {
-                "display_name": "Organization Type",
+                "display_name": "Organization type",
                 "short_desc": "The kind of organization",
                 "desc": "The kind of organization, e.g. `PRIVATELY_HELD`, `PUBLIC_COMPANY`",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -176,7 +176,7 @@ public class LinkedInOrganizationDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "phone_number": {
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The organization's primary phone number",
                 "desc": "The organization's primary phone number",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -818,13 +818,13 @@ public class LinkedInDmaMemberDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "first_name": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The member's first name",
                 "desc": "The member's first name",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "last_name": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The member's last name",
                 "desc": "The member's last name",
                 "type": AbstractDataProviderTypeMap."*string",

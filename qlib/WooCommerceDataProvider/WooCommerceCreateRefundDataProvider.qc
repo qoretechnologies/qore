@@ -50,12 +50,12 @@ public class WooCommerceCreateRefundRequestDataType inherits HashDataType {
                 "example_value": "Product returned by customer",
             },
             "line_items": {
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "type": new ListDataType("LineItems", new WooCommerceLineItemDataType(), True),
                 "desc": "List of line items to refund",
             },
             "api_refund": {
-                "display_name": "API Refund",
+                "display_name": "API refund",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, the refund is processed through the payment gateway",
                 "example_value": True,

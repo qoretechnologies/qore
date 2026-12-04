@@ -58,7 +58,7 @@ public class MewsRestDataProvider inherits MewsRestDataProviderBase {
                     "as an option",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options to any REST client created",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the `MewsRestClientIo` constructor; only used if a `MewsRestClientIo` "

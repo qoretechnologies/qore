@@ -248,7 +248,7 @@ public class InsightlyRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("InsightlyRestClient",
             "InsightlyRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Insightly CRM REST Connection",
+            "display_name": "Insightly CRM REST connection",
             "short_desc": "A connection to the Insightly CRM REST API",
             "desc": "A connection to the Insightly CRM REST API for managing contacts, organizations, "
                 "opportunities, projects, tasks, leads, and other CRM data.\n\n"

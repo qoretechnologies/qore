@@ -121,7 +121,7 @@ public class AwsTextractRestConnection inherits AwsRestClient::AwsRestConnection
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("AwsTextractRestClient",
             "AwsTextractRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "AWS Textract Connection",
+            "display_name": "AWS Textract connection",
             "short_desc": "A connection to AWS Textract document-extraction services",
             "desc": "A connection to [AWS Textract](https://aws.amazon.com/textract/) "
                 "for document text and structure extraction via SigV4-signed REST "

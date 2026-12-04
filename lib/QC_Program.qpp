@@ -3064,6 +3064,11 @@ list<string> Program::getParseOptionStringList() [flags=CONSTANT] {
     set also then, as a parse directive may restate them
     (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
 
+    The options changed are the Program's own; also when the call is made while code of the Program is parsed with
+    scoped options (a file with \c %push-parse-options, or a module header; ex: by the initialization of a module
+    that the code requires), the rest of that code has the change, except for the options that it sets or disables
+    itself, and the change outlives it (<a href="https://github.com/qoretechnologies/qore/issues/8080">issue 8080</a>)
+
     @param parse_options A single @ref parse_options "parse option" or binary-or'ed combination of @ref parse_options "parse options" to set in the parse option mask for the object; the given argument will be combined with binary or with the existing parse option mask
 
     @par Example:
@@ -3156,6 +3161,11 @@ bool Program::applySourceDefaults(string path) [flags=NAMED_ARGS] {
 /** An \c OPTIONS-LOCKED exception is thrown if parse options have been locked (for example with Program::lockOptions())
     and the options would be changed; options that are not in effect, which the call does not change, may be disabled
     also then (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
+
+    The options changed are the Program's own; also when the call is made while code of the Program is parsed with
+    scoped options (a file with \c %push-parse-options, or a module header; ex: by the initialization of a module
+    that the code requires), the rest of that code has the change, except for the options that it sets or disables
+    itself, and the change outlives it (<a href="https://github.com/qoretechnologies/qore/issues/8080">issue 8080</a>)
 
     @param parse_options A single @ref parse_options "parse option" or binary-or'ed combination of @ref parse_options "parse options" to unset in the parse option mask for the object; any bit set in this argument will be unset (ie zeroed out or combined with inverse binary and) in the Program's parse option mask
 

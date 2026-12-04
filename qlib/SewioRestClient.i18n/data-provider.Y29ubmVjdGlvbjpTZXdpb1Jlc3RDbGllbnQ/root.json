@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U2V3aW9SZXN0Q2xpZW50.scheme.U2V3aW9SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Sewio REST Connection",
-          "message": "Sewio REST Connection"
+          "source": "Sewio REST connection",
+          "message": "Sewio REST connection"
         },
         "connection.U2V3aW9SZXN0Q2xpZW50.scheme.U2V3aW9SZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Sewio REST API",

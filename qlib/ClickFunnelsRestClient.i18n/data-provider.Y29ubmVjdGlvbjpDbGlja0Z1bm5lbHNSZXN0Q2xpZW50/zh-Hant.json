@@ -8,7 +8,7 @@
           "message": "用於管理聯絡人、訂單、產品、銷售漏斗、課程、表單及履行作業的 ClickFunnels REST API 連線\n\n**驗證**使用 OAuth2 搭配 ClickFunnels 平台應用程式，API URL 會設為您授權的工作區；或以 **API 憑證** 搭配您的團隊子網域作為備用方式。"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "ClickFunnels REST Connection",
+          "source": "ClickFunnels REST connection",
           "message": "ClickFunnels REST 連線"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

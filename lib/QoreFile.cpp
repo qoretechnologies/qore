@@ -922,6 +922,15 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
         }
         return -1;
     }
+    // a descriptor created for code that the standard-stream rule restricts never takes the number of a standard
+    // descriptor that the process has closed (qore#8347); the duplicate shares the open file description, so the file
+    // stays unnamed and can be linked through it
+    nfd = moveFromStandardDescriptor(nfd);
+    if (nfd < 0) {
+        xsink->raiseErrnoException("FILE-OPEN2-ERROR", errno, "cannot create an unnamed file in '%s'",
+            qore_msg_path(dir).c_str());
+        return -1;
+    }
     // the descriptor is closed unless the object takes it
     struct QoreUnnamedFdGuard {
         int fd;

@@ -105,6 +105,7 @@ public class RedisDataProviderTest inherits QUnit::Test {
         test_prefix = "qore_test_" + get_random_string(8) + "_";
 
         addTestCase("client test", \clientTest());
+        addTestCase("connection scheme labels", \connectionSchemeTest());
         addTestCase("connection test", \connectionTest());
         addTestCase("string operations test", \stringOpsTest());
         addTestCase("hash operations test", \hashOpsTest());
@@ -189,6 +190,13 @@ public class RedisDataProviderTest inherits QUnit::Test {
         redis.command("RPUSH", key, "a", "b", "c");
         list<auto> result = redis.command("LRANGE", key, 0, -1);
         assertEq(("a", "b", "c"), result);
+    }
+
+    private connectionSchemeTest() {
+        foreach string scheme in ("redis", "rediss") {
+            assertEq("Redis connection",
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).display_name);
+        }
     }
 
     private connectionTest() {
@@ -482,6 +490,8 @@ public class RedisDataProviderTest inherits QUnit::Test {
     }
 
     testActionDataDependentOptions() {
+        assertEq("New key",
+            (new RedisDataProvider::RedisKeyRequestDataType()).getFields(){"newkey"}.getDisplayName());
         list<string> expected_actions = (
             "set-string", "get-string", "set-hash", "get-hash",
             "push-list", "pop-list", "publish-message",

@@ -8,7 +8,7 @@
           "message": "Mews REST API에 연결"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mews REST Connection",
+          "source": "Mews REST connection",
           "message": "Mews REST 연결"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50.desc": {

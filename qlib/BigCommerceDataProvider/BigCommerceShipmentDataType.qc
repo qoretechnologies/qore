@@ -46,17 +46,17 @@ public class BigCommerceShipmentDataType inherits HashDataType {
                 "desc": "ID of the customer",
             },
             "order_address_id": {
-                "display_name": "Order Address ID",
+                "display_name": "Order address ID",
                 "type": SoftIntOrNothingType,
                 "desc": "ID of the shipping address for the order",
             },
             "date_created": {
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "type": SoftDateOrNothingType,
                 "desc": "Date/time the shipment was created",
             },
             "tracking_number": {
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "type": SoftStringOrNothingType,
                 "desc": "Tracking number for the shipment",
             },

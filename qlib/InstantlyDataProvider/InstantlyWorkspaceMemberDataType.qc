@@ -49,13 +49,13 @@ public class InstantlyWorkspaceMemberDataType inherits HashDataType {
                 "desc": "The role of the workspace member",
             },
             "first_name": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Member first name",
                 "type": StringOrNothingType,
                 "desc": "The first name of the workspace member",
             },
             "last_name": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Member last name",
                 "type": StringOrNothingType,
                 "desc": "The last name of the workspace member",

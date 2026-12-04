@@ -40,7 +40,7 @@ class MockLlmBackend inherits QoreLlmUtils::LlmBackend {
     }
 
     hash<LlmCompletionResult> complete(string system_prompt, string user_prompt,
-            *hash<auto> output_schema) {
+            *hash<auto> output_schema, *hash<LlmRequestOptions> opts) {
         string content;
         if (sequential_responses && call_count < sequential_responses.size()) {
             content = sequential_responses[call_count];

@@ -64,8 +64,8 @@
           "message": "The input stream for fixed-length data; mutually exclusive with \"path\""
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
-          "message": "Date Format"
+          "source": "Date format",
+          "message": "Date format"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
           "source": "The default mask for date value input parsing",
@@ -148,8 +148,8 @@
           "message": "If `true`, empty lines are skipped; if `false` (the default), an empty line is read as a record and fails unless the specification has a record type that matches it"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
-          "message": "Number Format"
+          "source": "Number format",
+          "message": "Number format"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
           "source": "The default number format for parsing int, float, and number fields",
@@ -220,8 +220,8 @@
           "message": "an output stream for fixed-length data; mutually exclusive with \"path\""
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
-          "message": "Date Format"
+          "source": "Date format",
+          "message": "Date format"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {
           "source": "The default mask for date value output formatting",
