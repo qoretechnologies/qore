@@ -1298,6 +1298,15 @@ private:
     //! QORE_IR_OPT_STATS
     size_t temp_release_inline_releases = 0;
     size_t temp_release_table_releases = 0;
+    //! the inline releases that the release sequences of the function made and that tables could make instead (of
+    //! temporaries with an entry in invoke_cleanup_table: hasTempReleaseTableEntry()), which count against
+    //! getTempCodeBudget() (checkTempReleaseInlineBudget(), qore#8411); a release that the ordered error-return edges
+    //! share counts once
+    size_t temp_release_budget_releases = 0;
+    //! the number of the temporaries of the function, the first registered, that its release sequences release
+    //! inline: getTempReleaseInlineTemps(), or 0 once the inline releases of its sequences reached
+    //! getTempCodeBudget() (checkTempReleaseInlineBudget(), qore#8411)
+    size_t temp_release_inline_temps = 0;
     // Map from value ID to invoke-result alloca (for clearing at Return)
     std::unordered_map<uint32_t, llvm::Value*> invoke_alloca_map;
     //! the values that the Return instructions of the function return (qore#5941)
@@ -3231,14 +3240,51 @@ private:
     //! makes only their slots slots of the cleanup frame; each of them must have an entry in invoke_cleanup_table
     void emitTempReleaseTable(llvm::Module& module, const std::vector<llvm::Value*>& temps, size_t begin, size_t end);
     //! Returns true if the release sequences release the temporary of the slot \a alloca_ptr with a table: one
-    //! registered from getTempReleaseInlineTemps() on (its entry in invoke_cleanup_table, which is in registration
+    //! registered from temp_release_inline_temps on (its entry in invoke_cleanup_table, which is in registration
     //! order), when the table is active and has the entries of every temporary registered
     bool isTableReleasedTemp(llvm::Value* alloca_ptr) const;
+    //! Returns true if the temporary of the slot \a alloca_ptr has an entry in invoke_cleanup_table and the table has
+    //! the entries of every temporary registered: the release sequences can release it with a table
+    //! (isTableReleasedTemp() with a split of 0)
+    bool hasTempReleaseTableEntry(llvm::Value* alloca_ptr) const;
+    //! Releases every temporary with a table from here on if \a more inline releases of the release sequences that
+    //! tables could make instead (hasTempReleaseTableEntry()) would take those of the function
+    //! (temp_release_budget_releases, which the callers count as they make them) over getTempCodeBudget()
+    //! (qore#8411)
+    /** The inline releases of the first temporaries are repeated in each sequence that releases them, so their code
+        grows with the sequences, the exception edges of a statement with many temporaries in particular, and a large
+        function went over the compile budget of the JIT (QoreJIT::getMaxJITLLVMInstructions()) that the table form
+        of its sequences was within.  temp_release_inline_temps is then 0: the sequences release the temporaries that
+        have an entry in invoke_cleanup_table with tables, as long sequences did before qore#8350, and the exits release
+        none of them inline (inlineExitCleanupCalls()), as they follow the split.  A temporary released inline by an
+        earlier sequence is a slot of the cleanup frame then, which its inline releases read as well.  The releases of
+        the temporaries that have no entry (none of a function without a cleanup frame, nor any once the table has
+        overflowed) stay inline whatever the split, so they do not count: a function with only such releases keeps
+        its split, and its exits their inline releases.  The overflow (registerInvokeCleanupAlloca(): a slot that
+        cannot be a slot of the frame, or more slots than the rough estimate of estimateInvokeCleanupArrayCapacity())
+        is a defensive path that no test exercises.
+    */
+    void checkTempReleaseInlineBudget(size_t more);
+    //! The default of getTempCodeBudget()
+    static constexpr size_t DefaultTempCodeBudget = 256;
+    //! Returns the most code of a function that grows with its temporaries (QORE_JIT_TEMP_CODE_BUDGET;
+    //! DefaultTempCodeBudget by default; 0 for no limit; qore#8411); it bounds two things, each to this number:
+    //! the inline releases of the release sequences that tables could make instead (checkTempReleaseInlineBudget()),
+    //! and the stores of the flag that gates the exit calls (gateExitCleanupCalls())
+    /** Both grow with the statements that hold temporaries, and both have a form whose size does not: the tables,
+        and the exit calls without the flag.  The same in every mode, so it changes the code of qcc too.  The functions of the perf rows have at most 203 inline releases in their sequences
+        (the top-level code of bench-hasheq.q; at most 23 in a function) and fewer temporaries, so their code does not
+        depend on it; a function over it has the code of the table form, whose size grows with its temporaries by
+        about one call per sequence.  A function without a cleanup frame (invoke_cleanup_table) has no tables, and
+        releases its temporaries inline whatever the budget
+    */
+    static size_t getTempCodeBudget();
     //! The default of getTempReleaseInlineTemps()
     static constexpr size_t DefaultTempReleaseInlineTemps = 32;
     //! Returns the number of the temporaries of a function, the first registered, that its release sequences (of the
     //! statements and the exception edges) release inline; they release the others with tables
-    //! (QORE_JIT_TEMP_RELEASE_INLINE_TEMPS; DefaultTempReleaseInlineTemps by default)
+    //! (QORE_JIT_TEMP_RELEASE_INLINE_TEMPS; DefaultTempReleaseInlineTemps by default), unless the function's
+    //! sequences reach getTempCodeBudget() (temp_release_inline_temps)
     /** The same in every mode (JIT, the size reference mode and AOT), so that the code does not depend on the mode.
         A table makes the slots of its temporaries slots of the cleanup frame, which costs the hot path of the function
         a load and a store for each, so the number covers the temporaries of the hot functions of the perf rows; the
