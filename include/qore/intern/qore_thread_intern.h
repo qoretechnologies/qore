@@ -4973,12 +4973,14 @@ DLLLOCAL block_list_t::iterator popBlock();
 DLLLOCAL void advance_on_block_exit();
 
 //! returns the next entry of the current thread's local variable stack, for a variable that takes no value it owns
+//! (self, LocalVar::instantiateSelf()), or nullptr if the stack cannot grow; it is then unchanged (qore#8470)
 /** A variable that takes a value uses thread_instantiate_lvar(QoreValue), which releases the value if the stack cannot
-    grow (and which the debug hook of dbg_fail_background_start() can make fail)
-
-    @throw std::bad_alloc if the stack cannot grow; it is then unchanged
+    grow.  The debug hook of dbg_fail_local_var_instantiation() makes it fail as well
 */
-DLLLOCAL LocalVarValue* thread_instantiate_lvar();
+DLLLOCAL LocalVarValue* thread_try_instantiate_lvar() noexcept;
+//! raises MEMORY-ALLOCATION-ERROR for a self variable that could not be instantiated (LocalVar::instantiateSelf(),
+//! qore#8470) and returns -1
+DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD int thread_fail_self_instantiation(ExceptionSink* xsink) noexcept;
 //! returns the next entry of the current thread's local variable stack for a variable that takes \a nval
 /** @throw std::bad_alloc if the stack cannot grow; it is then unchanged, and \a nval is released
     (thread_discard_unbound_value(), qore#8324)

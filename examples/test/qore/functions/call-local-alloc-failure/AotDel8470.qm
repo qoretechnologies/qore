@@ -1,0 +1,33 @@
+# a module of call-local-alloc-failure.qtest (qore#8470) that qcc compiles: the variables of the foreach loops of its
+# del closure are body locals that the module's unload instantiates for the compiled body
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module AotDel8470 {
+    version = "1.0";
+    desc = "qore#8470: the body locals of an AOT module's del closure";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    del = sub () {
+        int sum = 0;
+        foreach int i in (1, 2) {
+            sum += i;
+        }
+        foreach int j in (3, 4) {
+            sum += j;
+        }
+        AotDel8470::value = sum;
+    };
+}
+
+public namespace AotDel8470 {
+    our int value;
+
+    #! returns the value of the module, which the loader reads (the del closure has not run then)
+    public int sub get_value() {
+        return value ?? 0;
+    }
+}

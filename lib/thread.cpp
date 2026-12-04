@@ -5209,13 +5209,40 @@ int qore_reference_fast_resolution_enter(const QoreProgram* pgm, const lvalue_re
     return rc;
 }
 
-LocalVarValue* thread_instantiate_lvar() {
+LocalVarValue* thread_try_instantiate_lvar() noexcept {
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
-    assert(tlpd && "thread_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
-    LocalVarValue* var = tlpd->lvstack.instantiate();
+    assert(tlpd && "thread_try_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
+#ifdef DEBUG
+    // fails as the allocation of a new block of the stack does: the stack is unchanged (qore#8470)
+    if (__builtin_expect(dbg_local_var_instantiation_countdown != 0, 0)
+            && qore_dbg_local_var_instantiation_fails(false)) {
+        return nullptr;
+    }
+#endif
+    LocalVarValue* var = tlpd->lvstack.instantiateOrNull();
+    if (__builtin_expect(!var, 0)) {
+        return nullptr;
+    }
     // Set declaration order for proper cleanup ordering (issue #5168)
     var->setDeclOrder(tlpd->getNextVarOrder());
     return var;
+}
+
+int thread_fail_self_instantiation(ExceptionSink* xsink) noexcept {
+    qore_raise_allocation_failure(xsink, "the instantiation of self");
+    return -1;
+}
+
+int LocalVar::instantiateClosureSelf(QoreObject* value, ExceptionSink* xsink) const {
+    // the variable holds a reference of its own, which thread_instantiate_closure_var() releases if it cannot be
+    // created or published
+    QoreValue val(value->refSelf());
+    try {
+        thread_instantiate_closure_var(name.c_str(), typeInfo, val, true, read_only);
+    } catch (const std::bad_alloc&) {
+        return thread_fail_self_instantiation(xsink);
+    }
+    return 0;
 }
 
 LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
@@ -5329,6 +5356,13 @@ ClosureVarValue* thread_instantiate_closure_var(const char* n_id, const QoreType
     // created, it releases the value itself if it cannot be published (ThreadClosureVariableStack::instantiateNew())
     ClosureVarValue* cvv;
     try {
+#ifdef DEBUG
+        // fails as the creation of the variable does (qore#8470)
+        if (__builtin_expect(dbg_local_var_instantiation_countdown != 0, 0)
+                && qore_dbg_local_var_instantiation_fails(true)) {
+            throw std::bad_alloc();
+        }
+#endif
         cvv = new ClosureVarValue(n_id, typeInfo, nval, assign, read_only);
     } catch (...) {
         if (assign) {

@@ -1083,15 +1083,24 @@ public:
             runtimeTypeInfo ? QoreTypeInfo::getReferenceTarget(ti) : refTypeInfo, nval, assign, read_only);
     }
 
-    DLLLOCAL void instantiateSelf(QoreObject* value) const {
+    //! instantiateSelf() for a closure-bound self variable, out of line (thread.cpp, qore#8470)
+    DLLLOCAL QORE_INTERN_NOINLINE int instantiateClosureSelf(QoreObject* value, ExceptionSink* xsink) const;
+
+    //! instantiates the variable with \a value, the object of the call, as the first variable of a call
+    /** @return 0, or -1 if the variable cannot be instantiated, with MEMORY-ALLOCATION-ERROR raised in \a xsink: it is
+        not instantiated then, and the caller does not run the call (qore#8470)
+    */
+    DLLLOCAL int instantiateSelf(QoreObject* value, ExceptionSink* xsink) const {
         printd(5, "LocalVar::instantiateSelf(%p) this: %p '%s'\n", value, this, name.c_str());
         if (!closure_use) {
-            LocalVarValue* val = thread_instantiate_lvar();
+            LocalVarValue* val = thread_try_instantiate_lvar();
+            if (__builtin_expect(!val, 0)) {
+                return thread_fail_self_instantiation(xsink);
+            }
             val->set(name.c_str(), this, typeInfo, value, true, true);
-        } else {
-            QoreValue val(value->refSelf());
-            thread_instantiate_closure_var(name.c_str(), typeInfo, val, true, read_only);
+            return 0;
         }
+        return instantiateClosureSelf(value, xsink);
     }
 
     DLLLOCAL void uninstantiate(ExceptionSink* xsink) const  {
@@ -1712,7 +1721,7 @@ DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_unwind_local_list_insta
 */
 template <QoreLocalListSkip SKIP>
 DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool qore_instantiate_local_list(const std::vector<LocalVar*>& locals,
-        const QoreParseOptions& parse_options, ExceptionSink* xsink) {
+        ExceptionSink* xsink) {
     size_t i = 0;
     try {
         for (size_t e = locals.size(); i < e; ++i) {
@@ -1726,7 +1735,7 @@ DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool qore_instantiate_local_list(const std::v
                     continue;
                 }
             }
-            lv->instantiate(parse_options);
+            lv->instantiateIntern(QoreValue(), false);
         }
     } catch (const std::bad_alloc&) {
         qore_unwind_local_list_instantiation(locals, i, SKIP, xsink);
@@ -1748,10 +1757,19 @@ DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool qore_instantiate_local_list(const std::v
 */
 class SelfInstantiationHelper {
 public:
-    DLLLOCAL SelfInstantiationHelper(const LocalVar* selfid, QoreObject* self) : selfid(self ? selfid : nullptr) {
-        if (this->selfid) {
-            this->selfid->instantiateSelf(self);
+    //! instantiates self; if it cannot be instantiated, MEMORY-ALLOCATION-ERROR is raised in \a xsink, and the helper
+    //! is false (qore#8470)
+    DLLLOCAL SelfInstantiationHelper(const LocalVar* selfid, QoreObject* self, ExceptionSink* xsink)
+            : selfid(self ? selfid : nullptr) {
+        if (this->selfid && this->selfid->instantiateSelf(self, xsink)) {
+            this->selfid = nullptr;
+            failed = true;
         }
+    }
+
+    //! returns false if self could not be instantiated
+    DLLLOCAL explicit operator bool() const {
+        return !failed;
     }
     DLLLOCAL ~SelfInstantiationHelper() {
         if (selfid) {
@@ -1763,6 +1781,7 @@ public:
 
 private:
     const LocalVar* selfid;
+    bool failed = false;
 };
 
 #endif

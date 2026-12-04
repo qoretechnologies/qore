@@ -2798,15 +2798,22 @@ public:
     */
     DLLLOCAL ClosureSelfDefaultHelper(const LocalVar* selfid, QoreObject* obj, ExceptionSink* xsink)
             : selfid(selfid), obj(obj->isValid() ? obj : nullptr), xsink(xsink) {
-        // bound first, so that the reference is not taken if binding fails
-        selfid->instantiateSelf(obj);
+        // bound first, so that the reference is not taken if binding fails; MEMORY-ALLOCATION-ERROR is raised in
+        // xsink then, and nothing is held (qore#8470)
+        if (selfid->instantiateSelf(obj, xsink)) {
+            this->selfid = nullptr;
+            this->obj = nullptr;
+            return;
+        }
         if (this->obj) {
             this->obj->ref();
         }
     }
 
     DLLLOCAL ~ClosureSelfDefaultHelper() {
-        selfid->uninstantiateSelf();
+        if (selfid) {
+            selfid->uninstantiateSelf();
+        }
         if (obj) {
             obj->deref(xsink);
         }
@@ -2850,6 +2857,10 @@ static __attribute__((noinline)) QoreValue qore_eval_closure_default_arg(const Q
     if (obj) {
         if (const LocalVar* selfid = ClosureSelfDefaultHelper::getSelfId(closure)) {
             closure_self_var.emplace(selfid, obj, xsink);
+            // MEMORY-ALLOCATION-ERROR if self could not be instantiated (qore#8470)
+            if (*xsink) {
+                return QoreValue();
+            }
         }
     }
     QoreScopedEvalHolder dv(exp, true, xsink);
@@ -11135,7 +11146,10 @@ QORE_INTERN_NOINLINE QoreValue UserVariantBase::evalSpecializedIR(const char* na
 
     const LocalVar* instantiated_selfid = nullptr;
     if (self && signature.selfid) {
-        signature.selfid->instantiateSelf(self);
+        // MEMORY-ALLOCATION-ERROR if it cannot be instantiated; the call does not run (qore#8470)
+        if (signature.selfid->instantiateSelf(self, xsink)) {
+            return QoreValue();
+        }
         instantiated_selfid = signature.selfid;
     }
 
@@ -11151,11 +11165,10 @@ QORE_INTERN_NOINLINE QoreValue UserVariantBase::evalSpecializedIR(const char* na
 
         if (!gate || (gate->enter(xsink) >= 0)) {
             QoreSynchronizedGateExitHelper gate_exit(gate);
-            // the options of the call are read once, for its locals and its location
+            // the options of the call, for its runtime options and location
             QoreParseOptions call_po = getParseOptions(qore_program_private::getParseOptions(*pgm));
             // all or none: if one cannot be instantiated, the body does not run (qore#8470)
-            if (qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(ir->ast_visible_body_locals, call_po,
-                        xsink)) {
+            if (qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(ir->ast_visible_body_locals, xsink)) {
                 const AbstractStatement* old_stmt;
                 const QoreProgramLocation* old_loc;
                 QoreParseOptions old_po;
@@ -11504,7 +11517,10 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
         // Only instantiate if actually used in the function body
         const LocalVar* instantiated_selfid = nullptr;
         if (call_uses_self && self && signature.selfid) {
-            signature.selfid->instantiateSelf(self);
+            // MEMORY-ALLOCATION-ERROR if it cannot be instantiated; the call does not run (qore#8470)
+            if (signature.selfid->instantiateSelf(self, xsink)) {
+                return QoreValue();
+            }
             instantiated_selfid = signature.selfid;
         }
 
@@ -11544,7 +11560,7 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
                 // current frame and shadows captured closure variables.  All or none: if one cannot be instantiated,
                 // the body does not run (qore#8470)
                 if (body_locals.empty()
-                        || qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(body_locals, po, xsink)) {
+                        || qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(body_locals, xsink)) {
                     // The body runs with the callee's options. Its entry location is the caller's statement.
                     const AbstractStatement* old_stmt;
                     const QoreProgramLocation* old_loc;
@@ -11680,7 +11696,10 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
 
         const LocalVar* instantiated_selfid = nullptr;
         if (self && signature.selfid) {
-            signature.selfid->instantiateSelf(self);
+            // MEMORY-ALLOCATION-ERROR if it cannot be instantiated; the call does not run (qore#8470)
+            if (signature.selfid->instantiateSelf(self, xsink)) {
+                return QoreValue();
+            }
             instantiated_selfid = signature.selfid;
         }
 
@@ -11703,8 +11722,7 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
                 // all closure-use vars at once breaks block-scope cleanup ordering.
                 // The IR interpreter handles them on-demand via ensureLocalInstantiated().
                 // All or none: if one cannot be instantiated, the body does not run (qore#8470)
-                if (qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(ir->ast_visible_body_locals, po,
-                        xsink)) {
+                if (qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(ir->ast_visible_body_locals, xsink)) {
                     // The body runs with the callee's options. Its entry location is the caller's statement.
                     const AbstractStatement* old_stmt;
                     const QoreProgramLocation* old_loc;
@@ -11882,7 +11900,10 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
     QoreValue val{};
     const LocalVar* instantiated_selfid = nullptr;
     if (self && signature.selfid) {
-        signature.selfid->instantiateSelf(self);
+        // MEMORY-ALLOCATION-ERROR if it cannot be instantiated; the call does not run (qore#8470)
+        if (signature.selfid->instantiateSelf(self, xsink)) {
+            return QoreValue();
+        }
         instantiated_selfid = signature.selfid;
     }
 
@@ -12025,7 +12046,11 @@ QoreValue UserVariantBase::evalIntern(const char* name, ReferenceHolder<QoreList
         // static_assignment=true and trips the assert in QoreLValue::removeValue
         // (or in release, races a worker dereffing the same QoreObject).
         // self may be nullptr when called from a constructor — the helper no-ops in that case.
-        SelfInstantiationHelper self_helper(signature.selfid, self);
+        SelfInstantiationHelper self_helper(signature.selfid, self, xsink);
+        // MEMORY-ALLOCATION-ERROR if self cannot be instantiated; the call does not run (qore#8470)
+        if (!self_helper) {
+            return val;
+        }
 
         // instantiate argv and push id on stack; self is released by its helper if it cannot be instantiated
         assert(signature.argvid);

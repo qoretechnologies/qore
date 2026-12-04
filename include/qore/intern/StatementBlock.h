@@ -209,16 +209,15 @@ public:
 class LVListInstantiator {
     const LVList* l;
     ExceptionSink* xsink;
-    QoreParseOptions parse_options;
     //! the variables instantiated, which the destructor uninstantiates
     unsigned count;
 
 public:
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE LVListInstantiator(ExceptionSink* xs, const LVList* l,
-            const QoreParseOptions& parse_options) : LVListInstantiator(l) {
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE LVListInstantiator(ExceptionSink* xs, const LVList* l)
+            : LVListInstantiator(l) {
         // the object is constructed: the destructor runs if an instantiation fails
         if (l) {
-            instantiate(xs, parse_options);
+            instantiate(xs);
         }
     }
 
@@ -236,7 +235,7 @@ private:
     /** @throw std::bad_alloc if a variable cannot be instantiated: it is not on the stack then
         (LocalVar::instantiate()), and the destructor uninstantiates the variables before it (qore#8447)
     */
-    DLLLOCAL void instantiate(ExceptionSink* xs, const QoreParseOptions& parse_options) {
+    DLLLOCAL void instantiate(ExceptionSink* xs) {
         assert(l->size());
         xsink = xs;
         for (count = 0; count < l->size(); ++count) {

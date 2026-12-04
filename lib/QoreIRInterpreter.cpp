@@ -8465,7 +8465,12 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     // the call Program context of the method's frame is set as a call of the method sets it (qore#7079)
     ObjectSubstitutionHelper osh(self, method_ctx, QoreSetCallProgramContext(), xsink);
     const LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocalForInterpreter(callee_ir);
-    SelfInstantiationHelper self_helper(selfid, self);
+    SelfInstantiationHelper self_helper(selfid, self, xsink);
+    // MEMORY-ALLOCATION-ERROR if self cannot be instantiated; the call does not run (qore#8470)
+    if (!self_helper) {
+        result = QoreValue();
+        return true;
+    }
 
     // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
     bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS
@@ -9231,7 +9236,12 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     }
 
     const LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocalForInterpreter(callee_ir);
-    SelfInstantiationHelper self_helper(selfid, self);
+    SelfInstantiationHelper self_helper(selfid, self, xsink);
+    // MEMORY-ALLOCATION-ERROR if self cannot be instantiated; the call does not run (qore#8470)
+    if (!self_helper) {
+        result = QoreValue();
+        return true;
+    }
 
     // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
     bool use_direct_params = callee_ir->direct_params_eligible

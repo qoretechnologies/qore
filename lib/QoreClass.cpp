@@ -3778,7 +3778,11 @@ int qore_class_private::initMembers(QoreObject& o, bool& need_scan, ExceptionSin
     // class for the frame
     QoreClassSourceProgramInfo spgm_info;
     CodeContextHelperBase cch("constructor", &o, this, xsink, false, spgm_info);
-    SelfInstantiatorHelper sih(&selfid, &o);
+    SelfInstantiatorHelper sih(&selfid, &o, xsink);
+    // MEMORY-ALLOCATION-ERROR if self cannot be instantiated: the members are not initialized (qore#8470)
+    if (!sih) {
+        return -1;
+    }
 
     // if no initializer evaluates anything, the common case, the members are initialized directly
     if (int8_t mic = getMemberInitCode()) {
@@ -15846,7 +15850,11 @@ QORE_INTERN_ALWAYS_INLINE bool UserConstructorVariant::evalConstructorImpl(Lexic
     // (otherwise the orphaned self lvalue trips QoreLValue::removeValue's static_assignment assert
     // at later program teardown — or in release races a dispatcher worker holding the same object's ref)
     assert(signature.selfid);
-    SelfInstantiationHelper self_helper(signature.selfid, self);
+    SelfInstantiationHelper self_helper(signature.selfid, self, xsink);
+    // MEMORY-ALLOCATION-ERROR if self cannot be instantiated; the constructor does not run (qore#8470)
+    if (!self_helper) {
+        return false;
+    }
 
     // instantiate argv and push id on stack for base class constructors
     if (bcl) {
@@ -15950,7 +15958,11 @@ bool UserConstructorVariant::evalDirectConstructor(const QoreClass& thisclass, Q
     CodeContextHelper cch(xsink, CT_USER, "constructor", self, qore_class_private::get(thisclass), false);
 
     assert(signature.selfid);
-    SelfInstantiationHelper self_helper(signature.selfid, self);
+    SelfInstantiationHelper self_helper(signature.selfid, self, xsink);
+    // MEMORY-ALLOCATION-ERROR if self cannot be instantiated; the constructor does not run (qore#8470)
+    if (!self_helper) {
+        return false;
+    }
 
     // argv for base class constructors: the call has no arguments beyond its parameters
     if (bcl) {

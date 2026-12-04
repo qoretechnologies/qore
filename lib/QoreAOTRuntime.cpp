@@ -13400,8 +13400,7 @@ static void runAOTModuleDelClosure(const std::string& mod_name, const std::strin
             // if one cannot be instantiated, MEMORY-ALLOCATION-ERROR is raised and the closure does not run
             // (qore#8470)
             const auto& body_locals = ctx->runtime_body_locals;
-            if (qore_instantiate_local_list<QoreLocalListSkip::NullOrClosureUse>(body_locals, QoreParseOptions(),
-                    &xsink)) {
+            if (qore_instantiate_local_list<QoreLocalListSkip::NullOrClosureUse>(body_locals, &xsink)) {
                 try {
                     qore_aot_call_body(fn_ptr, ctx, &xsink);
                 } catch (const QoreJITException&) {
@@ -14822,7 +14821,7 @@ static int executeInitFunctions(
     // A thread can have td->current_pgm without td->tlpd (a binary module's initialization, before any entry; a
     // switch of the current Program to one where the thread has no data yet, which does not create it: qore#6537).
     // Init functions that construct objects need td->tlpd for
-    // thread_instantiate_lvar() (for example SelfInstantiatorHelper in initMembers), so keep the bridge.
+    // thread_try_instantiate_lvar() (for example SelfInstantiatorHelper in initMembers), so keep the bridge.
     thread_ensure_local_program_data();
 
     // only the debug log reads it
@@ -15087,8 +15086,7 @@ static int executeInitFunctions(
                 // C++<->AOT boundary; xsink is already populated at the raise site.
                 // raw_result stays 0 (NOTHING bits) which is what the check-based
                 // path would have written too.
-                if (qore_instantiate_local_list<QoreLocalListSkip::NullOrClosureUse>(body_locals,
-                        QoreParseOptions(), &xsink)) {
+                if (qore_instantiate_local_list<QoreLocalListSkip::NullOrClosureUse>(body_locals, &xsink)) {
                     {
                         // the loading Program does not run the init closure on its own behalf: it runs with the
                         // module's options, not with the restrictions of the code that loads the module

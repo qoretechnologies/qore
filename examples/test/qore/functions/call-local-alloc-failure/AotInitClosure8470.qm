@@ -1,6 +1,8 @@
 # a module of call-local-alloc-failure.qtest (qore#8470) that qcc compiles: its init closure has a closure-bound
 # local, which the compiled body instantiates and releases itself, and the variable of a foreach loop, which the
 # module's load instantiates for it
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 

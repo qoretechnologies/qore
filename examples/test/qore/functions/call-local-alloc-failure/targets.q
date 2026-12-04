@@ -2,6 +2,8 @@
 # parameters, argv and the locals of their bodies, synchronized ones among them, constructors, methods and a closure,
 # the frames that call them through functions that call them directly, and the driver that calls them with an
 # instantiation armed to fail (dbg_fail_local_var_instantiation())
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 
@@ -101,6 +103,49 @@ class Ctor3 inherits Base3 {
         int y = b;
         return x + y;
     }
+
+    # a method whose closure reads a member: the closure's call instantiates self as well
+    int cm(int a) {
+        code c = int sub (int b) {
+            int x = b;
+            return x + self.v;
+        };
+        return c(a);
+    }
+
+    # a method that takes a reference to self: self is a closure-bound variable of the call
+    /** LocalVar::instantiateClosureSelf(): a reference to a variable needs its storage to outlive the frame (as a
+        closure's capture of it does); a closure that uses self reaches its object through its object context, so it
+        does not make self closure-bound
+    */
+    int rm() {
+        reference<Ctor3> r = \self;
+        int x = r.v;
+        return x;
+    }
+
+    # a method whose closure takes a member as the default value of its parameter: self is bound for the evaluation
+    # of the default value
+    int dm() {
+        code c = int sub (int b = self.v) {
+            int x = b;
+            return x;
+        };
+        return c();
+    }
+}
+
+#! the value of the first member of Init2
+int sub one() {
+    return 1;
+}
+
+# a class whose members are initialized by expressions, which are evaluated with self instantiated
+class Init2 {
+    public {
+        int w = one();
+        int u = w + 1;
+    }
 }
 
 # a constructor without a base class, which a call with arguments that need no conversion runs directly
@@ -121,6 +166,10 @@ int sub new_ctor3() {
 
 int sub new_direct2() {
     return (new Direct2(1, 2)).v;
+}
+
+int sub new_init2() {
+    return (new Init2()).u;
 }
 
 #! the object whose methods method2() and sync_method2() call
@@ -144,6 +193,18 @@ int sub sync_method2(Ctor3 o) {
 
 int sub sync_static2() {
     return Ctor3::ssm(1, 2);
+}
+
+int sub closure_method2(Ctor3 o) {
+    return o.cm(1);
+}
+
+int sub ref_method(Ctor3 o) {
+    return o.rm();
+}
+
+int sub default_method(Ctor3 o) {
+    return o.dm();
 }
 
 int sub closure2() {
@@ -212,6 +273,25 @@ int sub nat_closure2() {
         return x + b;
     };
     return c(1, 2);
+}
+
+# native code that calls native code: the fast call path of a native caller and callee, whose AST retry (deopt) of
+# the callee's body returns to native code
+int sub nat_locals3() {
+    return locals3();
+}
+
+# an on_exit block with locals in native code (qore_rt_exec_on_block_exit())
+int sub nat_on_exit() {
+    int r = 1;
+    {
+        on_exit {
+            int a = 1;
+            int b = 2;
+            r += a + b;
+        }
+    }
+    return r;
 }
 
 #! calls a function that calls a function directly with the n-th instantiation of a local variable from now on armed
@@ -288,6 +368,14 @@ hash<auto> sub frame_nat_closure2(int n) {
     return frame(\nat_closure2(), n);
 }
 
+hash<auto> sub frame_nat_locals3(int n) {
+    return frame(\nat_locals3(), n);
+}
+
+hash<auto> sub frame_nat_on_exit(int n) {
+    return frame(\nat_on_exit(), n);
+}
+
 #! the sizes of the stacks of the thread in this Program
 hash<auto> sub sizes() {
     return {
@@ -314,7 +402,8 @@ bool sub make_native() {
     dbg_wait_bg_compile_idle();
     bool rv = True;
     foreach code c in ((\locals3(), \sync_locals3(), \params3(), \sync_params3(), \soft3(), \va(), \nat_method2(),
-            \nat_sync_method2(), \nat_static2(), \nat_sync_static2(), \nat_closure2())) {
+            \nat_sync_method2(), \nat_static2(), \nat_sync_static2(), \nat_closure2(), \nat_locals3(),
+            \nat_on_exit())) {
         if (!dbg_jit_recompile_native_code(c)) {
             rv = False;
         }
@@ -328,8 +417,10 @@ bool sub make_native() {
     @param n the instantiation that fails, 0 for none
     @param args the arguments of the function (\a frame False)
     @param frame True if the function is a frame
+    @param deopt True if the bodies of the fast calls of native code are run again by the AST interpreter
+    (dbg_jit_force_deopt()), as when native code is invalidated
 */
-hash<auto> sub drive(string func, int n, *list<auto> args, bool frame) {
+hash<auto> sub drive(string func, int n, *list<auto> args, bool frame, bool deopt) {
     # the native compilations that earlier calls queued are done, so that each call runs on a known tier
     dbg_wait_bg_compile_idle();
     hash<auto> outside = target ? target.callFunction("sizes") : sizes();
@@ -337,6 +428,7 @@ hash<auto> sub drive(string func, int n, *list<auto> args, bool frame) {
     dbg_frame_boundary_leftovers();
     *string err;
     auto rv;
+    dbg_jit_force_deopt(deopt);
     try {
         if (frame) {
             rv = target ? target.callFunction(func, n) : call_function(func, n);
@@ -348,6 +440,7 @@ hash<auto> sub drive(string func, int n, *list<auto> args, bool frame) {
         err = ex.err;
     }
     dbg_fail_local_var_instantiation(0);
+    dbg_jit_force_deopt(False);
     return {
         "rv": rv,
         "err": err,

@@ -1,5 +1,7 @@
 # a module of call-local-alloc-failure.qtest (qore#8470) that qcc compiles: the variables of the foreach loops of its
 # init closure are body locals that the module's load instantiates for the compiled body
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 
