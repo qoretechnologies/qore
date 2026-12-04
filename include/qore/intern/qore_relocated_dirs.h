@@ -36,6 +36,7 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #if defined(DARWIN) || defined(__APPLE__)
@@ -54,12 +55,6 @@ inline bool is_libqore_basename(const char* path) noexcept {
     base = base ? base + 1 : path;
     return !strncmp(base, "libqore.", 8) || !strncmp(base, "libqore.so", 10);
 }
-
-enum class PrefixMatch {
-    Matched,
-    BuildTree,
-    NoMatch,
-};
 
 //! Finds the loaded libqore shared-library path without allocating inside C loader callbacks.
 //! Returns true and writes a NUL-terminated path into out_buf (size out_cap) only when positively
@@ -134,116 +129,178 @@ inline bool find_loaded_libqore_path(const void* sym_addr, char* out_buf, size_t
     return true;
 }
 
-inline bool is_build_tree_dir(const std::string& dir) {
-    std::string cache;
-    cache.reserve(dir.size() + 15);
-    cache = dir;
-    if (cache.empty() || cache.back() != '/') {
-        cache.push_back('/');
+inline size_t strip_trailing_slashes(char* path, size_t len) noexcept {
+    while (len > 1 && path[len - 1] == '/') {
+        --len;
     }
-    cache.append("CMakeCache.txt");
-    return access(cache.c_str(), F_OK) == 0;
+    path[len] = '\0';
+    return len;
 }
 
-inline PrefixMatch strip_rel_libdir(const std::string& lib_file, const std::string& rel_libdir,
-        std::string& out_prefix) {
-    size_t sep = lib_file.rfind('/');
-    if (sep == std::string::npos || sep == 0) {
-        return PrefixMatch::NoMatch;
+inline bool join_path(char* out, size_t cap, const char* prefix, size_t prefix_len,
+        const char* rel, size_t rel_len) noexcept {
+    // prefix is "" for filesystem root "/", or "/a/b" (no trailing slash)
+    if (prefix_len == 1 && prefix[0] == '/') {
+        prefix_len = 0;
     }
-    std::string lib_dir = lib_file.substr(0, sep);
-    while (lib_dir.size() > 1 && lib_dir.back() == '/') {
-        lib_dir.pop_back();
+    if (prefix_len + 1 + rel_len >= cap) {
+        return false;
     }
-    // Check lib_dir itself for a single-config build tree; this decision is final.
-    if (is_build_tree_dir(lib_dir)) {
-        return PrefixMatch::BuildTree;
+    if (prefix_len) {
+        memcpy(out, prefix, prefix_len);
     }
-    std::string suffix;
-    suffix.reserve(1 + rel_libdir.size());
-    suffix.push_back('/');
-    suffix.append(rel_libdir);
-    if (lib_dir.size() < suffix.size()
-            || lib_dir.compare(lib_dir.size() - suffix.size(), suffix.size(), suffix) != 0) {
-        return PrefixMatch::NoMatch;
-    }
-    std::string cand_prefix = lib_dir.substr(0, lib_dir.size() - suffix.size());
-    // Reject if any intermediate directory between lib_dir and cand_prefix (inclusive) holds CMakeCache.txt.
-    std::string cur = lib_dir;
-    while (cur.size() > cand_prefix.size()) {
-        size_t psep = cur.rfind('/');
-        if (psep == std::string::npos) {
-            break;
-        }
-        std::string parent = psep == 0 ? std::string("/") : cur.substr(0, psep);
-        if (is_build_tree_dir(parent)) {
-            return PrefixMatch::BuildTree;
-        }
-        if (psep == 0 || parent.size() <= cand_prefix.size()) {
-            break;
-        }
-        cur = std::move(parent);
-    }
-    out_prefix = std::move(cand_prefix);
-    return PrefixMatch::Matched;
+    out[prefix_len] = '/';
+    memcpy(out + prefix_len + 1, rel, rel_len);
+    out[prefix_len + 1 + rel_len] = '\0';
+    return true;
 }
 
-//! Recovers the relocated install prefix when the loader reports the canonical library directory
-//! behind a directory symlink alias (e.g. <prefix>/lib64 -> lib on Darwin or Linux): walks up
-//! bounded ancestor directories of canon_dir and verifies that realpath(<cand>/<rel_libdir>) == canon_dir.
-//! Any visited directory holding CMakeCache.txt (single- or multi-config build tree) returns BuildTree.
-inline PrefixMatch match_aliased_libdir(const std::string& canon_file, const std::string& rel_libdir,
-        std::string& out_prefix) {
-    size_t sep = canon_file.rfind('/');
-    if (sep == std::string::npos || sep == 0) {
-        return PrefixMatch::NoMatch;
-    }
-    std::string canon_dir = canon_file.substr(0, sep);
-    while (canon_dir.size() > 1 && canon_dir.back() == '/') {
-        canon_dir.pop_back();
-    }
-    if (is_build_tree_dir(canon_dir)) {
-        return PrefixMatch::BuildTree;
-    }
-    std::string cur = canon_dir;
-    for (int depth = 0; depth < 4; ++depth) {
-        size_t parent_sep = cur.rfind('/');
-        if (parent_sep == std::string::npos) {
-            break;
-        }
-        std::string cand_prefix = parent_sep == 0 ? std::string() : cur.substr(0, parent_sep);
-        // Reject if this ancestor directory is a CMake build root (e.g. Ninja Multi-Config build/CMakeCache.txt).
-        if (is_build_tree_dir(cand_prefix.empty() ? std::string("/") : cand_prefix)) {
-            return PrefixMatch::BuildTree;
-        }
-        std::string cand_libdir;
-        cand_libdir.reserve(cand_prefix.size() + 1 + rel_libdir.size());
-        cand_libdir = cand_prefix;
-        cand_libdir.push_back('/');
-        cand_libdir.append(rel_libdir);
+inline bool dir_exists(const char* path) noexcept {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
 
-        char resolved[PATH_MAX];
-        if (realpath(cand_libdir.c_str(), resolved)) {
-            std::string res_dir(resolved);
-            while (res_dir.size() > 1 && res_dir.back() == '/') {
-                res_dir.pop_back();
-            }
-            if (res_dir == canon_dir) {
-                out_prefix = std::move(cand_prefix);
-                return PrefixMatch::Matched;
+//! Returns true if dir or ANY ancestor of dir up to the filesystem root "/" contains CMakeCache.txt.
+//! No arbitrary depth cutoff; uses fixed-size stack buffers, zero heap allocations, noexcept.
+inline bool has_cmake_cache_in_ancestors(const char* dir) noexcept {
+    if (!dir || dir[0] != '/') {
+        return false;
+    }
+    char cur[PATH_MAX];
+    size_t len = strlen(dir);
+    if (len >= sizeof(cur)) {
+        return false;
+    }
+    memcpy(cur, dir, len + 1);
+    len = strip_trailing_slashes(cur, len);
+
+    static constexpr const char kCache[] = "CMakeCache.txt";
+    static constexpr size_t kCacheLen = sizeof(kCache) - 1;
+    char probe[PATH_MAX];
+    while (true) {
+        if (join_path(probe, sizeof(probe), cur, len, kCache, kCacheLen)) {
+            struct stat st;
+            if (stat(probe, &st) == 0) {
+                return true;
             }
         }
-        if (parent_sep == 0) {
+        if (len <= 1) {
             break;
         }
-        cur = std::move(cand_prefix);
+        while (len > 1 && cur[len - 1] != '/') {
+            --len;
+        }
+        if (len > 1) {
+            --len;
+        }
+        cur[len] = '\0';
     }
-    return PrefixMatch::NoMatch;
+    return false;
 }
 
-//! Resolves prefix-relative module directories from a loaded libqore shared library image.
-//! Exception-safe and atomic: prepares all strings before publishing any pointer; on any failure
-//! (including std::bad_alloc), leaves all target pointers unchanged at their configured defaults.
+inline bool extract_dirname(const char* file_path, char* out_dir, size_t cap) noexcept {
+    if (!file_path || file_path[0] != '/') {
+        return false;
+    }
+    const char* sep = strrchr(file_path, '/');
+    if (!sep) {
+        return false;
+    }
+    size_t len = (sep == file_path) ? 1 : static_cast<size_t>(sep - file_path);
+    if (len >= cap) {
+        return false;
+    }
+    memcpy(out_dir, file_path, len);
+    out_dir[len] = '\0';
+    strip_trailing_slashes(out_dir, len);
+    return true;
+}
+
+//! Verifies positive evidence that cand_prefix is a real relocated Qore installation for canon_dir:
+//! 1. Neither cand_prefix nor any ancestor up to "/" contains CMakeCache.txt.
+//! 2. realpath(<cand_prefix>/<rel_libdir>) == canon_dir.
+//! 3. At least one configured prefix-relative module directory exists as a directory under cand_prefix.
+inline bool verify_installed_prefix(
+        const char* cand_prefix,
+        size_t cand_prefix_len,
+        const char* canon_dir,
+        const char* rel_libdir,
+        size_t rel_libdir_len,
+        const char* const rel_mod_dirs[4]) noexcept {
+    const char* check_dir = cand_prefix_len ? cand_prefix : "/";
+    if (has_cmake_cache_in_ancestors(check_dir)) {
+        return false;
+    }
+
+    char cand_libdir[PATH_MAX];
+    if (!join_path(cand_libdir, sizeof(cand_libdir), cand_prefix, cand_prefix_len, rel_libdir, rel_libdir_len)) {
+        return false;
+    }
+    char resolved[PATH_MAX];
+    if (!realpath(cand_libdir, resolved)) {
+        return false;
+    }
+    strip_trailing_slashes(resolved, strlen(resolved));
+    if (strcmp(resolved, canon_dir) != 0) {
+        return false;
+    }
+
+    bool any_rel_mod_dir = false;
+    char mod_path[PATH_MAX];
+    for (int i = 0; i < 4; ++i) {
+        const char* rel = rel_mod_dirs[i];
+        if (!rel || !rel[0] || rel[0] == '/') {
+            continue;
+        }
+        any_rel_mod_dir = true;
+        size_t rlen = strlen(rel);
+        while (rlen > 1 && rel[rlen - 1] == '/') {
+            --rlen;
+        }
+        if (join_path(mod_path, sizeof(mod_path), cand_prefix, cand_prefix_len, rel, rlen)
+                && dir_exists(mod_path)) {
+            return true;
+        }
+    }
+    // If all 4 module dirs were configured absolute outside the prefix, libdir match alone suffices.
+    return !any_rel_mod_dir;
+}
+
+inline bool strip_suffix_candidate(const char* dir, const char* rel_libdir, size_t rel_libdir_len,
+        char* out_prefix, size_t cap, size_t& out_len) noexcept {
+    size_t dlen = strlen(dir);
+    if (dlen < 1 + rel_libdir_len) {
+        return false;
+    }
+    size_t prefix_len = dlen - (1 + rel_libdir_len);
+    if (dir[prefix_len] != '/' || memcmp(dir + prefix_len + 1, rel_libdir, rel_libdir_len) != 0) {
+        return false;
+    }
+    if (prefix_len >= cap) {
+        return false;
+    }
+    if (prefix_len) {
+        memcpy(out_prefix, dir, prefix_len);
+    }
+    out_prefix[prefix_len] = '\0';
+    out_len = prefix_len;
+    return true;
+}
+
+/*
+ * Relocated Unix install directory resolution rule (qore#8434):
+ *
+ * 1. Positively identify a loaded libqore.* shared library image (never a static-embed executable).
+ * 2. Reject relocation if ANY ancestor of the library's canonical directory (or of a candidate
+ *    prefix), walking all the way to the filesystem root "/", contains CMakeCache.txt.
+ * 3. Accept a candidate prefix P only on positive install evidence:
+ *    - realpath(P/<rel_libdir>) == canon_dir (supports both physical libdirs and directory symlinks
+ *      such as <prefix>/lib64 -> lib on Linux and Darwin), AND
+ *    - at least one configured prefix-relative module directory exists as a directory under P.
+ * 4. Keep any directory configured outside CMAKE_INSTALL_PREFIX (absolute) unchanged.
+ * 5. Prepare all std::string storage before atomic noexcept pointer publication; catch all
+ *    exceptions and fail closed to the compiled-in defaults.
+ */
 struct RelocatedInstallDirs {
     std::string module_dir;
     std::string module_ver_dir;
@@ -265,15 +322,17 @@ struct RelocatedInstallDirs {
             const void* sym_addr,
             const char* override_lib_path = nullptr) noexcept {
         try {
-            if (!cfg_rel_libdir || !cfg_rel_libdir[0]) {
+            if (!cfg_rel_libdir || !cfg_rel_libdir[0] || cfg_rel_libdir[0] == '/') {
                 return;
             }
-            std::string rel_libdir(cfg_rel_libdir);
-            while (!rel_libdir.empty() && rel_libdir.back() == '/') {
-                rel_libdir.pop_back();
+            char rel_libdir[PATH_MAX];
+            size_t rel_libdir_len = strlen(cfg_rel_libdir);
+            if (rel_libdir_len >= sizeof(rel_libdir)) {
+                return;
             }
-            // If libdir was configured outside CMAKE_INSTALL_PREFIX (absolute), keep configured paths.
-            if (rel_libdir.empty() || rel_libdir[0] == '/') {
+            memcpy(rel_libdir, cfg_rel_libdir, rel_libdir_len + 1);
+            rel_libdir_len = strip_trailing_slashes(rel_libdir, rel_libdir_len);
+            if (rel_libdir_len == 0) {
                 return;
             }
 
@@ -291,35 +350,87 @@ struct RelocatedInstallDirs {
                 return;
             }
 
-            std::string runtime_prefix;
-            PrefixMatch match = PrefixMatch::NoMatch;
-            char canon[PATH_MAX];
-            if (realpath(raw_cstr, canon)) {
-                std::string canon_str(canon);
-                match = strip_rel_libdir(canon_str, rel_libdir, runtime_prefix);
-                // A recognized build tree is a final rejection: never retry via an alias/symlink spelling.
-                if (match == PrefixMatch::BuildTree) {
-                    return;
-                }
-                // Verify whether an ancestor prefix has a <rel_libdir> directory symlink whose realpath
-                // equals canon_dir (handles Darwin dladdr canonicalization and Linux directory aliases).
-                // A BuildTree result from any ancestor is final and prevents falling back to raw_cstr.
-                if (match == PrefixMatch::NoMatch) {
-                    match = match_aliased_libdir(canon_str, rel_libdir, runtime_prefix);
-                    if (match == PrefixMatch::BuildTree) {
-                        return;
+            // Canonicalize the loaded library path and extract its directory.
+            char canon_file[PATH_MAX];
+            char canon_dir[PATH_MAX];
+            if (!realpath(raw_cstr, canon_file) || !extract_dirname(canon_file, canon_dir, sizeof(canon_dir))) {
+                return;
+            }
+
+            // Unbounded build-tree rejection: if ANY ancestor of canon_dir up to "/" has CMakeCache.txt,
+            // reject immediately and permanently.
+            if (has_cmake_cache_in_ancestors(canon_dir)) {
+                return;
+            }
+
+            const char* rel_mod_dirs[4] = {
+                cfg_rel_module_dir,
+                cfg_rel_module_ver_dir,
+                cfg_rel_user_module_dir,
+                cfg_rel_user_module_ver_dir,
+            };
+
+            char resolved_prefix[PATH_MAX];
+            size_t resolved_prefix_len = 0;
+            bool matched = false;
+
+            // Acceptance path 1: direct suffix match on canon_dir.
+            if (strip_suffix_candidate(canon_dir, rel_libdir, rel_libdir_len,
+                    resolved_prefix, sizeof(resolved_prefix), resolved_prefix_len)
+                    && verify_installed_prefix(resolved_prefix, resolved_prefix_len, canon_dir,
+                        rel_libdir, rel_libdir_len, rel_mod_dirs)) {
+                matched = true;
+            }
+
+            // Acceptance path 2: unbounded ancestor walk from canon_dir up to "/" for directory-symlink
+            // libdirs (e.g. <prefix>/lib64 -> lib) where the loader canonicalized the path.
+            if (!matched) {
+                char cur[PATH_MAX];
+                size_t cur_len = strlen(canon_dir);
+                memcpy(cur, canon_dir, cur_len + 1);
+                while (cur_len > 1) {
+                    while (cur_len > 1 && cur[cur_len - 1] != '/') {
+                        --cur_len;
                     }
+                    size_t cand_len = (cur_len > 1) ? (cur_len - 1) : 0;
+                    cur[cand_len] = '\0';
+                    if (verify_installed_prefix(cur, cand_len, canon_dir,
+                            rel_libdir, rel_libdir_len, rel_mod_dirs)) {
+                        if (cand_len) {
+                            memcpy(resolved_prefix, cur, cand_len);
+                        }
+                        resolved_prefix[cand_len] = '\0';
+                        resolved_prefix_len = cand_len;
+                        matched = true;
+                        break;
+                    }
+                    if (cand_len == 0) {
+                        break;
+                    }
+                    cur_len = cand_len;
                 }
             }
-            // Fall back to the pre-realpath path only for installed directory aliases not resolved above.
-            if (match == PrefixMatch::NoMatch && raw_cstr[0] == '/') {
-                match = strip_rel_libdir(std::string(raw_cstr), rel_libdir, runtime_prefix);
+
+            // Acceptance path 3: suffix match on the loader's pre-realpath directory (for symlinked
+            // prefixes or sibling directory aliases), verified against canon_dir and install layout.
+            if (!matched && raw_cstr[0] == '/') {
+                char raw_dir[PATH_MAX];
+                if (extract_dirname(raw_cstr, raw_dir, sizeof(raw_dir))
+                        && !has_cmake_cache_in_ancestors(raw_dir)
+                        && strip_suffix_candidate(raw_dir, rel_libdir, rel_libdir_len,
+                            resolved_prefix, sizeof(resolved_prefix), resolved_prefix_len)
+                        && verify_installed_prefix(resolved_prefix, resolved_prefix_len, canon_dir,
+                            rel_libdir, rel_libdir_len, rel_mod_dirs)) {
+                    matched = true;
+                }
             }
-            if (match != PrefixMatch::Matched) {
+
+            if (!matched) {
                 return;
             }
 
             // Prepare all candidate strings before mutating any state or publishing any pointers.
+            std::string runtime_prefix(resolved_prefix, resolved_prefix_len);
             auto make_rel = [&](const char* rel, std::string& dst) -> bool {
                 if (rel && rel[0] != '\0' && rel[0] != '/') {
                     dst.reserve(runtime_prefix.size() + 1 + strlen(rel));

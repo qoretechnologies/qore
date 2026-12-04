@@ -412,7 +412,7 @@ int main() {
         # Create a real installed-like library path under self.tmp/reloc/lib/libqore.so.20
         reloc_root = self.tmp / "alloc-reloc"
         reloc_lib = reloc_root / "lib"
-        reloc_lib.mkdir(parents=True)
+        (reloc_lib / "qore-modules").mkdir(parents=True)
         fake_lib = reloc_lib / "libqore.so.20"
         fake_lib.write_text("")
 
@@ -529,16 +529,19 @@ int main(int argc, char** argv) {
         lib_ext = "20.dylib" if sys.platform == "darwin" else "so.20"
         lib_name = f"libqore.{lib_ext}"
 
-        # Layout 1: physical ordinary/lib64/<lib_name>
+        # Layout 1: physical ordinary/lib64/<lib_name> with installed module layout
         ordinary = self.tmp / "ordinary"
-        (ordinary / "lib64").mkdir(parents=True)
-        # Layout 2: symlinked installed/lib64 -> lib, physical library in installed/lib/<lib_name>
+        (ordinary / "lib64" / "qore-modules").mkdir(parents=True)
+        # Layout 2: symlinked installed/lib64 -> lib, physical library in installed/lib/<lib_name> with module layout
         installed = self.tmp / "installed"
-        (installed / "lib").mkdir(parents=True)
+        (installed / "lib" / "qore-modules").mkdir(parents=True)
         (installed / "lib64").symlink_to("lib")
         # Layout 3: unrelated directory with no lib64 symlink (must stay at /configured)
         unrelated = self.tmp / "unrelated"
         (unrelated / "other").mkdir(parents=True)
+        # Layout 4: prefix lacking install layout (bare/lib64/<lib_name> with NO qore-modules directory)
+        bare = self.tmp / "bare"
+        (bare / "lib64").mkdir(parents=True)
 
         dso_src = self.tmp / "alias_dso.cpp"
         dso_src.write_text(r'''
@@ -594,7 +597,8 @@ int main(int argc, char** argv) {
         res = subprocess.run(cmd_r, text=True, capture_output=True, timeout=30)
         self.assertEqual(0, res.returncode, res.stdout + res.stderr)
 
-        for dst_lib in (ordinary / "lib64" / lib_name, installed / "lib" / lib_name, unrelated / "other" / lib_name):
+        for dst_lib in (ordinary / "lib64" / lib_name, installed / "lib" / lib_name, unrelated / "other" / lib_name,
+                        bare / "lib64" / lib_name):
             cmd_d = [cxx, "-std=c++20", "-shared", "-fPIC", f"-I{ROOT / 'include'}", str(dso_src), "-o", str(dst_lib)]
             if sys.platform.startswith("linux"):
                 cmd_d.append("-ldl")
@@ -643,6 +647,29 @@ int main(int argc, char** argv) {
             out_mc = subprocess.check_output([str(runner), str(probe_path)], text=True, timeout=30).splitlines()
             self.assertEqual("/configured", out_mc[4],
                              f"multi-config build tree ({probe_path}) unexpectedly relocated: {out_mc}")
+
+        # 6. Deep build tree (>4 levels below CMakeCache.txt: deep/build/artifacts/native/platform/lib/Debug)
+        # with sibling deep/lib64 -> build/artifacts/native/platform/lib/Debug (qore#8434 fu4)
+        deep = self.tmp / "deep"
+        deep_dir = deep / "build" / "artifacts" / "native" / "platform" / "lib" / "Debug"
+        (deep_dir / "qore-modules").mkdir(parents=True)
+        (deep / "build" / "CMakeCache.txt").write_text("# deep build tree cache\n")
+        (deep / "lib64").symlink_to("build/artifacts/native/platform/lib/Debug")
+        deep_lib = deep_dir / lib_name
+        cmd_deep = [cxx, "-std=c++20", "-shared", "-fPIC", f"-I{ROOT / 'include'}", str(dso_src), "-o", str(deep_lib)]
+        if sys.platform.startswith("linux"):
+            cmd_deep.append("-ldl")
+        res = subprocess.run(cmd_deep, text=True, capture_output=True, timeout=30)
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        for probe_path in (deep_lib, deep / "lib64" / lib_name):
+            out_deep = subprocess.check_output([str(runner), str(probe_path)], text=True, timeout=30).splitlines()
+            self.assertEqual("/configured", out_deep[4],
+                             f"deep build tree ({probe_path}) unexpectedly relocated: {out_deep}")
+
+        # 7. Prefix lacking the installed module layout (bare/lib64/<lib_name> with no qore-modules dir) -> keeps /configured
+        out_bare = subprocess.check_output([str(runner), str(bare / "lib64" / lib_name)], text=True, timeout=30).splitlines()
+        self.assertEqual("/configured", out_bare[4],
+                         f"prefix lacking install module layout unexpectedly relocated: {out_bare}")
 
 
 if __name__ == "__main__":
