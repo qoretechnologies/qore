@@ -32,6 +32,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreRuntimeDiagnostic.h"
@@ -70,11 +71,13 @@
 // previously-used address.
 static std::atomic<uint64_t> object_id_seq{0};
 
-static const std::string qore_trace_object_refs_filter = [] {
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> qore_trace_object_refs_filter_storage([] {
     QoreEnvironmentValue env_holder("QORE_TRACE_OBJECT_REFS");
     const char* env = env_holder.c_str();
     return env ? std::string(env) : std::string();
-}();
+}());
+static const std::string& qore_trace_object_refs_filter = qore_trace_object_refs_filter_storage.value;
 
 static const bool qore_trace_object_refs_enabled = !qore_trace_object_refs_filter.empty();
 

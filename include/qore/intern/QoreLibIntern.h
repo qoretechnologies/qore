@@ -3173,7 +3173,7 @@ DLLLOCAL std::string q_mask_url_password(const char* url);
 // masks the password in the whole string, including any part after a NUL character
 DLLLOCAL std::string q_mask_url_password(const std::string& url);
 
-DLLLOCAL extern QoreString YamlNullString;
+DLLLOCAL extern QoreString& YamlNullString;
 
 DLLLOCAL extern bool q_disable_gc;
 

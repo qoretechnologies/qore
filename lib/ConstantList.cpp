@@ -150,7 +150,9 @@ struct alignas(64) ConstantValueLock {
     them by address.
 */
 constexpr size_t ConstantValueLockCount = 64;
-ConstantValueLock constant_value_locks[ConstantValueLockCount];
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ConstantValueLock[ConstantValueLockCount]> constant_value_locks_storage;
+ConstantValueLock (&constant_value_locks)[ConstantValueLockCount] = constant_value_locks_storage.value;
 
 //! the fork handler of the constant value locks, which are leaf locks never held together (see QoreForkHandlers.h)
 class ConstantValueLocksForkHandler : public QoreForkHandler {
