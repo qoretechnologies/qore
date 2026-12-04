@@ -46890,6 +46890,45 @@ static QoreValue f_dbg_local_var_instantiation_failures(const QoreListNode* para
     return h.release();
 }
 
+//! Returns the variables that frames left on the stacks of the current thread above their frame boundary since the
+//! last call, which popping the boundary removed, and resets the counts (qore#8470)
+/** A frame uninstantiates the variables that it instantiated: an entry left there comes from an instantiation or a
+    release that was not unwound
+
+    @return a hash: \c local: the variables left on the local variable stack, \c closure: the variables left on the
+    closure variable stack
+*/
+static QoreValue f_dbg_frame_boundary_leftovers(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 local, closure;
+    qore_dbg_take_frame_boundary_leftovers(local, closure);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("local", local, xsink);
+    h->setKeyValue("closure", closure, xsink);
+    return h.release();
+}
+
+//! Returns the recursion count of the gate of a synchronized user function or closure: 0 if no thread holds it
+//! (qore#8470)
+/** @param code a call reference to a user function or closure with one variant
+
+    @return the count, 0 if no thread holds the gate, -1 if the variant is not synchronized
+
+    @throw DBG-ARGUMENT-ERROR the call reference does not refer to a user function or closure with one variant
+*/
+static QoreValue f_dbg_synchronized_gate_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    const QoreFunction* qf = code->getFunction();
+    const AbstractQoreFunctionVariant* variant = qf && qf->numVariants() == 1 ? qf->first() : nullptr;
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    if (!uvb) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_synchronized_gate_count() requires a call reference to a "
+            "user function or closure with one variant");
+        return QoreValue();
+    }
+    return (int64)uvb->dbgGateCount();
+}
+
 //! Returns the number of bytes that the character offset functions of UTF-8 strings have walked or scanned in the
 //! current thread
 /** Tests that a character offset in the ASCII text at the start of a UTF-8 string is O(1) (issue #6138)
@@ -47967,6 +48006,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_local_var_instantiation_failures", f_dbg_local_var_instantiation_failures,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_frame_boundary_leftovers", f_dbg_frame_boundary_leftovers, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_synchronized_gate_count", f_dbg_synchronized_gate_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_trusted_build_from_flag_only_program", f_dbg_trusted_build_from_flag_only_program,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, codeTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_make_program_flag_only", f_dbg_make_program_flag_only, QCF_NO_FLAGS,

@@ -13315,27 +13315,26 @@ static void runAOTModuleDelClosure(const std::string& mod_name, const std::strin
                 parse_ctx_helper = std::make_unique<QoreParseClassHelper>(nullptr, mod_ns);
             }
             // the compiled body expects its body locals to be instantiated, as a function called by evalTiered
-            // expects them; instantiate them around the call as for the init closure
+            // expects them, except the closure-bound ones, which it instantiates and releases itself
+            // (qore_rt_pop_closure_var_aot()); instantiate them around the call as for the init closure, all or none:
+            // if one cannot be instantiated, MEMORY-ALLOCATION-ERROR is raised and the closure does not run
+            // (qore#8470)
             const auto& body_locals = ctx->runtime_body_locals;
-            int instantiated = 0;
-            for (LocalVar* lv : body_locals) {
-                if (lv) {
-                    lv->instantiate(QoreParseOptions());
-                    ++instantiated;
+            if (qore_instantiate_local_list<QoreLocalListSkip::NullOrClosureUse>(body_locals, QoreParseOptions(),
+                    &xsink)) {
+                try {
+                    qore_aot_call_body(fn_ptr, ctx, &xsink);
+                } catch (const QoreJITException&) {
+                    // xsink is already populated at the raise site
+                } catch (const std::bad_alloc&) {
+                    // native frames were left without their cleanup: the process ends (qore#7466)
+                    qore_native_allocation_failure();
                 }
-            }
-            try {
-                qore_aot_call_body(fn_ptr, ctx, &xsink);
-            } catch (const QoreJITException&) {
-                // xsink is already populated at the raise site
-            } catch (const std::bad_alloc&) {
-                // native frames were left without their cleanup: the process ends (qore#7466)
-                qore_native_allocation_failure();
-            }
-            for (int k = instantiated - 1; k >= 0; --k) {
-                LocalVar* lv = body_locals[k];
-                if (lv) {
-                    lv->uninstantiate(&xsink);
+                for (size_t k = body_locals.size(); k; --k) {
+                    LocalVar* lv = body_locals[k - 1];
+                    if (lv && !lv->closureUse()) {
+                        lv->uninstantiate(&xsink);
+                    }
                 }
             }
         }
@@ -14966,40 +14965,40 @@ static int executeInitFunctions(
                 // pre-instantiated on the thread's lvstack (mimicking evalTiered's
                 // contract with regular functions). Manually instantiate each
                 // body local before the call and uninstantiate after.
+                // The closure-bound ones are not instantiated: the compiled body instantiates and releases them
+                // itself (qore_rt_pop_closure_var_aot()), as for a function that evalTiered calls.  All or none: if
+                // one cannot be instantiated, MEMORY-ALLOCATION-ERROR is raised and the closure does not run
+                // (qore#8470).
                 const auto& body_locals = info->ctx->runtime_body_locals;
-                int instantiated = 0;
-                for (LocalVar* lv : body_locals) {
-                    if (lv) {
-                        lv->instantiate(QoreParseOptions());
-                        ++instantiated;
-                    }
-                }
                 // C++ EH prototype: AOT init functions go through the same EH path
                 // as regular AOT functions when QORE_AOT_EH=1, so they may throw
                 // QoreJITException out of the function body. Catch here at the
                 // C++<->AOT boundary; xsink is already populated at the raise site.
                 // raw_result stays 0 (NOTHING bits) which is what the check-based
                 // path would have written too.
-                {
-                    // the loading Program does not run the init closure on its own behalf: it runs with the
-                    // module's options, not with the restrictions of the code that loads the module
-                    QoreModuleLifecycleBarrierHelper lifecycle_barrier;
-                    QoreProgram* init_pgm = getProgram();
-                    LoadTimeParseOptionsHelper lifecycle_po(init_pgm ? init_pgm->getParseOptions()
-                        : runtime_get_parse_options());
-                    try {
-                        raw_result = qore_aot_call_body(info->fn_ptr, info->ctx, &xsink);
-                    } catch (const QoreJITException&) {
-                        raw_result = 0;
-                    } catch (const std::bad_alloc&) {
-                        // native frames were left without their cleanup: the process ends (qore#7466)
-                        qore_native_allocation_failure();
+                if (qore_instantiate_local_list<QoreLocalListSkip::NullOrClosureUse>(body_locals,
+                        QoreParseOptions(), &xsink)) {
+                    {
+                        // the loading Program does not run the init closure on its own behalf: it runs with the
+                        // module's options, not with the restrictions of the code that loads the module
+                        QoreModuleLifecycleBarrierHelper lifecycle_barrier;
+                        QoreProgram* init_pgm = getProgram();
+                        LoadTimeParseOptionsHelper lifecycle_po(init_pgm ? init_pgm->getParseOptions()
+                            : runtime_get_parse_options());
+                        try {
+                            raw_result = qore_aot_call_body(info->fn_ptr, info->ctx, &xsink);
+                        } catch (const QoreJITException&) {
+                            raw_result = 0;
+                        } catch (const std::bad_alloc&) {
+                            // native frames were left without their cleanup: the process ends (qore#7466)
+                            qore_native_allocation_failure();
+                        }
                     }
-                }
-                for (int k = instantiated - 1; k >= 0; --k) {
-                    LocalVar* lv = body_locals[k];
-                    if (lv) {
-                        lv->uninstantiate(&xsink);
+                    for (size_t k = body_locals.size(); k; --k) {
+                        LocalVar* lv = body_locals[k - 1];
+                        if (lv && !lv->closureUse()) {
+                            lv->uninstantiate(&xsink);
+                        }
                     }
                 }
             } else {

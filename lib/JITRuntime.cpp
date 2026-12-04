@@ -16009,15 +16009,15 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
         ? uvb->getBodyLocals() : (has_ir ? qore_rt_ast_visible_body_locals(uvb) : empty_body_locals);
     // the Program's own options: a call takes them at run time, not the scoped options of a parse (#6207)
     QoreParseOptions po = uvb->getParseOptions(qore_program_private::getParseOptions(*runtime_pgm));
-    if (!skip_body_locals) {
-        for (LocalVar* lv : body_locals) {
-            // Closure-use vars must not be pre-instantiated here: doing so creates
-            // empty CVVs in the current frame and shadows captured closure variables.
-            if (lv->closureUse()) {
-                continue;
-            }
-            lv->instantiate(po);
+    // Closure-use vars must not be pre-instantiated here: doing so creates empty CVVs in the current frame and shadows
+    // captured closure variables.  All or none: if one cannot be instantiated, MEMORY-ALLOCATION-ERROR is raised and
+    // the body does not run; the parameters that the call bound are released, as without the call (qore#8470)
+    if (!skip_body_locals
+            && !qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(body_locals, po, xsink)) {
+        if constexpr (IN_FRAME_RELEASE) {
+            release_in_frame(release_ctx);
         }
+        return;
     }
 
     // Push stack location for this JIT execution frame so it appears in
@@ -16087,13 +16087,11 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     if (!*xsink && (qore_jit_deopt_requested() || fn_invalidated)) {
         bool deopt = qore_jit_take_guard_deopt() || fn_invalidated;
         if (deopt) {
-            // Ensure body locals are on thread stack for AST execution
-            if (skip_body_locals) {
-                for (LocalVar* lv : body_locals) {
-                    lv->instantiate(po);
-                }
-            }
-            StatementBlock* stmts = uvb->getStatementBlock();
+            // Ensure body locals are on thread stack for AST execution; all or none: if one cannot be instantiated,
+            // MEMORY-ALLOCATION-ERROR is raised and the body does not run (qore#8470)
+            bool deopt_locals = skip_body_locals
+                && qore_instantiate_local_list<QoreLocalListSkip::None>(body_locals, po, xsink);
+            StatementBlock* stmts = (!skip_body_locals || deopt_locals) ? uvb->getStatementBlock() : nullptr;
             if (stmts) {
                 // Set TLS returnTypeInfo to the callee's declared return type so that
                 // ReturnStatement::execImpl() performs the correct type check.
@@ -16108,7 +16106,7 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
                     : stmts->exec(xsink);
                 saveReturnTypeInfo(old_rti);
             }
-            if (skip_body_locals) {
+            if (deopt_locals) {
                 for (int i = (int)body_locals.size() - 1; i >= 0; --i) {
                     body_locals[i]->uninstantiate(xsink);
                 }
@@ -16554,17 +16552,81 @@ static inline __attribute__((always_inline)) const QoreFunction* qore_rt_method_
     return method ? qore_method_private::get(*method)->getFunction() : nullptr;
 }
 
+//! Uninstantiates the first \a count parameters of a fast call, last first, after MEMORY-ALLOCATION-ERROR for the
+//! parameter that could not be instantiated (qore#8470)
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_rt_unwind_fast_call_params(const UserSignature* sig,
+        unsigned count, ExceptionSink* xsink) {
+    qore_raise_allocation_failure(xsink, "the binding of a parameter");
+    for (unsigned i = count; i; --i) {
+        sig->lv[i - 1]->uninstantiate(xsink);
+    }
+}
+
+//! Instantiates parameter \a i of a fast call with \a val, which it takes, all or none with the parameters before it
+/** If the parameter cannot be instantiated (std::bad_alloc), it has released the value and is not on the stack
+    (LocalVar::instantiate()): the parameters before it are uninstantiated, last first, and MEMORY-ALLOCATION-ERROR is
+    raised, as for any other error of the binding (qore#8470)
+
+    @return 0 if the parameter was instantiated, -1 if not
+*/
+static QORE_INTERN_ALWAYS_INLINE int qore_rt_instantiate_fast_call_param(const UserSignature* sig, unsigned i,
+        QoreValue val, const QoreTypeInfo* type_info, ExceptionSink* xsink) {
+    try {
+        sig->lv[i]->instantiate(val, type_info);
+    } catch (const std::bad_alloc&) {
+        qore_rt_unwind_fast_call_params(sig, i, xsink);
+        return -1;
+    }
+    return 0;
+}
+
+//! Uninstantiates what a fast call bound before its argv variable, which could not be instantiated, after
+//! MEMORY-ALLOCATION-ERROR (qore#8470)
+/** @param num_params the parameters bound on the runtime stack (0 for the direct parameters of an IR callee)
+    @param selfid the call's self, if it instantiated it
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_rt_unwind_fast_call_argv(const UserSignature* sig,
+        unsigned num_params, const LocalVar* selfid, ExceptionSink* xsink) {
+    qore_rt_unwind_fast_call_params(sig, num_params, xsink);
+    if (selfid) {
+        selfid->uninstantiateSelf();
+    }
+}
+
+//! Instantiates the argv variable of a fast call with \a argv, a reference that it takes, all or none with what the
+//! call bound before it
+/** If it cannot be instantiated (std::bad_alloc), it has released the list and is not on the stack
+    (LocalVar::instantiate()): the \a num_params parameters bound before it are uninstantiated, last first, then
+    \a selfid, if not null, and MEMORY-ALLOCATION-ERROR is raised, as for an error of the binding (qore#8470)
+
+    @return 0 if argv was instantiated, -1 if not
+*/
+static QORE_INTERN_ALWAYS_INLINE int qore_rt_instantiate_fast_call_argv(const UserSignature* sig, QoreListNode* argv,
+        unsigned num_params, const LocalVar* selfid, ExceptionSink* xsink) {
+    try {
+        sig->argvid->instantiate(argv);
+    } catch (const std::bad_alloc&) {
+        qore_rt_unwind_fast_call_argv(sig, num_params, selfid, xsink);
+        return -1;
+    }
+    return 0;
+}
+
 // A single already-bound argument can move directly from its caller cleanup into the
 // parameter. Calls that require evaluation, conversion or overload retry use the usual binder.
-static bool takeExactMethodParam(const UserSignature* sig, unsigned num_params, int nargs,
-        const uint64_t* args, uint64_t** arg_cleanups, const QoreTypeInfo* receiver_type_info) {
+/** @return 1 if the parameter took the argument, 0 if the argument needs the usual binder, -1 if the parameter took
+    the argument and could not be instantiated, with MEMORY-ALLOCATION-ERROR raised: it has released the argument
+    (qore#8470)
+*/
+static int takeExactMethodParam(const UserSignature* sig, unsigned num_params, int nargs,
+        const uint64_t* args, uint64_t** arg_cleanups, const QoreTypeInfo* receiver_type_info, ExceptionSink* xsink) {
     if (num_params != 1 || nargs != 1 || !arg_cleanups || !arg_cleanups[0]
             || !args[0] || *arg_cleanups[0] != args[0]) {
-        return false;
+        return 0;
     }
     QoreValue val = fromBits(args[0]);
     if (val.needsEval() || sig->lv[0]->isNoNarrowContainer()) {
-        return false;
+        return 0;
     }
     const QoreTypeInfo* type = sig->getParamTypeInfo(0);
     if (receiver_type_info) {
@@ -16575,14 +16637,13 @@ static bool takeExactMethodParam(const UserSignature* sig, unsigned num_params, 
         // a weak reference, which it takes as no value (qore#7760)
         if (!(type == autoListTypeInfo && val.getType() == NT_LIST && !QoreTypeInfo::isDeadValue(val))
                 && !type->acceptsRuntimeValueWithoutFilter(val)) {
-            return false;
+            return 0;
         }
     } else if (QoreTypeInfo::mayRequireFilter(type, val)) {
-        return false;
+        return 0;
     }
     *arg_cleanups[0] = 0;
-    sig->lv[0]->instantiate(val, type);
-    return true;
+    return qore_rt_instantiate_fast_call_param(sig, 0, val, type, xsink) ? -1 : 1;
 }
 
 //! Instantiate parameter locals from NaN-boxed args with default argument evaluation
@@ -16677,7 +16738,9 @@ static int instantiateFastCallParams(const UserSignature* sig, unsigned num_para
             }
 
             // Filtering used the callee receiver before its runtime context is installed.
-            sig->lv[i]->instantiate(val, paramTypeInfo);
+            if (qore_rt_instantiate_fast_call_param(sig, i, val, paramTypeInfo, xsink)) {
+                return -1;
+            }
         } else if (i < defaultArgList.size() && defaultArgList[i]) {
             // never reached: the fast call paths take only variants with no default values
             // (UserVariantBase::isStaticallyFastCallEligible()) and closures given a value for every parameter
@@ -16716,7 +16779,9 @@ static int instantiateFastCallParams(const UserSignature* sig, unsigned num_para
             }
 
             // Filtering used the callee receiver before its runtime context is installed.
-            sig->lv[i]->instantiate(val, paramTypeInfo);
+            if (qore_rt_instantiate_fast_call_param(sig, i, val, paramTypeInfo, xsink)) {
+                return -1;
+            }
         }
     }
     return 0;
@@ -16923,8 +16988,11 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
     }
 
     // Instantiate argv variable (if the function has an argv parameter)
-    if (sig->argvid) {
-        sig->argvid->instantiate(argv ? argv->refSelf() : nullptr);
+    // all or none with the parameters and self bound before it (qore#8470)
+    if (sig->argvid && qore_rt_instantiate_fast_call_argv(sig, argv ? argv->listRefSelf() : nullptr,
+            use_direct_params ? 0 : num_params, nullptr, xsink)) {
+        clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+        return toBits(QoreValue());
     }
 
     // the value of the call
@@ -17196,7 +17264,15 @@ static int qore_rt_bind_fast_entry_ref_params_impl(const UserVariantBase* uvb, c
             unbind_before(i);
             return -1;
         }
-        sig->lv[i]->instantiate(val, param_type_info);
+        // all or none: a parameter that cannot be instantiated has released the value and is not on the stack
+        // (LocalVar::instantiate()); the parameters before it and the frame boundary are released (qore#8470)
+        try {
+            sig->lv[i]->instantiate(val, param_type_info);
+        } catch (const std::bad_alloc&) {
+            qore_raise_allocation_failure(xsink, "the binding of a parameter");
+            unbind_before(i);
+            return -1;
+        }
     }
     return 1;
 }
@@ -18661,8 +18737,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
     }
 
     // Instantiate argv variable
-    if (sig->argvid) {
-        sig->argvid->instantiate(argv ? argv->refSelf() : nullptr);
+    // all or none with the parameters and self bound before it (qore#8470)
+    if (sig->argvid && qore_rt_instantiate_fast_call_argv(sig, argv ? argv->listRefSelf() : nullptr,
+            use_direct_params ? 0 : num_params, selfid_instantiated ? selfid : nullptr, xsink)) {
+        return toBits(QoreValue());
     }
     if (!use_direct_params && clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
         if (sig->argvid) {
@@ -18984,8 +19062,11 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_with_target_t(uint64
     }
 
     // Instantiate argv variable (if the function has an argv parameter)
-    if (sig->argvid) {
-        sig->argvid->instantiate(argv ? argv->refSelf() : nullptr);
+    // all or none with the parameters and self bound before it (qore#8470)
+    if (sig->argvid && qore_rt_instantiate_fast_call_argv(sig, argv ? argv->listRefSelf() : nullptr,
+            num_params, nullptr, xsink)) {
+        clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+        return toBits(QoreValue());
     }
 
     // the value of the call
@@ -19248,8 +19329,11 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_self_recursive_t(const Ab
             argv_priv->pushIntern(val);
         }
     }
-    if (sig->argvid) {
-        sig->argvid->instantiate(argv ? argv->refSelf() : nullptr);
+    // all or none with the parameters and self bound before it (qore#8470)
+    if (sig->argvid && qore_rt_instantiate_fast_call_argv(sig, argv ? argv->listRefSelf() : nullptr,
+            num_params, nullptr, xsink)) {
+        clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+        return toBits(QoreValue());
     }
 
     // the value of the call
@@ -19660,8 +19744,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_method_fast_impl_t(const 
     }
 
     // Instantiate argv variable (if the function has an argv parameter)
-    if (sig->argvid) {
-        sig->argvid->instantiate(argv ? argv->refSelf() : nullptr);
+    // all or none with the parameters and self bound before it (qore#8470)
+    if (sig->argvid && qore_rt_instantiate_fast_call_argv(sig, argv ? argv->listRefSelf() : nullptr,
+            use_direct_params ? 0 : num_params, selfid_instantiated ? selfid : nullptr, xsink)) {
+        return toBits(QoreValue());
     }
 
     // the value of the call
@@ -20262,23 +20348,23 @@ static inline __attribute__((always_inline)) int8_t qore_rt_exec_on_block_exit_i
                 } else {
                     assert(jit_obe_handlers[i].compiled_fn);
                     const QoreIRFunction* hf = jit_obe_handlers[i].handler_func;
-                    if (hf) {
-                        const QoreParseOptions& po = runtime_get_parse_options();
-                        for (LocalVar* lv : hf->all_body_locals) {
-                            lv->instantiate(po);
+                    // all or none: if a local of the handler cannot be instantiated, MEMORY-ALLOCATION-ERROR is the
+                    // handler's exception, and the handler does not run (qore#8470)
+                    bool hf_locals = hf && qore_instantiate_local_list<QoreLocalListSkip::None>(hf->all_body_locals,
+                        runtime_get_parse_options(), &obe_xsink);
+                    if (!hf || hf_locals) {
+                        uint64_t rv_bits = 0;
+                        try {
+                            rv_bits = jit_obe_handlers[i].compiled_fn(&obe_xsink);
+                        } catch (const QoreJITException&) {
+                            rv_bits = 0;
+                        } catch (const std::bad_alloc&) {
+                            // native frames were left without their cleanup: the process ends (qore#7466)
+                            qore_native_allocation_failure();
                         }
+                        fromBits(rv_bits).discard(&obe_xsink);
                     }
-                    uint64_t rv_bits = 0;
-                    try {
-                        rv_bits = jit_obe_handlers[i].compiled_fn(&obe_xsink);
-                    } catch (const QoreJITException&) {
-                        rv_bits = 0;
-                    } catch (const std::bad_alloc&) {
-                        // native frames were left without their cleanup: the process ends (qore#7466)
-                        qore_native_allocation_failure();
-                    }
-                    fromBits(rv_bits).discard(&obe_xsink);
-                    if (hf) {
+                    if (hf_locals) {
                         for (int j = (int)hf->all_body_locals.size() - 1; j >= 0; --j) {
                             hf->all_body_locals[j]->uninstantiate(&obe_xsink);
                         }
@@ -24979,8 +25065,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_direct_aot_impl_t(QoreAOT
                 argv_priv->pushIntern(val);
             }
         }
-        if (sig->argvid) {
-            sig->argvid->instantiate(argv ? argv->refSelf() : nullptr);
+        // all or none with the parameters and self bound before it (qore#8470)
+        if (sig->argvid && qore_rt_instantiate_fast_call_argv(sig, argv ? argv->listRefSelf() : nullptr,
+                num_params, nullptr, xsink)) {
+            return toBits(QoreValue());
         }
         if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
             if (sig->argvid) {
@@ -25834,8 +25922,10 @@ static uint64_t qore_rt_call_self_recursive_aot_impl(AotFunctionPtr self_fn,
             argv_priv->pushIntern(val);
         }
     }
-    if (sig->argvid) {
-        sig->argvid->instantiate(argv ? argv->refSelf() : nullptr);
+    // all or none with the parameters and self bound before it (qore#8470)
+    if (sig->argvid && qore_rt_instantiate_fast_call_argv(sig, argv ? argv->listRefSelf() : nullptr,
+            num_params, nullptr, xsink)) {
+        return toBits(QoreValue());
     }
     if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
         if (sig->argvid) {
@@ -25851,19 +25941,15 @@ static uint64_t qore_rt_call_self_recursive_aot_impl(AotFunctionPtr self_fn,
     const std::vector<LocalVar*>& body_locals = ctx->runtime_body_locals;
     // the Program's own options: a call takes them at run time, not the scoped options of a parse (#6207)
     QoreParseOptions po = uvb->getParseOptions(qore_program_private::getParseOptions(*uvb->pgm));
-    if (!skip_body_locals) {
-        for (LocalVar* lv : body_locals) {
-            if (lv->closureUse()) {
-                continue;
-            }
-            lv->instantiate(po);
-        }
-    }
+    // all or none: if one cannot be instantiated, MEMORY-ALLOCATION-ERROR is raised and the body does not run
+    // (qore#8470)
+    const bool body_locals_ok = skip_body_locals
+        || qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(body_locals, po, xsink);
 
     // Call AOT function directly — no deopt — with the call stack frame of the call, located at the caller's
     // runtime location, as the frames that the other call helpers push
-    uint64_t result_bits;
-    {
+    uint64_t result_bits = 0;
+    if (body_locals_ok) {
         QoreNativeCallStackLocation frame(get_thread_data_for_native_calls(), uvb->getCallName(),
             uvb->getStatementBlock());
         ArgvContextHelper argv_helper(argv.release(), xsink);
@@ -25876,7 +25962,7 @@ static uint64_t qore_rt_call_self_recursive_aot_impl(AotFunctionPtr self_fn,
     }
 
     // Uninstantiate body locals
-    if (!skip_body_locals) {
+    if (!skip_body_locals && body_locals_ok) {
         for (int i = (int)body_locals.size() - 1; i >= 0; --i) {
             if (body_locals[i]->closureUse()) {
                 continue;
@@ -27189,8 +27275,12 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
 
     if (!use_direct_params) {
         // Standard path: push params to TLS
-        int bind_rc = CONSUME && takeExactMethodParam(sig, num_params, nargs, args, arg_cleanups, receiver_type_info)
-            ? 0 : instantiateFastCallParams(sig, num_params, nargs, args, xsink, receiver_type_info);
+        // a parameter that took the argument and could not be instantiated fails the call (qore#8470)
+        int take_rc = CONSUME
+            ? takeExactMethodParam(sig, num_params, nargs, args, arg_cleanups, receiver_type_info, xsink) : 0;
+        int bind_rc = take_rc
+            ? (take_rc > 0 ? 0 : -1)
+            : instantiateFastCallParams(sig, num_params, nargs, args, xsink, receiver_type_info);
         if (bind_rc < 0) {
             if (selfid_instantiated) {
                 selfid->uninstantiateSelf();
@@ -27222,8 +27312,11 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     }
 
     // Instantiate argv variable
-    if (sig->argvid) {
-        sig->argvid->instantiate(argv ? argv->refSelf() : nullptr);
+    // all or none with the parameters and self bound before it (qore#8470)
+    if (sig->argvid && qore_rt_instantiate_fast_call_argv(sig, argv ? argv->listRefSelf() : nullptr,
+            use_direct_params ? 0 : num_params, selfid_instantiated ? selfid : nullptr, xsink)) {
+        result = toBits(QoreValue());
+        return true;
     }
 
     // the value of the call
@@ -29254,8 +29347,12 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_static_method_direct_impl
     ThreadFrameBoundaryHelper tfbh(true);
 
     // Instantiate parameter locals directly from NaN-boxed args
-    int bind_rc = CONSUME && takeExactMethodParam(sig, num_params, nargs, args, arg_cleanups, receiver_type_info)
-            ? 0 : instantiateFastCallParams(sig, num_params, nargs, args, xsink, receiver_type_info);
+    // a parameter that took the argument and could not be instantiated fails the call (qore#8470)
+    int take_rc = CONSUME
+        ? takeExactMethodParam(sig, num_params, nargs, args, arg_cleanups, receiver_type_info, xsink) : 0;
+    int bind_rc = take_rc
+        ? (take_rc > 0 ? 0 : -1)
+        : instantiateFastCallParams(sig, num_params, nargs, args, xsink, receiver_type_info);
     if (bind_rc < 0) {
         // one exit, as without the mismatch case, so that the fast path keeps its code
         return bind_rc == QORE_FAST_CALL_PARAM_MISMATCH
@@ -29281,8 +29378,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_static_method_direct_impl
     }
 
     // Instantiate argv variable (if the function has an argv parameter)
-    if (sig->argvid) {
-        sig->argvid->instantiate(argv ? argv->refSelf() : nullptr);
+    // all or none with the parameters and self bound before it (qore#8470)
+    if (sig->argvid && qore_rt_instantiate_fast_call_argv(sig, argv ? argv->listRefSelf() : nullptr,
+            num_params, nullptr, xsink)) {
+        return toBits(QoreValue());
     }
     if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
         if (sig->argvid) {

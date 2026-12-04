@@ -240,7 +240,7 @@ private:
         assert(l->size());
         xsink = xs;
         for (count = 0; count < l->size(); ++count) {
-            l->lv[count]->instantiate(parse_options);
+            l->lv[count]->instantiateBlockLocal();
         }
     }
 

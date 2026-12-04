@@ -3777,6 +3777,21 @@ void qore_dbg_fail_local_var_instantiation(int64 n) {
     dbg_local_var_failure_armed_by_test = true;
 }
 
+//! the variables that frames left on the local variable stack of this thread above their boundary (qore#8470)
+static thread_local int64 dbg_local_frame_boundary_leftovers = 0;
+//! the variables that frames left on the closure variable stack of this thread above their boundary (qore#8470)
+static thread_local int64 dbg_closure_frame_boundary_leftovers = 0;
+
+void qore_dbg_note_frame_boundary_leftover(bool closure) {
+    ++(closure ? dbg_closure_frame_boundary_leftovers : dbg_local_frame_boundary_leftovers);
+}
+
+void qore_dbg_take_frame_boundary_leftovers(int64& local, int64& closure) {
+    local = dbg_local_frame_boundary_leftovers;
+    closure = dbg_closure_frame_boundary_leftovers;
+    dbg_local_frame_boundary_leftovers = dbg_closure_frame_boundary_leftovers = 0;
+}
+
 void qore_dbg_take_local_var_instantiation_failures(int64& local, int64& closure) {
     local = dbg_local_var_instantiation_failures;
     closure = dbg_closure_var_instantiation_failures;
@@ -5215,6 +5230,28 @@ LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
     // Set declaration order for proper cleanup ordering (issue #5168)
     var->setDeclOrder(tlpd->getNextVarOrder());
     return var;
+}
+
+void qore_unwind_local_list_instantiation(const std::vector<LocalVar*>& locals, size_t count, QoreLocalListSkip skip,
+        ExceptionSink* xsink) {
+    assert(count <= locals.size());
+    // raised first, as by the unwinders of parameters, which can release values whose destructors raise exceptions
+    if (xsink) {
+        qore_raise_allocation_failure(xsink, "the instantiation of local variables");
+    }
+    // the local that failed (locals[count]) is not on the stack (LocalVar::instantiate()); they were instantiated with
+    // no value, so their release runs no code
+    for (size_t i = count; i; --i) {
+        LocalVar* lv = locals[i - 1];
+        if ((skip == QoreLocalListSkip::ClosureUse && lv->closureUse())
+                || (skip == QoreLocalListSkip::NullOrClosureUse && (!lv || lv->closureUse()))) {
+            continue;
+        }
+        lv->uninstantiate(xsink);
+    }
+    if (!xsink) {
+        throw;
+    }
 }
 
 ThreadLocalVariableData::Block* ThreadLocalVariableData::nextBlockOrNull() noexcept {

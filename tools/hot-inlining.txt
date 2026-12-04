@@ -89,3 +89,6 @@ VarRefNode::evalRaw LocalVar::tryEval
 # the ast rows)
 StatementBlock::execImpl LVListInstantiator::LVListInstantiator
 StatementBlock::execImpl LVListInstantiator::~LVListInstantiator
+# the instantiation of a block's locals (LocalVar::instantiateBlockLocal()), which GCC stopped inlining
+# LocalVarValue::set() into when the unit grew (qore#8470)
+StatementBlock::execImpl LocalVarValue::setInline

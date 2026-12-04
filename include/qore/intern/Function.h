@@ -2256,6 +2256,10 @@ public:
         return (bool)gate;
     }
 
+    //! Returns the recursion count of the gate of a synchronized variant (0 if no thread holds it), or -1 if the
+    //! variant is not synchronized; for tests only (dbg_synchronized_gate_count(), qore#8470)
+    DLLLOCAL int dbgGateCount() const;
+
     DLLLOCAL void setInit() {
         init = true;
     }

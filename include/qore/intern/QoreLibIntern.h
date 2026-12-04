@@ -2747,6 +2747,13 @@ enum qore_dbg_stack_block_failure_site {
 
 //! counts a frame boundary whose push failed in the current thread (debug builds only; qore#8106)
 DLLLOCAL void qore_dbg_note_stack_block_failure(qore_dbg_stack_block_failure_site site);
+
+//! counts a variable that the frame left on the local (\a closure false) or closure variable stack of the current
+//! thread above its frame boundary, which popping the boundary removed (debug builds only, qore#8470)
+/** A frame uninstantiates the variables that it instantiated itself: an entry left there comes from an instantiation
+    or a release that was not unwound (dbg_frame_boundary_leftovers())
+*/
+DLLLOCAL void qore_dbg_note_frame_boundary_leftover(bool closure);
 #endif
 
 //! A stack of a thread in blocks of \a S1 entries: the local variable stack and the closure variable stack

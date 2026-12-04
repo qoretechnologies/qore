@@ -1,0 +1,373 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - native code of the JIT compiler called through the fast call path and the JIT tier
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class CallLocalAllocFailureTest
+
+#! A call instantiates its parameters, argv and the locals of its body all or none, and exits the gate of a
+#! synchronized function, when an instantiation fails with std::bad_alloc (qore#8470)
+/** dbg_fail_local_var_instantiation() (debug builds only) makes the n-th instantiation of a local variable in the
+    current thread fail as an allocation of a new block of the thread's local or closure variable stack does; each
+    instantiation of a call fails in turn.
+
+    Before the fix, the paths of a call that instantiate a list of variables left those instantiated before the one that
+    failed on the stack, or let the std::bad_alloc leave through the C++ frames of the callers, which released the
+    arguments of a call twice: the parameters of a call (UserVariantBase::setupCall()) and of a constructor called
+    directly, argv of a call and of a constructor with base class arguments, the locals of a body that the IR and JIT
+    tiers instantiate for it (evalTiered(), evalSpecializedIR()), the parameters, argv and body locals of the fast call
+    path of native code (JITRuntime.cpp), the parameters of the IR interpreter's inline call, which has no frame
+    boundary of its own, and the locals of the init closure of a module that qcc compiled (QoreAOTRuntime.cpp), which
+    also instantiated the closure-bound locals that the compiled code instantiates itself (an assertion on the load
+    in a debug build).  A synchronized function left its gate held (an abort at the end of the thread in a debug
+    build: VLock::~VLock(), and another thread calling the function would block for good).  Now the failure is raised
+    as MEMORY-ALLOCATION-ERROR in the call's frame, nothing of the call is left above a frame boundary
+    (dbg_frame_boundary_leftovers()), the stacks of the caller are as after the call without a failure, and no gate is
+    held (dbg_synchronized_gate_count()).
+
+    The code runs in child Programs (targets.q, Modes): their execution mode decides the path; the body locals of
+    the compiled tiers are on the runtime stack with PO_ALLOW_DEBUGGER, and the native code of the functions that the
+    fast call path and the JIT tier run is compiled with dbg_jit_recompile_native_code(), once the compilations
+    queued are done (dbg_wait_bg_compile_idle(), also before each call), so that the tiers are deterministic.  The code
+    that arms the failure and catches the exceptions runs in the IR interpreter or the AST interpreter: native code
+    ends the process on an allocation that fails, by design (qore#7466), so the jit mode drives the native functions
+    of its target Program from a Program in the IR mode.
+*/
+class CallLocalAllocFailureTest inherits QUnit::Test {
+    public {
+        #! the execution modes and options of the child Programs
+        const Modes = {
+            # the AST interpreter: the parameters, argv, the block of the body and the gate of a call
+            "ast": {"mode": EM_AST, "options": 0},
+            # the IR tier of a call made by C++ code (evalTiered()) and of the specialization of a generic function
+            # (evalSpecializedIR()): the locals of the body are on the runtime stack with the debugger option
+            "ir": {"mode": EM_IR, "options": PO_ALLOW_DEBUGGER},
+            # the IR interpreter's inline call, which binds the parameters of the callee in the caller's frame
+            "ir-slots": {"mode": EM_IR, "options": 0},
+            # the fast call path of native callees called by the IR interpreter (JITRuntime.cpp)
+            "fast": {"mode": EM_IR, "options": PO_ALLOW_DEBUGGER, "native": True},
+            # the JIT tier of a call made by C++ code (evalTiered()), driven from a Program in the IR mode
+            "jit": {"mode": EM_JIT, "options": PO_ALLOW_DEBUGGER, "native": True, "driver": True},
+            # the tiered mode: the IR tier, which counts the calls of the code that it promotes (evalTiered(),
+            # evalSpecializedIR()), with the functions of the frames' calls compiled to native code
+            "tiered": {"mode": EM_TIERED, "options": PO_ALLOW_DEBUGGER, "native": True},
+        };
+
+        #! the calls: the function, its arguments, whether it is a frame that arms the failure itself, its result
+        const Cases = (
+            {"func": "locals3", "result": 6},
+            {"func": "sync_locals3", "result": 6},
+            {"func": "params3", "args": (1, 2, 3), "result": 6},
+            {"func": "sync_params3", "args": (1, 2, 3), "result": 6},
+            {"func": "frame_locals3", "frame": True, "result": 6},
+            {"func": "frame_sync_locals3", "frame": True, "result": 6},
+            {"func": "frame_params3", "frame": True, "result": 6},
+            {"func": "frame_sync_params3", "frame": True, "result": 6},
+            {"func": "frame_gen", "frame": True, "result": 3},
+            {"func": "frame_sync_gen", "frame": True, "result": 3},
+            {"func": "soft3", "args": (1, 2, 3), "result": 6},
+            {"func": "frame_soft3", "frame": True, "result": 6},
+            {"func": "va", "args": (1, 2, 3), "result": 3},
+            {"func": "frame_va", "frame": True, "result": 3},
+            {"func": "new_ctor3", "result": 6},
+            {"func": "new_direct2", "result": 3},
+            {"func": "method2", "obj": True, "result": 3},
+            {"func": "sync_method2", "obj": True, "result": 3},
+            {"func": "sync_static2", "result": 3},
+            {"func": "closure2", "result": 3},
+            # functions that call a method, a static method or a closure: native code in the fast mode, whose calls
+            # take the fast call paths of native callers (JITRuntime.cpp)
+            {"func": "frame_nat_method2", "frame": True, "result": 3},
+            {"func": "frame_nat_sync_method2", "frame": True, "result": 3},
+            {"func": "frame_nat_static2", "frame": True, "result": 3},
+            {"func": "frame_nat_sync_static2", "frame": True, "result": 3},
+            {"func": "frame_nat_closure2", "frame": True, "result": 3},
+        );
+
+        #! the gates of the synchronized functions when no thread holds them
+        const NoGates = {
+            "sync_locals3": 0,
+            "sync_params3": 0,
+            "sync_gen": 0,
+        };
+
+        #! nothing left above a frame boundary
+        const NoLeftovers = {
+            "local": 0,
+            "closure": 0,
+        };
+
+        #! the instantiations that a call makes (each fails in turn) in the AST interpreter, on the IR tier with the
+        #! locals on the runtime stack and with native callees: a lower bound, so that the paths of the call are
+        #! reached; a frame's own call of the function that calls the target adds one (argv)
+        const StackFailures = {
+            # argv and the locals of the body
+            "locals3": 4,
+            "sync_locals3": 4,
+            # the parameters, argv and the locals of the body
+            "params3": 6,
+            "sync_params3": 6,
+            "soft3": 6,
+            # the parameter, argv and the local of the body
+            "va": 3,
+            "frame_locals3": 5,
+            "frame_sync_locals3": 5,
+            "frame_params3": 7,
+            "frame_sync_params3": 7,
+            "frame_soft3": 7,
+            "frame_va": 4,
+            # argv and the locals of the body of the specialization (evalSpecializedIR())
+            "frame_gen": 5,
+            "frame_sync_gen": 5,
+            # the parameters, argv for the base class constructor's argument, the base class constructor's parameter
+            # and the locals of the bodies
+            "new_ctor3": 10,
+            # the parameters of the direct constructor call and the local of its body
+            "new_direct2": 5,
+            "method2": 7,
+            "sync_method2": 7,
+            "sync_static2": 6,
+            "closure2": 6,
+            "frame_nat_method2": 7,
+            "frame_nat_sync_method2": 7,
+            "frame_nat_static2": 6,
+            "frame_nat_sync_static2": 6,
+            "frame_nat_closure2": 6,
+        };
+
+        #! the instantiations that a call makes at least in each mode
+        const MinFailures = {
+            "ast": StackFailures,
+            "ir": StackFailures,
+            # the IR interpreter keeps the locals of a body in the slots of its frame; a frame's function calls the
+            # target with the inline call, which binds parameters of a type that does not take the argument exactly
+            # on the runtime stack (soft3), and the others in slots (qore#8300)
+            "ir-slots": {
+                "locals3": 1,
+                "params3": 4,
+                "soft3": 4,
+                "va": 2,
+                "frame_soft3": 5,
+                "frame_va": 3,
+                "frame_sync_params3": 5,
+                "frame_gen": 3,
+                "new_ctor3": 8,
+                "new_direct2": 4,
+                "sync_method2": 5,
+                "closure2": 5,
+            },
+            # the fast call path of native callees (the frames) and the JIT tier of calls by C++ code (the jit mode runs
+            # no frames)
+            "fast": StackFailures,
+            "jit": StackFailures,
+            "tiered": StackFailures,
+        };
+    }
+
+    public {
+        #! the instantiations that the load of AotInit8470 makes (the variables of its init closure's foreach loops;
+        #! each fails in a process of its own)
+        const MinAOTInitFailures = 3;
+    }
+
+    private {
+        #! the code of the child Programs
+        string code;
+    }
+
+    constructor() : QUnit::Test("CallLocalAllocFailureTest", "1.0", \ARGV) {
+        code = ReadOnlyFile::readTextFile(get_script_dir() + DirSep + "targets.q");
+%ifdef QoreDebug
+        foreach string mode in (keys Modes) {
+            addTestCase(sprintf("the instantiations of a call are all or none (%s)", mode), \callTest(), (mode,));
+        }
+        addTestCase("the body locals of an AOT module's init closure are all or none", \aotModuleInitTest());
+%else
+        addTestCase("requires a debug build", \requiresDebugBuildTest());
+%endif
+        set_return_value(main());
+    }
+
+%ifdef QoreDebug
+    callTest(string mode) {
+        hash<auto> m = Modes{mode};
+        Program pgm = getProgram(m.mode, m.options);
+        on_exit dbg_fail_local_var_instantiation(0);
+        if (m.native) {
+            assertTrue(pgm.callFunction("make_native"), mode + ": the functions are compiled to native code");
+        }
+        # the Program whose code arms the failure and catches the exceptions
+        Program driver = pgm;
+        if (m.driver) {
+            driver = getProgram(EM_IR, 0);
+            driver.setGlobalVarValue("target", pgm);
+        }
+        foreach hash<auto> c in (Cases) {
+            # native code that a frame runs would end the process on a failed allocation (qore#7466)
+            if (m.driver && c.frame) {
+                continue;
+            }
+            string label = sprintf("%s: %s", mode, c.func);
+            # the object whose method the function calls
+            *list<auto> args = c.obj ? (pgm.callFunction("get_obj"),) : c.args;
+            # the call without a failure
+            hash<auto> base = driver.callFunction("drive", c.func, 0, args, c.frame ?? False);
+            assertEq(NoLeftovers, base.failures, label + ": no failure");
+            assertNothing(base.err, label + ": no exception");
+            assertEq(c.result, c.frame ? base.rv.rv : base.rv, label + ": the result");
+            assertEq(NoLeftovers, base.leftovers, label + ": nothing left above a frame boundary without a failure");
+            assertEq(NoGates, base.gates, label + ": no gate held without a failure");
+            int failures = 0;
+            int n;
+            for (n = 1; n <= 40; ++n) {
+                string nlabel = sprintf("%s: instantiation %d", label, n);
+                hash<auto> r = driver.callFunction("drive", c.func, n, args, c.frame ?? False);
+                # nothing of the call was left above a frame boundary, the stacks of the thread are as after the call
+                # without a failure (the driver's own locals can be instantiated by the call, in the IR interpreter),
+                # and no gate is held
+                assertEq(NoLeftovers, r.leftovers, nlabel + ": nothing left above a frame boundary");
+                assertEq(base.outside, r.outside, nlabel + ": the stacks of the thread before the call");
+                assertEq(base.after, r.after, nlabel + ": the stacks of the thread");
+                assertEq(NoGates, r.gates, nlabel + ": no gate held");
+                int f = r.failures.local + r.failures.closure;
+                if (!f) {
+                    assertNothing(r.err, nlabel + ": the call");
+                    assertEq(c.result, c.frame ? r.rv.rv : r.rv, nlabel + ": the result");
+                    break;
+                }
+                assertEq(1, f, nlabel + ": the failure");
+                ++failures;
+                if (c.frame && !r.err) {
+                    # the frame caught the exception of the call: its stacks are as without a failure
+                    assertEq("MEMORY-ALLOCATION-ERROR", r.rv.err, nlabel + ": the exception in the frame");
+                    assertEq(base.rv.local, r.rv.local, nlabel + ": the local variable stack in the frame");
+                    assertEq(base.rv.closure, r.rv.closure, nlabel + ": the closure variable stack in the frame");
+                } else {
+                    assertEq("MEMORY-ALLOCATION-ERROR", r.err, nlabel + ": the exception");
+                }
+                # a call afterwards runs with its own variables
+                hash<auto> again = driver.callFunction("drive", c.func, 0, args, c.frame ?? False);
+                assertNothing(again.err, nlabel + ": a call afterwards");
+                assertEq(c.result, c.frame ? again.rv.rv : again.rv, nlabel + ": the result of a call afterwards");
+            }
+            assertLt(41, n, label + ": an instantiation past the last one");
+            if (*int min = MinFailures{mode}{c.func}) {
+                assertGe(min, failures, label + ": the instantiations of the call");
+            }
+        }
+    }
+
+    #! the body locals of the init closure of a module that qcc compiled (QoreAOTRuntime.cpp executeInitFunctions())
+    /** The module is loaded once in a process, so each instantiation fails in a process of its own (aot-init-loader.q).
+        AotInit8470: the variables of the foreach loops of the init closure are instantiated by the load, all or none.
+        AotInitClosure8470: a closure-bound local of the init closure is instantiated and released by the compiled
+        body, not by the load: the load instantiated it too, which the body did not undo, so that the load ended with
+        the thread's closure variable stack corrupted (an assertion in a debug build); a failure of the native code's
+        own instantiation would end the process (qore#7466), so it is loaded without a failure only.
+    */
+    aotModuleInitTest() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        TmpDir dir("qore-call-local-alloc-failure-");
+        # the instantiations of the foreach variables in turn, then none
+        int failures = 0;
+        int n;
+        for (n = 0; n <= 20; ++n) {
+            *hash<string, string> h = loadAotModule(qcc, dir.path, "AotInit8470", n);
+            if (!h) {
+                break;
+            }
+            string label = sprintf("AotInit8470: instantiation %d", n);
+            # nothing of the init closure was left above a frame boundary and the stacks of the thread are as before
+            assertEq("0,0", h.leftovers, label + ": nothing left above a frame boundary");
+            assertEq("0,0", h.growth, label + ": the stacks of the thread");
+            int f = h.failures.toInt();
+            if (!n || !f) {
+                assertEq("-", h.err, label + ": no exception");
+                assertEq("21", h.value, label + ": the value that the init closure set");
+                if (n) {
+                    break;
+                }
+                continue;
+            }
+            assertEq(1, f, label + ": the failure");
+            assertEq("MEMORY-ALLOCATION-ERROR", h.err, label + ": the exception");
+            ++failures;
+        }
+        assertLt(21, n, "AotInit8470: an instantiation past the last one");
+        assertGe(MinAOTInitFailures, failures, "AotInit8470: the instantiations of the load");
+
+        *hash<string, string> h = loadAotModule(qcc, dir.path, "AotInitClosure8470", 0);
+        if (h) {
+            assertEq({
+                "failures": "0",
+                "leftovers": "0,0",
+                "growth": "0,0",
+                "value": "3",
+                "err": "-",
+            }, h, "AotInitClosure8470: the load");
+        }
+    }
+
+    #! compiles the given AOT module of the test (once) and loads it in a process of its own with the n-th
+    #! instantiation of a local variable armed to fail; returns the outcome (aot-init-loader.q), or NOTHING after a
+    #! failed assertion
+    private *hash<string, string> loadAotModule(string qcc, string dir, string name, int n) {
+        string qmod = dir + DirSep + name + ".qmod";
+        int rc;
+        string out;
+        if (!is_file(qmod)) {
+            out = backquote(sprintf("%s -m -O0 -o %s %s 2>&1", shellQuote(qcc), shellQuote(qmod),
+                shellQuote(get_script_dir() + DirSep + name + ".qm")), \rc);
+            assertEq(0, rc, name + ": qcc: " + out);
+            if (rc) {
+                return;
+            }
+        }
+        string label = sprintf("%s: instantiation %d", name, n);
+        out = backquote(sprintf("%s --enable-debug %s %d %s %s 2>&1", shellQuote(TestInterpreter::qore_interpreter()),
+            shellQuote(get_script_dir() + DirSep + "aot-init-loader.q"), n, shellQuote(qmod), name), \rc);
+        assertEq(0, rc, label + ": the exit status: " + out);
+        # the outcome: "<key>=<value>" words on the loader's last line
+        *string line = (select out.split("\n"), $1 =~ /^failures=/)[0];
+        if (!line) {
+            fail(label + ": no outcome in the output: " + out);
+            return;
+        }
+        hash<string, string> rv;
+        foreach string word in (line.split(" ")) {
+            int i = word.find("=");
+            if (i < 1) {
+                fail(label + ": a malformed outcome: " + line);
+                return;
+            }
+            rv{word.substr(0, i)} = word.substr(i + 1);
+        }
+        return rv;
+    }
+
+    #! returns the value quoted for the shell
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+
+    #! returns a child Program with the code in the given execution mode
+    private Program getProgram(ExecMode mode, int options) {
+        Program pgm(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | options);
+        pgm.setExecMode(mode);
+        pgm.parse(code, "targets");
+        return pgm;
+    }
+%else
+    requiresDebugBuildTest() {
+        testSkip("dbg_fail_local_var_instantiation() is only in debug builds of the library");
+    }
+%endif
+}

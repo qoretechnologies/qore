@@ -2365,6 +2365,13 @@ DLLLOCAL void qore_dbg_fail_local_var_instantiation(int64 n);
     @param closure the instantiations of closure-bound variables that failed
 */
 DLLLOCAL void qore_dbg_take_local_var_instantiation_failures(int64& local, int64& closure);
+
+//! Returns the variables that frames left on the stacks of the current thread above their frame boundary since the
+//! last call, which popping the boundary removed, and resets the counts (qore#8470)
+/** @param local the variables left on the local variable stack
+    @param closure the variables left on the closure variable stack
+*/
+DLLLOCAL void qore_dbg_take_frame_boundary_leftovers(int64& local, int64& closure);
 #endif
 
 //! Pops a sandbox policy barrier pushed with @ref qore_push_sandbox_policy_barrier()

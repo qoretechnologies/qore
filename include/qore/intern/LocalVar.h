@@ -45,6 +45,7 @@
 
 #include <atomic>
 #include <memory>
+#include <new>
 #include <vector>
 
 // defined inline in "qore/intern/QoreTypeInfo.h"
@@ -221,6 +222,14 @@ private:
 public:
     DLLLOCAL void set(const char* n_id, const void* n_local_var, const QoreTypeInfo* varTypeInfo, QoreValue nval, bool assign,
             bool static_assignment) {
+        setInline(n_id, n_local_var, varTypeInfo, nval, assign, static_assignment);
+    }
+
+    //! set(), inlined explicitly: for the locals that the AST interpreter instantiates on each entry of a block
+    //! (LocalVar::instantiateBlockLocal()), on a hot path that GCC stops inlining set() into when the unit has less
+    //! inline room (tools/hot-inlining.txt, qore#6494, qore#8470)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void setInline(const char* n_id, const void* n_local_var,
+            const QoreTypeInfo* varTypeInfo, QoreValue nval, bool assign, bool static_assignment) {
         //printd(5, "LocalVarValue::set() this: %p id: '%s' type: '%s' code: %d static_assignment: %d\n", this, n_id,
         //    QoreTypeInfo::getName(typeInfo), nval.getType(), static_assignment);
         assert(!finalized);
@@ -1007,6 +1016,20 @@ public:
         instantiateIntern(nval, true);
     }
 
+    //! instantiate(const QoreParseOptions&) for the locals of a block that the AST interpreter instantiates on each
+    //! entry of the block (LVListInstantiator), with LocalVarValue::set() inlined (tools/hot-inlining.txt, qore#8470)
+    /** @throw std::bad_alloc if the variable cannot be instantiated: it is not on the stack then
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void instantiateBlockLocal() {
+        QoreValue nval;
+        if (!closure_use) {
+            LocalVarValue* val = thread_instantiate_lvar(nval);
+            val->setInline(name.c_str(), this, typeInfo, nval, false, false);
+        } else {
+            thread_instantiate_closure_var(this, nullptr, nval, false);
+        }
+    }
+
     DLLLOCAL void instantiate(QoreValue nval, const QoreTypeInfo* runtimeTypeInfo) {
         instantiateIntern(nval, true, runtimeTypeInfo);
     }
@@ -1656,6 +1679,61 @@ private:
 };
 
 typedef LocalVar* lvar_ptr_t;
+
+//! The locals of a list that qore_instantiate_local_list() leaves out (qore#8470)
+enum class QoreLocalListSkip : unsigned char {
+    //! none: every local of the list is instantiated
+    None,
+    //! closure-bound locals, which the code instantiates itself when its block declares them
+    ClosureUse,
+    //! null entries and closure-bound locals: the body locals of the module init and del closures of AOT code
+    NullOrClosureUse,
+};
+
+//! Uninstantiates the first \a count locals of \a locals that \a skip does not leave out, last first, and raises
+//! MEMORY-ALLOCATION-ERROR in \a xsink: the unwinding of an instantiation of the list that failed (qore#8470)
+/** Called while the std::bad_alloc of the instantiation that failed is handled; with no \a xsink, the exception is
+    rethrown once the locals are uninstantiated
+*/
+DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_unwind_local_list_instantiation(
+        const std::vector<LocalVar*>& locals, size_t count, QoreLocalListSkip skip, ExceptionSink* xsink);
+
+//! Instantiates the locals of a list with no value, all or none (qore#8470)
+/** For the body locals that a call instantiates on the runtime stack for a compiled body.  When a local cannot be
+    instantiated (std::bad_alloc, for a new block of the thread's local or closure variable stack), it is not on the
+    stack (LocalVar::instantiate()), and the locals instantiated before it are uninstantiated, last first, before
+    MEMORY-ALLOCATION-ERROR is raised: the caller releases what it holds as on any exception of the call.
+
+    The unwinding is out of line and cold; the loop has an exception handler, which costs nothing while no exception
+    is raised.
+
+    @return true if all locals were instantiated, false with MEMORY-ALLOCATION-ERROR raised in \a xsink if one could
+    not be instantiated (with no \a xsink, the std::bad_alloc is rethrown once the locals are uninstantiated)
+*/
+template <QoreLocalListSkip SKIP>
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool qore_instantiate_local_list(const std::vector<LocalVar*>& locals,
+        const QoreParseOptions& parse_options, ExceptionSink* xsink) {
+    size_t i = 0;
+    try {
+        for (size_t e = locals.size(); i < e; ++i) {
+            LocalVar* lv = locals[i];
+            if constexpr (SKIP == QoreLocalListSkip::ClosureUse) {
+                if (lv->closureUse()) {
+                    continue;
+                }
+            } else if constexpr (SKIP == QoreLocalListSkip::NullOrClosureUse) {
+                if (!lv || lv->closureUse()) {
+                    continue;
+                }
+            }
+            lv->instantiate(parse_options);
+        }
+    } catch (const std::bad_alloc&) {
+        qore_unwind_local_list_instantiation(locals, i, SKIP, xsink);
+        return false;
+    }
+    return true;
+}
 
 //! RAII helper that pairs LocalVar::instantiateSelf() with uninstantiateSelf()
 /** Without this helper, a C++ exception unwinding through the function/method
