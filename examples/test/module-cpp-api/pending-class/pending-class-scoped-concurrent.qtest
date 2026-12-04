@@ -96,7 +96,7 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
         Counter done(1);
         Queue res();
         call_function("dbg_pending_placeholder_hold", HoldFree);
-        background retireWhileHeld(box, HoldFree, done, res);
+        int tid = background retireWhileHeld(box, HoldFree, done, res);
         {
             # if no thread was held, the other thread is woken by the release
             on_exit call_function("dbg_pending_placeholder_release", HoldFree);
@@ -105,6 +105,9 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
             call_function("dbg_type_retirement_free");
         }
         done.waitForZero();
+        # the other thread runs Qore code since an epoch before the retirements until it ends (it is quiescent only
+        # in its builtin waits): the retired declarations can be freed once it has ended
+        thread_join(tid);
         assertEq(True, res.get(), "the placeholder class was held while the class bound was retired");
         assertEq(NOTHING, box.t);
         # the placeholder being freed was skipped: its types are freed with it
@@ -138,7 +141,7 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
         Counter done(1);
         Queue res();
         call_function("dbg_pending_placeholder_hold", HoldRetiring);
-        background retireWhileHeld(box, HoldRetiring, done, res);
+        int tid = background retireWhileHeld(box, HoldRetiring, done, res);
         {
             # if no thread was held, the other thread is woken by the release
             on_exit call_function("dbg_pending_placeholder_release", HoldRetiring);
@@ -147,6 +150,9 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
             delete p;
         }
         done.waitForZero();
+        # the other thread runs Qore code since an epoch before the retirements until it ends (it is quiescent only
+        # in its builtin waits): the retired declarations can be freed once it has ended
+        thread_join(tid);
         assertEq(True, res.get(), "the placeholder class was held while the class bound was retired");
         assertEq(NOTHING, box.t);
         # the placeholder being retired was collected: its types are orphaned from the class bound
@@ -177,7 +183,7 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
             delete p;
             Counter go(1);
             Counter done(1);
-            background dropper(t, go, done);
+            int tid = background dropper(t, go, done);
             remove t;
             go.dec();
             if (dbg) {
@@ -186,14 +192,17 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
                 }
             }
             done.waitForZero();
+            # the dropper runs Qore code since an epoch before the retirements until it ends: the retired declarations
+            # can be freed once it has ended
+            thread_join(tid);
         }
         if (!dbg) {
             testSkip("the counts of the placeholder classes are only available in debug builds");
         }
         call_function("dbg_type_retirement_free");
         hash<auto> after = call_function("dbg_pending_class_counts");
-        # the placeholders are freed once the classes bound are retired and orphaned
-        assertLe(4, after.placeholders - before.placeholders, sprintf("before: %y after: %y", before, after));
+        # the placeholders are freed once the classes bound are retired and orphaned, and the droppers have ended
+        assertEq(before.placeholders, after.placeholders, sprintf("before: %y after: %y", before, after));
         assertEq(before.scoped, after.scoped);
     }
 
