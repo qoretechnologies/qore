@@ -29424,6 +29424,22 @@ static uint64_t qore_rt_call_static_method_direct_impl(const QoreMethod* method,
         receiver_type_info, explicit_type_param_instantiation);
 }
 
+//! the outcome of the admission of a call through a reference to a user method without the generic call path
+//! (qore_rt_admit_method_reference(), qore#5725)
+/** Unlike QoreFunctionReferenceAdmission, it has no outcome for a call that needs the Program of the reference held: a
+    call through a reference to a method is admitted only if the method's class, the Program that the reference gives
+    the call and the variant are all of the caller's Program, so the call enters no Program; a call in another Program
+    is a miss, which the generic call path makes, as there is no held variant of the fast call of a method reference.
+*/
+enum class QoreMethodReferenceAdmission {
+    //! nothing was done: the caller makes the call through the generic call path
+    Miss,
+    //! the call was refused with an exception, as the generic call path refuses it
+    Refused,
+    //! the call can be made without the generic call path
+    Admitted,
+};
+
 //! the admission of a call through a reference to a user method without the generic call path (qore#5725)
 /** Makes the checks of the call that do not depend on the kind of reference, after the caller checked the
     reference's own facts (its exact class; for a static method a reference that no Program object lent; for a
@@ -29441,10 +29457,10 @@ static uint64_t qore_rt_call_static_method_direct_impl(const QoreMethod* method,
     (checkBackgroundCreator()), before the other refusals of the generic call
 */
 template <bool CHECK_BACKGROUND, typename Ref>
-static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_method_reference(const Ref* ref,
+static QORE_INTERN_ALWAYS_INLINE QoreMethodReferenceAdmission qore_rt_admit_method_reference(const Ref* ref,
         const QoreMethod* method, const QoreProgram* ref_pgm, uint64_t* args, int nargs,
         const AbstractQoreFunctionVariant*& variant, ExceptionSink* xsink) {
-    using Admission = QoreFunctionReferenceAdmission;
+    using Admission = QoreMethodReferenceAdmission;
     // a method of a generic class binds the type parameters of its class for the call
     if (qore_class_private::get(*method->getClass())->hasTypeParams()) {
         return Admission::Miss;
@@ -29570,13 +29586,13 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
         const AbstractQoreFunctionVariant* variant = nullptr;
         switch (qore_rt_admit_method_reference<true>(ref, method, ref->StaticMethodCallReferenceNode::getProgram(),
                 args, nargs, variant, xsink)) {
-            case QoreFunctionReferenceAdmission::Miss:
+            case QoreMethodReferenceAdmission::Miss:
                 return false;
-            case QoreFunctionReferenceAdmission::Refused:
+            case QoreMethodReferenceAdmission::Refused:
                 clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
                 result = toBits(QoreValue());
                 return true;
-            case QoreFunctionReferenceAdmission::Admitted:
+            case QoreMethodReferenceAdmission::Admitted:
                 break;
         }
         // none is recorded for the reference (creatorContextIsCurrent()), so this applies nothing; kept as for every
@@ -29627,13 +29643,13 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
         const AbstractQoreFunctionVariant* variant = nullptr;
         switch (qore_rt_admit_method_reference<false>(ref, method, ref->getMethodProgram(), args, nargs, variant,
                 xsink)) {
-            case QoreFunctionReferenceAdmission::Miss:
+            case QoreMethodReferenceAdmission::Miss:
                 return false;
-            case QoreFunctionReferenceAdmission::Refused:
+            case QoreMethodReferenceAdmission::Refused:
                 clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
                 result = toBits(QoreValue());
                 return true;
-            case QoreFunctionReferenceAdmission::Admitted:
+            case QoreMethodReferenceAdmission::Admitted:
                 break;
         }
         // the reference holds the object weakly: the call holds it while the method runs, as the generic call does
