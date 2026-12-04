@@ -49,6 +49,10 @@ class Obj {
     destructor() {
         Log += "rel obj " + n;
     }
+
+    Obj me() {
+        return self;
+    }
 }
 
 #! raises MAP-ERROR for the second element
@@ -135,6 +139,26 @@ sub fused_phi_raises() {
     list<auto> r = map thr_obj($1), (map $1, new ObjIt("k")), ($1.n =~ /1/ ? $1 : new Obj("pred-" + $1.n));
 }
 
+#! returns a new object for \a o
+Obj sub mk(Obj o) {
+    return new Obj(o.n + "x");
+}
+
+#! raises BODY for the object named \a name
+Obj sub body(Obj o, string name) {
+    if (o.n == name) {
+        throw "BODY", o.n;
+    }
+    return o;
+}
+
+# a map-select stage over two map stages, whose predicate reads the stage's input through a Phi ($2 is NOTHING there),
+# and an outer map whose expression raises for the first element: the Phi's value, the stage's input, is released
+# before the value of the stage and the iterator (qore#8095)
+sub nh_msel_later() {
+    list<auto> r = map body($1, "l1xx"), (map mk($1), (map mk($1), new ObjIt("l")), ($2 ?? $1).me());
+}
+
 #! runs a case and prints its log
 sub run(string name, code c) {
     Log = ();
@@ -160,4 +184,5 @@ for (int i = 0; i < 3; ++i) {
     run("fused_ok", \fused_ok());
     run("native_phi_raises", \native_phi_raises());
     run("fused_phi_raises", \fused_phi_raises());
+    run("nh_msel_later", \nh_msel_later());
 }

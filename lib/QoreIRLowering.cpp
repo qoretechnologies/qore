@@ -28262,12 +28262,11 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     // cleanup releases first (qore_ir_fused_stage_predicate_phis(), qore#8095)
     std::vector<QoreIRValue> predicate_phis;
     // records the Phis of the predicate of a filter stage whose input is \a input, lowered from \a pred_block and
-    // the blocks from \a pred_block_count on; only the pipeline's exception cleanup releases them
+    // the blocks from \a pred_block_count on; only an exception releases them: the pipeline's exception cleanup, or
+    // with no handler around the pipeline the frame's exit (exit_release_values below, qore#8085)
     auto add_predicate_phis = [&](const QoreIRBasicBlock* pred_block, size_t pred_block_count, QoreIRValue input) {
-        if (pipeline_cleanup.get()) {
-            qore_ir_fused_stage_predicate_phis(*builder.getFunction(), pred_block, pred_block_count, input,
-                predicate_phis);
-        }
+        qore_ir_fused_stage_predicate_phis(*builder.getFunction(), pred_block, pred_block_count, input,
+            predicate_phis);
     };
     auto add_predicate_cleanup = [&](QoreIRValue pred_value, const QoreValue& pred_expr, QoreIRValue input) {
         if (qore_ir_map_select_cleanup_predicate(pred_value, input,
@@ -29129,16 +29128,18 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     } else if (!pipeline_cleanup.get() && !fold_accum_phi) {
         // with no exception cleanup of its own (no handler of the function encloses the pipeline), the frame's exit
         // releases the values that the stages hold from the element before the iterator, as the AST interpreter's
-        // functional iterators of the stages hold them (qore#8085): the values of the predicates of map-select
-        // stages first, as the exception cleanup lists them (qore#8049), then the values of the map stages; on the
-        // normal path their slots are empty once the element has been processed
-        std::vector<QoreIRValue> values = predicate_values;
+        // functional iterators of the stages hold them (qore#8085), in the order of the exception cleanup: the Phis
+        // of the predicates of filter stages that give their inputs (qore#8095), the values of the predicates of
+        // map-select stages (qore#8049), then the values of the map stages; on the normal path their slots are empty
+        // once the element has been processed
+        std::vector<QoreIRValue> inputs;
         for (const QoreIRValue& v : stage_values) {
             if (v.isValid() && v.id != iter_element.id) {
-                values.push_back(v);
+                inputs.push_back(v);
             }
         }
-        iter_inst->exit_release_values = std::move(values);
+        iter_inst->exit_release_values = qore_ir_fused_element_release_values(predicate_phis, predicate_values,
+            inputs);
     }
     // the exception block of the predicates that check the fold's element: it releases the element, which the
     // predicate's functional iterator holds, and the exception leaves the function, whose exit releases the fold's
