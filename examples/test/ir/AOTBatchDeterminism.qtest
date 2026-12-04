@@ -29,15 +29,12 @@ class AOTBatchDeterminismTest inherits QUnit::Test {
     }
 
     private {
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTBatchDeterminismTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("batch objects do not depend on the worker count", \testWorkerCount());
 
@@ -72,6 +69,7 @@ class AOTBatchDeterminismTest inherits QUnit::Test {
         string out_dir = join_paths(root, label);
         mkdir(out_dir);
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_AOT_BATCH_JOBS=%d %s -O1 -c "
             "--output-dir=%s %s 2>&1", q(libqore_dir), q(libqore_dir), jobs, q(qcc_bin), q(out_dir),
             (foldl $1 + " " + $2, (map q($1), sources))), \rc);

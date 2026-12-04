@@ -26,7 +26,6 @@
 class AOTModuleForeignThreadTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         #! ends a child that hangs (see killAfter())
         string kill_after = killAfter(120);
@@ -35,8 +34,6 @@ class AOTModuleForeignThreadTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTModuleForeignThreadTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("a compiled module with a blocked foreign thread", \testForeignThread());
 
@@ -92,6 +89,7 @@ class AOTModuleForeignThreadTest inherits QUnit::Test {
             string mod_dir = tmp.path + "/mods";
             mkdir(mod_dir);
             string qmod = mod_dir + "/ForeignBlockModule.qmod";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = run(sprintf("%s %s --module %s --output %s %s", env(), qcc_bin, opt, qmod, src));
             assertTrue(is_file(qmod), "compiled with " + opt + ": " + out);
 

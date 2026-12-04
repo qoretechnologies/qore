@@ -26,7 +26,6 @@
 class AOTClassInheritedDomainTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
 
@@ -87,8 +86,6 @@ unrestricted create_object: created
     constructor() : QUnit::Test("AOTClassInheritedDomainTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("a module parsed from source", \sourceTest());
@@ -137,7 +134,7 @@ unrestricted create_object: created
         mkdir(art_dir);
         string qmod = art_dir + DirSep + "InheritNet.qmod";
         string out = backquote(sprintf("%s %s %s -O0 -m -o %s %s 2>&1", env,
-            no_domain ? "QORE_AOT_TEST_NO_CLASS_DOMAIN=1" : "", qcc_bin, qmod, src_dir + DirSep + "InheritNet.qm"));
+            no_domain ? "QORE_AOT_TEST_NO_CLASS_DOMAIN=1" : "", TestInterpreter::require_qcc_compiler(), qmod, src_dir + DirSep + "InheritNet.qm"));
         assertTrue(is_file(qmod), "qcc: " + out);
         return art_dir;
     }

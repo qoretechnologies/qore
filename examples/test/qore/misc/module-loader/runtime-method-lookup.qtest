@@ -18,7 +18,6 @@
 class RuntimeMethodLookupTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string timeout_bin;
         string libqore_dir;
         const Expected = {
@@ -38,8 +37,6 @@ class RuntimeMethodLookupTest inherits QUnit::Test {
     constructor() : QUnit::Test("RuntimeMethodLookupTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         timeout_bin = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
             "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
         trim timeout_bin;
@@ -66,6 +63,7 @@ class RuntimeMethodLookupTest inherits QUnit::Test {
             foreach string name in (("LookupHost", "LookupDep")) {
                 string qmod = tmp.path + "/" + name + ".qmod";
                 int rc;
+                string qcc_bin = TestInterpreter::require_qcc_compiler();
                 string output = backquote(env + shellQuote(qcc_bin) + " --module --strip-source -o "
                     + shellQuote(qmod) + " " + shellQuote(tmp.path + "/" + name + ".qm") + " 2>&1", \rc);
                 assertEq(0, rc, output);
