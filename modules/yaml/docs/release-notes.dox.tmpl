@@ -31,6 +31,10 @@
       now preserve a quoted or explicitly string-tagged <tt>&lt;&lt;</tt> mapping key as a literal key
     - bundled the native YAML module and all twelve user modules with Qore
     - fixed parsing timestamps with more than nine fractional-second digits, which could overflow
+    - \c YAML-PARSER-ERROR and \c YAML-STREAM-EMIT-ERROR messages for unknown scalar tags and unknown alias anchors
+      (as supplied by libyaml or the caller), and \c YAML-EMITTER-ERROR diagnostics, now quote at most 64 input bytes
+      on a UTF-8 character boundary with a \c "... (N bytes)" length marker when truncated (they previously quoted the
+      complete tag, anchor, or type name, or truncated without preserving UTF-8 boundaries)
     - fixed serializing a hash or list member that holds a weak (\c ":=") reference: such a member was refused with
       \c "cannot convert Qore type 'weak hash reference' to YAML", although its target is a hash or list that can be
       serialized
