@@ -857,6 +857,9 @@ static QoreProgram* qore_check_pgm_context(QoreProgram* pgm) {
 #ifdef DEBUG
 std::atomic<qore_class_private::dbg_source_program_taken_t> qore_class_private::dbg_source_program_taken{nullptr};
 std::atomic<bool> qore_dbg_keep_pending_entry{false};
+// makes the next call that the IR interpreter would run inline decline before it enters the method's Program, as when
+// the method's native code appears meanwhile (see dbg_decline_next_ir_inline_method_call(), qore#8395)
+std::atomic<bool> qore_dbg_ir_inline_method_decline{false};
 #endif
 
 //! Returns the Program that a method of the class runs in; \a holder keeps the source Program for the call

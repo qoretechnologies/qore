@@ -104,6 +104,7 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
 
     constructor() : Test("IrFirstCallSingleEntryTest", "1.0") {
         addTestCase("first call by name into another Program enters it once", \firstCallTest());
+        addTestCase("a call that declines to run inline after its lookup enters once", \declineTest());
         set_return_value(main());
     }
 
@@ -116,6 +117,53 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
                 checkModes(target_mode, caller_mode);
             }
         }
+    }
+
+    #! a call by name that the interpreter resolves and would run inline, but that declines before it enters the
+    #! method's Program (as when the method's native code appears meanwhile), is made with the method found and the
+    #! Program entry of its lookup: it enters the Program once (qore#8395)
+    declineTest() {
+%ifndef QoreDebug
+        testSkip("the hook and the Program entry statistics need a debug build");
+%else
+        # the interpreter runs the calls of the callers that run on the IR tier inline, into code that runs on it
+        foreach ExecMode target_mode in ((EM_IR, EM_JIT)) {
+            foreach ExecMode caller_mode in ((EM_IR, EM_TIERED)) {
+                string label = sprintf("target %s, caller %s", target_mode, caller_mode);
+                Program target(PO_MODERN);
+                target.setExecMode(target_mode);
+                target.parse(TargetCode, "target");
+                ProgramControl pc = ProgramControl::resolveProgramId(target.getProgramId());
+                object o = target.callFunction("mk");
+                # the method runs once, so that the first call of each new call site below can run it inline
+                assertEq(1, o.get(), label + ": warm-up");
+                foreach string call in (("get", "args")) {
+                    Program caller(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+                    caller.setExecMode(caller_mode);
+                    caller.parse(CallerCode, "caller");
+                    list<string> l = ();
+                    for (int i = 0; i < 3; ++i) {
+                        # the first call declines, the others run inline
+                        if (!i) {
+                            dbg_decline_next_ir_inline_method_call(True);
+                        }
+                        hash<auto> b = dbg_get_program_entry_stats(pc);
+                        auto rv = call == "get" ? caller.callFunction("g", o) : caller.callFunction("a", o, 3);
+                        hash<auto> e = dbg_get_program_entry_stats(pc);
+                        if (!i) {
+                            # the first call reached the hook
+                            assertFalse(dbg_decline_next_ir_inline_method_call(False), label + ": " + call
+                                + ": declined");
+                        }
+                        l += sprintf("rv=%y entries=%d exits=%d", rv, e.entries - b.entries, e.exits - b.exits);
+                    }
+                    auto exp_rv = call == "get" ? 1 : 5;
+                    list<string> expected = map sprintf("rv=%y entries=1 exits=1", exp_rv), xrange(3);
+                    assertEq(expected, l, label + ": " + call);
+                }
+            }
+        }
+%endif
     }
 
     private checkModes(ExecMode target_mode, ExecMode caller_mode) {

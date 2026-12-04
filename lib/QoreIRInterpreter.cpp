@@ -8191,11 +8191,19 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool interpreterInlineMethodCallDen
         METHV_const(access_variant)->getAccess(), method->getName(), xsink);
 }
 
+#ifdef DEBUG
+// see dbg_decline_next_ir_inline_method_call()
+extern std::atomic<bool> qore_dbg_ir_inline_method_decline;
+#endif
+
+// returns false if the call is not made here; *executed is then set if its body ran (and stopped, see
+// QoreIRInterpreter::execute()), after which the call must not be made with the method again
 template <bool GIVEN = false, typename DirectMethodInst>
 static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const QoreMethod* method,
         QoreObject* self, const QoreTypeInfo* receiver_type_info, int8_t inline_state,
         uint64_t* args, int nargs, QoreValue& result, ExceptionSink* xsink,
-        bool* may_invalidate_external_caches = nullptr, uint64_t** arg_cleanups = nullptr) {
+        bool* may_invalidate_external_caches = nullptr, uint64_t** arg_cleanups = nullptr,
+        bool* executed = nullptr) {
     QoreSandboxProvenanceHelper provenance(self);
     // no code runs in an entry refused for the isolation of a trusted build: the regular call path raises it
     // (qore#6536)
@@ -8203,7 +8211,12 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         return false;
     }
     const UserVariantBase* uvb = inst->cached_uvb;
-    if (uvb->hasCachedFunction()) {
+    if (uvb->hasCachedFunction()
+#ifdef DEBUG
+            || (qore_dbg_ir_inline_method_decline.load(std::memory_order_relaxed)
+                && qore_dbg_ir_inline_method_decline.exchange(false, std::memory_order_acq_rel))
+#endif
+            ) {
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
         return false;
     }
@@ -8306,6 +8319,9 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     QoreValue ir_return_value;
     IRDirectParams dp{args, nargs};
     const IRDirectParams* direct_params = use_direct_params ? &dp : nullptr;
+    if (executed) {
+        *executed = true;
+    }
     bool ok = QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
         nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
         nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
@@ -8579,8 +8595,19 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
         goto resolved_call;
     }
 
-    return executeInterpreterInlineIRMethodTarget<GIVEN>(inst, method, self, nullptr,
-        state, args, nargs, result, xsink, may_invalidate_external_caches, arg_cleanups);
+    {
+        bool executed = false;
+        if (executeInterpreterInlineIRMethodTarget<GIVEN>(inst, method, self, nullptr, state, args, nargs, result,
+                xsink, may_invalidate_external_caches, arg_cleanups, &executed)) {
+            return true;
+        }
+        // a call that stopped in its body is not made again here: the regular call path of the caller decides it, as
+        // before; one that was not made before its body ran is made with the method found, with the caller's
+        // arguments, which the regular call path would use as well (qore#8395)
+        if (executed) {
+            return false;
+        }
+    }
 
 resolved_call:
     // a call by name that cannot run inline after its lookup (qore#8395)
