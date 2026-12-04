@@ -6348,24 +6348,28 @@ const char* QoreTypeSpec::getSimpleTypeName() const {
     return nullptr;
 }
 
-static const std::string& getQoreTypeSpecMatchRegistryValidationError() {
-    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
-    static const std::string& error = *new std::string([]() {
+//! returns the error of the validation of the type spec match registry, or nullptr if the registry is valid
+/** The error is computed once and never destroyed: code run by static destructors and atexit handlers can still use it
+    (qore#8424).  A pointer, null when the registry is valid, as every QoreTypeSpec::match() reads it: the test costs no
+    more than that of the empty string at a fixed address before qore#8424
+*/
+static const std::string* getQoreTypeSpecMatchRegistryValidationError() {
+    static const std::string* const error = []() -> const std::string* {
         std::string validation_error;
         if (!qore_type_spec_validate_match_registry(validation_error)) {
-            return validation_error;
+            return new std::string(std::move(validation_error));
         }
-        return std::string();
-    }());
+        return nullptr;
+    }();
     return error;
 }
 
 qore_type_result_e QoreTypeSpec::match(const QoreTypeSpec& t, bool& may_not_match, bool& may_need_filter,
         qore_type_result_e& max_result, bool known_initial_assignment) const {
     //printd(5, "QoreTypeSpec::match() typespec: %d t.typespec: %d\n", (int)typespec, (int)t.typespec);
-    const std::string& registry_error = getQoreTypeSpecMatchRegistryValidationError();
-    assert(registry_error.empty());
-    if (!registry_error.empty()) {
+    const std::string* registry_error = getQoreTypeSpecMatchRegistryValidationError();
+    assert(!registry_error);
+    if (registry_error) {
         max_result = QTI_NOT_EQUAL;
         return QTI_NOT_EQUAL;
     }
