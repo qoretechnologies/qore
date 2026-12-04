@@ -102,7 +102,6 @@ printf(\"%d %d %d %d %d %d %d %d %d\\n\", deep(), consumer(), nested(), stored()
         string qore_bin = TestInterpreter::qore_interpreter();
         int part;
         string lib_env;
-        string qcc_bin;
         string dir;
         string script_path;
     }
@@ -115,8 +114,6 @@ printf(\"%d %d %d %d %d %d %d %d %d\\n\", deep(), consumer(), nested(), stored()
         } else if (Qore::PlatformOS == "Darwin") {
             lib_env = "DYLD_LIBRARY_PATH=" + libqore_dir + " ";
         }
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
         addPartCase(1, "JIT cancellation during copy and projection analysis", \testJit());
         addPartCase(2, "AOT cancellation during copy elision and selection", \testAot(), (CopyOperations,));
         addPartCase(3, "AOT cancellation during candidate analysis and rewrite preparation",
@@ -165,6 +162,7 @@ printf(\"%d %d %d %d %d %d %d %d %d\\n\", deep(), consumer(), nested(), stored()
     private string runAot(*string operation, *int n) {
         string exe = dir + "/aggregate-projection-cancellation";
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s%s%s -O3 -o %s %s 2>&1", cancelEnv(operation, n),
             lib_env, qcc_bin, exe, script_path), \rc);
         string what = operation ? sprintf("%s stopped at check %d", operation, n) : "not stopped";
@@ -205,9 +203,6 @@ printf(\"%d %d %d %d %d %d %d %d %d\\n\", deep(), consumer(), nested(), stored()
     }
 
     testAot(list<string> operations) {
-        if (!is_file(qcc_bin)) {
-            testSkip("qcc is not available");
-        }
         runAot();
         if (runAot(CopyOperations[0], 1) !~ /QORE_DEBUG_IR_ANALYSIS_CANCEL: /) {
             testSkip("libqore is not a debug build: QORE_DEBUG_IR_ANALYSIS_CANCEL is not available");
