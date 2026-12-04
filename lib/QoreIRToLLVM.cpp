@@ -1045,221 +1045,6 @@ size_t QoreIRToLLVM::sinkFrameSlotAddresses(llvm::Module& module) {
     return copies;
 }
 
-//! the function whose calls stand for the cleanup frames of the functions until lowerCleanupFrames() (qore#8380)
-static constexpr const char* QORE_CLEANUP_FRAME_FUNCTION = "qore.frame.new";
-
-// documented in QoreIRToLLVM.h
-llvm::Function* QoreIRToLLVM::getCleanupFrameFunction(llvm::Module& module) {
-    if (llvm::Function* fn = module.getFunction(QORE_CLEANUP_FRAME_FUNCTION)) {
-        return fn;
-    }
-    llvm::Function* fn = llvm::Function::Create(llvm::FunctionType::get(ptr_type, {i64_type}, false),
-        llvm::GlobalValue::ExternalLinkage, QORE_CLEANUP_FRAME_FUNCTION, module);
-    // it cannot throw and it returns, and it changes no memory that the code can reach: the optimizer keeps the call,
-    // which makes the frame, and orders nothing else around it
-    fn->addFnAttr(llvm::Attribute::NoUnwind);
-    fn->addFnAttr(llvm::Attribute::WillReturn);
-    // two calls are never merged into one (SimplifyCFG sinks the calls of two blocks into one call that takes a phi of
-    // their arguments): the size of each frame stays a constant, which the lowering requires
-    fn->addFnAttr(llvm::Attribute::NoMerge);
-    fn->setMemoryEffects(llvm::MemoryEffects::inaccessibleMemOnly());
-    return fn;
-}
-
-namespace {
-//! Clears the tail markers of the calls that TailCallElim gave a function because it did not see its cleanup frame
-/** TailCallElim (markTails() in TailRecursionElimination.cpp) marks a call \c tail only when it cannot reach an alloca
-    of its caller: it walks the users of each alloca for the calls given its address and for the places where it
-    escapes, and marks the calls that use no alloca and that no escape reaches.  A call of qore.frame.new is not an
-    alloca, so the calls given the frame, and the calls that run after it escapes into one of them, can be marked as
-    well.  A \c tail call must not read the allocas of its caller, and a sibling call in a tail position is made after
-    the stack frame of the caller is released: those markers are cleared here, with the same walk of the users of the
-    alloca that lowerCleanupFrames() made, so that the function has the markers that it would have had with the
-    alloca (qore#8380).
-
-    @return the number of markers cleared
-*/
-static size_t clearCleanupFrameTailMarkers(llvm::Function& fn, llvm::AllocaInst* frame) {
-    // the walk is needed only if the function has a call that can lose its marker
-    bool any = false;
-    for (llvm::BasicBlock& block : fn) {
-        for (llvm::Instruction& inst : block) {
-            auto* call = llvm::dyn_cast<llvm::CallInst>(&inst);
-            if (call && call->isTailCall() && !call->isMustTailCall()) {
-                any = true;
-                break;
-            }
-        }
-        if (any) {
-            break;
-        }
-    }
-    if (!any) {
-        return 0;
-    }
-    // the calls given the frame or an address derived from it, and the places where it escapes, as
-    // AllocaDerivedValueTracker::walk() finds them
-    llvm::SmallPtrSet<const llvm::Instruction*, 32> frame_users;
-    llvm::SmallPtrSet<const llvm::Instruction*, 32> escapes;
-    std::vector<const llvm::Use*> work;
-    llvm::SmallPtrSet<const llvm::Use*, 32> visited;
-    auto add_uses = [&work, &visited](const llvm::Value* value) {
-        for (const llvm::Use& use : value->uses()) {
-            if (visited.insert(&use).second) {
-                work.push_back(&use);
-            }
-        }
-    };
-    add_uses(frame);
-    while (!work.empty()) {
-        const llvm::Use* use = work.back();
-        work.pop_back();
-        auto* inst = llvm::cast<llvm::Instruction>(use->getUser());
-        switch (inst->getOpcode()) {
-            case llvm::Instruction::Call:
-            case llvm::Instruction::Invoke: {
-                auto* call = llvm::cast<llvm::CallBase>(inst);
-                if (call->isArgOperand(use) && call->isByValArgument(call->getArgOperandNo(use))) {
-                    continue;
-                }
-                frame_users.insert(call);
-                if (call->isDataOperand(use) && call->doesNotCapture(call->getDataOperandNo(use))) {
-                    continue;
-                }
-                if (!call->onlyReadsMemory()) {
-                    escapes.insert(call);
-                }
-                break;
-            }
-            case llvm::Instruction::Load:
-                continue;
-            case llvm::Instruction::Store:
-                if (use->getOperandNo() == 0) {
-                    escapes.insert(inst);
-                }
-                continue;
-            case llvm::Instruction::BitCast:
-            case llvm::Instruction::GetElementPtr:
-            case llvm::Instruction::PHI:
-            case llvm::Instruction::Select:
-            case llvm::Instruction::AddrSpaceCast:
-                break;
-            default:
-                escapes.insert(inst);
-                break;
-        }
-        add_uses(inst);
-    }
-    // the blocks that an escape reaches through an edge: everything in them can run after the escape
-    llvm::SmallPtrSet<const llvm::BasicBlock*, 32> escaped;
-    std::vector<const llvm::BasicBlock*> blocks;
-    for (const llvm::Instruction* inst : escapes) {
-        blocks.push_back(inst->getParent());
-    }
-    while (!blocks.empty()) {
-        const llvm::BasicBlock* block = blocks.back();
-        blocks.pop_back();
-        qoreForEachSuccessor(block, [&](const llvm::BasicBlock* succ) {
-            if (escaped.insert(succ).second) {
-                blocks.push_back(succ);
-            }
-        });
-    }
-    size_t cleared = 0;
-    for (llvm::BasicBlock& block : fn) {
-        bool after_escape = escaped.count(&block);
-        for (llvm::Instruction& inst : block) {
-            if (escapes.count(&inst)) {
-                after_escape = true;
-            }
-            auto* call = llvm::dyn_cast<llvm::CallInst>(&inst);
-            if (!call || !call->isTailCall() || call->isMustTailCall()) {
-                continue;
-            }
-            bool clear = frame_users.count(call);
-            if (!clear && after_escape) {
-                // TailCallElim marks a call that accesses no memory and is given only constants and arguments
-                // (not byval) whatever has escaped
-                bool safe = call->doesNotAccessMemory();
-                for (const llvm::Use& arg : call->args()) {
-                    if (!safe) {
-                        break;
-                    }
-                    if (llvm::isa<llvm::Constant>(arg.get())) {
-                        continue;
-                    }
-                    auto* a = llvm::dyn_cast<llvm::Argument>(arg.get());
-                    safe = a && !a->hasByValAttr();
-                }
-                clear = !safe;
-            }
-            if (clear) {
-                call->setTailCallKind(llvm::CallInst::TCK_None);
-                ++cleared;
-            }
-        }
-    }
-    return cleared;
-}
-}
-
-// documented in QoreIRToLLVM.h
-bool QoreIRToLLVM::lowerCleanupFrames(llvm::Module& module, std::string& error) {
-    llvm::Function* frame_fn = module.getFunction(QORE_CLEANUP_FRAME_FUNCTION);
-    if (!frame_fn) {
-        return true;
-    }
-    std::vector<llvm::CallInst*> calls;
-    for (llvm::User* user : frame_fn->users()) {
-        auto* call = llvm::dyn_cast<llvm::CallInst>(user);
-        if (!call || call->getCalledOperand() != frame_fn || call->arg_size() != 1
-                || !llvm::isa<llvm::ConstantInt>(call->getArgOperand(0))) {
-            assert(false && "a use of qore.frame.new that is not a call with a constant size");
-            error = "internal error: a use of the cleanup frame function is not a call with a constant size";
-            return false;
-        }
-        calls.push_back(call);
-    }
-    bool stats = QORE_ENV_IS_SET("QORE_IR_OPT_STATS");
-    for (llvm::CallInst* call : calls) {
-        llvm::Function& fn = *call->getFunction();
-        llvm::BasicBlock& entry = fn.getEntryBlock();
-        llvm::Value* size = call->getArgOperand(0);
-        auto* alloca = new llvm::AllocaInst(llvm::Type::getInt64Ty(module.getContext()),
-            module.getDataLayout().getAllocaAddrSpace(), size, llvm::Align(8));
-        // in place in the entry block, where the alloca was before qore#8380: the inliner puts the allocas of the
-        // functions that it inlines first in the entry block, before the frame, and the order of the allocas is that of
-        // the objects of the stack frame; elsewhere (the call of a function inlined into another block) first in the
-        // entry block, where the inliner moves an alloca
-#if LLVM_VERSION_MAJOR >= 19
-        alloca->insertBefore(call->getParent() == &entry ? call->getIterator() : entry.begin());
-#else
-        alloca->insertBefore(call->getParent() == &entry ? call : &entry.front());
-#endif
-        alloca->takeName(call);
-        call->replaceAllUsesWith(alloca);
-        call->eraseFromParent();
-        size_t untailed = clearCleanupFrameTailMarkers(fn, alloca);
-        if (stats) {
-            fprintf(stderr, "IR-OPT-LLVM: cleanup-frame-lowered function=%s slots=%llu untailed=%zu\n",
-                fn.getName().str().c_str(),
-                static_cast<unsigned long long>(llvm::cast<llvm::ConstantInt>(size)->getZExtValue()), untailed);
-        }
-    }
-    frame_fn->eraseFromParent();
-    return true;
-}
-
-// documented in QoreIRToLLVM.h
-bool QoreIRToLLVM::checkCleanupFramesLowered(const llvm::Module& module, std::string& error) {
-    if (!module.getFunction(QORE_CLEANUP_FRAME_FUNCTION)) {
-        return true;
-    }
-    assert(false && "the cleanup frames of a module were not lowered before its code generation");
-    error = "internal error: the cleanup frames of a module were not lowered before its code generation";
-    return false;
-}
-
 size_t QoreIRToLLVM::pruneNoopDecrefs(llvm::Module& module) {
     if (QORE_ENV_IS_SET("QORE_DISABLE_IR_NOOP_DECREF_PRUNE")) {
         return 0;
@@ -6374,47 +6159,23 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     // replaced; it does constant work for each slot and each use.
     const size_t count = cleanup_frame_slots.size();
     llvm::BasicBlock& entry = llvm_func->getEntryBlock();
-    // the frame: a call of qore.frame.new, which lowerCleanupFrames() makes an alloca after the optimization, so that
-    // the optimizer does not walk the users of the frame as those of an alloca (qore#8380), or the alloca itself
-    // with QORE_JIT_DISABLE_FRAME_INTRINSIC (for diagnosis only)
-    llvm::Instruction* base = frame;
-    if (!QORE_ENV_IS_SET("QORE_JIT_DISABLE_FRAME_INTRINSIC")) {
-        llvm::CallInst* call = llvm::CallInst::Create(getCleanupFrameFunction(*llvm_func->getParent()),
-            {llvm::ConstantInt::get(i64_type, count)});
 #if LLVM_VERSION_MAJOR >= 19
-        call->insertBefore(entry, entry.begin());
+    frame->moveBefore(entry, entry.begin());
 #else
-        call->insertBefore(&entry.front());
+    frame->moveBefore(&entry.front());
 #endif
-        // what an alloca of the slots gives the optimizer: an address that is not null and aligned, whose slots can
-        // be read anywhere (speculatively too); not noalias, which gave the same code at a higher compile cost
-        call->addRetAttr(llvm::Attribute::NonNull);
-        call->addRetAttr(llvm::Attribute::getWithAlignment(ctx, llvm::Align(8)));
-        call->addRetAttr(llvm::Attribute::getWithDereferenceableBytes(ctx, count * 8));
-        frame->replaceAllUsesWith(call);
-        call->takeName(frame);
-        frame->eraseFromParent();
-        frame = nullptr;
-        base = call;
-    } else {
-#if LLVM_VERSION_MAJOR >= 19
-        frame->moveBefore(entry, entry.begin());
-#else
-        frame->moveBefore(&entry.front());
-#endif
-        frame->setOperand(0, llvm::ConstantInt::get(i64_type, count));
-    }
+    frame->setOperand(0, llvm::ConstantInt::get(i64_type, count));
     llvm::IRBuilder<> ab(entry.getContext());
-    ab.SetInsertPoint(base->getNextNode());
+    ab.SetInsertPoint(frame->getNextNode());
     std::unordered_map<const llvm::Value*, uint32_t> replaced;
     replaced.reserve(count);
     for (size_t i = 0; i < count; ++i) {
         auto* alloca = llvm::cast<llvm::AllocaInst>(cleanup_frame_slots[i]);
-        llvm::Value* addr = ab.CreateConstInBoundsGEP1_64(i64_type, base, i, alloca->getName());
+        llvm::Value* addr = ab.CreateConstInBoundsGEP1_64(i64_type, frame, i, alloca->getName());
         alloca->replaceAllUsesWith(addr);
         replaced.emplace(addr, static_cast<uint32_t>(i));
     }
-    llvm::CallInst* clear = ab.CreateMemSet(base, llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0), count * 8,
+    llvm::CallInst* clear = ab.CreateMemSet(frame, llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0), count * 8,
         llvm::Align(8));
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         // the users of the frame that the optimizer sees (each slot address, the memset and each helper call given
@@ -6425,10 +6186,8 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
             (void)index;
             slot_uses += addr->getNumUses();
         }
-        // frame=intrinsic: the users are those of the call of qore.frame.new, and the optimizer sees no alloca of the
-        // frame (qore#8380); frame=alloca: they are those of the alloca
-        fprintf(stderr, "IR-OPT-LLVM: cleanup-frame function=%s slots=%zu frame-users=%u slot-uses=%zu frame=%s\n",
-            fn_name.c_str(), count, base->getNumUses(), slot_uses, frame ? "alloca" : "intrinsic");
+        fprintf(stderr, "IR-OPT-LLVM: cleanup-frame function=%s slots=%zu frame-users=%u slot-uses=%zu\n",
+            fn_name.c_str(), count, frame->getNumUses(), slot_uses);
     }
     // erased once nothing is inserted before them anymore (the insertion point can be one of them)
     for (llvm::Value* slot : cleanup_frame_slots) {
@@ -6462,7 +6221,7 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
         if (llvm::isa<llvm::CallBase>(&inst)) {
             bool frame_arg = false;
             for (llvm::Value* arg : llvm::cast<llvm::CallBase>(&inst)->args()) {
-                if (arg == base || replaced.count(arg)) {
+                if (arg == frame || replaced.count(arg)) {
                     frame_arg = true;
                     break;
                 }

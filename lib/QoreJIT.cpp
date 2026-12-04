@@ -2975,10 +2975,6 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
     optimizeModule(*module, opt_level, bg_compile_ctx ? &bg_in_progress_detached : nullptr);
     // the float to int conversions of an x86-64 host (issue #6181); the JIT emits code for the process's target
     QoreIRToLLVM::expandFloatToIntForTarget(*module, llvm::Triple(llvm::sys::getProcessTriple()));
-    // the cleanup frames as allocas, once the optimizer is done with them (qore#8380)
-    if (!QoreIRToLLVM::lowerCleanupFrames(*module, error)) {
-        return false;
-    }
     // the addresses of the slots of the cleanup frames in the blocks that use them (qore#6299)
     QoreIRToLLVM::sinkFrameSlotAddresses(*module);
 
@@ -2992,11 +2988,6 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
 
     if (bgCheckDetached()) {
         error = "the compile of '" + func_name + "' was detached";
-        return false;
-    }
-
-    // no cleanup frame is left to lower: a call of qore.frame.new would be an unresolved symbol (qore#8380)
-    if (!QoreIRToLLVM::checkCleanupFramesLowered(*module, error)) {
         return false;
     }
 
@@ -3760,10 +3751,6 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     optimizeModule(*module, opt_level, bg_compile_ctx ? &bg_in_progress_detached : nullptr);
     // the float to int conversions of an x86-64 host (issue #6181); the JIT emits code for the process's target
     QoreIRToLLVM::expandFloatToIntForTarget(*module, llvm::Triple(llvm::sys::getProcessTriple()));
-    // the cleanup frames as allocas, once the optimizer is done with them (qore#8380)
-    if (!QoreIRToLLVM::lowerCleanupFrames(*module, error)) {
-        return false;
-    }
     // the addresses of the slots of the cleanup frames in the blocks that use them (qore#6299)
     QoreIRToLLVM::sinkFrameSlotAddresses(*module);
 
@@ -3777,11 +3764,6 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
 
     if (bgCheckDetached()) {
         error = "the compile of '" + root_func_name + "' was detached";
-        return false;
-    }
-
-    // no cleanup frame is left to lower: a call of qore.frame.new would be an unresolved symbol (qore#8380)
-    if (!QoreIRToLLVM::checkCleanupFramesLowered(*module, error)) {
         return false;
     }
 
