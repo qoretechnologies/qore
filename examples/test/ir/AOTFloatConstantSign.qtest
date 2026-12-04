@@ -121,15 +121,8 @@ switch-neg-inf=float:-0.0
         list<string> lines = select output.split("\n"), $1 =~ /^[a-z-]+neg[a-z-]*=/ && $1 !~ /^find-cond-/;
         assertTrue(lines.size() > 30, label + ": " + output);
         foreach string line in (lines) {
-            (string name, string values) = line.split("=");
+            string values = line.split("=")[1];
             foreach string value in (values.split(",")) {
-                # find-list has a positive NaN and infinity after its negative values
-                if (name == "find-list" && $# > 2) {
-                    continue;
-                }
-                if (name =~ /-list$|-hash$/) {
-                    continue;
-                }
                 assertRegex("^float:-", value, label + ": " + line);
             }
         }
