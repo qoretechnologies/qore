@@ -289,6 +289,235 @@ endforeach()
         )
         self.assertEqual("from-prefix2-extra", out, "${QORE_PREFIX} must resolve to the relocated prefix")
 
+    def test_build_tree_symlink_rejected(self):
+        """A file symlink to a build-tree libqore must not evade the build-tree check (qore#8434)."""
+        if not sys.platform.startswith("linux"):
+            self.skipTest("ELF LD_LIBRARY_PATH symlink probe is Linux-specific")
+        qore_bin = BUILD_DIR / "qore"
+        if not qore_bin.is_file():
+            self.skipTest(f"no built qore binary in {BUILD_DIR}")
+        # Find the SONAME symlink in BUILD_DIR (e.g. libqore.so.20)
+        sonames = [p for p in BUILD_DIR.glob("libqore.so.*") if p.is_symlink()]
+        if not sonames:
+            self.skipTest(f"no libqore.so.<major> symlink in {BUILD_DIR}")
+        soname = sonames[0].name
+        real_lib = sonames[0].resolve()
+
+        # Direct build-tree run must keep the configured module dir
+        direct_env = os.environ.copy()
+        direct_env["LD_LIBRARY_PATH"] = str(BUILD_DIR)
+        direct_dir = subprocess.check_output([str(qore_bin), "--module-dir"], env=direct_env, text=True, timeout=30).strip()
+
+        # Find the configured relative libdir from CMakeCache.txt (or installed prefix)
+        installed, _ = self.install()
+        installed_lib = next(Path(f) for f in installed if Path(f).name == soname)
+        rel_libdir = installed_lib.parent.relative_to(self.prefix)
+
+        # Create a file symlink at <tmp>/alias/<rel_libdir>/<soname> -> <BUILD_DIR>/libqore.so.<ver>
+        alias_root = self.tmp / "build-alias"
+        alias_libdir = alias_root / rel_libdir
+        alias_libdir.mkdir(parents=True)
+        (alias_libdir / soname).symlink_to(real_lib)
+
+        alias_env = os.environ.copy()
+        alias_env["LD_LIBRARY_PATH"] = str(alias_libdir)
+        alias_dir = subprocess.check_output([str(qore_bin), "--module-dir"], env=alias_env, text=True, timeout=30).strip()
+        self.assertEqual(direct_dir, alias_dir,
+                         f"symlink to build-tree libqore evaded build-tree check: got {alias_dir!r}, expected {direct_dir!r}")
+
+        # Positive control: a directory symlink to an installed prefix's libdir still relocates properly
+        dir_alias_root = self.tmp / "installed-dir-alias"
+        dir_alias_parent = (dir_alias_root / rel_libdir).parent
+        dir_alias_parent.mkdir(parents=True)
+        (dir_alias_root / rel_libdir).symlink_to(installed_lib.parent)
+        pos_env = os.environ.copy()
+        pos_env["LD_LIBRARY_PATH"] = str(dir_alias_root / rel_libdir)
+        pos_dir = subprocess.check_output([str(qore_bin), "--module-dir"], env=pos_env, text=True, timeout=30).strip()
+        self.assertTrue(Path(pos_dir).resolve().is_relative_to(self.prefix.resolve()),
+                        f"installed-directory alias failed to relocate: got {pos_dir!r}, expected under {self.prefix}")
+
+    def test_static_embed_keeps_configured_dirs(self):
+        """A static embed of libqore in a PIE under <fixture>/lib/ must keep configured defaults (qore#8434)."""
+        if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+            self.skipTest("Unix PIE static-embed probe is Linux/macOS-specific")
+        cxx = shutil.which("c++")
+        if not cxx:
+            self.skipTest("no C++ compiler found")
+
+        fixture_lib = self.tmp / "fixture" / "lib"
+        fixture_lib.mkdir(parents=True)
+        src = self.tmp / "static_embed_probe.cpp"
+        src.write_text(r'''
+#include "qore/intern/qore_relocated_dirs.h"
+#include <cstdio>
+
+static const char* g_mod = "/configured/lib/qore-modules";
+static const char* g_mod_ver = "/configured/lib/qore-modules/3.0.0";
+static const char* g_umod = "/configured/share/qore-modules/";
+static const char* g_umod_ver = "/configured/share/qore-modules/3.0.0";
+static const char* g_prefix = "/configured";
+
+static const qore_reloc_detail::RelocatedInstallDirs g_reloc(
+    "lib",
+    "lib/qore-modules",
+    "lib/qore-modules/3.0.0",
+    "share/qore-modules/",
+    "share/qore-modules/3.0.0",
+    g_mod, g_mod_ver, g_umod, g_umod_ver, g_prefix,
+    reinterpret_cast<const void*>(&printf));
+
+int main() {
+    // Also test with an address inside this executable itself (static embed of libqore)
+    const char* m = "/configured/lib/qore-modules";
+    const char* mv = "/configured/lib/qore-modules/3.0.0";
+    const char* u = "/configured/share/qore-modules/";
+    const char* uv = "/configured/share/qore-modules/3.0.0";
+    const char* p = "/configured";
+    qore_reloc_detail::RelocatedInstallDirs local_reloc(
+        "lib",
+        "lib/qore-modules",
+        "lib/qore-modules/3.0.0",
+        "share/qore-modules/",
+        "share/qore-modules/3.0.0",
+        m, mv, u, uv, p,
+        reinterpret_cast<const void*>(&main));
+    printf("%s\n%s\n%s\n%s\n%s\n", m, mv, u, uv, p);
+    return 0;
+}
+''')
+        for exe_name in ("static-embed", "libqore.embed"):
+            exe = fixture_lib / exe_name
+            cmd = [cxx, "-std=c++20", "-fPIE", "-pie", f"-I{ROOT / 'include'}", str(src), "-o", str(exe)]
+            if sys.platform.startswith("linux"):
+                cmd.append("-ldl")
+            res = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+            out = subprocess.check_output([str(exe)], text=True, timeout=30).splitlines()
+            self.assertEqual([
+                "/configured/lib/qore-modules",
+                "/configured/lib/qore-modules/3.0.0",
+                "/configured/share/qore-modules/",
+                "/configured/share/qore-modules/3.0.0",
+                "/configured",
+            ], out, f"static embed PIE {exe_name} unexpectedly relocated: {out}")
+
+    def test_startup_alloc_failure_fails_closed(self):
+        """An allocation failure in RelocatedInstallDirs must not abort and must leave all defaults intact (qore#8434)."""
+        if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+            self.skipTest("Unix allocation-failure probe is Linux/macOS-specific")
+        cxx = shutil.which("c++")
+        if not cxx:
+            self.skipTest("no C++ compiler found")
+
+        # Create a real installed-like library path under self.tmp/reloc/lib/libqore.so.20
+        reloc_root = self.tmp / "alloc-reloc"
+        reloc_lib = reloc_root / "lib"
+        reloc_lib.mkdir(parents=True)
+        fake_lib = reloc_lib / "libqore.so.20"
+        fake_lib.write_text("")
+
+        src = self.tmp / "alloc_fail_probe.cpp"
+        exe = self.tmp / "alloc_fail_probe"
+        src.write_text(r'''
+#include "qore/intern/qore_relocated_dirs.h"
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <new>
+
+static std::atomic<long> g_allocs{0};
+static long g_fail_at = 0;
+
+void* operator new(std::size_t sz) {
+    long n = ++g_allocs;
+    if (g_fail_at > 0 && n == g_fail_at) {
+        throw std::bad_alloc();
+    }
+    if (sz == 0) {
+        sz = 1;
+    }
+    void* p = malloc(sz);
+    if (!p) {
+        throw std::bad_alloc();
+    }
+    return p;
+}
+
+void operator delete(void* p) noexcept {
+    free(p);
+}
+
+void operator delete(void* p, std::size_t) noexcept {
+    free(p);
+}
+
+int main(int argc, char** argv) {
+    if (argc < 3) {
+        return 2;
+    }
+    const char* fake_lib = argv[1];
+    g_fail_at = strtol(argv[2], nullptr, 10);
+    g_allocs.store(0);
+
+    const char* m = "/configured/lib/qore-modules";
+    const char* mv = "/configured/lib/qore-modules/3.0.0";
+    const char* u = "/abs/override/user-modules";
+    const char* uv = "/configured/share/qore-modules/3.0.0";
+    const char* p = "/configured";
+
+    qore_reloc_detail::RelocatedInstallDirs reloc(
+        "lib",
+        "lib/qore-modules",
+        "lib/qore-modules/3.0.0",
+        "/abs/override/user-modules",
+        "share/qore-modules/3.0.0",
+        m, mv, u, uv, p,
+        nullptr,
+        fake_lib);
+
+    printf("%ld\n%s\n%s\n%s\n%s\n%s\n", g_allocs.load(), m, mv, u, uv, p);
+    return 0;
+}
+''')
+        cmd = [cxx, "-std=c++20", f"-I{ROOT / 'include'}", str(src), "-o", str(exe)]
+        if sys.platform.startswith("linux"):
+            cmd.append("-ldl")
+        res = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+
+        # Normal run (no injected failure): prefix-relative entries relocate, absolute override stays intact
+        r0 = subprocess.run([str(exe), str(fake_lib), "0"], text=True, capture_output=True, timeout=30)
+        self.assertEqual(0, r0.returncode, r0.stdout + r0.stderr)
+        lines0 = r0.stdout.splitlines()
+        total_allocs = int(lines0[0])
+        self.assertGreater(total_allocs, 0, "expected RelocatedInstallDirs to perform heap allocations")
+        reloc_expected = [
+            f"{reloc_root}/lib/qore-modules",
+            f"{reloc_root}/lib/qore-modules/3.0.0",
+            "/abs/override/user-modules",
+            f"{reloc_root}/share/qore-modules/3.0.0",
+            str(reloc_root),
+        ]
+        self.assertEqual(reloc_expected, lines0[1:])
+
+        configured_expected = [
+            "/configured/lib/qore-modules",
+            "/configured/lib/qore-modules/3.0.0",
+            "/abs/override/user-modules",
+            "/configured/share/qore-modules/3.0.0",
+            "/configured",
+        ]
+
+        # Inject std::bad_alloc at EVERY allocation point 1..total_allocs:
+        # must never abort (exit 0) and must leave ALL 5 pointers at configured defaults (no partial publish).
+        for fail_at in range(1, total_allocs + 1):
+            r = subprocess.run([str(exe), str(fake_lib), str(fail_at)], text=True, capture_output=True, timeout=30)
+            self.assertEqual(0, r.returncode,
+                             f"injected std::bad_alloc at alloc #{fail_at} aborted/failed (rc={r.returncode}): {r.stderr}")
+            got = r.stdout.splitlines()[1:]
+            self.assertEqual(configured_expected, got,
+                             f"injected std::bad_alloc at alloc #{fail_at} partially published pointers: {got}")
+
 
 if __name__ == "__main__":
     unittest.main()
