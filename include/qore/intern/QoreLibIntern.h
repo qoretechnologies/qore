@@ -1875,7 +1875,8 @@ DLLLOCAL void qore_dbg_fd_wait(int fd);
 DLLLOCAL void qore_dbg_file_read_wait(int fd);
 
 //! Debug-only: holds a read of a File right after a read of its nonblocking descriptor found no data (EAGAIN), before
-//! it waits, if dbg_hold_fd_wait() is armed for the descriptor
+//! it forgets the end of a named pipe recorded before that read and waits, if dbg_hold_fd_wait() is armed for the
+//! descriptor
 DLLLOCAL void qore_dbg_file_read_no_data(int fd);
 
 //! Debug-only: called by a read of a File that found its descriptor readable, right before the read (see

@@ -344,13 +344,15 @@ public:
                     bin->preallocate(bin->size() + diff);
                 }
             }
+            // the ends recorded before the read (see qore_qf_private::clearFifoEndRead())
+            uint64_t seq = qore_qf_private::fifoSeqBeforeRead();
             ssize_t rc = ::read(file->fd,
                 reinterpret_cast<void*>(const_cast<char*>(reinterpret_cast<const char*>(bin->getPtr()) + received)),
                 std::min(to_read, QORE_FD_IO_MAX_SIZE));
 
             if (rc >= 0) {
                 // the end of a named pipe is recorded for the file's later waits (see qore_qf_private::fifo_end_read)
-                file->noteReadResult(rc, to_read);
+                file->noteReadResult(rc, to_read, seq);
                 received += rc;
                 if (received == size || !rc) {
                     bin->setSize(received);
@@ -376,7 +378,7 @@ public:
     #endif
             ) {
                 // a named pipe whose end a read returned has a writer again
-                file->clearFifoEndRead();
+                file->clearFifoEndRead(seq);
                 return SOCK_POLLIN;
             }
             xsink->raiseErrnoException("FILE-READ-ERROR", errno, "error while executing non-blocking read");
@@ -1265,7 +1267,7 @@ bool qore_qf_private::classifyReadWait() const {
     }
     // a named pipe (an anonymous pipe has no device) or a socket: the reads of both go through soreceive(); see
     // read_wait
-    read_wait = qore_stat_poll_misses_hangup(st) || S_ISSOCK(st.st_mode) ? 1 : 0;
+    read_wait = qore_stat_poll_misses_hangup(st) ? QFRW_NAMED_PIPE : (S_ISSOCK(st.st_mode) ? QFRW_SOCKET : 0);
     return read_wait;
 }
 

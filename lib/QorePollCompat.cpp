@@ -258,6 +258,9 @@ thread_local QoreFifoNotifyPipe fifo_notify_pipe;
 class QoreFifoForkHandler : public QoreForkStdMutex {
 public:
     QoreFifoForkHandler() : QoreForkStdMutex(fifo_end_read_lock(), QFLR_LEAF, "fifo_end_read") {
+        // the registries that child() uses are made here, so that child() allocates nothing
+        fifo_waiters();
+        fifo_notify_pipes();
     }
 
     void child() noexcept override {
@@ -405,7 +408,7 @@ bool qore_fifo_pipe_end_read(int fd, uint64_t since) {
     return qore_fifo_end_since(id, since);
 }
 
-void qore_fifo_pipe_end_read_clear(int fd) {
+void qore_fifo_pipe_end_read_clear(int fd, uint64_t seq) {
     if (!fifo_end_read_pipe_count.load(std::memory_order_acquire)) {
         return;
     }
@@ -415,7 +418,11 @@ void qore_fifo_pipe_end_read_clear(int fd) {
     }
     QoreFifoId id(st);
     std::lock_guard<std::mutex> lock(fifo_end_read_lock());
-    qore_fifo_erase_pipe(id);
+    // an end recorded after the read started stays: the read found data or a writer before the last writer closed
+    // and another File read the end
+    if (!qore_fifo_end_since(id, seq)) {
+        qore_fifo_erase_pipe(id);
+    }
 }
 
 void qore_fifo_descriptor_closing(int fd) {

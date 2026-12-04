@@ -40180,8 +40180,9 @@ void dbg_hold_fd_wait_hook(int fd) {
 
 //! holds the next wait of a read of a File for the descriptor, right before it waits
 /** Only the waits of the reads of a File are held (qore_dbg_file_read_wait()), not the other waits for a descriptor
-    that dbg_fd_wait_notify() reports; a read of lines, characters or binary integers of a nonblocking descriptor is
-    held right after its read found no data (EAGAIN), before it waits (qore_dbg_file_read_no_data()).  The waiting
+    that dbg_fd_wait_notify() reports; a read of a nonblocking descriptor is held right after its read found no data
+    (EAGAIN), before it forgets the end of a named pipe recorded before that read and waits
+    (qore_dbg_file_read_no_data()).  The waiting
     thread decrements \a held, and then waits for \a release to reach zero before it waits for the descriptor; on
     Darwin, the wait for a named pipe has been registered then (see qore_fifo_wait_register()).  Tests use this to make
     another reader of the pipe read its end while the read is about to wait, after it has checked for the end

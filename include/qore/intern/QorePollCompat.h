@@ -143,9 +143,14 @@ DLLLOCAL void qore_fifo_pipe_end_read_record(int fd);
 DLLLOCAL bool qore_fifo_pipe_end_read(int fd, uint64_t since);
 
 //! Forgets that a read returned the end of the descriptor's named pipe (see qore_fifo_pipe_end_read()) (Darwin only)
-/** Called when a read of the pipe returns data, or a nonblocking read finds that it has a writer
+/** Called when a read of the pipe returns data, or a nonblocking read finds that it has a writer.  Only an end
+    recorded before that read started is forgotten: one recorded since (the last writer closed after the read, and
+    another File read the end) stays, for the reader's own wait and for the other Files of the pipe
+
+    @param fd the descriptor
+    @param seq the sequence number of the ends before the read (see qore_fifo_seq_now())
 */
-DLLLOCAL void qore_fifo_pipe_end_read_clear(int fd);
+DLLLOCAL void qore_fifo_pipe_end_read_clear(int fd, uint64_t seq);
 
 //! Returns the current sequence number of the ends of named pipes recorded (Darwin only)
 /** A File notes it when its descriptor is set; an end recorded later has a higher number (see
