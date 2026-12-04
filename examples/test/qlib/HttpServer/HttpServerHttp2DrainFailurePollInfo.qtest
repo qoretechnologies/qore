@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - the async I/O thread's read pass of an HTTP/2 server connection over TLS that fails
 
 /*  HttpServerHttp2DrainFailurePollInfo.qtest Copyright 2026 Qore Technologies, s.r.o.
 

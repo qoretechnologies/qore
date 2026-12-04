@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 extended CONNECT tunnels over TCP ended by RST_STREAM, GOAWAY and END_STREAM
 
 /*  Http2ConnectStreamEnd.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 

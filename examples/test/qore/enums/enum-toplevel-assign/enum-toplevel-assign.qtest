@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and qcc code generation of enum stores and compound assignments in try blocks
 
 %modern
 %no-child-restrictions
@@ -90,18 +89,11 @@ class EnumTopLevelAssignTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("EnumTopLevelAssignTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + DirSep + "qcc") ? libqore_dir + DirSep + "qcc"
-                : dirname(qore_bin) + DirSep + "qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
         addTestCase("each execution mode", \testExecModes());
         addTestCase("IR tier", \testIrTier());
@@ -129,7 +121,7 @@ class EnumTopLevelAssignTest inherits QUnit::Test {
         foreach string opt in ("-O0", "-O3") {
             string exe = tmp.path + DirSep + "enum-toplevel-assign" + opt;
             string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s %s --strip-source -o %s %s 2>&1",
-                libqore_dir, qcc_bin, opt, exe, getWorker()));
+                libqore_dir, TestInterpreter::require_qcc_compiler(), opt, exe, getWorker()));
             assertTrue(is_file(exe), sprintf("compiled program (%s): %s", opt, compile_out));
             # the output on stdout followed by the output on stderr, as of the execution modes, apart from the module
             # loader's warnings and the native compilation trace, which are not output of the program

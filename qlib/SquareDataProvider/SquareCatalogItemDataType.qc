@@ -45,7 +45,7 @@ public class SquareCatalogItemDataType inherits HashDataType {
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the object was last updated",
                 "desc": "The timestamp when the catalog object was last updated (RFC 3339 format)",
             },

@@ -1,0 +1,296 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class AOTOptionalModuleVariantsTest
+
+# The optional-module variants of an AOT module (qore#7005): a module compiled with a module that it requests with
+# %try-module cannot be loaded without that module, and its source was parsed instead.  qcc --without-module compiles
+# the variant of the module without it (<module>.without-<name>.qmod), which the module loader loads in that case: it
+# is the module as its source is without the optional module, and the source is not parsed.
+class AOTOptionalModuleVariantsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string env;
+        # the directories of the test
+        string tmp_dir;
+        string opt_dir;
+        string artifact_dir;
+
+        const UsesSource = "%modern
+%try-module Opt
+%define NoOpt
+%endtry
+
+module Uses { version = \"1.0\"; desc = \"uses an optional module\"; author = \"Qore\"; license = \"MIT\"; }
+
+public namespace Uses {
+    public string sub mode() {
+%ifdef NoOpt
+        return \"without Opt\";
+%else
+        return \"with Opt \" + Opt::version();
+%endif
+    }
+%ifndef NoOpt
+    # a declaration that only the branch with the optional module has
+    public const OptOnly = \"opt only\";
+%endif
+}
+";
+
+        const TwoSource = "%modern
+%try-module Opt
+%define NoOpt
+%endtry
+%try-module Opt2
+%define NoOpt2
+%endtry
+
+module Two { version = \"1.0\"; desc = \"uses two optional modules\"; author = \"Qore\"; license = \"MIT\"; }
+
+public namespace Two {
+    public string sub mode() {
+        string rv;
+%ifdef NoOpt
+        rv = \"-\";
+%else
+        rv = \"Opt\";
+%endif
+%ifdef NoOpt2
+        rv += \" -\";
+%else
+        rv += \" Opt2\";
+%endif
+        return rv;
+    }
+}
+";
+
+        # a module that requires Uses and does not request the optional module itself
+        const TopSource = "%modern
+%requires Uses
+
+module Top { version = \"1.0\"; desc = \"requires Uses\"; author = \"Qore\"; license = \"MIT\"; }
+
+public namespace Top {
+    public string sub mode() {
+        return \"top \" + Uses::mode();
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("AOTOptionalModuleVariantsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("qcc --without-module compiles the module without it", \compileTest());
+        addTestCase("the variant is loaded when the optional module is missing", \variantTest());
+        addTestCase("the module is loaded when the optional module is available", \availableTest());
+        addTestCase("a variant compiled without other modules is not used", \mismatchTest());
+        addTestCase("a module with two optional modules has a variant for each set", \twoTest());
+        addTestCase("a module that requires a module loaded from its variant", \dependentTest());
+        addTestCase("--without-module makes a required module unavailable", \requiredTest());
+
+        set_return_value(main());
+    }
+
+    #! quotes a value for the shell
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+
+    private string run(string cmd) {
+        return backquote(cmd + " 2>&1");
+    }
+
+    private write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(body);
+    }
+
+    private TmpDir initDirs() {
+        TmpDir tmp("qore-aot-optional-variants-");
+        tmp_dir = tmp.path;
+        opt_dir = tmp_dir + "/opt";
+        artifact_dir = tmp_dir + "/artifacts";
+        mkdir(opt_dir);
+        mkdir(artifact_dir);
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+        return tmp;
+    }
+
+    # installs an optional module
+    private installOpt(string name) {
+        write(opt_dir + "/" + name + ".qm", sprintf("%%modern\nmodule %s { version = \"2.0\"; desc = \"optional\"; "
+            "author = \"Qore\"; license = \"MIT\"; }\n"
+            "public namespace %s { public string sub version() { return \"2.0\"; } }\n", name, name));
+    }
+
+    # compiles a module from its source in the test directory, with the given qcc options; returns the output
+    private string compile(string name, string source, string out_file, *string opts) {
+        string src = tmp_dir + "/" + name + ".qm";
+        write(src, source);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = run(sprintf("%s QORE_MODULE_DIR=%s:%s %s -m %s --depfile=%s/%s.d -o %s/%s %s", env,
+            artifact_dir, opt_dir, qcc_bin, opts ?? "", artifact_dir, out_file, artifact_dir, out_file, src));
+        assertTrue(is_file(artifact_dir + "/" + out_file), "compiled " + out_file + ": " + out);
+        return out;
+    }
+
+    # returns the output of a script run with the artifact directory and, if given, the optional module directory
+    private string runScript(string script, bool with_opt) {
+        return trim(run(sprintf("%s QORE_MODULE_DIR=%s%s %s -ne %s", env, artifact_dir,
+            with_opt ? ":" + opt_dir : "", qore_bin, shellQuote(script))));
+    }
+
+    # returns the unavailable optional modules recorded in the module metadata of a compiled module
+    private list<string> recordedOptionalModules(string file) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = run(sprintf("%s %s --dump-info %s/%s", env, qcc_bin, artifact_dir, file));
+        list<string> lines = out.split("\n");
+        foreach string line in (lines) {
+            *list<*string> m = (line =~ x/^    unavailable optional modules: ([0-9]+)$/);
+            if (!m) {
+                continue;
+            }
+            list<string> rv = ();
+            for (int i = $# + 1, int end = $# + 1 + int(m[0]); i < end; ++i) {
+                *list<*string> spec = (lines[i] =~ x/^      (.*)$/);
+                assertTrue(exists spec, "an optional module request follows: " + out);
+                rv += spec[0];
+            }
+            return rv;
+        }
+        throw "NO-MODULE-METADATA", out;
+    }
+
+    # the script that loads Uses and prints its mode and the file that it was loaded from
+    const UsesScript = "%requires Uses\nprintf(\"%s|%s\\n\", Uses::mode(), basename(get_module_hash().Uses.filename));";
+
+    # compiles Uses and its variant without Opt, with Opt installed
+    private compileUses() {
+        installOpt("Opt");
+        compile("Uses", UsesSource, "Uses.qmod");
+        compile("Uses", UsesSource, "Uses.without-Opt.qmod", "--without-module=Opt");
+    }
+
+    compileTest() {
+        TmpDir tmp = initDirs();
+        compileUses();
+        # the module is compiled with Opt, the variant without it, although Opt is installed
+        assertEq((), recordedOptionalModules("Uses.qmod"));
+        assertEq(("Opt",), recordedOptionalModules("Uses.without-Opt.qmod"));
+        # the variant does not depend on the files of the module that it is compiled without
+        string deps = File::readTextFile(artifact_dir + "/Uses.without-Opt.qmod.d");
+        string opt_file = realpath(opt_dir) + "/Opt.qm";
+        assertEq(-1, deps.find(opt_file), "the variant's depfile does not name the optional module: " + deps);
+        assertNeq(-1, File::readTextFile(artifact_dir + "/Uses.qmod.d").find(opt_file),
+            "the module's depfile names the optional module");
+    }
+
+    variantTest() {
+        TmpDir tmp = initDirs();
+        compileUses();
+        # no source module: the module can only be loaded from an AOT module
+        string out = runScript(UsesScript, False);
+        assertEq("without Opt|Uses.without-Opt.qmod", out, "the variant is loaded without Opt: " + out);
+        # with the source module beside it, the source is not parsed: no fallback is reported
+        write(artifact_dir + "/Uses.qm", UsesSource);
+        out = runScript(UsesScript, False);
+        assertEq("without Opt|Uses.without-Opt.qmod", out, "the variant is loaded instead of the source: " + out);
+        # the variant is the module without Opt: the declaration of the branch with Opt is not there
+        out = runScript("%requires Uses\nprint(Uses::OptOnly);", False);
+        assertRegex("OptOnly", out, "the declaration of the branch with Opt is not there: " + out);
+        assertEq(-1, out.find("opt only"), "the declaration of the branch with Opt is not there: " + out);
+        out = runScript("%requires Uses\nprint(Uses::OptOnly);", True);
+        assertEq("opt only", out, "the module with Opt has the declaration: " + out);
+    }
+
+    availableTest() {
+        TmpDir tmp = initDirs();
+        compileUses();
+        string out = runScript(UsesScript, True);
+        assertEq("with Opt 2.0|Uses.qmod", out, "the module is loaded with Opt: " + out);
+    }
+
+    mismatchTest() {
+        TmpDir tmp = initDirs();
+        installOpt("Opt");
+        compile("Uses", UsesSource, "Uses.qmod");
+        # a "variant" compiled with Opt: it does not record Opt, so it is not the module without Opt
+        compile("Uses", UsesSource, "Uses.without-Opt.qmod");
+        string out = runScript(UsesScript, False);
+        assertRegex("Uses.*cannot be loaded|requires module 'Opt'", out, "neither file is loaded: " + out);
+        # with the source module, the source is loaded, as without a variant
+        write(artifact_dir + "/Uses.qm", UsesSource);
+        out = runScript(UsesScript, False);
+        assertEq("without Opt|Uses.qm", out.split("\n").last(), "the source is loaded: " + out);
+        assertRegex("BINARY-MODULE-SOURCE-FALLBACK", out, "the fallback to the source is reported: " + out);
+    }
+
+    twoTest() {
+        TmpDir tmp = initDirs();
+        installOpt("Opt");
+        installOpt("Opt2");
+        compile("Two", TwoSource, "Two.qmod");
+        compile("Two", TwoSource, "Two.without-Opt.qmod", "--without-module=Opt");
+        compile("Two", TwoSource, "Two.without-Opt2.qmod", "--without-module=Opt2");
+        compile("Two", TwoSource, "Two.without-Opt-Opt2.qmod", "--without-module=Opt --without-module=Opt2");
+        assertEq(("Opt", "Opt2"), sort(recordedOptionalModules("Two.without-Opt-Opt2.qmod")));
+        string script = "%requires Two\nprintf(\"%s|%s\\n\", Two::mode(), basename(get_module_hash().Two.filename));";
+        assertEq("Opt Opt2|Two.qmod", runScript(script, True));
+        # each set of missing modules has its variant
+        unlink(opt_dir + "/Opt2.qm");
+        assertEq("Opt -|Two.without-Opt2.qmod", runScript(script, True));
+        installOpt("Opt2");
+        unlink(opt_dir + "/Opt.qm");
+        assertEq("- Opt2|Two.without-Opt.qmod", runScript(script, True));
+        assertEq("- -|Two.without-Opt-Opt2.qmod", runScript(script, False));
+        # without the variant for both, neither single variant is used
+        unlink(artifact_dir + "/Two.without-Opt-Opt2.qmod");
+        string out = runScript(script, False);
+        assertRegex("Two.*cannot be loaded|requires module 'Opt", out, "no variant is used: " + out);
+    }
+
+    dependentTest() {
+        TmpDir tmp = initDirs();
+        compileUses();
+        # Top is compiled against Uses.qmod (with Opt), with a depfile, as in a build tree, so that the loader checks
+        # that it is loaded with the module that it was compiled against
+        compile("Top", TopSource, "Top.qmod");
+        string script = "%requires Top\nprintf(\"%s|%s|%s\\n\", Top::mode(), "
+            "basename(get_module_hash().Top.filename), basename(get_module_hash().Uses.filename));";
+        assertEq("top with Opt 2.0|Top.qmod|Uses.qmod", runScript(script, True));
+        # Uses comes from its variant, and Top, which uses nothing of the branch with Opt, from its AOT module
+        string out = runScript(script, False);
+        assertEq("top without Opt|Top.qmod|Uses.without-Opt.qmod", out, "Top is loaded with the variant: " + out);
+    }
+
+    requiredTest() {
+        TmpDir tmp = initDirs();
+        installOpt("Opt");
+        string src = tmp_dir + "/Req.qm";
+        write(src, "%modern\n%requires Opt\nmodule Req { version = \"1.0\"; desc = \"requires Opt\"; "
+            "author = \"Qore\"; license = \"MIT\"; }\npublic namespace Req { public string sub v() { "
+            "return Opt::version(); } }\n");
+        int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -m --without-module=Opt -o %s/Req.qmod %s 2>&1",
+            env, opt_dir, qcc_bin, artifact_dir, src), \rc);
+        assertNeq(0, rc, "the compile fails: " + out);
+        assertRegex("module 'Opt' is unavailable in this process", out);
+        assertFalse(is_file(artifact_dir + "/Req.qmod"), "no module is written");
+    }
+}

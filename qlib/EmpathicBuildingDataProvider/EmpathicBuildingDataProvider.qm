@@ -138,7 +138,7 @@ module EmpathicBuildingDataProvider {
             },
             "options": {
                 "poll_interval_ms": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "The poll interval as an integer in milliseconds",
                     "desc": "The poll interval as an integer in milliseconds",
                     "type": AbstractDataProviderTypeMap."int",

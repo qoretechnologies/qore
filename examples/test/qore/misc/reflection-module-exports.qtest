@@ -28,13 +28,13 @@
     - what the module exports is used as before, and other callers see every declaration, as before
 
     Every caller kind runs in a child process in each execution mode, with the fixture module loaded from source and
-    compiled with qcc.  The restricted caller loads the module itself, so the module Program has the caller's
-    restrictions and only the export boundary refuses the access.
+    compiled with qcc.  The module Program of the restricted caller gets the caller's restriction from the module parse
+    option mask (a library module does not inherit the restrictions of the Program loading it, qore#6874), so only the
+    export boundary refuses the access.
 */
 class ReflectionModuleExportsTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string module_path;
     }
@@ -177,8 +177,6 @@ class ReflectionModuleExportsTest inherits QUnit::Test {
     constructor() : QUnit::Test("reflection module export boundary test", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         # the child processes load the reflection module that this test loaded
         module_path = dirname(get_module_hash().reflection.filename);
 
@@ -202,7 +200,7 @@ class ReflectionModuleExportsTest inherits QUnit::Test {
         int status;
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s "
             "--module --strip-source -o %s %s 2>&1", libqore_dir, libqore_dir, libqore_dir, moduleDirs(tmp.path),
-            qcc_bin, qmod, src), \status);
+            TestInterpreter::require_qcc_compiler(), qmod, src), \status);
         if (status || !is_file(qmod)) {
             testSkip(sprintf("qcc could not compile the fixture module: %s", out));
         }
@@ -511,7 +509,12 @@ auto sub run(string op) {
 }
 \";
 string kind = ARGV[0];
-# the restricted caller loads the module itself, so the module Program has its restrictions
+# the module Program gets the restricted caller's restriction from the module parse option mask: a library module does
+# not inherit the restrictions of the Program loading it (qore#6874), and a caller with fewer privileges than the
+# module Program is refused reflection into it altogether, which would hide the export boundary
+if (kind == \"restricted\") {
+    set_module_parse_option_mask(0, PO_NO_PROCESS_CONTROL);
+}
 Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (kind == \"restricted\" ? PO_NO_PROCESS_CONTROL : 0), True);
 p.parse(CallerSource, \"caller\");
 if (kind == \"sandbox\") {

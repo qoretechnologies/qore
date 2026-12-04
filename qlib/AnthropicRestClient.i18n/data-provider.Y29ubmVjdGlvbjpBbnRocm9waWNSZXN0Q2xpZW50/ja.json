@@ -8,7 +8,7 @@
           "message": "Anthropic Claude REST API への接続。\n\nAPI キーが必要（[Anthropic コンソール](https://console.anthropic.com/) で `apikey` として設定）。接続は `anthropic://` URL スキームを使用し、すべての API リクエストで必要な `anthropic-version` ヘッダーを自動的に設定します。"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Anthropic REST Connection",
+          "source": "Anthropic REST connection",
           "message": "Anthropic REST 接続"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

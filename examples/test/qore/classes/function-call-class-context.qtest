@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - JIT and AOT direct calls of a plain function from a method
 
 %modern
 
@@ -50,14 +49,12 @@ foreach string m in ((\"run\", \"runTry\")) {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string expected;
     }
 
     constructor() : QUnit::Test("FunctionCallClassContext", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         foreach string m in (("run", "runTry")) {
             for (int i = 0; i < 8; ++i) {
                 expected += sprintf("%s %d: METHOD-IS-PRIVATE\n", m, i);
@@ -86,6 +83,7 @@ foreach string m in ((\"run\", \"runTry\")) {
 
         foreach string opt in (("-O0", "-O3")) {
             string exe = tmp.path + DirSep + "prog" + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
                 file));
             assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));

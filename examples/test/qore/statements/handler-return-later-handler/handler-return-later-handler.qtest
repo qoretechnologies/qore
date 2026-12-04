@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation of returns in handlers, threads
 
 %modern
 %no-child-restrictions
@@ -91,14 +90,12 @@ thx: [\"first\", \"second\", \"third\", \"~thx-h\", \"rv:done\"]
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script;
     }
 
     constructor() : QUnit::Test("HandlerReturnLaterHandlerTest", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         script = get_script_dir() + "/HandlerReturnLaterHandler.q";
         foreach string mode in (ExecModeHarness::ExecModes) {
             addTestCase(mode + ": a handler's return and later handlers", \modeTest(), (mode,));
@@ -118,6 +115,7 @@ thx: [\"first\", \"second\", \"third\", \"~thx-h\", \"rv:done\"]
     aotTest(int opt) {
         TmpDir tmp("qore-handler-return-later-handler-");
         string exe = tmp.path + DirSep + "handler-return-later-handler";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
             script));
         assertTrue(is_file(exe), "compiled the executable: " + out);

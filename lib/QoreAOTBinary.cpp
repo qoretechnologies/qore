@@ -1504,13 +1504,18 @@ static void qore_aot_bind_constructor_variant(ScopedObjectCallNode* socn, const 
         return;
     }
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = qore_method_private::get(*constructor)->getFunction()
-        ->runtimeFindVariant(&xsink, args, false, nullptr);
+    // a variant resolved from the values of the arguments is bound only if the result depends on nothing else: when
+    // the search can have depended on whether a variant with QCF_CONDITIONAL_ACCESS can be called now, the call is
+    // left to the search made when it runs, as its module tells then whether the variant can be called (qore#8285)
+    bool content_dependent = false;
+    const QoreFunction* ctor_func = qore_method_private::get(*constructor)->getFunction();
+    const AbstractQoreFunctionVariant* variant = ctor_func->runtimeFindVariant(&xsink, args, false, nullptr, nullptr,
+        nullptr, nullptr, &content_dependent);
     if (xsink) {
         xsink.clear();
         return;
     }
-    if (variant && !variant->isUser()) {
+    if (variant && !variant->isUser() && !ctor_func->searchDependsOnCallableCheck(content_dependent)) {
         socn->setVariant(variant);
     }
 }
@@ -1520,13 +1525,17 @@ static void qore_aot_bind_default_function_call_variant(FunctionCallNode* fcn, c
     assert(fcn);
     assert(fe);
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = fe->getFunction()->runtimeFindVariant(&xsink, nullptr, false,
-        nullptr);
+    // (a search that checked a variant with QCF_CONDITIONAL_ACCESS is left to the call: see
+    // qore_aot_bind_constructor_variant())
+    bool content_dependent = false;
+    const QoreFunction* func = fe->getFunction();
+    const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, nullptr, false, nullptr, nullptr,
+        nullptr, nullptr, &content_dependent);
     if (xsink) {
         xsink.clear();
         return;
     }
-    if (variant && !variant->isUser()) {
+    if (variant && !variant->isUser() && !func->searchDependsOnCallableCheck(content_dependent)) {
         fcn->setVariant(variant);
     }
 }
@@ -1536,13 +1545,17 @@ static void qore_aot_bind_default_static_method_call_variant(StaticMethodCallNod
     assert(smcn);
     assert(m);
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = qore_method_private::get(*m)->getFunction()
-        ->runtimeFindVariant(&xsink, nullptr, false, nullptr);
+    // (a search that checked a variant with QCF_CONDITIONAL_ACCESS is left to the call: see
+    // qore_aot_bind_constructor_variant())
+    bool content_dependent = false;
+    const QoreFunction* func = qore_method_private::get(*m)->getFunction();
+    const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, nullptr, false, nullptr, nullptr,
+        nullptr, nullptr, &content_dependent);
     if (xsink) {
         xsink.clear();
         return;
     }
-    if (variant && !variant->isUser()) {
+    if (variant && !variant->isUser() && !func->searchDependsOnCallableCheck(content_dependent)) {
         smcn->setVariant(variant);
     }
 }
@@ -3750,6 +3763,15 @@ const AbstractQoreFunctionVariant* qore_aot_resolve_variant_from_arg_type_signat
         receiver_type_info, type_param_instantiation);
     if (xsink) {
         xsink.clear();
+    }
+    // a variant whose module tells when it is called whether it can be called is left to the run-time search, which
+    // checks it for each call, as the parser left it (qore#8285): its function can have inherited variants that the
+    // search selects while it cannot be called (the fallback below cannot return it either)
+    if (variant && (variant->getFlags() & QCF_CONDITIONAL_ACCESS)) {
+        if (type_param_instantiation) {
+            type_param_instantiation->clear();
+        }
+        return nullptr;
     }
     if (variant) {
         return variant;
@@ -6343,14 +6365,15 @@ const QoreTypeInfo* QoreAOTTypeResolver::resolveBuiltin(const char* path) {
     const bool use_index = !use_index_env.get();
     if (use_index) {
         using builtin_type_index_t = std::unordered_map<std::string_view, const QoreTypeInfo**>;
-        static const builtin_type_index_t builtin_type_index = []() {
+        // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+        static const builtin_type_index_t& builtin_type_index = *new builtin_type_index_t([]() {
             builtin_type_index_t index;
             index.reserve((sizeof(builtin_types) / sizeof(*builtin_types)) - 1);
             for (const BuiltinTypeEntry* entry = builtin_types; entry->name; ++entry) {
                 index.emplace(entry->name, entry->type_ptr);
             }
             return index;
-        }();
+        }());
         auto i = builtin_type_index.find(path);
         if (i != builtin_type_index.end()) {
             return *i->second;
@@ -11184,8 +11207,9 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
         writer.writeU32(0);
         uint32_t payload_pos = writer.position();
 
-        static const std::vector<AOTLocalSlotId> no_locals;
-        static const std::vector<AOTGlobalSlotId> no_globals;
+        // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+        static const std::vector<AOTLocalSlotId>& no_locals = *new std::vector<AOTLocalSlotId>;
+        static const std::vector<AOTGlobalSlotId>& no_globals = *new std::vector<AOTGlobalSlotId>;
         qoreAOTClearExprSerializationError();
         // a top-level local that the default argument reads is written by its index (qore#5868)
         struct TopLevelLocalRefScope {
@@ -11606,8 +11630,9 @@ static bool writeNativeMemberDefaultExpr(QoreAOTBinaryWriter& writer, const Qore
     writer.writeU32(0);
     uint32_t payload_pos = writer.position();
 
-    static const std::vector<AOTLocalSlotId> no_locals;
-    static const std::vector<AOTGlobalSlotId> no_globals;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::vector<AOTLocalSlotId>& no_locals = *new std::vector<AOTLocalSlotId>;
+    static const std::vector<AOTGlobalSlotId>& no_globals = *new std::vector<AOTGlobalSlotId>;
     const std::vector<AOTLocalSlotId>& locals = parent_locals ? *parent_locals : no_locals;
     qoreAOTClearExprSerializationError();
     bool ok = classifyAndWriteExpr(writer, v, locals, no_globals,
@@ -12709,7 +12734,8 @@ static bool writeNativeBCAArgBlob(QoreAOTBinaryWriter& writer, const QoreValue& 
     uint32_t size_pos = writer.position();
     writer.writeU32(0);
     uint32_t payload_pos = writer.position();
-    static const std::vector<AOTGlobalSlotId> no_globals;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::vector<AOTGlobalSlotId>& no_globals = *new std::vector<AOTGlobalSlotId>;
 
     qoreAOTClearExprSerializationError();
     bool ok = classifyAndWriteExpr(writer, arg_val, bca_locals, no_globals, const_reverse_map);
@@ -13588,6 +13614,150 @@ static const QoreProgramLocation* qore_aot_call_expr_location(const AbstractQore
     unless the payload is written for a digest (QoreAOTBinaryWriter::omit_source_locations) or the call is written
     as GENERIC_EVAL, which its readers recognize as the first byte of an expression.
 */
+bool qore_aot_write_global_varref(QoreAOTBinaryWriter& writer, const Var* global_var,
+        const char* fallback_name, const std::vector<AOTGlobalSlotId>& parent_globals) {
+    if (!global_var) {
+        return false;
+    }
+    // First pass: match by exact Var* pointer identity so namespaced globals (whose AOTGlobalSlotId::name is
+    // namespace-qualified, while global_var->getName() is unqualified) always bind to the right slot and beat any
+    // earlier name-only entry.
+    for (size_t i = 0; i < parent_globals.size(); ++i) {
+        if (parent_globals[i].global_var == global_var) {
+            writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
+            writer.writeStringRef(std::to_string(i).c_str());
+            return true;
+        }
+    }
+    // Second pass: fall back to a name-only slot entry when no exact pointer match exists.
+    const char* var_name = global_var->getName();
+    if (var_name && *var_name) {
+        for (size_t i = 0; i < parent_globals.size(); ++i) {
+            if (!parent_globals[i].global_var && parent_globals[i].name == var_name) {
+                writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
+                writer.writeStringRef(std::to_string(i).c_str());
+                return true;
+            }
+        }
+    }
+    // Member defaults and other non-function payloads do not have a SLOT_MAP global table.
+    // Preserve the global variable identity by name so the loader can resolve it in the target
+    // program namespace instead of falling back to EXPR_TREE.
+    const char* gname = (fallback_name && *fallback_name) ? fallback_name : var_name;
+    if (!gname || !*gname) {
+        return false;
+    }
+    std::string ref = "name:";
+    ref += gname;
+    writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
+    writer.writeStringRef(ref.c_str());
+    return true;
+}
+
+static bool write_local_varref(QoreAOTBinaryWriter& writer, const VarRefNode* varref,
+        const std::vector<AOTLocalSlotId>& parent_locals) {
+    // Look up the local slot index using pointer identity first (handles
+    // same-named variables in different scopes), then fall back to name
+    const void* var_ptr = varref->ref.id;
+    if (var_ptr) {
+        for (size_t i = 0; i < parent_locals.size(); ++i) {
+            if (parent_locals[i].local_var_ptr == var_ptr) {
+                writer.writeU8(static_cast<uint8_t>(AOTExprKind::LOCAL_VARREF));
+                writer.writeStringRef(std::to_string(i).c_str());
+                return true;
+            }
+        }
+    }
+    for (size_t i = 0; i < parent_locals.size(); ++i) {
+        if (varref->getName() && parent_locals[i].name == varref->getName()) {
+            writer.writeU8(static_cast<uint8_t>(AOTExprKind::LOCAL_VARREF));
+            writer.writeStringRef(std::to_string(i).c_str());
+            return true;
+        }
+    }
+    std::string top_ref;
+    if (qore_aot_top_level_local_ref(writer, varref, top_ref)) {
+        writer.writeU8(static_cast<uint8_t>(AOTExprKind::LOCAL_VARREF));
+        writer.writeStringRef(top_ref.c_str());
+        return true;
+    }
+    return false;
+}
+
+bool qore_aot_write_parse_ref_lvalue(QoreAOTBinaryWriter& writer, const QoreValue& lv_expr,
+        const std::vector<AOTLocalSlotId>& parent_locals,
+        const std::vector<AOTGlobalSlotId>& parent_globals,
+        const AOTConstantReverseMap* const_reverse_map) {
+    // Check whether the lvalue root is a VarRefNewObjectNode (global/thread-local or local/closure).
+    // Outside PARSE_REF, classifyAndWriteExpr() serializes VarRefNewObjectNode as a plain constructor
+    // (for VrnConstruct); inside PARSE_REF, dropping the VarRefNode loses the variable binding:
+    // - For global/thread-local roots (e.g., \our Foo g() or \our Foo g().v), encode as
+    //   ASSIGN(GLOBAL_VARREF, constructor) using existing AOTExprKind tags (unambiguous because Qore
+    //   forbids taking a reference to an assignment expression, qore#8291).
+    // - For local/closure roots (e.g., \hash<string, int> h().a or \list<int> l()[0]), interpreter
+    //   ParseReferenceNode::doPartialEval() binds the captured local/closure storage directly without
+    //   running the constructor, so encode the root as LOCAL_VARREF (qore#8291).
+    auto has_vrn_root = [](QoreValue cur) -> bool {
+        while (cur.hasNode()) {
+            if (auto* vrn = dynamic_cast<const VarRefNewObjectNode*>(cur.getInternalNode())) {
+                qore_var_t vtype = vrn->getType();
+                if ((vtype == VT_GLOBAL || vtype == VT_THREAD_LOCAL) && vrn->ref.var != nullptr) {
+                    return true;
+                }
+                if ((vtype == VT_LOCAL || vtype == VT_LOCAL_TS || vtype == VT_CLOSURE) && vrn->ref.id != nullptr) {
+                    return true;
+                }
+                return false;
+            }
+            if (auto* sq = dynamic_cast<const QoreSquareBracketsOperatorNode*>(cur.getInternalNode())) {
+                cur = sq->getLeft();
+                continue;
+            }
+            if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(cur.getInternalNode())) {
+                cur = hd->getLeft();
+                continue;
+            }
+            return false;
+        }
+        return false;
+    };
+
+    if (!has_vrn_root(lv_expr)) {
+        return classifyAndWriteExpr(writer, lv_expr, parent_locals, parent_globals, const_reverse_map);
+    }
+
+    if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(lv_expr.getInternalNode())) {
+        writer.writeU8(static_cast<uint8_t>(AOTExprKind::HASH_DEREF));
+        if ((writer.feature_flags & QORE_AOT_FEAT_HASH_DEREF_TYPEINFO) != 0) {
+            writer.writeStringRef(qore_get_aot_serializable_type_path(hd->getTypeInfo()).c_str());
+        }
+        return qore_aot_write_parse_ref_lvalue(writer, hd->getLeft(), parent_locals, parent_globals,
+                const_reverse_map)
+            && classifyAndWriteExpr(writer, hd->getRight(), parent_locals, parent_globals, const_reverse_map);
+    }
+
+    if (auto* sq = dynamic_cast<const QoreSquareBracketsOperatorNode*>(lv_expr.getInternalNode())) {
+        writer.writeU8(static_cast<uint8_t>(AOTExprKind::SQUARE_BRACKET));
+        return qore_aot_write_parse_ref_lvalue(writer, sq->getLeft(), parent_locals, parent_globals,
+                const_reverse_map)
+            && classifyAndWriteExpr(writer, sq->getRight(), parent_locals, parent_globals, const_reverse_map);
+    }
+
+    auto* vrn = dynamic_cast<const VarRefNewObjectNode*>(lv_expr.getInternalNode());
+    assert(vrn);
+    qore_var_t vtype = vrn->getType();
+    if (vtype == VT_GLOBAL || vtype == VT_THREAD_LOCAL) {
+        assert(vrn->ref.var);
+        writer.writeU8(static_cast<uint8_t>(AOTExprKind::ASSIGN));
+        if (!qore_aot_write_global_varref(writer, vrn->ref.var, vrn->getName(), parent_globals)) {
+            return false;
+        }
+        return classifyAndWriteExpr(writer, lv_expr, parent_locals, parent_globals, const_reverse_map);
+    }
+    assert((vtype == VT_LOCAL || vtype == VT_LOCAL_TS || vtype == VT_CLOSURE) && vrn->ref.id);
+    return write_local_varref(writer, vrn, parent_locals);
+}
+
 bool classifyAndWriteExpr(QoreAOTBinaryWriter& writer, const QoreValue& expr,
         const std::vector<AOTLocalSlotId>& parent_locals,
         const std::vector<AOTGlobalSlotId>& parent_globals,
@@ -13966,64 +14136,12 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
     if (auto* varref = dynamic_cast<const VarRefNode*>(node)) {
         if (varref->getType() == VT_LOCAL || varref->getType() == VT_LOCAL_TS ||
                 varref->getType() == VT_CLOSURE) {
-            // Look up the local slot index using pointer identity first (handles
-            // same-named variables in different scopes), then fall back to name
-            const void* var_ptr = varref->ref.id;
-            bool found = false;
-            // First pass: match by pointer identity (exact match)
-            if (var_ptr) {
-                for (size_t i = 0; i < parent_locals.size(); ++i) {
-                    if (parent_locals[i].local_var_ptr == var_ptr) {
-                        writer.writeU8(static_cast<uint8_t>(AOTExprKind::LOCAL_VARREF));
-                        writer.writeStringRef(std::to_string(i).c_str());
-                        found = true;
-                        break;
-                    }
-                }
-            }
-            // Second pass: fall back to name match (for cases where pointer isn't available)
-            if (!found) {
-                for (size_t i = 0; i < parent_locals.size(); ++i) {
-                    if (varref->getName() && parent_locals[i].name == varref->getName()) {
-                        writer.writeU8(static_cast<uint8_t>(AOTExprKind::LOCAL_VARREF));
-                        writer.writeStringRef(std::to_string(i).c_str());
-                        found = true;
-                        break;
-                    }
-                }
-            }
-            if (found) {
-                return true;
-            }
-            std::string top_ref;
-            if (qore_aot_top_level_local_ref(writer, varref, top_ref)) {
-                writer.writeU8(static_cast<uint8_t>(AOTExprKind::LOCAL_VARREF));
-                writer.writeStringRef(top_ref.c_str());
+            if (write_local_varref(writer, varref, parent_locals)) {
                 return true;
             }
         } else if (varref->getType() == VT_GLOBAL || varref->getType() == VT_THREAD_LOCAL) {
-            Var* global_var = varref->ref.var;
-            if (global_var) {
-                // Find the global slot index by name
-                for (size_t i = 0; i < parent_globals.size(); ++i) {
-                    if (parent_globals[i].name == global_var->getName()) {
-                        writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
-                        writer.writeStringRef(std::to_string(i).c_str());
-                        return true;
-                    }
-                }
-                // Member defaults and other non-function payloads do not have
-                // a SLOT_MAP global table.  Preserve the global variable
-                // identity by name so the loader can resolve it in the target
-                // program namespace instead of falling back to EXPR_TREE.
-                const char* name = global_var->getName();
-                if (name && *name) {
-                    std::string ref = "name:";
-                    ref += name;
-                    writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
-                    writer.writeStringRef(ref.c_str());
-                    return true;
-                }
+            if (qore_aot_write_global_varref(writer, varref->ref.var, nullptr, parent_globals)) {
+                return true;
             }
         }
     }
@@ -14756,7 +14874,8 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
     if (auto* prn = dynamic_cast<const ParseReferenceNode*>(node)) {
         writer.writeU8(static_cast<uint8_t>(AOTExprKind::PARSE_REF));
         writeTypePathRef(writer, prn->getTypeInfo());
-        return write_inline_expr(prn->getLVExp());
+        return qore_aot_write_parse_ref_lvalue(writer, prn->getLVExp(), parent_locals, parent_globals,
+            const_reverse_map);
     }
 
     // NewHashDeclNode: hashdecl construction (e.g., <StatInfo>{"size": 1})

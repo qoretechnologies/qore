@@ -310,7 +310,7 @@ public class GoogleRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GoogleRestClient",
             "GoogleRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Google REST Connection",
+            "display_name": "Google REST connection",
             "short_desc": "A connection to Google cloud REST API services",
             "desc": "A connection to Google cloud REST API services",
             "cls": Class::forName("GoogleRestConnection"),
@@ -470,7 +470,7 @@ public class GoogleCalendarRestConnection inherits GoogleRestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GoogleRestClient",
             "GoogleCalendarRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Google Calendar REST Connection",
+            "display_name": "Google Calendar REST connection",
             "short_desc": "A connection to the Google Calendar cloud REST API",
             "desc": "A connection to the Google Calendar cloud REST API",
             "cls": Class::forName("GoogleCalendarRestConnection"),
@@ -599,7 +599,7 @@ public class GoogleDriveRestConnection inherits GoogleRestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GoogleRestClient",
             "GoogleDriveRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Google Drive REST Connection",
+            "display_name": "Google Drive REST connection",
             "short_desc": "A connection to the Google Drive cloud REST API",
             "desc": "A connection to the [Google Drive](https://www.google.com/drive/) cloud REST API",
             "cls": Class::forName("GoogleDriveRestConnection"),
@@ -775,7 +775,7 @@ public class GmailRestConnection inherits GoogleRestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GoogleRestClient",
             "GmailRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Gmail REST Connection",
+            "display_name": "Gmail REST connection",
             "short_desc": "A connection to the Gmail cloud REST API",
             "desc": "A connection to the Gmail cloud REST API",
             "cls": Class::forName("GmailRestConnection"),

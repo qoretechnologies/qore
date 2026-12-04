@@ -224,13 +224,13 @@ public class MongoDbBulkResponseDataType inherits HashDataType {
                 "desc": "The number of documents matched for update operations",
             },
             "modified_count": {
-                "display_name": "Modified Count",
+                "display_name": "Modified count",
                 "short_desc": "Number of documents modified",
                 "type": IntType,
                 "desc": "The number of documents actually modified",
             },
             "deleted_count": {
-                "display_name": "Deleted Count",
+                "display_name": "Deleted count",
                 "short_desc": "Number of documents deleted",
                 "type": IntType,
                 "desc": "The number of documents deleted",

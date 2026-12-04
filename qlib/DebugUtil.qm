@@ -48,6 +48,11 @@ module DebugUtil {
     The %DebugUtil module provides common functionality for implementing debugger utilities
 
     @subsection du_v0_2 v0.2
+    - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::DataBreakpoint", @ref DebugUtil::DebugDataBreakpointChange
+      (with \c changed for the changes made by writers that cannot be stopped, and \c options for the conditions and
+      hit conditions), @ref DebugUtil::DebugDataBreakpointFunc
+      and @ref DebugUtil::DebugDataBreakpointAccess for data breakpoints
+      (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>)
     - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning" for the warnings of the runtime about a debugged
       program (<a href="https://github.com/qoretechnologies/qore/issues/7789">issue 7789</a>)
     - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::Exit" for the end of a program run with its result
@@ -55,7 +60,7 @@ module DebugUtil {
     - added string enums: @ref DebugUtil::DebugResponseType, @ref DebugUtil::DebugRunStateName, @ref DebugUtil::DebugFlowName,
       @ref DebugUtil::DebugPolicyName, @ref DebugUtil::DebugEventCmd for type-safe debug protocol constants
     - added @ref DebugUtil::ResponseSync class for thread-safe single-response synchronization, matching responses by
-      the unique ID of the command and waiting without a timeout
+      the unique ID of the command and waiting without a timeout until the response arrives or the receiver closes
     - added @ref DebugUtil::AbstractDebugControl::describe() "AbstractDebugControl::describe()",
       @ref DebugUtil::AbstractDebugControl::describeChildren() "AbstractDebugControl::describeChildren()",
       @ref DebugUtil::AbstractDebugControl::getPath() "AbstractDebugControl::getPath()" and
@@ -101,7 +106,13 @@ public namespace DebugUtil {
         if (!sync.deliver(responseData)) {
             # not a response that is waited for
         }
+
+        # receiver thread, when the connection closes:
+        sync.close();
         @endcode
+
+        When the receiver closes, as when the connection to the other side ends, close() ends the wait at once, so a
+        wait without a timeout never outlives the connection.
     */
     public class ResponseSync {
         private {
@@ -111,6 +122,8 @@ public namespace DebugUtil {
             #! the unique ID of the command whose response is waited for
             *string uid;
             auto responseData;
+            #! True when the receiver closed (see close())
+            bool closed = False;
         }
 
         #! Prepare to wait for a response (call before sending the command)
@@ -131,13 +144,44 @@ public namespace DebugUtil {
             remove uid;
         }
 
-        #! Waits for the response
-        /** @param to an optional timeout; if not given, waits until the response is delivered
+        #! Ends a wait for a response and every later one, as the receiver closed, as when its connection ended
+        /** A pending wait returns @ref nothing at once, and so does every later wait; a response delivered before is
+            still returned
+        */
+        close() {
+            AutoLock al(m);
+            closed = True;
+            if (pending) {
+                pending = False;
+                remove uid;
+                responseData = NOTHING;
+            }
+            cond.broadcast();
+        }
 
-            @return the response, or @ref nothing if the timeout expired
+        #! Returns @ref True if the receiver closed (see close())
+        bool isClosed() {
+            AutoLock al(m);
+            return closed;
+        }
+
+        #! Waits for the response
+        /** @param to an optional timeout; if not given, waits until the response is delivered or the receiver closes
+            (see close())
+
+            @return the response, or @ref nothing if the timeout expired or the receiver closed
         */
         *auto waitForResponse(*timeout to) {
             AutoLock al(m);
+            if (closed) {
+                # a response delivered before the receiver closed is still returned
+                if (pending) {
+                    pending = False;
+                    remove uid;
+                    return NOTHING;
+                }
+                return responseData;
+            }
             if (!exists to) {
                 while (pending) {
                     cond.wait(m);
@@ -344,7 +388,51 @@ public namespace DebugUtil {
         #! A warning of the runtime about a debugged program (\c "err", \c "desc", \c "info"); see
         #! Qore::DebugProgram::onWarning() (since %Qore 3.0)
         Warning = "warning",
+        #! A data breakpoint was created, deleted, enabled, disabled or removed because it ended, or its value was
+        #! changed by a writer that cannot be stopped (\c "event": a @ref DebugDataBreakpointChange value, \c "info":
+        #! the data breakpoint, \c "reason" and \c "last" for a removal, \c "foreign", \c "writertid", \c "old" and
+        #! \c "new" for a change); see @ref debugging_data_breakpoints (since %Qore 3.0)
+        DataBreakpoint = "databreakpoint",
     }
+
+    #! The changes of data breakpoints in @ref DebugEventCmd "DebugEventCmd::DataBreakpoint" events
+    /** @since DebugUtil 0.2
+    */
+    public enum DebugDataBreakpointChange : string {
+        #! A data breakpoint was created
+        Create = "create",
+        #! A data breakpoint was deleted
+        Delete = "delete",
+        #! A data breakpoint was enabled
+        Enabled = "enabled",
+        #! A data breakpoint was disabled
+        Disabled = "disabled",
+        #! The condition or the hit condition of a data breakpoint was set or removed
+        Options = "options",
+        #! A data breakpoint was removed because it ended (the frame of its local variable ended, the object of its
+        #! member was deleted, no code holds its closure-bound variable any more, or its value got too many
+        #! elements), with the reason in \c "reason" and its last value in \c "last"
+        Removed = "removed",
+        #! The value of a data breakpoint was changed by a writer that cannot be stopped (the code of another program,
+        #! a thread that no debugger debugs, a C++ thread), which a thread of the program found at its next debugger
+        #! event without stopping: \c "foreign" is @ref True, \c "writertid" the thread that wrote the value if known,
+        #! \c "tid" the thread that found the change, and \c "old" and \c "new" the values
+        Changed = "changed",
+    }
+
+    #! The \c func of an interrupt event of a thread that stopped because values watched by data breakpoints changed
+    /** The event gives the data breakpoints in \c "hits"; see @ref debugging_data_breakpoints
+
+        @since DebugUtil 0.2
+    */
+    public const DebugDataBreakpointFunc = "data";
+
+    #! The only access type of data breakpoints: a change of the value
+    /** Reads cannot be watched; see @ref debugging_data_breakpoints
+
+        @since DebugUtil 0.2
+    */
+    public const DebugDataBreakpointAccess = "write";
 
     #! base class for controlling debugging
     public class AbstractDebugControl inherits Logger::LoggerWrapper {
@@ -869,7 +957,7 @@ on_exit capture.stop();
         /** @return @ref True if the output is captured, @ref False if it is already captured or if stdout and
             stderr cannot be duplicated on this platform
         */
-        bool start() {
+        bool start() [dom=PROCESS_CONTROL,TERMINAL_IO] {
             if (PlatformOS == "Windows" || m_forwarders) {
                 return False;
             }
@@ -899,17 +987,17 @@ on_exit capture.stop();
         }
 
         #! Returns the original stdout while the output is captured, otherwise stdout
-        File getStdout() {
+        File getStdout() [dom=TERMINAL_IO] {
             return m_savedStdout ?? stdout;
         }
 
         #! Returns the original stderr while the output is captured, otherwise stderr
-        File getStderr() {
+        File getStderr() [dom=TERMINAL_IO] {
             return m_savedStderr ?? stderr;
         }
 
         #! Restores stdout and stderr, after the output written before has been passed to the callback
-        stop() {
+        stop() [dom=PROCESS_CONTROL,TERMINAL_IO] {
             if (!m_forwarders) {
                 return;
             }
@@ -925,7 +1013,7 @@ on_exit capture.stop();
         #! Calls the flush callback for each pipe after the output written before has been passed to the callback
         /** @return @ref True if the marks were written, @ref False if the output is not captured
         */
-        bool flush() {
+        bool flush() [dom=TERMINAL_IO] {
             if (!m_forwarders) {
                 return False;
             }
@@ -934,7 +1022,7 @@ on_exit capture.stop();
         }
 
         #! Returns when the output written before has been passed to the output callback
-        flushAndWait() {
+        flushAndWait() [dom=TERMINAL_IO] {
             if (!m_forwarders) {
                 return;
             }

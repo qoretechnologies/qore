@@ -412,7 +412,7 @@
           "message": "要在已儲存郵件上設定的旗標 (例如：`\\Seen`)"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.display_name": {
-          "source": "Internal Date",
+          "source": "Internal date",
           "message": "內部日期"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "決定報告哪些新郵件的 IMAP 搜尋條件。\n\n比對在伺服器端執行，因此絕不會傳輸不符合的郵件；例如 `UNSEEN FROM \"orders@example.com\"` 僅回應來自單一寄件者的未讀郵件"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "決定報告哪些新郵件的 IMAP 搜尋條件。\n\n比對在伺服器端執行，因此絕不會傳輸不符合的郵件；例如 `UNSEEN FROM \"orders@example.com\"` 僅回應來自單一寄件者的未讀郵件"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

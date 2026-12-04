@@ -10238,6 +10238,8 @@ void init() {
     fset.insert("OWN_PROGRAM_STATE");
     fset.insert("CURRENT_THREAD_ONLY");
     fset.insert("MODULE_OWNED");
+    fset.insert("NO_PARTIAL_ARGS");
+    fset.insert("CONDITIONAL_ACCESS");
     fset.insert("PURE");
     fset.insert("TOTAL");
 }

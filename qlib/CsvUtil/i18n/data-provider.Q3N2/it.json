@@ -52,7 +52,7 @@
           "message": "se `true`, l'oggetto analizzerà i nomi delle intestazioni dalla prima riga di intestazione; in questo caso, se `header_lines` non è impostato esplicitamente, verrà considerato come `1`"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formato data"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -308,7 +308,7 @@
           "message": "Se `true` (predefinito), gli spazi iniziali e finali vengono rimossi dai campi senza virgolette; i campi tra virgolette non vengono mai modificati"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Formato numero"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -476,7 +476,7 @@
           "message": "se `true`, l'oggetto analizzerà i nomi delle intestazioni dalla prima riga di intestazione; in questo caso, se `header_lines` non è impostato esplicitamente, verrà considerato come `1`"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formato data"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -732,7 +732,7 @@
           "message": "Se `true` (predefinito), gli spazi iniziali e finali vengono rimossi dai campi senza virgolette; i campi tra virgolette non vengono mai modificati"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Formato numero"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "Imposta un hash che mappa i nomi effettivi delle chiavi dei dati sui nomi dei campi di output, da utilizzare nel caso in cui i nomi dei campi dei dati differiscano; non deve necessariamente includere tutte le chiavi dei dati o di output; le chiavi non presenti saranno considerate mappate 1:1"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formato data"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "La stringa che separa i campi nei dati di output (predefinito: `,`)"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Fuso orario"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "Imposta un hash che mappa i nomi effettivi delle chiavi dei dati sui nomi dei campi di output, da utilizzare nel caso in cui i nomi dei campi dei dati differiscano; non deve necessariamente includere tutte le chiavi dei dati o di output; le chiavi non presenti saranno considerate mappate 1:1"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formato data"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "La stringa che separa i campi nei dati di output (predefinito: `,`)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Fuso orario"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.short_desc": {

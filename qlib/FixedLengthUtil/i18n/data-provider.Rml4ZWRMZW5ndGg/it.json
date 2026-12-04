@@ -64,7 +64,7 @@
           "message": "Il flusso di input per i dati a lunghezza fissa; si esclude a vicenda con \"path\""
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formato data"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Se `true`, le righe vuote vengono saltate; se `false` (predefinito), una riga vuota viene letta come record e genera un errore a meno che la specifica non abbia un tipo di record corrispondente"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Formato numero"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -220,7 +220,7 @@
           "message": "un flusso di output per i dati a lunghezza fissa; si esclude a vicenda con \"path\""
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formato data"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {

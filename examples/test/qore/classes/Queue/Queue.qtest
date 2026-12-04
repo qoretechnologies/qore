@@ -173,10 +173,13 @@ class Test inherits QUnit::Test {
         assertEq(0, q.size());
 
         Counter c(1);
-        background wait(q, c);
-        # wait for background thread to start waiting
-        while (!q.getReadWaiting())
-            usleep(1ms);
+        int tid = background wait(q, c);
+        # a debug build of the library reports when the background thread waits in get(); with other builds the error
+        # is set at once, and get() raises it when it starts
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertTrue(call_function("dbg_wait_for_cancellable_wait", tid, 3600000), "get() waits");
+            assertEq(1, q.getReadWaiting());
+        }
 
         # set queue to error
         q.setError("ERR", "desc");

@@ -78,7 +78,7 @@ cannot deadlock with a thread that keeps to the order.
 | 520 | stack lock (`stack_lck`) | ACQUIRE | — (only `pthread_create()`) |
 | 900 | the registry of the tombstones of retired declarations (`QoreTombstoneRegistry`): making a tombstone creates declarations and types | ACQUIRE | leaf locks (complex types, class IDs), the type registries below |
 | 950 | the lock that serializes the member additions of classes with their publication (`qore_class_private::addMemberApi()`) | ACQUIRE | leaf locks, the type registries |
-| 1000 | leaf locks: caches and registries (among them the JIT caches, the AOT pending constants, the AOT regex cache, the registry of the native fast entries of AOT modules, the content hashes of the sources of linked AOT modules, the DBI object registry, the sandbox watchdog's deadline map, the insertion into the value sets of the parse options of Programs (`qore_parse_options_values_mutex`, held only while a value is inserted: a Program's options lock is held across checks and parses and cannot be acquired before `fork()`), the stripe locks of the records of Programs that other threads change at run time (`program_thread_containers`: the containers that record the threads of Programs, the records of a thread's Programs and of its thread-local data, the records of Programs that change at run time and at module load, their breakpoints, and the Programs of debug programs; held only while one of them is changed, under the owner's lock: these locks are per object, and held across waits, user code or other locks, so they cannot be acquired before `fork()`), the set of Programs left allocated at exit (`left_programs`), the count of thread data of debug builds (`tpd_live_count`), and the QUIC idle-close test hook of debug builds), and the leaf locks of modules (`QFR_MODULE_LEAF`: the i18n locale data fallbacks, the logger_bin event start time and id sequence, the ml ONNX provider list) | ACQUIRE | environment, the secret key of the keyed hashes (1600), debug output, allocation tracking |
+| 1000 | leaf locks: caches and registries (among them the JIT caches, the AOT pending constants, the AOT regex cache, the registry of the native fast entries of AOT modules, the content hashes of the sources of linked AOT modules, the DBI object registry, the sandbox watchdog's deadline map, the insertion into the value sets of the parse options of Programs (`qore_parse_options_values_mutex`, held only while a value is inserted: a Program's options lock is held across checks and parses and cannot be acquired before `fork()`), the stripe locks of the records of Programs that other threads change at run time (`program_thread_containers`: the containers that record the threads of Programs, the records of a thread's Programs and of its thread-local data, the records of Programs that change at run time and at module load, their breakpoints, and the Programs of debug programs; held only while one of them is changed, under the owner's lock: these locks are per object, and held across waits, user code or other locks, so they cannot be acquired before `fork()`), the set of Programs left allocated at exit (`left_programs`), the registry of the records of the fast entries of threads into Programs (`fast_program_entries`, taken with a Program's lock held while the records are checked; the child keeps only the forking thread's records), the count of thread data of debug builds (`tpd_live_count`), and the QUIC idle-close test hook of debug builds), and the leaf locks of modules (`QFR_MODULE_LEAF`: the i18n locale data fallbacks, the logger_bin event start time and id sequence, the ml ONNX provider list) | ACQUIRE | environment, the secret key of the keyed hashes (1600), debug output, allocation tracking |
 | 1005 | the queue of the JIT's background compiler (`bg_queue_mutex`), taken with the program registry's lock held when a compile is queued for Programs that are still registered (`runWithRegisteredPrograms()`, qore#7814) | ACQUIRE | the type epoch holds (1030) |
 | 1010 | the class data locks (`qore_class_data_locks`, which every construction of an object through a copied class handle takes, qore#6732), taken with the complex types lock held when a class is referenced under it (`QoreTypeDeclRefs::addMortalDecls()`, qore#7812) | ACQUIRE | nothing registered |
 | 1020 | the registry of the generic caches by the types their keys name (`QoreGenericCacheRegistry`), taken with the complex types lock held | ACQUIRE | the locks of the caches (one per object, not registered) |
@@ -89,6 +89,7 @@ cannot deadlock with a thread that keeps to the order.
 | 1500 | environment (`SystemEnvironment`) | ACQUIRE | the secret key of the keyed hashes (1600), debug output, allocation tracking |
 | 1600 | the creation of the secret key of the keyed hashes (`hash_process_key`, qore#7750): taken when the key is first needed, under any lock above (an insert into a hash can need it); the random bytes are read before it is taken, so its holder only stores the key | ACQUIRE | — |
 | 1610 | the registry of the keyed hash sites of debug builds (`dbg_keyed_hash_sites`, qore#7750): taken when a container with a keyed hash is constructed | ACQUIRE | allocation tracking |
+| 1620 | the table of the sites of the smart locks held exclusively, of debug builds (`dbg_smart_lock_sites`, qore#8166): taken at each exclusive grab and release of a smart lock (`Mutex`, an `RWLock`'s write lock, the gates of synchronized code), which the error of a lock deleted while another thread holds it names; it is taken with the smart lock's own lock held, so a prepare handler that waited for it would leave that lock held in the child: the child tries it, keeps the table if it is free (no thread was changing it at the fork), and otherwise creates it again and abandons the table, which stays reachable | RESET | allocation tracking |
 | 1900 | debug output (`printd()`) | ACQUIRE | allocation tracking |
 | 1950 | allocation tracking (only with `ENABLE_ALLOC_TRACKING`) | ACQUIRE | — |
 
@@ -307,9 +308,145 @@ starts such an initialization then blocks inside the guard.
 
 Besides the locks:
 
+- **Scan completion waits**: the process-wide scan wait mutex and its condition variable (`scan_done_wait()` in
+  `lib/RSet.cpp`, rank 1000, `"scan_done_wait"`) are registered before threads start and recreated in the child.
+  Registration has no function-local static initialization guard, and the state stays alive during process exit.
+  Without it, a child created while a scan of another thread waited on the condition inherited that thread's waiter,
+  and glibc's broadcast waits until the waiters of the group it closes have left, so the child's second wake-up of a
+  waiting scan waited forever; a child created while another thread held the mutex waited forever for it.  A copied
+  object whose r-section a vanished parent thread holds is handled as in "Objects locked by vanished threads" below.
+  `examples/test/qore/misc/fork-scan-done-wait.qtest` forks while a scan waits on the condition
+  (`dbg_wait_scan_done_waiters()`, debug builds) and while another thread holds the mutex.
+- **Hazard waits**: the mutex and condition variable that a scan waits on until a lock-free release that another
+  thread published in its hazard slot has finished (`hazard_wait()` in `lib/RSet.cpp`, rank 1000, `"hazard_wait"`)
+  are registered and recreated in the same way, for the same reasons: a child created while a scan waited on the
+  condition inherited the waiter, and its later broadcasts could wait forever; one created while another thread held
+  the mutex waited forever for it.
+- **The collector's per-thread state**: the child handlers of these locks (`CollectorForkStdMutex` in
+  `lib/RSet.cpp`) also drop what the collector recorded for the threads that do not exist in the child, read up to
+  the highest TID that registered a hazard slot.  `"hazard_wait"` clears their hazard slots: a release that one of
+  them had published never ends, so a scan of the child that commits a set with the object waited forever for it, and
+  a thread of the child that got the TID failed an assertion when it registered its slot (the reference that the
+  release did not drop stays counted in the copy of the object, so a set with it is not collected in the child).
+  `"scan_done_wait"` resets their scan slots (the scan, the wait for a release, the scan waited for) and the waiter
+  counts of all slots: a thread of the child that got the TID of a thread whose scan waited for a release failed an
+  assertion when its own scan completed (in a release build, the scans colliding with its scans started over at
+  once instead of waiting for them), and one that got the TID of a thread in a scan restored that scan as running
+  when its own completed.  The forking thread keeps its own slots: it does not wait in a scan or sit between a
+  publication and its clear while it calls `fork()`.  `"scan_waits"` drops their records from the registry of scan
+  waits (`qore_scan_wait_snapshot()`).  `examples/test/qore/misc/fork-collector-thread-state.qtest` forks while a scan
+  waits for a held lock-free release (`dbg_hold_fast_release()`, `dbg_wait_hazard_waiters()`), while a scan waits for
+  another one, and while a scan waits for a release (`dbg_wait_scan_release_waiting()`), checks the state in the child
+  (`dbg_collector_thread_state()`), and checks that a foreign thread of the child does not get the TID of one of those
+  threads (`dbg_run_in_foreign_thread()` would reuse the last TID given out; see "Thread list").
 - **Thread list**: only the forking thread's entry is kept; the entries of the other threads are freed (their
   thread data is not, since Programs can still refer to it), with their cancellation state, wait registrations
-  and wakeup descriptors.
+  and wakeup descriptors.  Their TIDs are never given out again in the child, nor in the children it creates
+  (`QoreThreadList::vanished()`, `qore_tid_vanished()`): the copies of objects can record them as the holders of
+  locks (an r-section, a write lock, a scan lock), and a thread of the child with such a TID took such a lock as its
+  own (a scan entered an object as if it held its r-section, and a dereference then waited for itself).  So a TID
+  recorded as a holder that is vanished always names a thread that does not exist, which the collector checks where it
+  finds a lock held (below).  A TID that was free at `fork()` is given out as before; the child loses only the TIDs of
+  the threads that were running.
+- **Objects locked by vanished threads** (qore#8345): a copied object whose r-section or write lock a vanished thread
+  held at `fork()` keeps it held for ever.  A scan of the child that collided with it waited for ever for a release
+  that never comes (a dereference or a write lock), or, when the holder was a scan whose slot the child resets, found
+  that scan complete and retried at each collision at 100% CPU.  The checks are made only where the lock is found held,
+  never on the path of an uncontended lock:
+  - `qore_rsection_priv::setConflictIntern()` records a holder that is vanished (`RNotifier::owner_vanished`, out of
+    line in `setVanishedConflictIntern()`) instead of registering a notification or recording its scan, and the scan
+    fails after rolling back its pass (`RSetHelper::failed()`, `ScanOutcome::Failed`): it commits nothing, waits for
+    nothing and does not retry.  The graph is not collectable in the child: the root's set stays untrusted, as the
+    callers that change edges mark it (`RObject::edgesAdded()`), and a dereference whose scan failed
+    (`qore_object_private::customDeref()`, `ClosureVarValue::deref()`) decides nothing instead of scanning again.
+  - `qore_rsection_priv::upgradeReadToRSection()` returns false instead of waiting when a vanished thread holds the
+    r-section, and the lockers of the dereferences (`QoreSafeRSectionReadLocker`, `QoreRSectionLocker`) do not take
+    the read lock when a vanished thread holds the write lock (`RSectionLock::writeLockedByVanishedThread()`, checked
+    only when the write lock is held); a dereference then decides nothing (the object is kept), `RObject::deferScanToPinnedMember()` defers
+    nothing, and `RObject::hasInValidSet()` reports no valid set, so its caller scans, and that scan fails.
+  - `RSet::canDelete()` keeps a set with a member whose r-section or write lock a vanished thread holds
+    (`RSectionLock::heldByVanishedThread()`), checked for each member as its counts are compared: deleting it would
+    wait for the locks of that member for ever, and that thread could have been changing the set.  In a process
+    without vanished TIDs, every check is one load of a flag that the child handler sets (`qore_tids_vanished`).
+
+  `examples/test/qore/misc/fork-vanished-rsection.qtest` forks while a scan holds an r-section (`dbg_hold_scan()`),
+  while a thread holds a write lock (`dbg_hold_object_lock()`) and while a dereference holds an r-section
+  (`dbg_hold_deref_rsection()`, debug builds), and checks in the child that scans colliding with them fail after one
+  pass (`dbg_rset_scan()` reports `failed`), that releasing the graph decides nothing and collects nothing, that a
+  foreign thread does not get the holder's TID, and that the child's own cycles are collected; a TID that was free at
+  `fork()` is given out in the child.
+
+- **Counts of vanished threads** (qore#8349): the copy of an object also keeps what vanished threads counted in its
+  locks: the scans that held its r-section in shared mode (`rs_shared`, each with a read lock), the threads waiting
+  for its r-section (`rsection_waiting`) with their waits on `rsection_cond` and the notifications they registered
+  (`list`), and, under `RObject::rlck`, the scans waiting for its scan lock (`rwaiting`), the dereferences waiting for
+  dereferences or invalidations (`ref_waiting`, `rref_waiting`) with their waits on `rcond`, and the invalidations in
+  progress (`rref_wait`).  An exclusive scan, a dereference deciding the object's fate and a write to the object waited
+  for ever for the shared holds; a waiter made the child refuse every scan of the object in shared mode; and a
+  broadcast to a condition with vanished waiters, or its destruction, can wait for them for ever (glibc).
+  - The child handler of the thread list starts a new generation (`qore_fork_vanished_generation`; unlike the registry's
+    `qore_fork_generation`, it is read inline and advances only at a `fork()` that leaves threads behind) when a thread
+    other than the forking thread existed, the signal thread included.  `qore_rsection_priv` and `RObject` record the
+    generation in which a thread of the process last counted itself in the lock (`fork_gen`, in existing padding, so
+    that neither grows: static assertions in `lib/RSection.cpp` (all but MSVC builds) and `lib/RSet.cpp` (64-bit builds)
+    check it), and a thread makes that stamp current before it counts itself.  So a stamp from an earlier generation
+    means that everything counted was counted by a vanished thread, and the first thread of the child to count itself,
+    to wait or to wake the waiters drops it (`qore_rsection_priv::repairForkIntern()`, `RObject::repairForkIntern()`):
+    the shared holds and their read locks (shared scans only read the graph), the waiter counts, the notifications
+    (without touching them: they are on the vanished threads' stacks) and the invalidations; a condition with vanished
+    waiters is initialized again instead of being broadcast to.  The forking thread is in none of these counts, as it is
+    not in a scan while it calls `fork()` (asserted in `scan_slots_fork_child()`).  A new lock has no counts, so its
+    stamp starts at the current generation: the locks of objects created in a child are never repaired.
+  - The checks are made where a thread counts itself or waits, and where the waiters are woken; only the shared
+    acquisition of an r-section, made for each object that a scan in shared mode enters, and a deferred scan of an
+    object in a set (`RObject::checkDeferScan()`) check on a path without contention (a load of the global and one of
+    the stamp).  A writer that cannot take the lock repairs it before it waits
+    (`qore_var_rwlock_priv::repairVanishedReadersIntern()`), and the destructors of both repair a lock with a stale
+    stamp in a process that has forked (one load of the global otherwise): an object in no recursive set can be deleted
+    with a scan waiting for its scan lock without anything else waking or counting there (`RObject`), and a deletion,
+    which takes the write lock, repairs an r-section only while a holder is counted, whereas a waiter that the last
+    holder's release woke just before `fork()` is still counted, in `rsection_waiting` and in the condition's own count
+    until it has run (`qore_rsection_priv`; this window is inside glibc's wait, and no test can reach it).
+  - The scan lock (`RObject::rscan`) of a vanished scan is recognized by its TID (`qore_tid_vanished()`) where a scan
+    finds it held, and taken over; the vanished scan's exclusive r-sections still make the scan fail, as above.
+  - The stamp of an r-section has 16 bits, which fit in the padding after its base class: after 65536 nested generations
+    of `fork()` a stale stamp can be taken as current again, and the counts are then not dropped (accepted).
+
+  `examples/test/qore/misc/fork-vanished-shared-rsection.qtest` forks while a scan holds an r-section in shared mode and
+  the scan lock of its root (`dbg_hold_scan()` with `dbg_rset_scan()` in shared mode), while a scan and while a
+  dereference wait for that r-section and a scan waits for a notification of its release
+  (`dbg_wait_rsection_waiters()`), while a scan waits for a scan lock, while a dereference waits for the dereferences in
+  progress (`dbg_wait_object_waiters()`), while a set invalidation is in progress (`dbg_hold_invalidation()`, with a
+  real reference from `dbg_object_real_ref()`) and a release of the last real reference waits for it, and while a scan
+  waits for the r-section of a closure-bound variable (`dbg_closure_var_handle()`), and checks in the child that scans,
+  writes, the release of the last real reference and the collection of the cycle are made, that the counts are dropped
+  (`dbg_rsection_state()`), that the notifications of vanished threads are dropped without being signalled
+  (`dbg_get_notifications_done()`), and that an object in no cycle and a closure-bound variable are deleted; it also
+  checks that the objects that a child creates are not repaired (`dbg_get_fork_repair_count()`), and that a lock
+  counted in a child's generation is repaired in the child of that child.  `fork-vanished-rsection.qtest` checks that a
+  scan started at the root of a vanished exclusive scan takes over its scan lock and fails.
+
+  Still not handled, as other per-object state of vanished threads in the copies of objects (none of it is reached
+  without contention on the object):
+  - an object's r-section or write lock held exclusively by a vanished thread: handled as in "Objects locked by
+    vanished threads" above, and the graph is not collectable;
+  - dereferences in progress (`ref_inprogress`) of vanished threads: a dereference that deletes the object waits for
+    ever (the forking thread can be in a dereference of the object, so the count cannot be dropped as a whole, and
+    stamping it would cost every dereference in the locking path);
+  - `RObject::rlck` or the lock's mutex (`qore_var_rwlock_priv::l`) held by a vanished thread (each for a few
+    instructions): anything that takes it waits for ever, as a plain mutex records no holder;
+  - the lock bit of `RObject::region_word` set by a vanished thread (held for a few instructions): any change of the
+    object's edges spins for ever;
+  - a lock held by a signal handler when a `fork()` that did not stop the signal thread was made (one made by native
+    code; Qore's `fork()` stops it): the signal thread has TID 0, which the child's signal thread gets again, so the
+    holder is not recognized as vanished (its counts are dropped, as above);
+  - the read locks of vanished threads that are not under a shared r-section (a plain read, a dereference holding the
+    read lock while it waits for the r-section): a write to the object waits for ever; and a write lock of a vanished
+    thread, or the writers and readers waiting for the lock (`write_waiting`, `read_waiting` and their conditions,
+    which every write lock counts): any other read or write of the object waits for ever.
+
+  The counts that only change what scans do (`scan_awaiting`, `private_scan_tries`, `collect_pending`) make the child
+  advance generations, rescan or take the locking path more often than needed, and nothing else.
 - **Thread counters**: `thread_counter` and `tp_thread_counter` keep only the forking thread's share
   (`qore_thread_counter_share`, `qore_tp_thread_counter_share`: its own run, and the ThreadPool task it runs), so
   that the end of the child's Programs and `qore_cleanup()` do not wait for threads that do not exist.

@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - checks per-request scan counts across TCP connections in a child interpreter
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -75,7 +76,7 @@ class HttpServerScanSizeTest inherits QUnit::Test {
     #! the unsealed nodes of the scans per request, and per scan of a request's object, are about the same with few
     #! and with many open connections
     scansDoNotGrow() {
-        TmpDir tmp("qore-http-scan-size-");
+        TmpDir tmp("qore-http scan-size-");
         hash<ScanSizeResult> few = runWorker(tmp.path, Few);
         hash<ScanSizeResult> many = runWorker(tmp.path, Many);
         assertEq(Few, few.requests, "the small run's requests");
@@ -153,8 +154,20 @@ class HttpServerScanSizeTest inherits QUnit::Test {
     private hash<ScanSizeResult> runWorker(string dir, int connections) {
         string worker = get_script_dir() + DirSep + "HttpServerScanSizeWorker.q";
         string stats = dir + DirSep + "stats";
-        string out = backquote(sprintf("env QORE_SCAN_STATS=%s LD_LIBRARY_PATH=%s %s -b %s %d 2>&1", stats,
-            libqore_dir, qore_bin, worker, connections));
+        string loader = "";
+        if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
+            string var = PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH" : "LD_LIBRARY_PATH";
+            string paths = libqore_dir;
+            *string old_paths = PlatformOS == "Darwin" ? ENV.DYLD_LIBRARY_PATH : ENV.LD_LIBRARY_PATH;
+            if (old_paths) {
+                paths += ":" + old_paths;
+            }
+            loader = var + "=" + quote(paths) + " ";
+        }
+        int status;
+        string out = backquote(sprintf("QORE_SCAN_STATS=%s %s%s -b %s %d 2>&1",
+            quote(stats), loader, quote(qore_bin), quote(worker), connections), \status);
+        assertEq(0, status, out);
         hash<ScanSizeResult> rv();
         foreach string line in (out.split("\n")) {
             if (!line.val()) {
@@ -177,5 +190,9 @@ class HttpServerScanSizeTest inherits QUnit::Test {
             };
         }
         return rv;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 }

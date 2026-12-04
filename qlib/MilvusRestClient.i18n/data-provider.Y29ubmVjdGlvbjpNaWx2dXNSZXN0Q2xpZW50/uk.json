@@ -8,7 +8,7 @@
           "message": "З’єднання з векторною базою даних Milvus ([Milvus](https://milvus.io) або [Zilliz Cloud](https://zilliz.com)) (управління Milvus) через REST v2 API.\n\nАутентифікація: токен Bearer (токен Milvus / Zilliz).\n\nЗ’єднання використовує схему `milvus://` для звичайного HTTP і `milvuss://` для серверів за TLS."
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Milvus Vector DB Connection",
+          "source": "Milvus vector DB connection",
           "message": "Підключення до бази даних векторів Milvus"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

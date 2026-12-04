@@ -28,7 +28,7 @@
           "message": "特定のファイルロケーションから標準の JSON ファイルデータを読み取ります。\n\nJSON ファイルには以下を含めることができます:\n- **オブジェクトの配列**: 各要素は個別のレコードとして繰り返し処理されます\n- **単一のオブジェクト**: 1 つのレコードとして返されます\n- **オブジェクト以外の値の配列**: 各要素は `{\"value\": <element>}` にラップされます\n\n### 主なオプション\n- `path`: 読み取り元のファイルロケーション（必須）\n- `encoding`: 文字エンコーディング（デフォルト: `UTF-8`）\n"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.short_desc": {

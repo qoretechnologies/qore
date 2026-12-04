@@ -8,7 +8,7 @@
           "message": "用於文件處理的 PDF.co REST API 連接。\n\nPDF.co 提供 PDF 轉換、編輯、資料擷取、條碼產生/讀取、文件分類等 API。"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "PDF.co REST Connection",
+          "source": "PDF.co REST connection",
           "message": "PDF.co REST 連接"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

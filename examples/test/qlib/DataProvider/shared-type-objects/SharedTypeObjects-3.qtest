@@ -1,0 +1,24 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its fixture runs in a child process with its own execution mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%include SharedTypeObjects.qc
+
+%exec-class SharedTypeObjectsPart3
+
+#! checks tiered execution
+class SharedTypeObjectsPart3 inherits SharedTypeObjectsBase {
+    constructor() : SharedTypeObjectsBase("SharedTypeObjectsPart3", 3) {
+    }
+}

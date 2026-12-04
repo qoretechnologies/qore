@@ -120,6 +120,7 @@ class DgcClosedSetsTest inherits QUnit::Test {
     }
 
     scanSkipsClosedSet() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("scan object counts require a debug build");
         }
@@ -134,7 +135,15 @@ class DgcClosedSetsTest inherits QUnit::Test {
         assertLt(SmallCycle, large, "the scan does not enter the closed set");
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     closedSetIsCollected() {
+        requireGc();
         ClosedNode::destroyed = 0;
         hash<string, ClosedNode> c = {"head": makeClosedCycle(16)};
         assertEq(0, ClosedNode::destroyed);
@@ -143,6 +152,7 @@ class DgcClosedSetsTest inherits QUnit::Test {
     }
 
     externalHolderIsCollected() {
+        requireGc();
         ClosedNode::destroyed = 0;
         ValueHolder::destroyed = 0;
         hash<string, ClosedNode> keep = {"head": makeClosedCycle(16)};
@@ -160,6 +170,7 @@ class DgcClosedSetsTest inherits QUnit::Test {
     }
 
     closedSetJoinsCycle() {
+        requireGc();
         ClosedNode::destroyed = 0;
         Bridge::destroyed = 0;
         hash<string, auto> c = {};
@@ -177,6 +188,7 @@ class DgcClosedSetsTest inherits QUnit::Test {
     }
 
     referencingSetIsNotClosed() {
+        requireGc();
         ClosedNode::destroyed = 0;
         MiddleNode::destroyed = 0;
         Bridge::destroyed = 0;
@@ -202,6 +214,7 @@ class DgcClosedSetsTest inherits QUnit::Test {
     }
 
     closedSetIsRecalculatedFromInside() {
+        requireGc();
         ClosedNode::destroyed = 0;
         hash<string, auto> c = {};
         c.head = makeClosedCycle(8);
@@ -214,6 +227,7 @@ class DgcClosedSetsTest inherits QUnit::Test {
     }
 
     closedSetWithSharedContainer() {
+        requireGc();
         ListNode::destroyed = 0;
         hash<string, auto> c = {};
         c.a = new ListNode();
@@ -230,6 +244,7 @@ class DgcClosedSetsTest inherits QUnit::Test {
     }
 
     queueCycleIsNotClosed() {
+        requireGc();
         QueueNode::destroyed = 0;
         Bridge::destroyed = 0;
         hash<string, auto> c = {};

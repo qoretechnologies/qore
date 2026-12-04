@@ -40,7 +40,7 @@ public class TableauDeleteTagFromDatasourceRequestDataType inherits HashDataType
             },
             "tag_name": {
                 "type": StringType,
-                "display_name": "Tag Name",
+                "display_name": "Tag name",
                 "short_desc": "The tag to remove",
                 "desc": "The name of the tag to remove from the datasource",
                 "required": True,

@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Unleashed Software для управління запасами.\n\nUnleashed — потужна хмарна платформа для управління запасами, яка дозволяє керувати товарами, замовленнями на продаж, замовленнями на закупівлю, клієнтами, постачальниками та рівнем запасів.\n\n**Функції:**\n- Керування клієнтами та контактами клієнтів\n- Створення та відстеження замовлень на продаж\n- Обробка кредитних нотаток\n- Управління товарами та запасами\n- Відстеження рівня запасів у різних складах\n\n**Аутентифікація:**\nUnleashed використовує автентифікацію за допомогою підпису HMAC-SHA256. Потрібні як API ID, так і API Key."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unleashed REST Connection",
+          "source": "Unleashed REST connection",
           "message": "Підключення до REST API Unleashed"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

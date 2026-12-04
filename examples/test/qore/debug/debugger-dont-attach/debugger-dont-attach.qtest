@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - threads of another Program that call into a debugged Program
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

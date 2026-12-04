@@ -43,7 +43,7 @@ public class WooCommerceOrderNoteDataType inherits HashDataType {
                 "desc": "The author of the order note",
             },
             "date_created": {
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "Date the note was created",
                 "type": DateOrNothingType,
                 "desc": "The date and time the order note was created",
@@ -55,7 +55,7 @@ public class WooCommerceOrderNoteDataType inherits HashDataType {
                 "desc": "The content of the order note",
             },
             "customer_note": {
-                "display_name": "Customer Note",
+                "display_name": "Customer note",
                 "short_desc": "Whether the note is visible to the customer",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, the note is visible to the customer",

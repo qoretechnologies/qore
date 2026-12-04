@@ -1118,16 +1118,11 @@ string str = "hello".toSHA224("hello"); # returns "ea09ae9cc6768c50fcee903ed0545
     @since %Qore 0.8.5
  */
 string <string>::toSHA224() [const;flags=RET_VALUE_ONLY] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(*str);
     if (dh.doDigest(SHA224_ERR, EVP_sha224(), xsink))
         return QoreValue();
 
     return dh.getString();
-#else
-    missing_openssl_feature("SHA224", xsink);
-    return QoreValue();
-#endif
 }
 
 //! Returns the SHA-256 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the string as a hex string
@@ -1154,16 +1149,11 @@ string str = "hello".toSHA256(); # returns "2cf24dba5fb0a30e26e83b2ac5b9e29e1b16
     @since %Qore 0.8.5
  */
 string <string>::toSHA256() [const;flags=RET_VALUE_ONLY] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(*str);
     if (dh.doDigest(SHA256_ERR, EVP_sha256(), xsink))
         return QoreValue();
 
     return dh.getString();
-#else
-    missing_openssl_feature("SHA256", xsink);
-    return QoreValue();
-#endif
 }
 
 //! Returns the SHA-384 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the string as a hex string
@@ -1192,16 +1182,11 @@ string str = "hello".toSHA384();
     @since %Qore 0.8.5
  */
 string <string>::toSHA384() [const;flags=RET_VALUE_ONLY] {
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(*str);
     if (dh.doDigest(SHA384_ERR, EVP_sha384(), xsink))
         return QoreValue();
 
     return dh.getString();
-#else
-    missing_openssl_feature("SHA384", xsink);
-    return QoreValue();
-#endif
 }
 
 //! Returns the SHA-512 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the string as a hex string
@@ -1230,16 +1215,11 @@ string str = "hello".toSHA512();
     @since %Qore 0.8.5
  */
 string <string>::toSHA512() [const;flags=RET_VALUE_ONLY] {
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(*str);
     if (dh.doDigest(SHA512_ERR, EVP_sha512(), xsink))
         return QoreValue();
 
     return dh.getString();
-#else
-    missing_openssl_feature("SHA512", xsink);
-    return QoreValue();
-#endif
 }
 
 //! Returns a binary value with the string's data

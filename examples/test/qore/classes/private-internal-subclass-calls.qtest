@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation and linking of method calls resolved at run time, module loading
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -40,11 +39,6 @@ class PrivateInternalSubclassCallsTest inherits QUnit::Test {
         addTestCase("qcc executables print the output of the AST", \testCompiled());
         addTestCase("the parent classes in a module and in a qcc -m .qmod", \testModule());
         set_return_value(main());
-    }
-
-    private string qccBin() {
-        string qcc_bin = ENV.QCC ?? ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        return is_file(qcc_bin) ? qcc_bin : "qcc";
     }
 
     private string expected(string name) {
@@ -91,7 +85,7 @@ class PrivateInternalSubclassCallsTest inherits QUnit::Test {
         TmpDir tmp("qore-private-internal-subclass-calls-qmod-");
         string mod = "PrivateInternalSubclassA";
         int rc;
-        string out = backquote(sprintf("%s -m -o %s/%s.qmod %s/%s.qm 2>&1", qccBin(), tmp.path, mod, dir, mod), \rc);
+        string out = backquote(sprintf("%s -m -o %s/%s.qmod %s/%s.qm 2>&1", TestInterpreter::require_qcc_compiler(), tmp.path, mod, dir, mod), \rc);
         if (rc || !is_file(tmp.path + "/" + mod + ".qmod")) {
             testSkip("qcc is not available or cannot compile the module " + mod + ": " + out);
         }
@@ -101,7 +95,7 @@ class PrivateInternalSubclassCallsTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        string qcc_bin = qccBin();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-private-internal-subclass-calls-");
         foreach string name in (("probe", "child")) {
             foreach string opt in (("0", "3")) {

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - fork() and the fork handlers of the leaf locks, generic caches and name tables
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -60,12 +59,12 @@ class ForkLeafLocksTest inherits QUnit::Test {
         const OtherLeafLocks = (
             "aot_deferred_types", "aot_method_dispatch_reclaim", "aot_pending_constants", "aot_regex_cache",
             "app_registry", "async_io_logger", "breakpoints", "builtin_locations", "cipher_cache", "class_ids",
-            "complex_types", "constant_value_locks", "dbg_detached_async_io_sockets", "dbi_objects", "encodings",
-            "external_thread_reaper", "external_types", "jit_bg_queue", "jit_cache", "left_programs", "module_options",
-            "node_watches", "opaque_target_shards", "parse_options_values", "program_cleanup", "program_registry",
-            "program_thread_containers", "quic_test_settings", "quic_ticket_cache", "sandbox_binary_charges",
-            "scan_wait_notify", "scan_waits", "thread_local_vars", "tpd_live_count", "u_tld_seq",
-            "utc_offset_zones", "watchdog"
+            "complex_types", "constant_value_locks", "dbg_detached_async_io_sockets", "dbg_fast_release_hold",
+            "dbi_objects", "encodings", "external_thread_reaper", "external_types", "hazard_wait", "jit_bg_queue",
+            "jit_cache", "left_programs", "module_options", "node_watches", "opaque_target_shards",
+            "parse_options_values", "program_cleanup", "program_registry", "program_thread_containers",
+            "quic_test_settings", "quic_ticket_cache", "sandbox_binary_charges", "scan_done_wait", "scan_wait_notify",
+            "scan_waits", "thread_local_vars", "tpd_live_count", "u_tld_seq", "utc_offset_zones", "watchdog"
         );
 
         #! the source of the generic declaration whose caches the child uses
@@ -216,6 +215,8 @@ class ForkLeafLocksTest inherits QUnit::Test {
         assertEq(0, p.callFunction("f"));
         assertEq(190, p.callFunction("run"));
         int waited = 0;
+        int reached = 0;
+        bool striped_reset = False;
         for (int i = 0; i < Stripes; ++i) {
             string name = sprintf("cache_stripe:%d", i);
             # the child instantiates another concrete declaration of the generic of the Program of the parent, and
@@ -228,11 +229,29 @@ class ForkLeafLocksTest inherits QUnit::Test {
             });
             assertNeq(98, r.status, sprintf("the child did not inherit the %y lock held", name));
             assertEq(0, r.status, sprintf("the child used the generic caches while %y was held in the parent", name));
+            if (r.reached) {
+                ++reached;
+            }
             if (r.waited) {
                 ++waited;
             }
+            if (r.striped_reset) {
+                striped_reset = True;
+            }
         }
-        assertEq(Stripes, waited, "fork() waited for the thread holding each stripe");
+        assertEq(Stripes, reached, "fork() reached the cache_stripes prepare handler for each stripe");
+        # Compare striped_reset against the independent build-level TSan indicator (dbg_is_tsan()), so a regression
+        # that flips QFLM_STRIPED to QFLM_RESET in a non-TSan build fails instead of silently taking the TSan branch.
+        # debug-builtin-guard: forkWhileTypeLockHeld() above skips when !Option::HAVE_LIBRARY_DEBUGGING
+        bool is_tsan = call_function("dbg_is_tsan");
+        assertEq(is_tsan, striped_reset, "striped_reset matches whether libqore was built with ThreadSanitizer");
+        if (is_tsan) {
+            # Under ThreadSanitizer, QFLM_STRIPED is QFLM_RESET (to stay under TSan's 128-lock deadlock-detector
+            # limit), so cache_stripes are not acquired before fork() and the helper does not hold them across fork().
+            assertEq(0, waited, "under TSan QFLM_STRIPED is QFLM_RESET so stripes are not held across fork()");
+        } else {
+            assertEq(Stripes, waited, "fork() observed contention and waited for the thread holding each stripe");
+        }
     }
 
     unknownStripeTest() {

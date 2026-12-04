@@ -140,13 +140,13 @@ module SquarespaceDataProvider {
                     ),
                 },
                 "modified_after": <ActionOptionInfo>{
-                    "display_name": "Modified After",
+                    "display_name": "Modified after",
                     "short_desc": "Orders modified after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Orders modified after this datetime",
                 },
                 "modified_before": <ActionOptionInfo>{
-                    "display_name": "Modified Before",
+                    "display_name": "Modified before",
                     "short_desc": "Orders modified before this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Orders modified before this datetime",
@@ -245,7 +245,7 @@ module SquarespaceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "type": <ActionOptionInfo>{
-                    "display_name": "Product Type",
+                    "display_name": "Product type",
                     "short_desc": "Filter by type",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -258,12 +258,12 @@ module SquarespaceDataProvider {
                     ),
                 },
                 "modified_after": <ActionOptionInfo>{
-                    "display_name": "Modified After",
+                    "display_name": "Modified after",
                     "short_desc": "Products modified after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "modified_before": <ActionOptionInfo>{
-                    "display_name": "Modified Before",
+                    "display_name": "Modified before",
                     "short_desc": "Products modified before this date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
@@ -473,12 +473,12 @@ module SquarespaceDataProvider {
                     "preselected": True,
                 },
                 "modified_after": <ActionOptionInfo>{
-                    "display_name": "Modified After",
+                    "display_name": "Modified after",
                     "short_desc": "Filter by modification date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "modified_before": <ActionOptionInfo>{
-                    "display_name": "Modified Before",
+                    "display_name": "Modified before",
                     "short_desc": "Filter by modification date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
@@ -530,13 +530,13 @@ module SquarespaceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "modified_after": <ActionOptionInfo>{
-                    "display_name": "Modified After",
+                    "display_name": "Modified after",
                     "short_desc": "Filter by modification date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "preselected": True,
                 },
                 "modified_before": <ActionOptionInfo>{
-                    "display_name": "Modified Before",
+                    "display_name": "Modified before",
                     "short_desc": "Filter by modification date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
@@ -585,7 +585,7 @@ module SquarespaceDataProvider {
             "action_val": EVENT_ORDER_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -609,7 +609,7 @@ module SquarespaceDataProvider {
             "action_val": EVENT_PRODUCT_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -633,7 +633,7 @@ module SquarespaceDataProvider {
             "action_val": EVENT_TRANSACTION_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",

@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Lemlist per l'outsourcing di vendita e la gestione delle campagne email.\n\nLemlist è una piattaforma di engagement commerciale che permette campagne di contatto personalizzate, gestione dei lead e automazione email.\n\n**Limiti di velocità:**\n- 20 richieste ogni 2 secondi per chiave API\n- Le intestazioni dei limiti di velocità sono incluse in tutte le risposte"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Lemlist REST Connection",
+          "source": "Lemlist REST connection",
           "message": "Connessione REST di Lemlist"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

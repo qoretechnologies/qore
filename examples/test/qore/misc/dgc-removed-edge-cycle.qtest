@@ -112,6 +112,7 @@ class DgcRemovedEdgeCycleTest inherits QUnit::Test {
     }
 
     private runCase(string how) {
+        requireGc();
         int conns = Conn::destroyed;
         int ops = Op::destroyed;
         run(how);
@@ -119,13 +120,22 @@ class DgcRemovedEdgeCycleTest inherits QUnit::Test {
         assertEq(ops + 1, Op::destroyed, how + ": the operation is collected");
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     noBackReferenceTest() {
+        requireGc();
         Conn::mgr_ref = False;
         on_exit Conn::mgr_ref = True;
         runCase("remove-key");
     }
 
     chainTest() {
+        requireGc();
         int conns = Conn::destroyed;
         int ops = Op::destroyed;
         {

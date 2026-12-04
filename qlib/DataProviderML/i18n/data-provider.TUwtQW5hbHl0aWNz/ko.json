@@ -28,7 +28,7 @@
           "message": "정상 데이터에서 벗어난 레코드를 플래그 지정하여 사기성 거래, 센서 오작동 및 보안 침입을 잡아냅니다. 예를 들어 대부분이 $500 미만일 때 $50,000 거래는 `1.0`에 가까운 점수(매우 비정상)를 받고, 일반적인 $45 구매는 `0.0`에 가까운 점수를 받습니다.\n\n레코드는 윈도우에 누적되며, 가득 차면 모두 함께 점수가 매겨집니다. 각 레코드가 수신하는 항목:\n- `anomaly_score` — `0.0`(정상)에서 `1.0`(매우 비정상)까지\n- `is_anomaly` — 임계값을 기반으로 한 `True`/`False`"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.ZmllbGRz.short_desc": {
@@ -40,7 +40,7 @@
           "message": "분석할 입력 레코드의 숫자 필드 이름 목록(쉼표로 구분)입니다. 알고리즘이 데이터 포인트의 이상 여부를 판단하는 데 사용할 측정값입니다(예: \"temperature,pressure,humidity\"). 최소 1개 이상의 필드가 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "윈도우 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.d2luZG93X3NpemU.short_desc": {
@@ -52,7 +52,7 @@
           "message": "그룹으로 분석하기 전에 수집할 레코드 수입니다. 알고리즘은 이 그룹에서 정상 상태를 학습한 다음 각 레코드의 점수를 매깁니다. 윈도우가 클수록 더 많은 컨텍스트를 제공하지만 메모리를 더 많이 사용합니다. 최소 2 이상이어야 합니다.\n\n**크기 조정 지침**: 대부분의 사용 사례에서는 `100`~`500`을 사용하십시오. 윈도우가 작을수록 이상을 더 빠르게 감지하지만 정확도가 떨어질 수 있습니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.bl90cmVlcw.display_name": {
-          "source": "Number of Trees",
+          "source": "Number of trees",
           "message": "트리 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.bl90cmVlcw.short_desc": {
@@ -64,7 +64,7 @@
           "message": "이상을 감지하는 데 사용되는 무작위 의사결정 트리 수입니다. 트리가 많을수록 더 신뢰할 수 있는 이상 점수가 생성되지만 계산 시간이 더 오래 걸립니다. 기본값: `100`"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.c2FtcGxlX3NpemU.display_name": {
-          "source": "Sample Size",
+          "source": "Sample size",
           "message": "샘플 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.c2FtcGxlX3NpemU.short_desc": {
@@ -76,7 +76,7 @@
           "message": "각 트리를 구축하기 위해 무작위로 샘플링되는 레코드 수입니다. 값이 작을수록 이상 감지가 쉬워지지만 미세한 이상치에 대한 정확도가 떨어질 수 있습니다. 윈도우 크기보다 작아야 합니다. 기본값: `256`"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.dGhyZXNob2xk.display_name": {
-          "source": "Anomaly Threshold",
+          "source": "Anomaly threshold",
           "message": "이상 임계값"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.dGhyZXNob2xk.short_desc": {
@@ -100,7 +100,7 @@
           "message": "몇 개의 그룹이 존재하는지 지정할 필요 없이 데이터에서 자연스러운 그룹을 자동으로 찾아 배송 구역, 지원 티켓 주제 또는 네트워크 트래픽 핫스팟을 발견합니다. 예를 들어 5,000건의 배송 GPS 좌표가 주어지면 다양한 모양의 고유한 배송 구역 12개를 찾고 흩어져 있는 이상치 위치를 노이즈로 라벨링할 수 있습니다.\n\n레코드가 윈도우에 누적되며, 가득 차면 모두 클러스터링됩니다. 각 레코드에 다음 항목이 부여됩니다:\n- `cluster` — 그룹 번호 (노이즈의 경우 `-1`)\n- `is_noise` — 레코드가 어떤 그룹에도 속하지 않는 경우 `True`"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.ZmllbGRz.short_desc": {
@@ -112,7 +112,7 @@
           "message": "그룹을 찾는 데 사용할 입력 레코드의 숫자 필드 이름 목록(쉼표로 구분)입니다. 예: \"latitude,longitude\" 또는 \"revenue,customer_count\". 최소 1개 이상의 필드가 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "윈도우 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.d2luZG93X3NpemU.short_desc": {
@@ -124,7 +124,7 @@
           "message": "클러스터로 그룹화하기 전에 수집할 레코드 수입니다. 윈도우 내의 모든 레코드가 함께 분석됩니다. 2 이상이어야 합니다.\n\n**크기 조정 가이드**: 탐색적 클러스터링의 경우 `50`–`200`, 안정적인 클러스터 발견의 경우 `500` 이상을 사용하십시오. DBSCAN은 조밀한 영역을 형성하기 위해 충분한 포인트가 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.ZXBzaWxvbg.display_name": {
-          "source": "Neighborhood Radius",
+          "source": "Neighborhood radius",
           "message": "이웃 반경"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.ZXBzaWxvbg.short_desc": {
@@ -136,7 +136,7 @@
           "message": "두 데이터 포인트가 이웃으로 간주되기 위한 최대 거리입니다. 값이 작을수록 더 조밀하고 구체적인 클러스터가 생성되며, 값이 클수록 인접한 그룹들이 더 큰 클러스터로 병합됩니다.\n\n**선택 방법**: 적절한 값은 데이터의 스케일에 따라 다릅니다. 실용적인 접근 방식은 값의 일반적인 범위를 살펴보는 것입니다. 값이 `0`–`100` 범위인 경우 `5`–`15`를 시도해 보고, 값이 `0`–`1.0` 범위인 경우 `0.1`–`0.3`을 시도해 보세요. 더 큰 값(더 적은 클러스터)으로 시작하여 값을 줄여가며 더 구체적인 그룹을 찾으세요."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.bWluX3BvaW50cw.display_name": {
-          "source": "Minimum Cluster Size",
+          "source": "Minimum cluster size",
           "message": "최소 클러스터 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.bWluX3BvaW50cw.short_desc": {
@@ -148,7 +148,7 @@
           "message": "클러스터를 시작하는 데 필요한 최소 인접 포인트 수입니다. 이보다 이웃 수가 적은 포인트는 노이즈(어떤 클러스터에도 속하지 않음)로 레이블이 지정됩니다. 값이 클수록 더 조밀한 그룹이 필요합니다. 기본값: `5`"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.bWV0cmlj.display_name": {
-          "source": "Distance Metric",
+          "source": "Distance metric",
           "message": "거리 메트릭"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.bWV0cmlj.short_desc": {
@@ -196,7 +196,7 @@
           "message": "고객을 지출 등급으로 세분화하거나, 제품을 가격 범주로 분류하거나, 센서 판독값을 작동 모드로 그룹화합니다. 원하는 그룹 수를 지정하면(예: 5개 고객 등급의 경우 `k=5`) 알고리즘이 최적의 그룹화를 찾습니다. 점진적 학습 지원: 10,000명의 고객이 5개 등급으로 세분화되면 새 배치가 처음부터 다시 시작하지 않고 등급을 개선합니다.\n\n레코드는 윈도우에 누적되며, 가득 차면 모두 그룹화됩니다. 각 레코드는 다음을 받습니다:\n- `cluster` — 그룹 번호\n- `distance` — 그룹 중심과의 거리(거리가 클수록 경계에 있는 멤버)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.ZmllbGRz.short_desc": {
@@ -208,7 +208,7 @@
           "message": "그룹화에 사용할 입력 레코드의 숫자 필드 이름 목록(쉼표로 구분)입니다(예: \"age,income,spending_score\"). 최소 1개 필드가 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "윈도우 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.d2luZG93X3NpemU.short_desc": {
@@ -220,7 +220,7 @@
           "message": "그룹에 할당하기 전에 수집할 레코드 수입니다. 윈도우의 모든 레코드가 함께 분석됩니다. 최소 2개 이상이어야 합니다.\n\n**크기 지정 지침**: 탐색적 그룹화에는 `50`–`200`, 안정적인 그룹 할당에는 `500`+를 사용하십시오. `k`보다 훨씬 커야 합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.aw.display_name": {
-          "source": "Number of Groups",
+          "source": "Number of groups",
           "message": "그룹 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.aw.short_desc": {
@@ -232,7 +232,7 @@
           "message": "데이터를 나눌 그룹(클러스터) 수입니다. 미리 지정해야 합니다. 최소 `1` 이상이어야 하며 윈도우의 레코드 수를 초과할 수 없습니다.\n\n**선택 방법**: 대부분의 사용 사례(예: 고객 세그먼트, 위험 등급)에서는 `3`–`5`(으)로 시작하십시오. 결과가 잘 구분되지 않으면 늘리십시오. 예를 들어 낮음/중간/높음 그룹화의 경우 `3`, 더 정밀한 세분화의 경우 `5`입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.b25saW5l.display_name": {
-          "source": "Incremental Learning",
+          "source": "Incremental learning",
           "message": "점진적 학습"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.b25saW5l.short_desc": {
@@ -244,7 +244,7 @@
           "message": "활성화하면 레코드의 첫 번째 배치가 초기 모델을 생성하고 각 후속 배치가 이를 개선하여 그룹이 시간에 따라 발전할 수 있도록 합니다. 비활성화하면 각 배치가 완전히 새로운 모델을 생성합니다. 기본값: `True`(활성화됨)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "출력 모드"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.b3V0cHV0X21vZGU.short_desc": {
@@ -256,15 +256,15 @@
           "message": "출력 표현 방식을 제어합니다. `events`은(는) 중첩된 `record_values` 해시를 사용하여 기존의 레코드당 단일 이벤트 구조를 유지합니다. `dataframe`은(는) 입력 필드, `cluster`, `distance`, `centroid_distance_<n>` 열이 포함된 플랫 DataFrame 블록을 반환하므로 컬럼형 분석 파이프라인에서 더 빠르고 쉽게 사용할 수 있습니다. 기본값: `events`"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmV2ZW50cw.display_name": {
-          "source": "Event Records",
+          "source": "Event records",
           "message": "이벤트 레코드"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmRhdGFmcmFtZQ.display_name": {
-          "source": "DataFrame Columns",
+          "source": "DataFrame columns",
           "message": "DataFrame 열"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.display_name": {
-          "source": "Include Input Fields",
+          "source": "Include input fields",
           "message": "입력 필드 포함"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.short_desc": {
@@ -276,7 +276,7 @@
           "message": "`output_mode`이(가) `dataframe`인 경우 클러스터 할당 열과 함께 원본 입력 필드를 포함합니다. 다운스트림 단계에 클러스터링 결과만 필요할 때 출력 크기를 줄이고 처리량을 개선하려면 이를 비활성화하십시오. 기본값: `True`"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.aW5jbHVkZV9jZW50cm9pZF9kaXN0YW5jZXM.display_name": {
-          "source": "Include Centroid Distances",
+          "source": "Include centroid distances",
           "message": "중심 거리 포함"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.aW5jbHVkZV9jZW50cm9pZF9kaXN0YW5jZXM.short_desc": {
@@ -300,7 +300,7 @@
           "message": "여러 필드를 더 적은 수의 유의미한 값으로 압축하여 시각화, 노이즈 제거 및 다운스트림 분석 속도 향상을 위해 복잡한 데이터를 단순화합니다. 예를 들어 머신당 50개의 센서 판독값을 분산의 95%%를 포착하는 3개의 결합 값으로 줄여 단일 차트에 장비 상태를 손쉽게 표시할 수 있습니다.\n\n레코드는 윈도우에 누적되며 가득 차면 모두 변환됩니다. 각 레코드는 다음을 수신합니다:\n- `pc1`, `pc2`, ... — 주성분 값\n- `explained_variance` — 유지된 정보량"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.ZmllbGRz.short_desc": {
@@ -312,7 +312,7 @@
           "message": "더 적은 차원으로 압축할 입력 레코드의 숫자 필드 이름(쉼표로 구분된 목록)입니다. 예를 들어 50개의 센서 판독값을 가장 중요한 패턴을 포착하는 3개의 결합 값으로 줄일 수 있습니다. 최소 2개의 필드가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "윈도우 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.d2luZG93X3NpemU.short_desc": {
@@ -324,7 +324,7 @@
           "message": "모든 필드에서 패턴을 분석하고 축소된 출력을 생성하기 전에 수집할 레코드 수입니다. 2 이상이어야 합니다.\n\n**크기 조정 지침**: 안정적인 차원 축소를 위해 최소 `50`개를 사용하고, 고차원 데이터(많은 입력 필드)의 경우 `200`개 이상을 사용하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.bl9jb21wb25lbnRz.display_name": {
-          "source": "Number of Output Dimensions",
+          "source": "Number of output dimensions",
           "message": "출력 차원 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.bl9jb21wb25lbnRz.short_desc": {
@@ -336,7 +336,7 @@
           "message": "유지할 출력 차원의 정확한 수입니다. 설정하지 않으면 알고리즘이 분산 임계값을 기반으로 수를 자동으로 결정합니다. 예를 들어 이를 `3`(으)로 설정하면 입력 필드 수에 관계없이 레코드당 3개의 값이 생성됩니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.dmFyaWFuY2VfdGhyZXNob2xk.display_name": {
-          "source": "Information Preservation",
+          "source": "Information preservation",
           "message": "정보 보존율"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.dmFyaWFuY2VfdGhyZXNob2xk.short_desc": {
@@ -348,7 +348,7 @@
           "message": "보존해야 하는 총 정보(분산)의 비율을 지정하는 `0.0`과(와) `1.0` 사이의 값입니다. 알고리즘은 이 임계값을 충족할 만큼의 출력 차원만 유지합니다. `0.95`은(는) 정보의 95%%를 유지함을 의미합니다. 출력 차원 수가 명시적으로 설정되지 않은 경우에만 사용됩니다. 기본값: `0.95`"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "출력 모드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.b3V0cHV0X21vZGU.short_desc": {
@@ -360,15 +360,15 @@
           "message": "출력 표현을 제어합니다. `events`은(는) 중첩된 `record_values` 해시를 사용하여 기존의 레코드당 단일 이벤트 구조를 유지합니다. `dataframe`은(는) 입력 필드, `component_<n>` 열 및 `total_explained_variance`이(가) 포함된 평면 DataFrame 블록을 반환하므로 열 기반 분석 파이프라인에서 더 빠르고 쉽게 사용할 수 있습니다. 기본값: `events`"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmV2ZW50cw.display_name": {
-          "source": "Event Records",
+          "source": "Event records",
           "message": "이벤트 레코드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmRhdGFmcmFtZQ.display_name": {
-          "source": "DataFrame Columns",
+          "source": "DataFrame columns",
           "message": "DataFrame 열"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.display_name": {
-          "source": "Include Input Fields",
+          "source": "Include input fields",
           "message": "입력 필드 포함"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.short_desc": {
@@ -404,7 +404,7 @@
           "message": "분석을 계산할 필드 이름 목록입니다. 각 필드는 입력 레코드에서 숫자 값을 포함해야 합니다. 중첩 필드에 대한 점 표기법(예: `sensor.temperature`)을 지원합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "윈도우 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.d2luZG93X3NpemU.short_desc": {
@@ -416,7 +416,7 @@
           "message": "각 분석 윈도우에 누적할 레코드 수입니다. 윈도우 수준 프로세서의 경우 윈도우가 가득 차면 이벤트가 발행되며, 레코드 수준 프로세서의 경우 슬라이딩 윈도우 크기를 제어합니다.\n\n**크기 설정 가이드**: 빠른 응답이 중요한 실시간 알림에는 `20`–`50`개, 일반적인 추세 및 통계 분석에는 `100`–`500`개, 안정적인 장기 통계가 필요한 고주파 데이터에는 `1000`개 이상을 사용하십시오. 윈도우는 감지하려는 패턴의 최소 1회 전체 주기를 캡처할 수 있을 만큼 커야 합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.cGVyaW9k.display_name": {
-          "source": "Seasonal Period",
+          "source": "Seasonal period",
           "message": "계절성 주기"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.cGVyaW9k.short_desc": {
@@ -428,7 +428,7 @@
           "message": "하나의 완전한 반복 주기를 구성하는 레코드 수입니다. 예를 들어 주간 패턴이 있는 일일 데이터의 경우 `7`, 연간 패턴이 있는 월별 데이터의 경우 `12`, 일일 패턴이 있는 시간별 데이터의 경우 `24`입니다. 최소 2 이상이어야 합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.YWxwaGE.display_name": {
-          "source": "Level Sensitivity",
+          "source": "Level sensitivity",
           "message": "수준 민감도"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.YWxwaGE.short_desc": {
@@ -440,7 +440,7 @@
           "message": "기준선 수준이 새 데이터에 얼마나 빠르게 반응하는지 제어합니다. `0.0`에서 `1.0` 사이의 값입니다. 값이 클수록 최근 변화에 더 빠르게 반응하지만 노이즈가 많아질 수 있으며, 값이 작을수록 더 완만한 예측을 생성합니다.\n\n**시작점**: 부드러운 예측을 위한 `0.1`–`0.3`, 빠르게 변화하는 데이터를 위한 `0.5`+; 알고리즘이 자동으로 선택하도록 하려면 비워 두세요."
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.YmV0YQ.display_name": {
-          "source": "Trend Sensitivity",
+          "source": "Trend sensitivity",
           "message": "추세 민감도"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.YmV0YQ.short_desc": {
@@ -452,7 +452,7 @@
           "message": "상승 또는 하강 추세가 새 데이터에 얼마나 빠르게 반응하는지 제어합니다. `0.0`에서 `1.0` 사이의 값입니다. 값이 클수록 추세 변화를 더 적극적으로 추적합니다.\n\n**시작점**: 안정적인 추세를 위한 `0.01`–`0.1`, 빠르게 변화하는 추세를 위한 `0.2`+; 알고리즘이 자동으로 선택하도록 하려면 비워 두세요."
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.Z2FtbWE.display_name": {
-          "source": "Seasonal Sensitivity",
+          "source": "Seasonal sensitivity",
           "message": "계절성 민감도"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.Z2FtbWE.short_desc": {
@@ -464,7 +464,7 @@
           "message": "반복되는 계절적 패턴이 새 관측값에 얼마나 빠르게 적응하는지 제어합니다. `0.0`에서 `1.0` 사이의 값입니다. 값이 클수록 계절적 패턴이 시간이 지남에 따라 더 빠르게 변할 수 있습니다.\n\n**시작점**: 안정적인 계절적 패턴을 위한 `0.05`–`0.2`, 변화하는 패턴을 위한 `0.3`+; 알고리즘이 자동으로 선택하도록 하려면 비워 두세요."
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.Zm9yZWNhc3Rfc3RlcHM.display_name": {
-          "source": "Forecast Steps",
+          "source": "Forecast steps",
           "message": "예측 단계"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.Zm9yZWNhc3Rfc3RlcHM.short_desc": {
@@ -476,7 +476,7 @@
           "message": "각 레코드에 대해 예측할 미래 시간 단계 수입니다. 예를 들어 일일 데이터이고 `forecast_steps` = `7`인 경우 향후 7일을 예측합니다. 기본값: `1`"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.c2Vhc29uYWxfdHlwZQ.display_name": {
-          "source": "Seasonal Type",
+          "source": "Seasonal type",
           "message": "계절성 유형"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.c2Vhc29uYWxfdHlwZQ.short_desc": {
@@ -504,7 +504,7 @@
           "message": "계절적 변동이 전체 수준에 비례하여 조정됩니다. 예를 들어 기본 수준에 관계없이 12월에는 항상 매출이 20%% 증가합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZGFtcGVk.display_name": {
-          "source": "Damped Trend",
+          "source": "Damped trend",
           "message": "감쇠 추세"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZGFtcGVk.short_desc": {
@@ -516,7 +516,7 @@
           "message": "활성화하면 추세가 무기한 성장하는 대신 먼 미래 예측에 대해 점차 평탄해집니다. 이를 통해 보다 보수적인 장기 예측이 생성됩니다. 기본값: `False`(비활성화됨)"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.cGhp.display_name": {
-          "source": "Damping Strength",
+          "source": "Damping strength",
           "message": "감쇠 강도"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.cGhp.short_desc": {
@@ -540,7 +540,7 @@
           "message": "입력 필드와 타겟 값 간의 최적 직선 관계를 학습하여 면적 및 위치로부터 부동산 가격을 예측하거나, 거리 및 패키지 무게로부터 배송 시간을 추정하거나, 광고비 지출로부터 수요를 예측합니다.\n\n레코드는 윈도우에 누적되며, 윈도우가 가득 차면 모델이 학습하고 예측을 생성합니다. 각 레코드는 다음을 수신합니다:\n- `prediction` — 추정 타겟 값\n- `r_squared` — 모델 정확도 (예: `0.92`은 분산의 92%%가 설명됨을 의미)\n- `coefficients` — 각 입력의 중요도"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "입력 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.ZmllbGRz.short_desc": {
@@ -552,7 +552,7 @@
           "message": "모델이 타겟을 예측하는 데 사용하는 숫자 필드 이름 목록(쉼표로 구분)입니다. 예를 들어 가격을 예측하는 경우 입력 필드는 \"square_feet,bedrooms,bathrooms\"일 수 있습니다. 최소 1개 필드가 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Target Field",
+          "source": "Target field",
           "message": "타겟 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -564,7 +564,7 @@
           "message": "모델이 예측하도록 학습할 숫자 필드의 이름입니다(예: \"price\" 또는 \"sales_volume\"). 이 필드는 입력 레코드에 존재해야 합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "윈도우 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.d2luZG93X3NpemU.short_desc": {
@@ -576,7 +576,7 @@
           "message": "모델을 적합하고 예측을 생성하기 전에 수집할 레코드 수입니다. 모델은 이 배치에서 입력 필드와 타겟 간의 관계를 학습합니다. 최소 2 이상이어야 합니다.\n\n**크기 설정 지침**: 신뢰할 수 있는 회귀를 위해 입력 필드당 최소 `20`–`30`개를 사용하십시오. 예를 들어 3개의 입력 필드가 있는 경우 최소 `60`–`100`개의 레코드를 사용합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.Zml0X2ludGVyY2VwdA.display_name": {
-          "source": "Fit Intercept",
+          "source": "Fit intercept",
           "message": "절편 적합"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.Zml0X2ludGVyY2VwdA.short_desc": {
@@ -588,7 +588,7 @@
           "message": "활성화하면 모델에 기준 상수(절편)가 포함됩니다. 모든 입력이 0일 때 타겟이 0임을 알고 있는 경우가 아니라면 거의 항상 활성화해야 합니다. 기본값: `True`(활성화됨)"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.bm9ybWFsaXpl.display_name": {
-          "source": "Normalize Input",
+          "source": "Normalize input",
           "message": "입력 정규화"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.bm9ybWFsaXpl.short_desc": {
@@ -612,7 +612,7 @@
           "message": "전체 데이터에서 정상으로 보이더라도 특정 고객 세그먼트에 비정상적인 거래나 특정 장비 유형에 이상이 있는 센서 판독값을 찾아냅니다. 예를 들어 $200 구매는 프리미엄 고객에게는 정상이지만 알뜰 고객에게는 의심스러울 수 있습니다. LOF는 각 포인트의 밀도를 이웃과 비교하여 이를 감지합니다.\n\n레코드는 윈도우에 누적되며 가득 차면 모두 점수가 매겨집니다. 각 레코드는 다음을 받습니다:\n- `lof_score` — `1.0` = 정상, 높을수록 = 더 비정상\n- `is_anomaly` — 임계값 기준 `True`/`False`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.ZmllbGRz.short_desc": {
@@ -624,7 +624,7 @@
           "message": "분석할 입력 레코드의 숫자 필드 이름 목록(쉼표로 구분)입니다. 알고리즘이 각 데이터 포인트의 로컬 이웃 밀도를 비교하여 이상치를 감지합니다. 예: \"temperature,pressure\". 최소 1개 필드가 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "윈도우 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.d2luZG93X3NpemU.short_desc": {
@@ -636,7 +636,7 @@
           "message": "로컬 이상치를 분석하기 전에 수집할 레코드 수입니다. 윈도우 내의 모든 레코드가 서로 비교됩니다. 이웃 수보다 커야 하며 최소 2 이상이어야 합니다.\n\n**크기 설정 지침**: 최소 `50` 이상을 사용하십시오. 신뢰할 수 있는 결과를 얻으려면 `k`(이웃 크기)보다 몇 배 더 커야 합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.aw.display_name": {
-          "source": "Neighborhood Size",
+          "source": "Neighborhood size",
           "message": "이웃 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.aw.short_desc": {
@@ -648,7 +648,7 @@
           "message": "각 포인트의 로컬 이웃을 정의하는 데 사용되는 가장 가까운 데이터 포인트 수입니다. 값이 클수록 더 넓은 이웃을 고려하므로 알고리즘이 미세한 로컬 변동에 덜 민감해집니다. 윈도우 크기보다 작아야 합니다.\n\n**일반적인 값**: 대부분의 사용 사례에서 `10`–`20`이며, 노이즈가 많은 데이터는 늘리고 작은 데이터 세트는 줄입니다. 기본값: `20`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.dGhyZXNob2xk.display_name": {
-          "source": "Anomaly Threshold",
+          "source": "Anomaly threshold",
           "message": "이상 임계값"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.dGhyZXNob2xk.short_desc": {
@@ -672,7 +672,7 @@
           "message": "겹치는 고객 세그먼트를 식별하거나, 실제 불확실성이 있는 데이터를 분류하거나, 혼합 모집단을 감지합니다. 이때 각 레코드는 확정적 할당 대신 각 그룹에 대한 확률을 받습니다. 예를 들어 한 고객이 70%%는 '알뜰 쇼핑객', 30%%는 '충동 구매자'로 분류되어 실제 중복을 반영할 수 있습니다.\n\n레코드는 윈도우에 누적되며, 가득 차면 모두 확률과 함께 그룹화됩니다. 각 레코드는 다음을 수신합니다:\n- `cluster` — 가장 가능성이 높은 그룹\n- `max_probability` — 신뢰도(예: `0.70`)\n- `probabilities` — 모든 그룹에 대한 전체 세부 정보"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.ZmllbGRz.short_desc": {
@@ -684,7 +684,7 @@
           "message": "그룹화에 사용할 입력 레코드의 숫자 필드 이름 목록(쉼표로 구분)입니다(예: \"revenue,frequency,recency\"). 최소 1개 이상의 필드가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "윈도우 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.d2luZG93X3NpemU.short_desc": {
@@ -696,7 +696,7 @@
           "message": "확률 점수와 함께 그룹에 할당하기 전에 수집할 레코드 수입니다. 최소 2개 이상이어야 합니다.\n\n**크기 조정 지침**: GMM은 안정적인 결과를 위해 k-means보다 더 많은 데이터가 필요합니다. `2`~`3`개 그룹의 경우 `100`개 이상, `5`개 이상의 그룹의 경우 `500`개 이상을 사용하십시오. `full` 공분산을 사용하면 훨씬 더 많은 데이터가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.bl9jb21wb25lbnRz.display_name": {
-          "source": "Number of Groups",
+          "source": "Number of groups",
           "message": "그룹 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.bl9jb21wb25lbnRz.short_desc": {
@@ -708,7 +708,7 @@
           "message": "알고리즘이 데이터에서 찾아야 하는 그룹(클러스터) 수입니다. k-means와 달리 각 레코드는 확정적 할당 대신 각 그룹에 대한 확률을 받습니다. 최소 `1`개 이상이어야 하며 윈도우의 레코드 수를 초과할 수 없습니다.\n\n**선택 방법**: `2`~`3`개 그룹으로 시작하고 확률이 너무 고르게 분산된 경우(명확한 그룹 구조가 없는 경우) 늘리십시오. 예를 들어 이진 분류의 경우 `2`, 다중 세그먼트 분석의 경우 `3`~`5`개를 사용합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.Y292YXJpYW5jZV90eXBl.display_name": {
-          "source": "Covariance Type",
+          "source": "Covariance type",
           "message": "공분산 유형"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.Y292YXJpYW5jZV90eXBl.short_desc": {
@@ -748,7 +748,7 @@
           "message": "런타임에 별도의 도구 없이도 Python 또는 R에서 훈련된 사전 훈련 신경망, 그래디언트 부스팅 모델 또는 기타 복잡한 모델을 실행합니다. 예를 들어 scikit-learn에서 훈련된 신용 평가 모델을 ONNX 형식으로 내보낸 다음 여기에 배포하여 대출 신청을 실시간으로 채점할 수 있습니다. 레코드는 배치에 누적되며 가득 차면 모두 모델을 통과합니다. 출력 필드는 특정 모델에 따라 다릅니다(예: 클래스 확률, 회귀 값, 임베딩). 선택한 ONNX 출력만 구체화하려면 `output_names`을 사용하십시오."
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.bW9kZWxfcGF0aA.display_name": {
-          "source": "Model File Path",
+          "source": "Model file path",
           "message": "모델 파일 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.bW9kZWxfcGF0aA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "사전 훈련된 ONNX 모델 파일(.onnx)의 파일 시스템 경로입니다. ONNX는 PyTorch, scikit-learn, TensorFlow와 같은 프레임워크에서 내보낼 수 있는 머신러닝 모델의 표준 형식입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.d2luZG93X3NpemU.short_desc": {
@@ -772,7 +772,7 @@
           "message": "추론을 위해 배치로 모델에 전송하기 전에 수집할 레코드 수입니다. 배치가 클수록 더 효율적일 수 있지만 메모리를 더 많이 사용합니다. 최소 1 이상이어야 합니다.\n\n**크기 조정 지침**: 실시간 추론의 경우 `1`, 배치 효율성의 경우 `10`~`100`, GPU에서 최대 처리량의 경우 `1000`+"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.ZmllbGRz.display_name": {
-          "source": "Input Field Names",
+          "source": "Input field names",
           "message": "입력 필드 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.ZmllbGRz.short_desc": {
@@ -784,7 +784,7 @@
           "message": "입력 피처로 모델에 전달할 입력 레코드의 숫자 필드 이름 목록(쉼표로 구분)입니다. 필드는 나열된 순서대로 모델에 제공됩니다(예: \"feature1,feature2,feature3\"). 단일 ONNX 입력 텐서의 경우 `fields`을 사용하고, 입력 텐서가 여러 개인 모델의 경우 `input_map`을 사용하십시오."
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW5wdXRfbWFw.display_name": {
-          "source": "Input Tensor Field Map",
+          "source": "Input tensor field map",
           "message": "입력 텐서 필드 맵"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW5wdXRfbWFw.short_desc": {
@@ -796,7 +796,7 @@
           "message": "ONNX 입력 텐서 이름을 필드 목록에 매핑하는 해시입니다. 입력이 여러 개인 모델(예: `{\"ids\": \"token_ids\", \"mask\": \"attention_mask\"}` 또는 `{ \"features\": (\"x\", \"y\") }`)에 사용하십시오. `input_map`가 설정되면 매핑된 각 텐서는 구성된 필드로 빌드되며 `input_tensor`은 무시됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW5wdXRfdGVuc29y.display_name": {
-          "source": "Input Tensor Name",
+          "source": "Input tensor name",
           "message": "입력 텐서 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW5wdXRfdGVuc29y.short_desc": {
@@ -808,7 +808,7 @@
           "message": "데이터를 입력할 특정 모델 입력의 이름입니다. 입력이 여러 개인 모델에만 필요합니다. 지정하지 않으면 모델의 첫 번째 입력이 자동으로 사용되며, 이는 대부분의 모델에 적합합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.ZXhlY3V0aW9uX3Byb3ZpZGVycw.display_name": {
-          "source": "Execution Providers",
+          "source": "Execution providers",
           "message": "실행 제공자"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.ZXhlY3V0aW9uX3Byb3ZpZGVycw.short_desc": {
@@ -820,7 +820,7 @@
           "message": "우선순위 순서로 나열된 ONNX 실행 제공자 이름 목록(쉼표로 구분)입니다. 제공자는 순서대로 시도되며 사용 가능한 첫 번째 제공자가 사용됩니다. CPU는 항상 대체 수단으로 사용 가능합니다(예: \"CUDA,CPU\" 또는 \"TensorRT,CUDA\"). 지정하지 않으면 CPU만 사용됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.Y3VkYV9kZXZpY2VfaWQ.display_name": {
-          "source": "CUDA Device ID",
+          "source": "CUDA device ID",
           "message": "CUDA 디바이스 ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.Y3VkYV9kZXZpY2VfaWQ.short_desc": {
@@ -832,7 +832,7 @@
           "message": "CUDA 실행 제공자와 함께 사용할 GPU 디바이스 인덱스입니다. `execution_providers`에 'CUDA'가 나열된 경우에만 사용됩니다. 기본값: `\"0\"`"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW50cmFfb3BfdGhyZWFkcw.display_name": {
-          "source": "Intra-Op Threads",
+          "source": "Intra-op threads",
           "message": "Intra-Op 스레드"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW50cmFfb3BfdGhyZWFkcw.short_desc": {
@@ -844,7 +844,7 @@
           "message": "개별 모델 연산(예: 단일 행렬 곱셈)의 속도를 높이는 데 사용되는 스레드 수입니다. 이 값을 늘리면 큰 연산이 포함된 대규모 모델에 도움이 됩니다. 기본값: `1`"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW50ZXJfb3BfdGhyZWFkcw.display_name": {
-          "source": "Inter-Op Threads",
+          "source": "Inter-op threads",
           "message": "Inter-Op 스레드"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW50ZXJfb3BfdGhyZWFkcw.short_desc": {
@@ -856,7 +856,7 @@
           "message": "독립적인 모델 연산(예: 서로 의존하지 않는 신경망의 두 브랜치)을 병렬로 실행하는 데 사용되는 스레드 수입니다. `0`은 런타임이 자동으로 선택함을 의미합니다. 기본값: `0`"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.Z3JhcGhfb3B0aW1pemF0aW9uX2xldmVs.display_name": {
-          "source": "Graph Optimization",
+          "source": "Graph optimization",
           "message": "그래프 최적화"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.Z3JhcGhfb3B0aW1pemF0aW9uX2xldmVs.short_desc": {
@@ -884,7 +884,7 @@
           "message": "모두(기본값)"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.bG9nX3NldmVyaXR5.display_name": {
-          "source": "Log Severity",
+          "source": "Log severity",
           "message": "로그 심각도"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.bG9nX3NldmVyaXR5.short_desc": {
@@ -916,7 +916,7 @@
           "message": "치명적"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X25hbWVz.display_name": {
-          "source": "Output Tensor Names",
+          "source": "Output tensor names",
           "message": "출력 텐서 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X25hbWVz.short_desc": {
@@ -928,7 +928,7 @@
           "message": "ONNX Runtime에 요청할 선택적 출력 텐서 이름입니다. 다운스트림 단계에서 특정 출력만 필요한 다중 출력 모델(예: `(\"probabilities\",)` 또는 `\"label,probabilities\"`)에 사용하십시오. 모든 모델 출력을 반환하려면 이 옵션을 생략하십시오."
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "출력 모드"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X21vZGU.short_desc": {
@@ -940,23 +940,23 @@
           "message": "출력 표현을 제어합니다. `events`은 중첩된 `record_values` 및 `model_output` 해시를 사용하여 기존의 레코드당 하나의 이벤트 구조를 유지합니다. `columns` / `dataframe`는 행별 이벤트 해시 구체화 없이 플랫 출력 열을 반환합니다. `tensor`은 텐서 결과를 직접 사용할 수 있는 호출자를 위해 원시 `ML::Tensor` 출력을 반환합니다. 기본값: `events`"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmV2ZW50cw.display_name": {
-          "source": "Event Records",
+          "source": "Event records",
           "message": "이벤트 레코드"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmNvbHVtbnM.display_name": {
-          "source": "Column Output",
+          "source": "Column output",
           "message": "열 출력"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmRhdGFmcmFtZQ.display_name": {
-          "source": "DataFrame Columns",
+          "source": "DataFrame columns",
           "message": "DataFrame 열"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOnRlbnNvcg.display_name": {
-          "source": "Tensor Output",
+          "source": "Tensor output",
           "message": "텐서 출력"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.display_name": {
-          "source": "Include Input Fields",
+          "source": "Include input fields",
           "message": "입력 필드 포함"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.short_desc": {
@@ -980,7 +980,7 @@
           "message": "모델 레지스트리에서 이름으로 훈련된 ML 모델을 로드하고 각 레코드 배치에 대해 추론을 실행합니다. 레지스트리에 등록된 모든 모델 유형(KMeans, LinearRegression, IsolationForest 등)을 지원합니다. 모델은 한 번 로드되어 이후의 모든 배치에서 재사용됩니다. 특정 태그 버전(예: 'production')을 로드하려면 `tag`을(를) 지정하고 특정 버전 ID의 경우 `version`을(를) 지정하십시오. 레지스트리 지원 ONNX 모델의 경우 `output_names`을(를) 사용하여 선택한 출력 텐서만 구체화합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.cmVnaXN0cnlfcGF0aA.display_name": {
-          "source": "Registry Path",
+          "source": "Registry path",
           "message": "레지스트리 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.cmVnaXN0cnlfcGF0aA.short_desc": {
@@ -992,7 +992,7 @@
           "message": "파일 시스템 지원 모델 레지스트리의 기본 디렉터리 경로입니다. backend_type이 'filesystem'인 경우 필수입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.bW9kZWxfbmFtZQ.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "모델 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.bW9kZWxfbmFtZQ.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "추론을 위해 로드할 등록된 모델 이름입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "윈도우 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.d2luZG93X3NpemU.short_desc": {
@@ -1016,7 +1016,7 @@
           "message": "처리하기 전에 누적할 레코드 수입니다. 기본값: 100."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "입력 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.ZmllbGRz.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "모델에 입력 특성으로 전달할 각 레코드의 필드 이름 목록입니다. 네이티브 Qore ML 모델은 이러한 필드가 포함된 레코드 해시를 받습니다. ONNX 모델은 `input_tensor` 아래의 행 우선(row-major) 특성 행렬로 필드를 받습니다. 단일 ONNX 입력 텐서의 경우 `fields`을(를) 사용하거나 입력 텐서가 여러 개인 모델의 경우 `input_map`을(를) 사용하십시오."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.aW5wdXRfbWFw.display_name": {
-          "source": "Input Tensor Field Map",
+          "source": "Input tensor field map",
           "message": "입력 텐서 필드 맵"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.aW5wdXRfbWFw.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "레지스트리 액세스 범위를 지정하기 위한 선택적 테넌트 식별자입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.aW5wdXRfdGVuc29y.display_name": {
-          "source": "Input Tensor Name",
+          "source": "Input tensor name",
           "message": "입력 텐서 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.aW5wdXRfdGVuc29y.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "피처 매트릭스를 수신할 ONNX 입력 텐서의 이름입니다. 생략하면 ONNX 모델 메타데이터의 첫 번째 입력 텐서가 사용됩니다. 이 옵션은 기본 Qore ML 모델에서는 무시됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X25hbWVz.display_name": {
-          "source": "Output Tensor Names",
+          "source": "Output tensor names",
           "message": "출력 텐서 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X25hbWVz.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "레지스트리 기반 ONNX Runtime 모델에서 요청할 선택적 ONNX 출력 텐서 이름입니다. 파이프라인에서 특정 텐서(예: `(\"probabilities\",)` 또는 `\"label,probabilities\"`)만 필요한 다중 출력 패키지에 사용하십시오. 모든 모델 출력을 반환하려면 이 옵션을 생략하십시오."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "출력 모드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X21vZGU.short_desc": {
@@ -1112,23 +1112,23 @@
           "message": "출력 표현 방식을 제어합니다. `events`은(는) 중첩된 `record_values` 및 `prediction` 해시를 사용하여 기존의 레코드당 하나의 이벤트 구조를 유지합니다. ONNX 모델의 경우 `columns` / `dataframe`은(는) 행별 이벤트 해시 구체화 없이 평면 출력 열을 반환하고, `tensor`은(는) 원시 `ML::Tensor` 출력을 반환합니다. 기본값: `events`."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmV2ZW50cw.display_name": {
-          "source": "Event Records",
+          "source": "Event records",
           "message": "이벤트 레코드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmNvbHVtbnM.display_name": {
-          "source": "Column Output",
+          "source": "Column output",
           "message": "열 출력"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmRhdGFmcmFtZQ.display_name": {
-          "source": "DataFrame Columns",
+          "source": "DataFrame columns",
           "message": "DataFrame 열"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOnRlbnNvcg.display_name": {
-          "source": "Tensor Output",
+          "source": "Tensor output",
           "message": "텐서 출력"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.display_name": {
-          "source": "Include Input Fields",
+          "source": "Include input fields",
           "message": "입력 필드 포함"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.short_desc": {
@@ -1140,7 +1140,7 @@
           "message": "`output_mode`이(가) `columns` 또는 `dataframe`인 경우, ONNX 출력 열과 함께 원본 입력 피처 열을 포함합니다. 다운스트림 단계에서 모델 출력만 필요한 경우 이 옵션을 비활성화하여 출력 크기를 줄이고 처리량을 개선하십시오. 기본값: `False`."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.cHJvbXB0X2ZpZWxk.display_name": {
-          "source": "Prompt Field",
+          "source": "Prompt field",
           "message": "프롬프트 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.cHJvbXB0X2ZpZWxk.short_desc": {
@@ -1152,7 +1152,7 @@
           "message": "`causal-lm` 작업을 선언하는 레지스트리 ONNX 패키지의 프롬프트로 사용되는 입력 레코드 필드입니다. 생략하면 프로세서는 패키지 실행 계획의 `prompt_field` 또는 첫 번째 `fields` 항목을 사용합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.bWF4X25ld190b2tlbnM.display_name": {
-          "source": "Maximum New Tokens",
+          "source": "Maximum new tokens",
           "message": "최대 새 토큰 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.bWF4X25ld190b2tlbnM.short_desc": {
@@ -1164,7 +1164,7 @@
           "message": "레지스트리 ONNX `causal-lm` 실행 시 생성할 최대 토큰 수입니다. 생략하면 레지스트리 실행 계획에서 값을 읽거나 `32`을(를) 기본값으로 사용합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.c3RvcF90b2tlbl9pZHM.display_name": {
-          "source": "Stop Token IDs",
+          "source": "Stop token IDs",
           "message": "중지 토큰 ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.c3RvcF90b2tlbl9pZHM.short_desc": {
@@ -1176,7 +1176,7 @@
           "message": "레지스트리 ONNX `causal-lm` 생성을 중지하는 토큰 ID의 선택적 목록입니다. 생략하면 실행 계획 값이 사용되며, 그 다음으로 토크나이저 EOS 토큰이 구성되어 있는 경우 해당 토큰이 사용됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.display_name": {
-          "source": "Tokenizer Artifact Name",
+          "source": "Tokenizer artifact name",
           "message": "토크나이저 아티팩트 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "분석을 계산할 필드 이름 목록입니다. 각 필드는 입력 레코드에서 숫자 값을 포함해야 합니다. 중첩 필드에 대한 점 표기법(예: `sensor.temperature`)을 지원합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "윈도우 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.d2luZG93X3NpemU.short_desc": {
@@ -1224,7 +1224,7 @@
           "message": "각 분석 윈도우에 누적할 레코드 수입니다. 윈도우 수준 프로세서의 경우 윈도우가 가득 차면 이벤트가 발행되며, 레코드 수준 프로세서의 경우 슬라이딩 윈도우 크기를 제어합니다.\n\n**크기 설정 가이드**: 빠른 응답이 중요한 실시간 알림에는 `20`–`50`개, 일반적인 추세 및 통계 분석에는 `100`–`500`개, 안정적인 장기 통계가 필요한 고주파 데이터에는 `1000`개 이상을 사용하십시오. 윈도우는 감지하려는 패턴의 최소 1회 전체 주기를 캡처할 수 있을 만큼 커야 합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.cGVyaW9k.display_name": {
-          "source": "Seasonal Period",
+          "source": "Seasonal period",
           "message": "계절성 주기"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.cGVyaW9k.short_desc": {
@@ -1236,7 +1236,7 @@
           "message": "완전한 하나의 반복 주기를 구성하는 레코드 수입니다. 예를 들어 주간 패턴이 있는 일일 데이터의 경우 `7`, 연간 패턴이 있는 월간 데이터의 경우 `12`입니다. 윈도우 크기는 이 값의 최소 2배 이상이어야 하며, 2 이상이어야 합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.dHlwZQ.display_name": {
-          "source": "Decomposition Type",
+          "source": "Decomposition type",
           "message": "분해 유형"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.dHlwZQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "서로 다른 범위를 가진 필드를 직접 비교할 수 있게 합니다. 예를 들어 \"age\"가 18~65 범위이고 \"income\"이 20,000~200,000 범위인 경우, 이를 직접 비교하면 소득의 영향력이 지배적이 됩니다. 이 프로세서는 모든 필드가 유사한 분포를 가지며 `0` 중심으로 위치하도록 각 필드를 조정합니다.\n\n**사용 시기**: 클러스터링(Find Natural Groups), 이상 감지(Detect Unusual Data Points) 또는 차원 축소(Reduce Data Complexity) 전 등 필드의 단위나 범위가 서로 다른 경우 언제든지 사용할 수 있습니다.\n\n**예시**: 고객 세분화 전에 `age`, `income`, `credit_score`을(를) 표준화하면 각 요소가 동등하게 기여하도록 보장됩니다.\n\n레코드는 윈도우에 누적됩니다. 첫 번째 윈도우는 각 필드의 대표적인 값을 학습하고, 이후 윈도우는 동일한 조정을 적용합니다. 각 레코드는 다음을 수신합니다:\n- `scaled_values` — 조정된 필드 값(`0` 중심)\n- `record_values` — 비교를 위한 원본 값"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.ZmllbGRz.display_name": {
-          "source": "Fields to Scale",
+          "source": "Fields to scale",
           "message": "스케일링할 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.ZmllbGRz.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "공통 척도로 조정해야 하는 데이터의 숫자 필드입니다. 예를 들어 고객을 그룹화하기 전에 `age`, `income`, `credit_score`을(를) 선택하여 비교 가능하게 만들 수 있습니다.\n\n최소 1개의 필드가 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.d2luZG93X3NpemU.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "배치로 처리하기 전에 수집할 레코드 수입니다. 첫 번째 배치는 각 필드의 일반적인 범위를 학습하는 데 사용되며, 이후의 모든 배치는 학습된 해당 값을 사용하여 조정됩니다.\n\n**팁**: 신뢰할 수 있는 결과를 얻으려면 최소 `50`개를 사용하고, 필드가 많거나 데이터에 노이즈가 많은 경우 `200`개 이상을 사용하세요."
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "출력 모드"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.b3V0cHV0X21vZGU.short_desc": {
@@ -1312,15 +1312,15 @@
           "message": "출력 표현을 제어합니다. `events`은 중첩된 `record_values` 및 `scaled_values` 해시가 있는 기존 레코드당 단일 이벤트 구조를 유지합니다. `dataframe`는 입력 필드와 `scaled_<field>` 열이 있는 플랫 DataFrame 블록을 반환하므로 컬럼형 분석 파이프라인에서 더 빠르고 사용하기 쉽습니다. 기본값: `events`"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmV2ZW50cw.display_name": {
-          "source": "Event Records",
+          "source": "Event records",
           "message": "이벤트 레코드"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmRhdGFmcmFtZQ.display_name": {
-          "source": "DataFrame Columns",
+          "source": "DataFrame columns",
           "message": "DataFrame 열"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.display_name": {
-          "source": "Include Input Fields",
+          "source": "Include input fields",
           "message": "입력 필드 포함"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.short_desc": {
@@ -1344,7 +1344,7 @@
           "message": "필드 값을 특정 범위(기본값 `0.0` ~ `1.0`) 내에 맞도록 변환합니다. 예를 들어 -20°C ~ 45°C 범위의 온도는 `0.0` ~ `1.0`로 변환되어 습도(0%%–100%%) 또는 풍속(0–150 km/h)과 쉽게 비교할 수 있습니다.\n\n**사용 시기**: 고정된 경계 사이의 값이 필요한 스코어링 모델, 히트 맵 또는 진행률 표시줄용 데이터 준비 시. 정규화된 입력을 기대하는 사전 학습된 ONNX 모델에 데이터를 제공하기 전에도 유용합니다.\n\n**예시**: 제품 유사도 점수를 표시하기 전에 `price`, `quantity`, `weight`을 `0`–`1`로 정규화.\n\n레코드는 윈도우에 누적됩니다. 첫 번째 윈도우는 각 필드의 최소값과 최대값을 학습하고, 이후 윈도우는 동일한 정규화를 적용합니다. 각 레코드는 다음을 수신합니다:\n- `scaled_values` — 타겟 범위로 변환된 필드 값\n- `record_values` — 비교를 위한 원본 값\n\n중첩된 이벤트 해시 대신 DataFrame 분석 파이프라인용 플랫 `scaled_<field>` 열을 반환하려면 `output_mode`을 `dataframe`로 설정하십시오."
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.ZmllbGRz.display_name": {
-          "source": "Fields to Normalize",
+          "source": "Fields to normalize",
           "message": "정규화할 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.ZmllbGRz.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "정규화할 데이터의 숫자 필드입니다. 예를 들어 `temperature`, `humidity`, `wind_speed`을 선택하여 쉽게 비교할 수 있도록 모두 동일한 범위로 변환합니다.\n\n최소 1개 필드가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.d2luZG93X3NpemU.short_desc": {
@@ -1368,7 +1368,7 @@
           "message": "배치로 처리하기 전에 수집할 레코드 수입니다. 첫 번째 배치는 각 필드의 최솟값과 최댓값을 학습하는 데 사용되며, 이후의 모든 배치는 학습된 해당 값을 사용하여 정규화됩니다.\n\n**팁**: 신뢰할 수 있는 결과를 얻으려면 최소 `50`개를 사용하고, 데이터에 간혹 극단적인 값(이상치)이 있는 경우 `200`개 이상을 사용하세요."
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.ZmVhdHVyZV9taW4.display_name": {
-          "source": "Target Minimum",
+          "source": "Target minimum",
           "message": "타겟 최솟값"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.ZmVhdHVyZV9taW4.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "정규화된 출력이 가질 수 있는 최솟값입니다. 예를 들어 모든 값이 0에서 시작하도록 하려면 `0.0`, 0 중심 범위는 `-1.0`로 설정합니다. 기본값: `0.0`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.ZmVhdHVyZV9tYXg.display_name": {
-          "source": "Target Maximum",
+          "source": "Target maximum",
           "message": "타겟 최댓값"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.ZmVhdHVyZV9tYXg.short_desc": {
@@ -1392,7 +1392,7 @@
           "message": "정규화된 출력이 가질 수 있는 최댓값입니다. 예를 들어 0~1 범위는 `1.0`, 백분율 스케일은 `100.0`로 설정합니다. 타겟 최솟값보다 커야 합니다. 기본값: `1.0`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "출력 모드"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.b3V0cHV0X21vZGU.short_desc": {
@@ -1404,15 +1404,15 @@
           "message": "출력 표현을 제어합니다. `events`은 중첩된 `record_values` 및 `scaled_values` 해시가 있는 기존 레코드당 단일 이벤트 구조를 유지합니다. `dataframe`는 입력 필드와 `scaled_<field>` 열이 있는 플랫 DataFrame 블록을 반환하므로 컬럼형 분석 파이프라인에서 더 빠르고 사용하기 쉽습니다. 기본값: `events`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmV2ZW50cw.display_name": {
-          "source": "Event Records",
+          "source": "Event records",
           "message": "이벤트 레코드"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmRhdGFmcmFtZQ.display_name": {
-          "source": "DataFrame Columns",
+          "source": "DataFrame columns",
           "message": "DataFrame 열"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.display_name": {
-          "source": "Include Input Fields",
+          "source": "Include input fields",
           "message": "입력 필드 포함"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "다운스트림 분석 및 ML 단계에서 완전한 레코드를 처리할 수 있도록 데이터의 결측값을 자동으로 채웁니다. 예를 들어 연결 문제로 인해 센서 판독값의 5%%가 누락된 경우, 이 프로세서는 사용 가능한 데이터를 기반으로 합리적인 값으로 채웁니다.\n\n**전략**:\n- **평균값**: 일반적인 값으로 채움(온도와 같이 정규 분포된 데이터에 가장 적합)\n- **중앙값**: 중앙값으로 채움(이상값이 있는 경우에 더 적합, 예: 거래 금액)\n- **최빈값**: 가장 자주 나타나는 값으로 채움(상태 코드와 같은 범주형 유사 데이터에 가장 적합)\n- **고정값**: 직접 선택한 특정 숫자로 채움(예: 센티널 값으로서의 `0` 또는 `-1`)\n\n레코드는 윈도우에 누적됩니다. 첫 번째 윈도우는 누락되지 않은 데이터로부터 대체 값을 학습하고, 후속 윈도우는 동일한 대체 값을 적용합니다. 각 레코드가 수신하는 항목:\n- `imputed_values` — 공백이 채워진 완전한 레코드\n- `missing_count` — 이 레코드에서 누락된 필드 수\n- `record_values` — 비교를 위한 원본 값(공백 포함)"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.ZmllbGRz.display_name": {
-          "source": "Fields to Fill",
+          "source": "Fields to fill",
           "message": "채울 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.ZmllbGRz.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "공백(결측값)이 있을 수 있는 데이터의 숫자 필드입니다. 예를 들어 일부 센서 판독값이 때때로 누락되는 경우 `temperature`, `humidity`, `pressure`을(를) 선택합니다.\n\n최소 1개 이상의 필드가 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.d2luZG93X3NpemU.short_desc": {
@@ -1460,7 +1460,7 @@
           "message": "배치로 처리하기 전에 수집할 레코드 수입니다. 첫 번째 배치는 채울 값(예: 평균 온도)을 학습하는 데 사용되며, 이후의 모든 배치는 동일한 대체 값을 사용합니다.\n\n**팁**: 대체 값이 대표성을 갖도록 최소 `50`을(를) 사용하세요. 공백이 있는 레코드가 많은 경우 `200`+ 이상을 사용하세요."
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.display_name": {
-          "source": "Fill Method",
+          "source": "Fill method",
           "message": "대체 방법"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.short_desc": {
@@ -1472,7 +1472,7 @@
           "message": "결측값을 채우는 방식입니다. 이 방법은 레코드의 첫 번째 배치에서 학습되어 모든 데이터에 일관되게 적용됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm1lYW4.display_name": {
-          "source": "Average Value",
+          "source": "Average value",
           "message": "평균값"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm1lYW4.desc": {
@@ -1480,7 +1480,7 @@
           "message": "사용 가능한 값의 평균(평균값)으로 공백을 채웁니다. 일일 온도나 응답 시간과 같이 대략 대칭적인 데이터에 가장 적합합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm1lZGlhbg.display_name": {
-          "source": "Middle Value",
+          "source": "Middle value",
           "message": "중간값"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm1lZGlhbg.desc": {
@@ -1488,7 +1488,7 @@
           "message": "중간값(중앙값)으로 공백을 채웁니다. 몇 가지 큰 구매 건으로 인해 평균이 왜곡될 수 있는 거래 금액과 같이 데이터에 극단적인 값이 있는 경우 평균보다 낫습니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm1vc3RfZnJlcXVlbnQ.display_name": {
-          "source": "Most Common Value",
+          "source": "Most common value",
           "message": "최빈값"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm1vc3RfZnJlcXVlbnQ.desc": {
@@ -1496,7 +1496,7 @@
           "message": "가장 자주 발생하는 값으로 공백을 채웁니다. 상태 코드나 평점 점수와 같이 특정 값을 중심으로 군집을 이루는 경향이 있는 데이터에 가장 적합합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmNvbnN0YW50.display_name": {
-          "source": "Fixed Value",
+          "source": "Fixed value",
           "message": "고정값"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmNvbnN0YW50.desc": {
@@ -1504,7 +1504,7 @@
           "message": "직접 선택한 특정 숫자로 공백을 채웁니다(\"상수 대체 값\" 옵션에서 설정). 데이터가 누락된 위치를 표시하기 위해 `0` 또는 `-1`과 같은 센티널 값을 사용하려는 경우에 사용합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.Y29uc3RhbnRfdmFsdWU.display_name": {
-          "source": "Constant Fill Value",
+          "source": "Constant fill value",
           "message": "상수 대체 값"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.Y29uc3RhbnRfdmFsdWU.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "모델이 예측한 값과 실제 정답을 비교하여 항목을 올바른 범주에 얼마나 잘 할당하는지 측정합니다. 예를 들어 스팸 필터가 1,000개의 이메일을 \"스팸\" 또는 \"스팸 아님\"으로 분류하는 경우, 얼마나 자주 정답을 맞혔는지 알려줍니다.\n\n**제공되는 항목**:\n- `accuracy` — 정확한 예측의 백분율(예: `0.92`은 92%% 정답을 의미)\n- `per_class` — 각 범주별 모델의 신뢰도: 너무 많은 오경보(정밀도) 없이 대부분의 실제 사례를 포착(재현율)하는지 여부\n- `macro_f1` — 드문 범주를 포함하여 모든 범주를 동등하게 취급하는 전반적인 품질 점수(`0.0`~`1.0` 범위, 높을수록 좋음)\n- `weighted_f1` — 각 범주의 빈도에 따라 가중치가 부여된 전반적인 품질 점수\n\n레코드는 배치에 누적되며, 가득 차면 단일 스코어카드가 생성됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2xhc3NpZmljYXRpb24tbWV0cmljcw.option.cHJlZGljdGVkX2ZpZWxk.display_name": {
-          "source": "Predicted Category Field",
+          "source": "Predicted category field",
           "message": "예측 범주 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2xhc3NpZmljYXRpb24tbWV0cmljcw.option.cHJlZGljdGVkX2ZpZWxk.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "모델이 예측한 값이 포함된 각 레코드의 필드입니다. 예를 들어 스팸 필터가 예측 결과를 `\"spam\"` 또는 `\"not_spam\"` 같은 값을 가진 `predicted_category` 필드에 쓰는 경우 여기에 `predicted_category`을(를) 입력하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2xhc3NpZmljYXRpb24tbWV0cmljcw.option.dHJ1ZV9maWVsZA.display_name": {
-          "source": "Correct Answer Field",
+          "source": "Correct answer field",
           "message": "정답 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2xhc3NpZmljYXRpb24tbWV0cmljcw.option.dHJ1ZV9maWVsZA.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "실제 범주가 무엇이었는지 정답이 포함된 각 레코드의 필드입니다. 예를 들어 사람이 각 이메일에 `true_category` 필드로 라벨을 지정한 경우 여기에 `true_category`을(를) 입력하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2xhc3NpZmljYXRpb24tbWV0cmljcw.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2xhc3NpZmljYXRpb24tbWV0cmljcw.option.d2luZG93X3NpemU.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "모델의 예측 숫자가 실제 값에 얼마나 가까운지 측정합니다. 예를 들어 모델이 주택 가격을 예측하는 경우, 이 기능은 예측이 평균적으로 얼마나 벗어났는지와 모델이 가격 변동을 얼마나 설명하는지 알려줍니다.\n\n**제공되는 항목**:\n- `mae` — 데이터와 동일한 단위의 평균 예측 오차(예: \"평균 $12,000 차이\")\n- `rmse` — MAE와 유사하지만 큰 오차에 더 큰 페널티를 부여함\n- `r2` — 모델이 설명하는 변동량 비율(`1.0` = 완벽, `0.0` = 항상 평균을 추측하는 것보다 낫지 않음)\n- `mse` — 평균 제곱 오차(많은 알고리즘에서 내부적으로 사용됨)\n- `explained_variance` — R²와 유사하지만 체계적 편향도 감지함\n\n레코드가 배치에 누적되며, 가득 차면 단일 스코어카드가 출력됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVncmVzc2lvbi1tZXRyaWNz.option.cHJlZGljdGVkX2ZpZWxk.display_name": {
-          "source": "Predicted Number Field",
+          "source": "Predicted number field",
           "message": "예측 숫자 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVncmVzc2lvbi1tZXRyaWNz.option.cHJlZGljdGVkX2ZpZWxk.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "모델이 예측한 숫자가 포함된 각 레코드의 필드입니다. 예를 들어 모델이 가격 추정치를 `predicted_price`에 기록하는 경우 여기에 `predicted_price`을(를) 입력하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVncmVzc2lvbi1tZXRyaWNz.option.dHJ1ZV9maWVsZA.display_name": {
-          "source": "Correct Answer Field",
+          "source": "Correct answer field",
           "message": "정답 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVncmVzc2lvbi1tZXRyaWNz.option.dHJ1ZV9maWVsZA.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "정답(실제 숫자)이 포함된 각 레코드의 필드입니다. 예를 들어 실제 판매 가격이 `actual_price`에 저장되어 있는 경우 여기에 `actual_price`을(를) 입력하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVncmVzc2lvbi1tZXRyaWNz.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVncmVzc2lvbi1tZXRyaWNz.option.d2luZG93X3NpemU.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "데이터의 그룹이 명확하게 구분되어 있는지, 아니면 과도하게 겹치는지 측정합니다. 예를 들어 고객을 \"budget\", \"regular\", \"premium\" 그룹으로 세분화한 후, 그룹이 실제로 뚜렷하게 구분되는지 아니면 많은 고객이 그룹 간의 경계에 걸쳐 있는지 알려줍니다.\n\n**확인할 수 있는 항목**:\n- `silhouette_score` — `-1.0`(그룹이 심하게 겹침)부터 `1.0`(완벽하게 분리됨)까지의 범위를 가지며, `0.5` 이상이면 일반적으로 양호합니다\n- `davies_bouldin_score` — 그룹이 서로 얼마나 겹치는지 측정하며, 낮을수록 좋습니다(`0.0` = 겹침 전혀 없음)\n- `calinski_harabasz_score` — 그룹 간의 거리에 비해 각 그룹이 얼마나 밀집되어 있는지 측정하며, 높을수록 좋습니다\n\n레코드는 배치에 누적되며, 가득 차면 단일 성과표가 출력됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2x1c3RlcmluZy1tZXRyaWNz.option.ZmllbGRz.display_name": {
-          "source": "Data Fields Used for Grouping",
+          "source": "Data fields used for grouping",
           "message": "그룹화에 사용된 데이터 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2x1c3RlcmluZy1tZXRyaWNz.option.ZmllbGRz.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "데이터를 그룹화하는 데 사용된 숫자 필드입니다. 예를 들어 고객이 `age`, `income`, `spending_score`(으)로 그룹화된 경우, 품질 점수에서 그룹이 타당한지 확인할 수 있도록 여기에서 동일한 필드를 선택하십시오.\n\n최소 1개 이상의 필드가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2x1c3RlcmluZy1tZXRyaWNz.option.Y2x1c3Rlcl9maWVsZA.display_name": {
-          "source": "Group Assignment Field",
+          "source": "Group assignment field",
           "message": "그룹 할당 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2x1c3RlcmluZy1tZXRyaWNz.option.Y2x1c3Rlcl9maWVsZA.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "각 레코드에서 할당된 그룹을 나타내는 필드입니다(예: `cluster`, `segment`, `group_id`). 일반적으로 파이프라인의 이전 그룹화 단계에서 할당된 `0`, `1`, `2`와 같은 숫자입니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2x1c3RlcmluZy1tZXRyaWNz.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2x1c3RlcmluZy1tZXRyaWNz.option.d2luZG93X3NpemU.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "레이블이 지정된 예제에서 학습하여 레코드를 스팸 여부, 위험 수준 또는 제품 유형과 같은 범주로 분류합니다. 예를 들어 연령, 소득, 지출 점수와 같은 고객 속성이 주어지면 모델은 각 고객이 속한 세그먼트를 학습하고 새 레코드의 세그먼트를 예측합니다.\n\n레코드는 윈도우에 누적되며, 윈도우가 가득 차면 모델이 학습하고 예측을 생성합니다. 각 레코드는 다음을 수신합니다:\n- `predicted_class` — 범주 레이블\n- `max_probability` — 예측 신뢰도 (예: `0.92`은 92%% 확신을 의미)\n- `probabilities` — 모든 범주에 대한 세부 분석"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.ZmllbGRz.display_name": {
-          "source": "Fields to Analyze",
+          "source": "Fields to analyze",
           "message": "분석할 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.ZmllbGRz.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "모델이 각 레코드가 속한 범주를 결정하는 데 사용하는 숫자 필드입니다. 예를 들어 대출 신청을 승인/거부로 분류하는 경우 `income`, `credit_score`, `debt_ratio`와 같은 필드를 선택합니다.\n\n최소 1개 필드가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Category Field",
+          "source": "Category field",
           "message": "범주 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "각 레코드의 **숫자** 범주 코드가 포함된 필드입니다. 예를 들어 값이 `1`, `2`, `3`인 `risk_level` 또는 값이 `0`(거부) 및 `1`(승인)인 `approved`입니다.\n\n**참고**: 범주는 숫자여야 합니다. 텍스트 범주의 경우 숫자 코드를 사용하십시오(예: `0` = 거부, `1` = 승인)."
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.d2luZG93X3NpemU.short_desc": {
@@ -1708,7 +1708,7 @@
           "message": "모델이 학습하고 예측을 시작하기 전에 수집할 레이블 지정 레코드 수입니다. 모델은 이러한 예제를 연구하여 입력 필드와 범주 간의 패턴을 이해합니다.\n\n**팁**: 입력 필드당 최소 20–30개의 레코드를 사용하십시오. 예를 들어 필드가 4개인 경우 최소 `80`–`120`개의 레코드를 사용합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.bGVhcm5pbmdfcmF0ZQ.display_name": {
-          "source": "Learning Speed",
+          "source": "Learning speed",
           "message": "학습 속도"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.bGVhcm5pbmdfcmF0ZQ.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "각 예제에서 학습할 때 모델이 취하는 스텝 크기입니다. 값이 작을수록 안전하지만 느리고, 값이 클수록 빠르지만 최적의 답을 놓칠 수 있습니다. 대부분의 사용자는 기본값으로 두는 것이 좋습니다.\n\n기본값: `0.01`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.bWF4X2l0ZXJhdGlvbnM.display_name": {
-          "source": "Maximum Learning Passes",
+          "source": "Maximum learning passes",
           "message": "최대 학습 횟수"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.bWF4X2l0ZXJhdGlvbnM.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "모델이 이해도를 높이기 위해 데이터를 검토하는 최대 횟수입니다. 검토 횟수가 많을수록 정확도가 향상될 수 있지만 시간이 더 오래 걸립니다. 모델이 이미 충분히 좋은 답을 찾은 경우 조기에 중지됩니다.\n\n기본값: `1000`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.cmVndWxhcml6YXRpb24.display_name": {
-          "source": "Overfitting Prevention",
+          "source": "Overfitting prevention",
           "message": "과적합 방지"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.cmVndWxhcml6YXRpb24.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "모델이 일반적인 패턴을 학습하는 대신 학습 데이터를 암기하는 것을 얼마나 억제할지 제어합니다. 값이 클수록 더 단순하고 일반적인 모델이 생성됩니다. 값이 작을수록 모델이 학습 데이터에 더 가깝게 맞출 수 있습니다.\n\n기본값: `0.01`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.cGVuYWx0eQ.display_name": {
-          "source": "Overfitting Prevention Method",
+          "source": "Overfitting prevention method",
           "message": "과적합 방지 방법"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.cGVuYWx0eQ.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "과적합 방지 없음. 필드 수에 비해 데이터 세트가 매우 큰 경우에만 사용하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.Zml0X2ludGVyY2VwdA.display_name": {
-          "source": "Include Baseline",
+          "source": "Include baseline",
           "message": "기준선 포함"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.Zml0X2ludGVyY2VwdA.short_desc": {
@@ -1796,7 +1796,7 @@
           "message": "학습 데이터에서 가장 유사한 레코드를 찾고 다수결 투표를 사용하여 레코드를 분류합니다. 예를 들어 꽃의 품종을 분류하기 위해 모델은 학습 세트에서 가장 유사한 꽃 5개를 찾고 그중 가장 흔한 품종을 선택합니다.\n\n레코드는 윈도우에 누적되며, 가득 차면 모델이 학습하여 예측을 생성합니다. 각 레코드는 다음을 받습니다:\n- `predicted_class` — 다수결 투표로 결정된 범주 레이블\n- `confidence` — 일치하는 이웃의 비율(예: `0.80`은(는) 5개 이웃 중 4개가 같은 방식으로 투표했음을 의미)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.ZmllbGRz.display_name": {
-          "source": "Comparison Fields",
+          "source": "Comparison fields",
           "message": "비교 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.ZmllbGRz.short_desc": {
@@ -1808,7 +1808,7 @@
           "message": "가장 유사한 레코드를 결정하는 데 사용되는 숫자 필드입니다. 예를 들어 고객을 분류하려면 `age`, `income`, `spending_score`을(를) 선택하십시오. 모델이 범주를 예측하기 위해 가장 유사한 과거 고객을 찾습니다.\n\n최소 1개 필드가 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Category Field",
+          "source": "Category field",
           "message": "범주 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -1820,7 +1820,7 @@
           "message": "각 레코드의 **숫자** 범주 코드가 포함된 필드입니다. 예를 들어 `0`, `1`, `2` 값을 가진 `risk_level` 또는 `1`, `2`, `3` 값을 가진 `segment_id`입니다. 모델은 가장 유사한 레코드에서 이 필드를 살펴보고 가장 흔한 값을 선택합니다.\n\n**참고**: 범주는 숫자(정수)여야 합니다. 텍스트 범주에는 숫자 코드를 사용하십시오(예: `0` = 낮음, `1` = 중간, `2` = 높음)."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2luZG93X3NpemU.short_desc": {
@@ -1832,7 +1832,7 @@
           "message": "참조 세트로 수집할 레이블이 지정된 레코드 수입니다. 새 레코드를 이러한 예제와 비교하여 가장 유사한 레코드를 찾습니다. 이웃 수보다 커야 합니다.\n\n**팁**: 신뢰할 수 있는 결과를 얻으려면 최소 `50`–`200`개를 사용하십시오."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.aw.display_name": {
-          "source": "Number of Neighbors",
+          "source": "Number of neighbors",
           "message": "이웃 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.aw.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "예측할 때 참조할 가장 유사한 레코드 수입니다. 예를 들어 `5`은(는) \"가장 유사한 과거 레코드 5개를 보고 다수결을 따름\"을 의미합니다.\n\n**팁**: `5`–`10`(으)로 시작하십시오. 값이 작을수록 개별 레코드에 더 민감하게 반응하고, 값이 클수록 더 부드러운 예측을 제공합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.display_name": {
-          "source": "Similarity Method",
+          "source": "Similarity method",
           "message": "유사도 측정 방법"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.short_desc": {
@@ -1856,7 +1856,7 @@
           "message": "레코드 간 유사도를 계산하는 방법"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.allowed-value.c3RyaW5nOmV1Y2xpZGVhbg.display_name": {
-          "source": "Straight-Line Distance (default)",
+          "source": "Straight-line distance (default)",
           "message": "직선 거리 (기본값)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.allowed-value.c3RyaW5nOmV1Y2xpZGVhbg.desc": {
@@ -1864,7 +1864,7 @@
           "message": "두 레코드 값 사이의 직선 거리를 측정합니다. 모든 필드가 유사한 척도일 때 잘 작동합니다(예: 모두 달러 단위, 모두 연도 단위)."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.allowed-value.c3RyaW5nOm1hbmhhdHRhbg.display_name": {
-          "source": "Block Distance",
+          "source": "Block distance",
           "message": "맨해튼 거리 (Block Distance)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.allowed-value.c3RyaW5nOm1hbmhhdHRhbg.desc": {
@@ -1872,7 +1872,7 @@
           "message": "각 필드의 차이를 개별적으로 합산하여 거리를 측정합니다. 매우 큰 차이를 보이는 단일 필드의 영향을 덜 받습니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.allowed-value.c3RyaW5nOmNvc2luZQ.display_name": {
-          "source": "Direction Similarity",
+          "source": "Direction similarity",
           "message": "방향 유사도 (Direction Similarity)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.allowed-value.c3RyaW5nOmNvc2luZQ.desc": {
@@ -1880,7 +1880,7 @@
           "message": "레코드의 크기가 같은지 여부보다는 같은 방향을 가리키는지 여부를 측정합니다. 절대값보다는 비율이나 패턴을 비교하는 데 가장 적합합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2VpZ2h0X2Z1bmM.display_name": {
-          "source": "Neighbor Influence",
+          "source": "Neighbor influence",
           "message": "이웃 영향도"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2VpZ2h0X2Z1bmM.short_desc": {
@@ -1892,7 +1892,7 @@
           "message": "모든 유사한 레코드를 동등하게 계산할지, 아니면 더 가까운 레코드가 예측에 더 많은 영향을 미치도록 할지 여부"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOnVuaWZvcm0.display_name": {
-          "source": "Equal Influence (default)",
+          "source": "Equal influence (default)",
           "message": "동일한 영향 (기본값)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOnVuaWZvcm0.desc": {
@@ -1900,7 +1900,7 @@
           "message": "모든 이웃은 거리에 관계없이 동등한 투표권을 갖습니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOmRpc3RhbmNl.display_name": {
-          "source": "Closer = More Influence",
+          "source": "Closer = more influence",
           "message": "가까울수록 더 큰 영향"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOmRpc3RhbmNl.desc": {
@@ -1920,7 +1920,7 @@
           "message": "학습 데이터에서 가장 유사한 레코드의 타겟 값을 평균하여 각 레코드의 숫자 값을 예측합니다. 예를 들어 주택 가격을 추정하기 위해 모델은 가장 유사한 주택 5채를 찾아 해당 가격을 평균합니다.\n\n레코드는 윈도우에 누적되며, 가득 차면 모델이 학습하여 예측을 생성합니다. 각 레코드는 다음을 받습니다:\n- `prediction` — 추정된 숫자 값(이웃의 가중 평균)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.ZmllbGRz.display_name": {
-          "source": "Comparison Fields",
+          "source": "Comparison fields",
           "message": "비교 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.ZmllbGRz.short_desc": {
@@ -1932,7 +1932,7 @@
           "message": "가장 유사한 레코드를 결정하는 데 사용되는 숫자 필드입니다. 예를 들어 주택 가격을 예측하려면 `sqft`, `bedrooms`, `bathrooms`을(를) 선택합니다. 모델이 가장 유사한 과거 주택을 찾아 해당 가격의 평균을 계산합니다.\n\n최소 1개 이상의 필드가 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Value to Predict",
+          "source": "Value to predict",
           "message": "예측할 값"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -1944,7 +1944,7 @@
           "message": "모델이 새 레코드에 대해 예측할 숫자 필드입니다. 예를 들어 `price`, `delivery_days` 또는 `temperature`입니다. 모델은 가장 유사한 과거 레코드에서 이 필드의 평균을 구합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2luZG93X3NpemU.short_desc": {
@@ -1956,7 +1956,7 @@
           "message": "참조 세트로 수집할 레코드 수입니다. 가장 유사한 레코드를 찾기 위해 새 레코드를 이 예제들과 비교합니다. 이웃 수보다 커야 합니다.\n\n**팁**: 신뢰할 수 있는 결과를 얻으려면 최소 `50`–`200`을(를) 사용하세요."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.aw.display_name": {
-          "source": "Number of Neighbors",
+          "source": "Number of neighbors",
           "message": "이웃 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.aw.short_desc": {
@@ -1968,7 +1968,7 @@
           "message": "예측 시 평균을 낼 가장 유사한 레코드의 수입니다. 예를 들어 `5`은(는) \"가장 유사한 과거 주택 5개를 찾아 가격 평균을 낸다\"는 의미입니다.\n\n**팁**: `5`–`10`부터 시작하세요. 값이 작을수록 개별 레코드에 더 민감하게 반응하고, 값이 클수록 더 부드러운 예측값을 제공합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.display_name": {
-          "source": "Similarity Method",
+          "source": "Similarity method",
           "message": "유사도 측정 방법"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.short_desc": {
@@ -1980,7 +1980,7 @@
           "message": "레코드 간 유사도를 계산하는 방법"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.allowed-value.c3RyaW5nOmV1Y2xpZGVhbg.display_name": {
-          "source": "Straight-Line Distance (default)",
+          "source": "Straight-line distance (default)",
           "message": "직선 거리 (기본값)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.allowed-value.c3RyaW5nOmV1Y2xpZGVhbg.desc": {
@@ -1988,7 +1988,7 @@
           "message": "두 레코드 값 간의 직접적인 거리를 측정합니다. 모든 필드가 유사한 척도일 때 잘 작동합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.allowed-value.c3RyaW5nOm1hbmhhdHRhbg.display_name": {
-          "source": "Block Distance",
+          "source": "Block distance",
           "message": "맨해튼 거리 (Block Distance)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.allowed-value.c3RyaW5nOm1hbmhhdHRhbg.desc": {
@@ -1996,7 +1996,7 @@
           "message": "각 필드의 차이를 개별적으로 합산하여 거리를 측정합니다. 매우 큰 차이를 보이는 단일 필드의 영향을 덜 받습니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.allowed-value.c3RyaW5nOmNvc2luZQ.display_name": {
-          "source": "Direction Similarity",
+          "source": "Direction similarity",
           "message": "방향 유사도 (Direction Similarity)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.allowed-value.c3RyaW5nOmNvc2luZQ.desc": {
@@ -2004,7 +2004,7 @@
           "message": "레코드의 크기가 같은지가 아니라 동일한 방향을 가리키는지 여부를 측정합니다. 비율이나 패턴을 비교하는 데 가장 적합합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2VpZ2h0X2Z1bmM.display_name": {
-          "source": "Neighbor Influence",
+          "source": "Neighbor influence",
           "message": "이웃 영향도"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2VpZ2h0X2Z1bmM.short_desc": {
@@ -2016,7 +2016,7 @@
           "message": "모든 유사한 레코드를 동등하게 계산할지, 아니면 더 가까운 레코드가 예측에 더 많은 영향을 미치도록 할지 여부"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOnVuaWZvcm0.display_name": {
-          "source": "Equal Influence (default)",
+          "source": "Equal influence (default)",
           "message": "동일한 영향 (기본값)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOnVuaWZvcm0.desc": {
@@ -2024,7 +2024,7 @@
           "message": "모든 이웃이 평균에 동일하게 기여합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOmRpc3RhbmNl.display_name": {
-          "source": "Closer = More Influence",
+          "source": "Closer = more influence",
           "message": "가까울수록 더 큰 영향"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOmRpc3RhbmNl.desc": {
@@ -2044,7 +2044,7 @@
           "message": "if/then 규칙 트리를 학습하여 레코드를 분류합니다(예: \"소득 > 50,000 및 신용 점수 > 700인 경우 대출 승인\"). 이 모델은 완벽하게 해석 가능하므로 각 결정으로 이어진 규칙을 정확히 확인할 수 있습니다.\n\n레코드는 윈도우에 누적되며, 가득 차면 모델이 학습하고 예측을 생성합니다. 각 레코드는 다음을 받습니다:\n- `predicted_class` — 규칙이 할당하는 카테고리\n- `confidence` — 일치하는 그룹의 순도(예: `0.95`는 유사한 레코드의 95%%가 이 레이블을 가졌음을 의미함)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "입력 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.ZmllbGRz.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "트리가 의사결정 규칙을 학습하는 데 사용하는 숫자 필드입니다. 예를 들어 대출 신청을 분류하려면 `income`, `credit_score` 및 `debt_ratio`를 선택하십시오. 트리는 \"income > 50000 및 credit_score > 700인 경우 승인\"과 같은 규칙을 학습합니다.\n\n최소 1개의 필드가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Category Field",
+          "source": "Category field",
           "message": "범주 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "각 레코드의 **숫자** 카테고리 코드가 포함된 필드입니다. 예를 들어 `0`, `1`, `2` 값을 가진 `risk_level` 또는 `0`(거부됨) 및 `1`(승인됨) 값을 가진 `approved`입니다.\n\n**참고**: 카테고리는 숫자(정수)여야 합니다. 텍스트 카테고리에는 숫자 코드를 사용하십시오(예: `0` = 낮음, `1` = 중간, `2` = 높음)."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.d2luZG93X3NpemU.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "트리가 의사결정 규칙을 학습하고 예측을 시작하기 전에 수집할 레이블이 지정된 레코드 수입니다. 트리는 이러한 예제를 연구하여 최적의 분할을 찾습니다.\n\n**팁**: 신뢰할 수 있는 결과를 위해 최소 `50`–`200`을 사용하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Tree Depth",
+          "source": "Maximum tree depth",
           "message": "최대 트리 깊이"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.bWF4X2RlcHRo.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "의사결정 트리의 최대 레벨 수입니다. 트리가 깊어질수록 더 복잡한 패턴을 캡처할 수 있지만 일반 규칙을 학습하는 대신 훈련 데이터를 암기할 수 있습니다.\n\n**팁**: `5`–`15`로 시작하십시오. 정확도가 너무 낮으면 늘리고, 모델이 과적합되면 줄이십시오.\n\n기본값: `10`"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.Y3JpdGVyaW9u.display_name": {
-          "source": "Split Quality Measure",
+          "source": "Split quality measure",
           "message": "분할 품질 측정 기준"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.Y3JpdGVyaW9u.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "트리의 각 노드에서 분할 품질을 측정하는 데 사용되는 함수입니다. 두 옵션 모두 대부분의 경우 유사한 결과를 생성합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.Y3JpdGVyaW9u.allowed-value.c3RyaW5nOmdpbmk.display_name": {
-          "source": "Gini Impurity (default)",
+          "source": "Gini impurity (default)",
           "message": "지니 불순도 (기본값)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.Y3JpdGVyaW9u.allowed-value.c3RyaW5nOmdpbmk.desc": {
@@ -2112,7 +2112,7 @@
           "message": "무작위로 선택된 레코드가 잘못 분류되는 빈도를 측정합니다. 대부분의 분류 작업에 빠르고 효과적입니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.Y3JpdGVyaW9u.allowed-value.c3RyaW5nOmVudHJvcHk.display_name": {
-          "source": "Information Gain (Entropy)",
+          "source": "Information gain (entropy)",
           "message": "정보 획득량 (엔트로피)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.Y3JpdGVyaW9u.allowed-value.c3RyaW5nOmVudHJvcHk.desc": {
@@ -2132,7 +2132,7 @@
           "message": "의사결정 규칙 트리를 학습하여 숫자 값을 예측합니다(예: \"면적 > 2000 및 침실 수 >= 3인 경우 가격을 약 $450,000로 추정\"). 간단하고 빠르며 완벽하게 해석 가능합니다.\n\n레코드는 윈도우에 누적되며 가득 차면 모델이 학습하고 예측을 생성합니다. 각 레코드는 다음을 받습니다:\n- `prediction` — 일치하는 리프 노드에서 추정된 숫자 값"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "입력 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.ZmllbGRz.short_desc": {
@@ -2144,7 +2144,7 @@
           "message": "트리가 숫자 값을 예측하기 위해 의사결정 규칙을 학습하는 데 사용하는 숫자 필드입니다. 예를 들어 주택 가격을 예측하려면 `sqft`, `bedrooms` 및 `bathrooms`를 선택하십시오. 트리는 \"sqft > 2000 및 bedrooms > 3인 경우 $450,000 예측\"과 같은 규칙을 학습합니다.\n\n최소 1개의 필드가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Value to Predict",
+          "source": "Value to predict",
           "message": "예측할 값"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -2156,7 +2156,7 @@
           "message": "모델이 새 레코드에 대해 예측할 숫자 필드입니다. 예를 들어 `price`, `delivery_days` 또는 `temperature`입니다. 트리는 입력 필드로부터 이 값을 추정하는 의사결정 규칙을 학습합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.d2luZG93X3NpemU.short_desc": {
@@ -2168,7 +2168,7 @@
           "message": "트리가 의사결정 규칙을 학습하고 예측을 시작하기 전에 수집할 레코드 수입니다. 트리는 이러한 예제를 연구하여 최적의 분할을 찾습니다.\n\n**팁**: 신뢰할 수 있는 결과를 위해 최소 `50`–`200`을 사용하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Tree Depth",
+          "source": "Maximum tree depth",
           "message": "최대 트리 깊이"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.bWF4X2RlcHRo.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "데이터의 무작위 하위 집합에 대해 여러 의사결정 트리를 생성하고 투표 결과를 결합하여 레코드를 분류합니다. 단일 전문가 대신 전문가 패널에게 묻는 것처럼 개별 트리의 오류가 상쇄되므로 단일 트리보다 정확합니다.\n\n레코드는 윈도우에 누적되며 가득 차면 모델이 학습하고 예측을 생성합니다. 각 레코드는 다음을 수신합니다:\n- `predicted_class` — 가장 많은 트리가 투표한 범주\n- `confidence` — 동의하는 트리의 비율(예: `0.85`은(는) 트리의 85%%가 같은 방식으로 투표했음을 의미)"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "입력 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.ZmllbGRz.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "포레스트가 레코드를 분류하는 데 사용하는 숫자 필드입니다. 예를 들어 이메일을 스팸 또는 정상으로 분류하려면 `word_count`, `link_count`, `caps_ratio`을(를) 선택합니다. 포레스트의 각 트리는 서로 다른 규칙을 학습하고 최종 범주에 대해 투표합니다.\n\n최소 1개의 필드가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Category Field",
+          "source": "Category field",
           "message": "범주 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "각 레코드의 **숫자** 범주 코드가 포함된 필드입니다. 예를 들어 `0`(정상) 및 `1`(스팸) 값을 갖는 `spam` 또는 `0`, `1`, `2` 값을 갖는 `quality`입니다.\n\n**참고**: 범주는 숫자(정수)여야 합니다. 텍스트 범주에는 숫자 코드를 사용하십시오(예: `0` = 낮음, `1` = 중간, `2` = 높음)"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.d2luZG93X3NpemU.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "포레스트가 학습하고 예측을 시작하기 전에 수집할 라벨이 지정된 레코드 수입니다. 포레스트의 각 트리는 이러한 레코드의 무작위 하위 집합으로 훈련됩니다.\n\n**팁**: 신뢰할 수 있는 결과를 얻으려면 최소 `100`–`500`개를 사용하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bl90cmVlcw.display_name": {
-          "source": "Number of Trees",
+          "source": "Number of trees",
           "message": "트리 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bl90cmVlcw.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "생성할 의사결정 트리의 수입니다. 트리가 많을수록 일반적으로 정확도는 향상되지만 계산 시간이 늘어납니다. 각 트리는 데이터와 특성의 무작위 하위 집합을 확인한 다음 최종 예측에 투표합니다.\n\n**팁**: 대부분의 작업에는 `50`–`200`개의 트리가 적합합니다\n\n기본값: `100`"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Tree Depth",
+          "source": "Maximum tree depth",
           "message": "최대 트리 깊이"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2RlcHRo.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "각 의사결정 트리의 최대 깊이(레벨 수)입니다. 트리가 깊을수록 더 복잡한 패턴을 포착할 수 있지만 과적합될 수 있습니다.\n\n**팁**: `5`–`15`부터 시작하십시오\n\n기본값: `10`"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2ZlYXR1cmVz.display_name": {
-          "source": "Features per Tree",
+          "source": "Features per tree",
           "message": "트리당 특성 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2ZlYXR1cmVz.short_desc": {
@@ -2264,7 +2264,7 @@
           "message": "각 노드에서 분할 방식을 결정할 때 각 트리가 고려하는 입력 필드 수입니다. 트리당 특성 수를 적게 사용하면 트리 간의 다양성이 증가하고 일반적으로 정확도가 향상됩니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOnNxcnQ.display_name": {
-          "source": "Square Root of Fields (default)",
+          "source": "Square root of fields (default)",
           "message": "필드의 제곱근 (기본값)"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOnNxcnQ.desc": {
@@ -2272,7 +2272,7 @@
           "message": "각 트리는 분할마다 전체 필드 수의 제곱근을 고려합니다. 분류의 표준 선택입니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOmxvZzI.display_name": {
-          "source": "Log2 of Fields",
+          "source": "Log2 of fields",
           "message": "필드의 Log2"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOmxvZzI.desc": {
@@ -2292,7 +2292,7 @@
           "message": "데이터의 무작위 하위 집합에 대해 여러 의사결정 트리를 생성하고 예측값을 평균화하여 숫자 값을 예측합니다. 여러 감정평가사로부터 견적을 받아 평균을 내는 것처럼 단일 트리보다 정확합니다.\n\n레코드는 윈도우에 누적되며 가득 차면 모델이 학습하고 예측을 생성합니다. 각 레코드는 다음을 수신합니다:\n- `prediction` — 모든 트리의 평균 예측값"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "입력 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.ZmllbGRz.short_desc": {
@@ -2304,7 +2304,7 @@
           "message": "포레스트가 숫자 값을 예측하는 데 사용하는 숫자 필드입니다. 예를 들어 주택 가격을 예측하려면 `sqft`, `bedrooms`, `neighborhood_score`을(를) 선택합니다. 포레스트의 각 트리는 서로 다른 규칙을 학습하고 이들의 예측값이 평균화됩니다.\n\n최소 1개의 필드가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Value to Predict",
+          "source": "Value to predict",
           "message": "예측할 값"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "모델이 새 레코드에 대해 예측할 숫자 필드입니다. 예를 들어 `price`, `delivery_days` 또는 `temperature`입니다. 포레스트는 강력한 추정치를 위해 여러 트리의 예측값을 평균화합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.d2luZG93X3NpemU.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "포레스트가 학습하고 예측을 시작하기 전에 수집할 레코드 수입니다. 포레스트의 각 트리는 이러한 레코드의 무작위 하위 집합으로 훈련됩니다.\n\n**팁**: 신뢰할 수 있는 결과를 얻으려면 최소 `100`–`500`개를 사용하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bl90cmVlcw.display_name": {
-          "source": "Number of Trees",
+          "source": "Number of trees",
           "message": "트리 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bl90cmVlcw.short_desc": {
@@ -2340,7 +2340,7 @@
           "message": "생성할 의사결정 트리의 수입니다. 트리가 많을수록 일반적으로 정확도는 향상되지만 계산 시간이 늘어납니다. 각 트리는 데이터와 특성의 무작위 하위 집합을 확인한 다음 이들의 예측값을 평균화합니다.\n\n**팁**: 대부분의 작업에는 `50`–`200`개의 트리가 적합합니다\n\n기본값: `100`"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Tree Depth",
+          "source": "Maximum tree depth",
           "message": "최대 트리 깊이"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2RlcHRo.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "각 의사결정 트리의 최대 깊이(레벨 수)입니다. 트리가 깊을수록 더 복잡한 패턴을 포착할 수 있지만 과적합될 수 있습니다.\n\n**팁**: `5`–`15`부터 시작하십시오\n\n기본값: `10`"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2ZlYXR1cmVz.display_name": {
-          "source": "Features per Tree",
+          "source": "Features per tree",
           "message": "트리당 특성 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2ZlYXR1cmVz.short_desc": {
@@ -2364,7 +2364,7 @@
           "message": "각 노드에서 분할 방식을 결정할 때 각 트리가 고려하는 입력 필드 수입니다. 트리당 특성 수를 적게 사용하면 트리 간의 다양성이 증가하고 일반적으로 정확도가 향상됩니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOnNxcnQ.display_name": {
-          "source": "Square Root of Fields (default)",
+          "source": "Square root of fields (default)",
           "message": "필드의 제곱근 (기본값)"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOnNxcnQ.desc": {
@@ -2372,7 +2372,7 @@
           "message": "각 트리는 분할마다 전체 필드 수의 제곱근을 고려합니다. 대부분의 작업에 적합한 기본값입니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOmxvZzI.display_name": {
-          "source": "Log2 of Fields",
+          "source": "Log2 of fields",
           "message": "필드의 Log2"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOmxvZzI.desc": {
@@ -2392,7 +2392,7 @@
           "message": "테이블 형식 데이터(사기 탐지, 이탈 예측, 신용 평가)의 엔터프라이즈 표준인 그래디언트 부스팅을 사용하여 레코드를 분류합니다. 각 트리는 이전 트리의 오류를 수정하는 데 집중하여 매우 정확한 예측을 생성합니다.\n\n레코드는 윈도우에 누적되며, 가득 차면 모델이 학습하고 예측을 생성합니다. 각 레코드는 다음을 수신합니다:\n- `predicted_class` — 예측 범주\n- `confidence` — 예측 클래스에 대한 모델의 추정 확률"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "입력 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.ZmllbGRz.short_desc": {
@@ -2404,7 +2404,7 @@
           "message": "모델이 레코드를 분류하는 데 사용하는 숫자 필드입니다. 예를 들어 사기 거래를 탐지하려면 `amount`, `hour`, `merchant_category`을(를) 선택하십시오. 모델은 이전 트리의 오류를 순차적으로 수정하는 일련의 트리를 구축합니다.\n\n최소 1개 이상의 필드가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Category Field",
+          "source": "Category field",
           "message": "범주 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -2416,7 +2416,7 @@
           "message": "각 레코드의 **숫자** 범주 코드가 포함된 필드입니다. 예를 들어 `0`(정상) 및 `1`(사기) 값을 가진 `is_fraud` 또는 `0`, `1`, `2` 값을 가진 `severity`입니다.\n\n**참고**: 범주는 숫자(정수)여야 합니다. 텍스트 범주에는 숫자 코드를 사용하십시오(예: `0` = 정상, `1` = 의심, `2` = 사기)."
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.d2luZG93X3NpemU.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "모델이 학습하고 예측을 시작하기 전에 수집할 라벨이 지정된 레코드 수입니다. 그래디언트 부스팅은 과적합을 방지하기 위해 더 많은 데이터가 있는 것이 유리합니다.\n\n**팁**: 신뢰할 수 있는 결과를 얻으려면 최소 `100`~`500`개를 사용하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bl9lc3RpbWF0b3Jz.display_name": {
-          "source": "Number of Boosting Rounds",
+          "source": "Number of boosting rounds",
           "message": "부스팅 라운드 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bl9lc3RpbWF0b3Jz.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "순차적으로 구축할 트리의 수입니다. 각 새 트리는 이전 트리의 오류를 수정하는 데 집중합니다. 라운드가 많을수록 정확도가 향상될 수 있지만 계산 시간이 늘어나고 과적합 위험이 발생합니다.\n\n**팁**: 대부분의 작업에는 `50`~`200` 라운드가 적합합니다.\n\n기본값: `100`"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bGVhcm5pbmdfcmF0ZQ.display_name": {
-          "source": "Step Size",
+          "source": "Step size",
           "message": "스텝 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bGVhcm5pbmdfcmF0ZQ.short_desc": {
@@ -2452,7 +2452,7 @@
           "message": "각 새 트리가 이전 트리의 오류를 얼마나 수정할지 제어합니다. \"신중도 다이얼\"로 생각할 수 있습니다. 값이 낮을수록 더 신중하고(속도는 느리지만 더 정확함), 값이 높을수록 더 공격적입니다(속도는 빠르지만 목표치를 지나칠 수 있음)"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4wMQ.display_name": {
-          "source": "Very Cautious (0.01)",
+          "source": "Very cautious (0.01)",
           "message": "매우 신중함(0.01)"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4wMQ.desc": {
@@ -2484,7 +2484,7 @@
           "message": "트리당 더 큰 수정을 수행합니다. 학습 속도는 빠르지만 작은 데이터 세트에서 과적합될 수 있습니다. 50~100개의 트리로 시도해 보십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4z.display_name": {
-          "source": "Very Aggressive (0.3)",
+          "source": "Very aggressive (0.3)",
           "message": "매우 공격적(0.3)"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4z.desc": {
@@ -2492,7 +2492,7 @@
           "message": "각 트리가 큰 수정을 수행합니다. 과적합 위험이 있으므로 대규모 데이터 세트 또는 적은 수의 트리에서만 사용하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Tree Depth",
+          "source": "Maximum tree depth",
           "message": "최대 트리 깊이"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bWF4X2RlcHRo.short_desc": {
@@ -2516,7 +2516,7 @@
           "message": "정형 데이터의 엔터프라이즈 표준인 그래디언트 부스팅을 사용하여 숫자 값을 예측합니다. 각 트리가 이전 트리들의 잔차 오류를 보정하여 매우 정확한 추정치를 생성합니다. 가격 예측, 수요 예측, 위험 점수 산정에 이상적입니다.\n\n레코드가 윈도우에 누적되며, 가득 차면 모델이 학습하고 예측을 생성합니다. 각 레코드에 다음 항목이 부여됩니다:\n- `prediction` — 추정된 숫자 값"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "입력 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.ZmllbGRz.short_desc": {
@@ -2528,7 +2528,7 @@
           "message": "모델이 숫자 값을 예측하는 데 사용하는 숫자 필드입니다. 예를 들어 에너지 소비량을 예측하려면 `temperature`, `humidity`, `time_of_day`를 선택합니다. 모델이 순차적으로 트리를 구축하며, 각 트리는 이전 트리들의 잔차 오류를 보정합니다.\n\n최소 1개 이상의 필드가 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Value to Predict",
+          "source": "Value to predict",
           "message": "예측할 값"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -2540,7 +2540,7 @@
           "message": "새 레코드에 대해 모델이 예측할 숫자 필드입니다. 예를 들어 `energy_kwh`, `sales_amount` 또는 `response_time`입니다. 모델은 순차적으로 구축된 트리의 예측을 결합하여 정확한 추정치를 제공합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.d2luZG93X3NpemU.short_desc": {
@@ -2552,7 +2552,7 @@
           "message": "모델이 학습하고 예측을 시작하기 전에 수집할 레코드 수입니다. 그래디언트 부스팅은 과적합을 방지하기 위해 데이터가 많을수록 유리합니다.\n\n**팁**: 신뢰할 수 있는 결과를 얻으려면 최소 `100`–`500`개를 사용하세요."
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bl9lc3RpbWF0b3Jz.display_name": {
-          "source": "Number of Boosting Rounds",
+          "source": "Number of boosting rounds",
           "message": "부스팅 라운드 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bl9lc3RpbWF0b3Jz.short_desc": {
@@ -2564,7 +2564,7 @@
           "message": "순차적으로 구축할 트리의 수입니다. 새로운 각 트리는 이전 트리의 잔차 오류를 보정하는 데 중점을 둡니다. 라운드가 많을수록 정확도가 향상될 수 있지만 계산 시간이 늘어나고 과적합 위험이 있습니다.\n\n**팁**: 대부분의 작업에는 `50`–`200` 라운드가 적합합니다.\n\n기본값: `100`"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bGVhcm5pbmdfcmF0ZQ.display_name": {
-          "source": "Step Size",
+          "source": "Step size",
           "message": "스텝 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bGVhcm5pbmdfcmF0ZQ.short_desc": {
@@ -2576,7 +2576,7 @@
           "message": "각 새 트리가 이전 트리의 오류를 얼마나 수정할지 제어합니다. \"신중도 다이얼\"로 생각할 수 있습니다. 값이 낮을수록 더 신중하고(속도는 느리지만 더 정확함), 값이 높을수록 더 공격적입니다(속도는 빠르지만 목표치를 지나칠 수 있음)"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4wMQ.display_name": {
-          "source": "Very Cautious (0.01)",
+          "source": "Very cautious (0.01)",
           "message": "매우 신중함(0.01)"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4wMQ.desc": {
@@ -2608,7 +2608,7 @@
           "message": "트리당 더 큰 수정을 수행합니다. 학습 속도는 빠르지만 작은 데이터 세트에서 과적합될 수 있습니다. 50~100개의 트리로 시도해 보십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4z.display_name": {
-          "source": "Very Aggressive (0.3)",
+          "source": "Very aggressive (0.3)",
           "message": "매우 공격적(0.3)"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4z.desc": {
@@ -2616,7 +2616,7 @@
           "message": "각 트리가 큰 수정을 수행합니다. 과적합 위험이 있으므로 대규모 데이터 세트 또는 적은 수의 트리에서만 사용하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Tree Depth",
+          "source": "Maximum tree depth",
           "message": "최대 트리 깊이"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bWF4X2RlcHRo.short_desc": {
@@ -2640,7 +2640,7 @@
           "message": "최근 레코드의 슬라이딩 윈도우를 통해 롤링 통계를 계산하여 시계열 데이터의 추세를 모니터링하고 이상 징후를 감지하며 변동성을 추적합니다. 예를 들어 `window_size=20`을(를) 사용하면 각 레코드에 모니터링되는 각 필드의 최근 20개 값에 대한 평균, 표준 편차, 최솟값, 최댓값 또는 합계가 지정됩니다.\n\n**사용 사례**:\n- 센서 온도의 20주기 이동 평균을 추적하여 노이즈 완화\n- 주가의 롤링 표준 편차를 관찰하여 변동성 급증 감지\n- 롤링 최소/최대를 모니터링하여 스트리밍 데이터의 새로운 고점 또는 저점 감지\n\n각 레코드는 `{field}_{stat}`(예: `temperature_mean`, `price_std`)라는 계산된 필드로 강화되어 전달됩니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.ZmllbGRz.display_name": {
-          "source": "Numeric Fields to Monitor",
+          "source": "Numeric fields to monitor",
           "message": "모니터링할 숫자 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.ZmllbGRz.short_desc": {
@@ -2652,7 +2652,7 @@
           "message": "롤링 통계를 계산해야 하는 데이터의 숫자 필드입니다. 예를 들어 `temperature`, `pressure` 및 `flow_rate`을(를) 선택하여 슬라이딩 윈도우에서 이동 평균, 표준 편차 및 기타 통계를 추적할 수 있습니다.\n\n최소 1개의 필드가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "윈도우 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.d2luZG93X3NpemU.short_desc": {
@@ -2664,7 +2664,7 @@
           "message": "롤링 통계를 계산할 때 사용할 가장 최근 레코드의 수입니다. 예를 들어 `window_size=20`을(를) 사용하면 각 레코드의 통계가 최근 20개 레코드(자신 포함)를 기반으로 계산됩니다.\n\n**팁**: 빠른 응답 신호에는 `10`–50을, 더 부드럽고 안정적인 통계에는 `100` 이상을 사용하십시오"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.display_name": {
-          "source": "Statistics to Compute",
+          "source": "Statistics to compute",
           "message": "계산할 통계"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.short_desc": {
@@ -2676,7 +2676,7 @@
           "message": "각 필드에 대해 슬라이딩 윈도우에서 계산할 통계입니다. 각 통계는 `{field}_{stat}`(예: `temperature_mean`, `price_std`)라는 새 필드로 추가됩니다.\n\n지정하지 않으면 기본적으로 `mean`만 계산됩니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOm1lYW4.display_name": {
-          "source": "Rolling Average",
+          "source": "Rolling average",
           "message": "롤링 평균"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOm1lYW4.desc": {
@@ -2684,7 +2684,7 @@
           "message": "현재 윈도우에 있는 필드 값들의 평균입니다. 노이즈를 제거하고 추세를 식별하는 데 유용합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOnN0ZA.display_name": {
-          "source": "Rolling Standard Deviation",
+          "source": "Rolling standard deviation",
           "message": "롤링 표준 편차"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOnN0ZA.desc": {
@@ -2692,7 +2692,7 @@
           "message": "현재 윈도우에서 값들이 얼마나 분산되어 있는지 나타냅니다. 변동성 증가 또는 불안정성을 감지하는 데 유용합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOm1pbg.display_name": {
-          "source": "Rolling Minimum",
+          "source": "Rolling minimum",
           "message": "롤링 최솟값"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOm1pbg.desc": {
@@ -2700,7 +2700,7 @@
           "message": "현재 윈도우의 최솟값입니다. 하한을 추적하고 새로운 저점을 감지하는 데 유용합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOm1heA.display_name": {
-          "source": "Rolling Maximum",
+          "source": "Rolling maximum",
           "message": "롤링 최댓값"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOm1heA.desc": {
@@ -2708,7 +2708,7 @@
           "message": "현재 윈도우의 최댓값입니다. 상한을 추적하고 새로운 정점을 감지하는 데 유용합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOnN1bQ.display_name": {
-          "source": "Rolling Sum",
+          "source": "Rolling sum",
           "message": "롤링 합계"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOnN1bQ.desc": {
@@ -2728,7 +2728,7 @@
           "message": "지정된 숫자 필드에 대해 지수 가중 이동 평균(EWMA)을 계산하여 노이즈가 있는 신호를 평활화하고 추세를 추적합니다. 단순 이동 평균과 달리 EWMA는 최근 값에 더 많은 가중치를 부여하여 노이즈를 필터링하면서도 변화에 더 민감하게 반응합니다.\n\n**사용 사례**:\n- CPU 사용량 수치를 평활화하여 노이즈와 실제 부하 급증을 구분\n- 응답 시간의 추세를 추적하여 점진적인 성능 저하를 감지\n- 원시 값과 EWMA를 비교하여 이상 탐지를 위한 기준선 생성\n\n각 레코드는 `{field}_ewma` 필드(예: `temperature_ewma`, `cpu_usage_ewma`)로 보강되어 전달됩니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXdtYQ.option.ZmllbGRz.display_name": {
-          "source": "Numeric Fields to Smooth",
+          "source": "Numeric fields to smooth",
           "message": "평활화할 숫자 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXdtYQ.option.ZmllbGRz.short_desc": {
@@ -2740,7 +2740,7 @@
           "message": "지수 가중 이동 평균을 계산할 데이터의 숫자 필드입니다. 예를 들어 `temperature`, `cpu_usage` 및 `response_time`을(를) 선택하여 각 신호의 평활화된 버전을 추적합니다.\n\n최소 1개의 필드가 필요합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXdtYQ.option.YWxwaGE.display_name": {
-          "source": "Smoothing Factor",
+          "source": "Smoothing factor",
           "message": "평활화 계수"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXdtYQ.option.YWxwaGE.short_desc": {
@@ -2784,7 +2784,7 @@
           "message": "변화에 빠르게 반응 — 과거 값보다 최근 값이 더 중요할 때 유용함"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXdtYQ.option.YWxwaGE.allowed-value.ZmxvYXQ6MC45.display_name": {
-          "source": "Very Reactive (0.9)",
+          "source": "Very reactive (0.9)",
           "message": "매우 민감 (0.9)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXdtYQ.option.YWxwaGE.allowed-value.ZmxvYXQ6MC45.desc": {
@@ -2804,7 +2804,7 @@
           "message": "지정된 각 필드에 대한 데이터 품질 프로필(결측률, 유형 분포, 값 범위, 카디널리티, 이상치 감지)을 계산합니다. 모델을 구축하기 전에 데이터를 파악하거나 프로덕션 파이프라인에서 데이터 품질을 모니터링하는 데 사용하세요.\n\n**필드별 제공 항목**:\n- `missing_rate` — null/결측값이 있는 레코드 비율\n- `type` — 가장 자주 나타난 Qore 유형 (string, int, float 등)\n- `cardinality` — 고유한 값의 수\n- 숫자 필드의 경우: `min`, `max`, `mean`, `std` (표준 편차)\n- `outlier_count` — Q1/Q3로부터 1.5*IQR을 벗어난 값 (값이 10개 이상인 숫자 필드)\n\n레코드가 배치에 누적되며, 가득 차면 필드당 하나의 프로필 이벤트가 내보내집니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGF0YS1wcm9maWxl.option.ZmllbGRz.display_name": {
-          "source": "Fields to Profile",
+          "source": "Fields to profile",
           "message": "프로파일링할 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGF0YS1wcm9maWxl.option.ZmllbGRz.short_desc": {
@@ -2816,7 +2816,7 @@
           "message": "프로파일링할 데이터의 필드입니다. 프로세서는 각 필드에 대해 결측률, 유형 분포, 값 범위, 카디널리티 및 이상치 수를 계산합니다.\n\n최소 1개 이상의 필드가 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGF0YS1wcm9maWxl.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGF0YS1wcm9maWxl.option.d2luZG93X3NpemU.short_desc": {
@@ -2840,7 +2840,7 @@
           "message": "처리 전에 데이터 품질 규칙을 적용합니다. 가격이 음수인 주문을 거부하거나, `customer_id`이(가) 항상 존재하는지 확인하거나, 상태 코드를 알려진 값으로 제한합니다. 각 레코드는 사용자 정의 스키마에 대해 유효성 검사를 거치며 오류 세부 정보로 보강되거나(기본값), 알림 없이 삭제되거나, 예외를 발생시킵니다.\n\n**필드별 유효성 검사 규칙**:\n- `type` — 예상되는 유형(예: 주문 수량의 경우 `\"int\"`, 이름의 경우 `\"string\"`)\n- `required` — 필드가 반드시 존재해야 하며 null이 아니어야 함(예: 모든 주문에는 `customer_id`이(가) 필요함)\n- `min` / `max` — 숫자 값 범위(예: 음수 가격을 거부하기 위한 `min: 0`)\n- `min_length` / `max_length` — 문자열 길이 범위(예: 빈 이름을 거부하기 위한 `min_length: 1`)\n- `allowed_values` — 유효한 값의 열거형(예: 계정 상태의 경우 `(\"active\", \"inactive\", \"suspended\")`)\n\n각 레코드는 개별적으로 전달됩니다. **enrich** 모드에서는 모든 레코드에 `_is_valid`(bool) 및 `_validation_errors`(문자열 목록)가 추가됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.c2NoZW1h.display_name": {
-          "source": "Validation Rules",
+          "source": "Validation rules",
           "message": "유효성 검사 규칙"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.c2NoZW1h.short_desc": {
@@ -2852,7 +2852,7 @@
           "message": "각 키가 필드 이름이고 값이 해당 필드에 적용할 유효성 검사 규칙의 해시인 해시입니다:\n\n- **`type`** (*string*): 예상되는 데이터 유형 — 수량 및 개수에는 `\"int\"`, 가격 및 측정값에는 `\"float\"`, 이름 및 코드에는 `\"string\"`, 플래그에는 `\"bool\"`, 타임스탬프에는 `\"date\"` 사용\n- **`required`** (*bool*): 항상 존재해야 하는 필드에 `required: True` 사용 — 예: `customer_id`, `order_date`\n- **`min`** / **`max`** (*float*): 숫자 범위 — 데이터 입력 오류를 포착하기 위해 연령에 `min: 0, max: 150` 사용, 또는 음수 금액을 거부하기 위해 가격에 `min: 0` 사용\n- **`min_length`** / **`max_length`** (*int*): 문자열 길이 제한 — 빈 문자열을 거부하기 위해 `min_length: 1` 사용, 또는 데이터베이스 열 제한을 적용하기 위해 `max_length: 255` 사용\n- **`allowed_values`** (*list\\<auto>*): 열거형 검사 — 상태 코드에 `allowed_values: (\"active\", \"inactive\")` 사용, 또는 평점 필드에 `allowed_values: (1, 2, 3, 4, 5)` 사용\n\n**예시**:\n`{\"age\": {\"type\": \"int\", \"required\": True, \"min\": 0, \"max\": 150}, \"name\": {\"type\": \"string\", \"required\": True, \"min_length\": 1}, \"status\": {\"allowed_values\": (\"active\", \"inactive\")}}`"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.display_name": {
-          "source": "On Violation",
+          "source": "On violation",
           "message": "위반 시"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.short_desc": {
@@ -2864,7 +2864,7 @@
           "message": "레코드 유효성 검사 실패 시 동작을 제어합니다:\n- **enrich**: `_validation_errors` 및 `_is_valid` 필드가 추가된 상태로 레코드 통과(기본값)\n- **drop**: 유효하지 않은 레코드를 알림 없이 삭제\n- **throw**: 위반 목록과 함께 VALIDATION-ERROR 예외 발생"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.allowed-value.c3RyaW5nOmVucmljaA.display_name": {
-          "source": "Enrich Record",
+          "source": "Enrich record",
           "message": "레코드 보강"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.allowed-value.c3RyaW5nOmVucmljaA.desc": {
@@ -2872,7 +2872,7 @@
           "message": "`_validation_errors`(오류 문자열 목록) 및 `_is_valid`(bool) 필드가 추가된 상태로 유효하지 않은 레코드를 통과시킵니다. 유효한 레코드에도 빈 오류 목록과 함께 `_is_valid` = True가 추가됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.allowed-value.c3RyaW5nOmRyb3A.display_name": {
-          "source": "Drop Invalid Records",
+          "source": "Drop invalid records",
           "message": "유효하지 않은 레코드 삭제"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.allowed-value.c3RyaW5nOmRyb3A.desc": {
@@ -2880,7 +2880,7 @@
           "message": "유효성 검사에 실패한 레코드를 알림 없이 폐기합니다. 유효한 레코드만 다음 파이프라인 단계로 전달됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.allowed-value.c3RyaW5nOnRocm93.display_name": {
-          "source": "Throw Exception",
+          "source": "Throw exception",
           "message": "예외 발생"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.allowed-value.c3RyaW5nOnRocm93.desc": {
@@ -2900,7 +2900,7 @@
           "message": "추가 처리 전에 불필요한 텍스트를 정리합니다(예: 웹 스크래핑된 콘텐츠에서 HTML 제거, 일관된 검색을 위해 제품 설명을 소문자로 변환, 가져온 데이터의 여분의 공백 축소 등).\n\n하나 이상의 정리 단계를 선택하면 순서대로 실행됩니다. 각 레코드는 정리된 결과를 포함하는 새로운 `{field}_normalized` 필드와 함께 전달됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "텍스트 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.dGV4dF9maWVsZA.short_desc": {
@@ -2912,7 +2912,7 @@
           "message": "정규화할 각 레코드의 텍스트 필드 이름입니다. 정규화된 결과는 `{text_field}_normalized`이라는 새 필드에 저장됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.b3BlcmF0aW9ucw.display_name": {
-          "source": "Normalization Operations",
+          "source": "Normalization operations",
           "message": "정규화 작업"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.b3BlcmF0aW9ucw.short_desc": {
@@ -2940,7 +2940,7 @@
           "message": "HTML 태그를 제거하고 일반적인 HTML 엔티티(&amp;, &lt;, &gt;, &quot;) 디코딩"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.b3BlcmF0aW9ucw.allowed-value.c3RyaW5nOmNvbGxhcHNlX3doaXRlc3BhY2U.display_name": {
-          "source": "Collapse Whitespace",
+          "source": "Collapse whitespace",
           "message": "공백 축소"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.b3BlcmF0aW9ucw.allowed-value.c3RyaW5nOmNvbGxhcHNlX3doaXRlc3BhY2U.desc": {
@@ -2948,7 +2948,7 @@
           "message": "연속된 공백을 단일 공백으로 축소하고 앞뒤 공백 제거"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.b3BlcmF0aW9ucw.allowed-value.c3RyaW5nOnN0cmlwX3B1bmN0dWF0aW9u.display_name": {
-          "source": "Strip Punctuation",
+          "source": "Strip punctuation",
           "message": "구두점 제거"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.b3BlcmF0aW9ucw.allowed-value.c3RyaW5nOnN0cmlwX3B1bmN0dWF0aW9u.desc": {
@@ -2976,7 +2976,7 @@
           "message": "AI 모델이 사용하는 것과 동일한 토크나이저를 사용하여 텍스트 필드의 토큰 수를 계산합니다. 각 레코드는 새로운 `{field}_token_count` 필드와 함께 전달됩니다.\n\n일반적인 용도:\n- **비용 제어** — LLM에 텍스트를 보내기 전에 API 비용 추정\n- **크기 필터링** — 너무 짧거나 긴 레코드 제외\n- **컨텍스트 예산 관리** — 프롬프트가 모델의 한계에 맞는지 확인"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "텍스트 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dGV4dF9maWVsZA.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "토큰화할 각 레코드의 텍스트 필드 이름입니다. 토큰 수는 `{text_field}_token_count`이라는 새 필드에 저장됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.display_name": {
-          "source": "Tokenizer Config Location",
+          "source": "Tokenizer config location",
           "message": "토크나이저 구성 위치"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.short_desc": {
@@ -3000,7 +3000,7 @@
           "message": "`FileLocationHandler::getTextFileFromLocation()`로 읽은 HuggingFace `tokenizer.json` 구성 파일의 위치(기본 경로 또는 등록된 스키마: `file://`, `http(s)://`, `sftp://`, ...)입니다. 이 파일은 특정 모델에 대해 토큰을 정확하게 계산하는 데 사용되는 어휘 및 토큰화 규칙을 정의합니다. 이 옵션 또는 QoreModelRegistry에서 토크나이저를 로드하기 위한 `tokenizer_model_name` 중 하나를 지정하세요."
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX21vZGVsX25hbWU.display_name": {
-          "source": "Tokenizer Model Name",
+          "source": "Tokenizer model name",
           "message": "토크나이저 모델 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX21vZGVsX25hbWU.short_desc": {
@@ -3012,7 +3012,7 @@
           "message": "`tokenizer.json` 아티팩트를 포함하는 QoreModelRegistry 모델/패키지 이름입니다. 토크나이저 파일이 파일 시스템에 별도로 배포되지 않고 모델 패키지와 함께 등록되어 있을 때 사용합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX21vZGVsX3ZlcnNpb24.display_name": {
-          "source": "Tokenizer Model Version",
+          "source": "Tokenizer model version",
           "message": "토크나이저 모델 버전"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX21vZGVsX3ZlcnNpb24.short_desc": {
@@ -3024,7 +3024,7 @@
           "message": "선택적 모델 버전 ID입니다. 가장 최근에 등록된 토크나이저 패키지를 로드하려면 생략하거나 `latest`을 사용하십시오."
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX2FydGlmYWN0X25hbWU.display_name": {
-          "source": "Tokenizer Artifact Name",
+          "source": "Tokenizer artifact name",
           "message": "토크나이저 아티팩트 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX2FydGlmYWN0X25hbWU.short_desc": {
@@ -3036,7 +3036,7 @@
           "message": "로드할 선택적 명명된 아티팩트입니다. 기본값은 패키지 매니페스트의 `tokenizer.json` 아티팩트입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.display_name": {
-          "source": "Registry Backend Type",
+          "source": "Registry backend type",
           "message": "레지스트리 백엔드 유형"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.short_desc": {
@@ -3060,7 +3060,7 @@
           "message": "REST API"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfcGF0aA.display_name": {
-          "source": "Registry Path",
+          "source": "Registry path",
           "message": "레지스트리 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfcGF0aA.short_desc": {
@@ -3072,7 +3072,7 @@
           "message": "파일 시스템 기반 모델 패키지의 기본 디렉터리입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.display_name": {
-          "source": "Registry Datasource",
+          "source": "Registry datasource",
           "message": "레지스트리 데이터소스"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.short_desc": {
@@ -3084,7 +3084,7 @@
           "message": "데이터베이스 기반 레지스트리 스토리지를 위한 AbstractDatasource 객체입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.display_name": {
-          "source": "Registry Table Prefix",
+          "source": "Registry table prefix",
           "message": "레지스트리 테이블 접두사"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.short_desc": {
@@ -3096,7 +3096,7 @@
           "message": "데이터베이스 레지스트리 테이블의 접두사입니다. 기본값은 `ml_`입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.display_name": {
-          "source": "Registry REST Client",
+          "source": "Registry REST client",
           "message": "레지스트리 REST 클라이언트"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.short_desc": {
@@ -3108,7 +3108,7 @@
           "message": "모델 레지스트리 엔드포인트가 있는 REST 클라이언트 객체입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.display_name": {
-          "source": "Registry REST Base Path",
+          "source": "Registry REST base path",
           "message": "레지스트리 REST 기본 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.short_desc": {
@@ -3120,7 +3120,7 @@
           "message": "레지스트리 REST 엔드포인트의 기본 URL 경로입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfdGVuYW50X2lk.display_name": {
-          "source": "Registry Tenant ID",
+          "source": "Registry tenant ID",
           "message": "레지스트리 테넌트 ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfdGVuYW50X2lk.short_desc": {
@@ -3132,7 +3132,7 @@
           "message": "레지스트리 모델 아티팩트의 범위를 지정하기 위한 선택적 테넌트 식별자입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.YWRkX3NwZWNpYWxfdG9rZW5z.display_name": {
-          "source": "Add Special Tokens",
+          "source": "Add special tokens",
           "message": "특수 토큰 추가"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.YWRkX3NwZWNpYWxfdG9rZW5z.short_desc": {
@@ -3156,7 +3156,7 @@
           "message": "긴 텍스트를 AI 모델의 입력 한도에 맞게 겹치는 여러 조각으로 분할합니다. 각 입력 레코드는 `chunk_text`, `chunk_index` 및 `chunk_token_count` 필드가 포함된 하나 이상의 출력 레코드를 생성합니다.\n\n이는 AI로 문서를 검색 가능하게 만드는 첫 번째 단계입니다. 문서를 청크로 분할한 다음 각 청크를 벡터로 임베딩합니다.\n\n예를 들어, 20페이지 분량의 계약서는 경계에서 문장이 누락되지 않도록 약간씩 겹치면서 각각 약 512개의 토큰으로 구성된 약 80개의 청크가 됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "텍스트 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dGV4dF9maWVsZA.short_desc": {
@@ -3168,7 +3168,7 @@
           "message": "청크로 분할할 각 레코드의 텍스트 필드 이름입니다. 각 출력 레코드에는 원본 레코드 필드와 함께 `chunk_text`, `chunk_index`, `chunk_token_count`가 포함됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.display_name": {
-          "source": "Tokenizer Config Location",
+          "source": "Tokenizer config location",
           "message": "토크나이저 구성 위치"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.short_desc": {
@@ -3180,7 +3180,7 @@
           "message": "`FileLocationHandler::getTextFileFromLocation()`로 읽는 HuggingFace `tokenizer.json` 구성 파일의 위치입니다(일반 경로 또는 등록된 스키마: `file://`, `http(s)://`, `sftp://`, ...). 이 파일은 특정 모델에 대한 청크 경계를 정확하게 측정하는 데 사용되는 어휘 및 토큰화 규칙을 정의합니다. QoreModelRegistry에서 토크나이저를 로드하려면 이 옵션이나 `tokenizer_model_name` 중 하나를 제공하십시오."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX21vZGVsX25hbWU.display_name": {
-          "source": "Tokenizer Model Name",
+          "source": "Tokenizer model name",
           "message": "토크나이저 모델 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX21vZGVsX25hbWU.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "`tokenizer.json` 아티팩트를 포함하는 QoreModelRegistry 모델/패키지 이름입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX21vZGVsX3ZlcnNpb24.display_name": {
-          "source": "Tokenizer Model Version",
+          "source": "Tokenizer model version",
           "message": "토크나이저 모델 버전"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX21vZGVsX3ZlcnNpb24.short_desc": {
@@ -3204,7 +3204,7 @@
           "message": "선택적 모델 버전 ID입니다. 가장 최근에 등록된 토크나이저 패키지를 로드하려면 생략하거나 `latest`을 사용하십시오."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX2FydGlmYWN0X25hbWU.display_name": {
-          "source": "Tokenizer Artifact Name",
+          "source": "Tokenizer artifact name",
           "message": "토크나이저 아티팩트 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX2FydGlmYWN0X25hbWU.short_desc": {
@@ -3216,7 +3216,7 @@
           "message": "로드할 선택적 명명된 아티팩트입니다. 기본값은 패키지 매니페스트의 `tokenizer.json` 아티팩트입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.display_name": {
-          "source": "Registry Backend Type",
+          "source": "Registry backend type",
           "message": "레지스트리 백엔드 유형"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.short_desc": {
@@ -3240,7 +3240,7 @@
           "message": "REST API"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfcGF0aA.display_name": {
-          "source": "Registry Path",
+          "source": "Registry path",
           "message": "레지스트리 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfcGF0aA.short_desc": {
@@ -3252,7 +3252,7 @@
           "message": "파일 시스템 기반 모델 패키지의 기본 디렉터리입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.display_name": {
-          "source": "Registry Datasource",
+          "source": "Registry datasource",
           "message": "레지스트리 데이터소스"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.short_desc": {
@@ -3264,7 +3264,7 @@
           "message": "데이터베이스 기반 레지스트리 스토리지를 위한 AbstractDatasource 객체입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.display_name": {
-          "source": "Registry Table Prefix",
+          "source": "Registry table prefix",
           "message": "레지스트리 테이블 접두사"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.short_desc": {
@@ -3276,7 +3276,7 @@
           "message": "데이터베이스 레지스트리 테이블의 접두사입니다. 기본값은 `ml_`입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.display_name": {
-          "source": "Registry REST Client",
+          "source": "Registry REST client",
           "message": "레지스트리 REST 클라이언트"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.short_desc": {
@@ -3288,7 +3288,7 @@
           "message": "모델 레지스트리 엔드포인트가 있는 REST 클라이언트 객체입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.display_name": {
-          "source": "Registry REST Base Path",
+          "source": "Registry REST base path",
           "message": "레지스트리 REST 기본 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.short_desc": {
@@ -3300,7 +3300,7 @@
           "message": "레지스트리 REST 엔드포인트의 기본 URL 경로입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfdGVuYW50X2lk.display_name": {
-          "source": "Registry Tenant ID",
+          "source": "Registry tenant ID",
           "message": "레지스트리 테넌트 ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfdGVuYW50X2lk.short_desc": {
@@ -3312,7 +3312,7 @@
           "message": "레지스트리 모델 아티팩트의 범위를 지정하기 위한 선택적 테넌트 식별자입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.Y2h1bmtfc2l6ZQ.display_name": {
-          "source": "Chunk Size",
+          "source": "Chunk size",
           "message": "조각 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.Y2h1bmtfc2l6ZQ.short_desc": {
@@ -3348,7 +3348,7 @@
           "message": "청크당 더 많은 주변 컨텍스트 보존 — 단락이 길고 컨텍스트가 중요한 문서에 유용함"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.Y2h1bmtfb3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "청크 중복"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.Y2h1bmtfb3ZlcmxhcA.short_desc": {
@@ -3404,7 +3404,7 @@
           "message": "텍스트의 의미를 캡처하는 숫자 벡터(임베딩)로 텍스트를 변환하여 유사한 텍스트가 벡터 공간에서 서로 가깝게 위치하도록 합니다. 효율성을 위해 레코드가 일괄 처리(batch)되며, 각 레코드에는 벡터가 포함된 `embedding` 필드가 부여됩니다.\n\n청킹 후에 이를 사용하여 문서를 검색 가능하게 만드십시오. Qdrant 또는 pgvector와 같은 데이터베이스에 벡터를 저장한 다음 벡터를 비교하여 관련 구절을 찾습니다.\n\nOpenAI 호환 임베딩 엔드포인트(SGLang, vLLM, OpenAI, Azure OpenAI) 또는 로컬 ONNX 모델을 지원합니다. 다중 출력 ONNX 임베딩 모델의 경우, `output_names`을 통해 풀링에 필요한 은닉 상태(hidden-state) 텐서만 요청할 수 있습니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "텍스트 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.dGV4dF9maWVsZA.short_desc": {
@@ -3416,7 +3416,7 @@
           "message": "임베딩을 생성할 각 레코드의 텍스트 필드 이름입니다. 임베딩 벡터는 각 레코드의 새 `embedding` 필드에 저장됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGU.display_name": {
-          "source": "Embedding Mode",
+          "source": "Embedding mode",
           "message": "임베딩 모드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGU.short_desc": {
@@ -3428,7 +3428,7 @@
           "message": "임베딩 생성에 사용할 백엔드입니다:\n\n- `http` — OpenAI 호환 `/v1/embeddings` HTTP 엔드포인트 호출\n- `onnx` — 로컬 ONNX 임베딩 모델 실행 (ml 모듈 필요)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOmh0dHA.display_name": {
-          "source": "HTTP Endpoint",
+          "source": "HTTP endpoint",
           "message": "HTTP 엔드포인트"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOmh0dHA.desc": {
@@ -3436,7 +3436,7 @@
           "message": "OpenAI 호환 임베딩 엔드포인트(SGLang, vLLM, OpenAI 등) 호출"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOm9ubng.display_name": {
-          "source": "Local ONNX Model",
+          "source": "Local ONNX model",
           "message": "로컬 ONNX 모델"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOm9ubng.desc": {
@@ -3456,7 +3456,7 @@
           "message": "임베딩 서비스 엔드포인트의 기본 URL입니다. `embedding_mode`이(가) `http`일 때 필요합니다.\n\n예: `http://localhost:30000`"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGVs.display_name": {
-          "source": "Embedding Model Name",
+          "source": "Embedding model name",
           "message": "임베딩 모델 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGVs.short_desc": {
@@ -3468,7 +3468,7 @@
           "message": "HTTP 임베딩 요청에 전달할 모델 이름입니다. 일부 엔드포인트는 모델을 선택하기 위해 이 값이 필요합니다.\n\n예: `bge-m3`, `text-embedding-3-small`"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX2FwaV9rZXk.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX2FwaV9rZXk.short_desc": {
@@ -3480,7 +3480,7 @@
           "message": "임베딩 엔드포인트 인증을 위한 선택적 Bearer 토큰입니다. OpenAI와 같은 클라우드 호스팅 서비스에 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.d2luZG93X3NpemU.short_desc": {
@@ -3492,7 +3492,7 @@
           "message": "배치 임베딩 요청을 보내기 전에 누적할 레코드 수입니다. 배치가 클수록 처리량이 향상되지만 메모리를 더 많이 사용합니다.\n\n**팁**: `32`이(가) 좋은 기본값이며, 처리량이 높은 파이프라인의 경우 늘리세요"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGVsX3BhdGg.display_name": {
-          "source": "ONNX Model Path",
+          "source": "ONNX model path",
           "message": "ONNX 모델 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGVsX3BhdGg.short_desc": {
@@ -3504,7 +3504,7 @@
           "message": "로컬 ONNX 임베딩 모델의 파일 시스템 경로입니다. `registry_model_name`이 제공되지 않는 한 `onnx` 모드에 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.display_name": {
-          "source": "Tokenizer Config Location",
+          "source": "Tokenizer config location",
           "message": "토크나이저 구성 위치"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.short_desc": {
@@ -3516,7 +3516,7 @@
           "message": "`FileLocationHandler::getTextFileFromLocation()`(단순 경로 또는 등록된 모든 스킴: `file://`, `http(s)://`, `sftp://`, ...)을 통해 읽는 HuggingFace `tokenizer.json` 파일의 위치입니다. QoreModelRegistry에서 토크나이저를 로드하지 않는 한 `onnx` 모드에 필수적입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "최대 토큰 수"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.bWF4X3Rva2Vucw.short_desc": {
@@ -3528,7 +3528,7 @@
           "message": "ONNX 모드에서 텍스트당 최대 토큰 수입니다. 더 긴 입력은 추론 전에 잘립니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cG9vbGluZ19zdHJhdGVneQ.display_name": {
-          "source": "Pooling Strategy",
+          "source": "Pooling strategy",
           "message": "풀링 전략"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cG9vbGluZ19zdHJhdGVneQ.short_desc": {
@@ -3544,7 +3544,7 @@
           "message": "평균"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cG9vbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOmNscw.display_name": {
-          "source": "CLS Token",
+          "source": "CLS token",
           "message": "CLS 토큰"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cG9vbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOm1heA.display_name": {
@@ -3552,7 +3552,7 @@
           "message": "최대"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X25hbWVz.display_name": {
-          "source": "Output Tensor Names",
+          "source": "Output tensor names",
           "message": "출력 텐서 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X25hbWVz.short_desc": {
@@ -3564,7 +3564,7 @@
           "message": "임베딩 풀링 전에 ONNX Runtime에 요청할 선택적 출력 텐서 이름입니다. 예를 들어 `(\"last_hidden_state\",)`과 같이 은닉 상태(hidden-state) 텐서만 필요한 다중 출력 임베딩 모델에 이 옵션을 사용하십시오. 모든 모델 출력을 요청하려면 이 옵션을 생략하십시오."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "출력 모드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X21vZGU.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "형태화된 일괄 출력에서 임베딩 벡터가 표현되는 방식을 제어합니다:\n\n- `vector` — 행당 하나의 벡터를 포함하는 기존 `embedding` 필드 유지\n- `columns` — 분석 파이프라인 및 DataFrame 처리를 위해 차원을 평탄화된 밀집 `embedding_0`, `embedding_1`, ... 열로 분할\n\n`columns` 모드는 입력 형상이 `DataFrameBlock` 또는 `BufferColumns`일 때 로컬 ONNX 임베딩에 대한 중첩 벡터 목록 구체화를 방지합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOnZlY3Rvcg.display_name": {
-          "source": "Vector Field",
+          "source": "Vector field",
           "message": "벡터 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOnZlY3Rvcg.desc": {
@@ -3584,7 +3584,7 @@
           "message": "각 임베딩을 `embedding` 필드에 벡터로 저장"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmNvbHVtbnM.display_name": {
-          "source": "Dense Columns",
+          "source": "Dense columns",
           "message": "밀집 열"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmNvbHVtbnM.desc": {
@@ -3592,7 +3592,7 @@
           "message": "임베딩 차원을 평탄화된 밀집 열로 분할"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfbW9kZWxfbmFtZQ.display_name": {
-          "source": "Registry Model Name",
+          "source": "Registry model name",
           "message": "레지스트리 모델 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfbW9kZWxfbmFtZQ.short_desc": {
@@ -3604,7 +3604,7 @@
           "message": "ONNX 모드에서 로드할 QoreModelRegistry 모델/패키지 이름입니다. 패키지에는 ONNX 모델 아티팩트와 `tokenizer.json` 아티팩트가 포함되어 있어야 합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfbW9kZWxfdmVyc2lvbg.display_name": {
-          "source": "Registry Model Version",
+          "source": "Registry model version",
           "message": "레지스트리 모델 버전"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfbW9kZWxfdmVyc2lvbg.short_desc": {
@@ -3616,7 +3616,7 @@
           "message": "선택적 레지스트리 모델 버전 ID입니다. 생략하거나 `latest`을(를) 사용하여 최신 패키지 버전을 로드합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfbW9kZWxfYXJ0aWZhY3RfbmFtZQ.display_name": {
-          "source": "Registry ONNX Artifact",
+          "source": "Registry ONNX artifact",
           "message": "레지스트리 ONNX 아티팩트"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfbW9kZWxfYXJ0aWZhY3RfbmFtZQ.short_desc": {
@@ -3628,7 +3628,7 @@
           "message": "선택적 명명된 ONNX 아티팩트입니다. 기본값은 패키지 실행 엔트리 아티팩트입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.display_name": {
-          "source": "Registry Tokenizer Artifact",
+          "source": "Registry tokenizer artifact",
           "message": "레지스트리 토크나이저 아티팩트"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.short_desc": {
@@ -3640,7 +3640,7 @@
           "message": "선택적 토크나이저 아티팩트 이름입니다. 기본값은 패키지 매니페스트의 `tokenizer.json` 아티팩트입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.display_name": {
-          "source": "Registry Backend Type",
+          "source": "Registry backend type",
           "message": "레지스트리 백엔드 유형"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.short_desc": {
@@ -3664,7 +3664,7 @@
           "message": "REST API"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfcGF0aA.display_name": {
-          "source": "Registry Path",
+          "source": "Registry path",
           "message": "레지스트리 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfcGF0aA.short_desc": {
@@ -3676,7 +3676,7 @@
           "message": "파일 시스템 기반 모델 패키지의 기본 디렉터리입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.display_name": {
-          "source": "Registry Datasource",
+          "source": "Registry datasource",
           "message": "레지스트리 데이터소스"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.short_desc": {
@@ -3688,7 +3688,7 @@
           "message": "데이터베이스 기반 레지스트리 스토리지를 위한 AbstractDatasource 객체입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.display_name": {
-          "source": "Registry Table Prefix",
+          "source": "Registry table prefix",
           "message": "레지스트리 테이블 접두사"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.short_desc": {
@@ -3700,7 +3700,7 @@
           "message": "데이터베이스 레지스트리 테이블의 접두사입니다. 기본값은 `ml_`입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.display_name": {
-          "source": "Registry REST Client",
+          "source": "Registry REST client",
           "message": "레지스트리 REST 클라이언트"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.short_desc": {
@@ -3712,7 +3712,7 @@
           "message": "모델 레지스트리 엔드포인트가 있는 REST 클라이언트 객체입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.display_name": {
-          "source": "Registry REST Base Path",
+          "source": "Registry REST base path",
           "message": "레지스트리 REST 기본 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.short_desc": {
@@ -3724,7 +3724,7 @@
           "message": "레지스트리 REST 엔드포인트의 기본 URL 경로입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfdGVuYW50X2lk.display_name": {
-          "source": "Registry Tenant ID",
+          "source": "Registry tenant ID",
           "message": "레지스트리 테넌트 ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfdGVuYW50X2lk.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "LLM을 사용하여 텍스트 필드에서 형식화된 정형 데이터를 추출합니다(예: 이메일에서 이름 및 주소 추출, 인보이스에서 품목 추출, 기사에서 엔티티 추출, 리뷰에서 감성 추출).\n\n기본 제공 스키마 템플릿(NER, 인보이스, 연락처, 감성 분석)을 선택하거나 사용자 지정 스키마를 정의하세요. 각 레코드는 다음으로 보강됩니다:\n- `_extracted` — 스키마와 일치하는 정형 데이터\n- `_extraction_valid` — 출력이 유효성 검사를 통과했는지 여부\n- `_extraction_usage` — LLM 토큰 사용량\n- `_extraction_errors` — 유효성 검사 오류(있는 경우)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "텍스트 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.dGV4dF9maWVsZA.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "추출을 실행할 각 레코드의 텍스트 필드 이름입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bGxtX21vZGU.display_name": {
-          "source": "LLM Mode",
+          "source": "LLM mode",
           "message": "LLM 모드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bGxtX21vZGU.short_desc": {
@@ -3788,7 +3788,7 @@
           "message": "Anthropic Messages API에 연결"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.display_name": {
-          "source": "Schema Template",
+          "source": "Schema template",
           "message": "스키마 템플릿"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.short_desc": {
@@ -3800,7 +3800,7 @@
           "message": "기본 제공 스키마 템플릿 이름입니다. `schema_template` 또는 `custom_schema` 중 하나를 제공해야 합니다.\n\n사용 가능한 템플릿:\n- `ner` — 개체명 인식(유형, 텍스트, 위치, 신뢰도가 포함된 개체)\n- `invoice` — 송장 데이터(번호, 날짜, 공급업체, 품목 목록, 총액)\n- `contact` — 연락처 정보(이름, 이메일, 전화번호, 회사)\n- `sentiment` — 감성 분석(전반적인 감성, 점수, 측면)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOm5lcg.display_name": {
-          "source": "Named Entity Recognition",
+          "source": "Named entity recognition",
           "message": "개체명 인식 (NER)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOm5lcg.desc": {
@@ -3808,7 +3808,7 @@
           "message": "유형, 텍스트, 문자 오프셋 및 신뢰도를 포함하여 엔티티를 추출합니다"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOmludm9pY2U.display_name": {
-          "source": "Invoice Data",
+          "source": "Invoice data",
           "message": "송장 데이터"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOmludm9pY2U.desc": {
@@ -3816,7 +3816,7 @@
           "message": "송장 번호, 날짜, 공급업체, 품목 목록, 총액 추출"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOmNvbnRhY3Q.display_name": {
-          "source": "Contact Information",
+          "source": "Contact information",
           "message": "연락처 정보"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOmNvbnRhY3Q.desc": {
@@ -3824,7 +3824,7 @@
           "message": "이름, 이메일, 전화번호, 회사, 직책, 주소 추출"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOnNlbnRpbWVudA.display_name": {
-          "source": "Sentiment Analysis",
+          "source": "Sentiment analysis",
           "message": "감정 분석"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOnNlbnRpbWVudA.desc": {
@@ -3832,7 +3832,7 @@
           "message": "전반적인 감성, 점수, 측면별 세부 내역 추출"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.Y3VzdG9tX3NjaGVtYQ.display_name": {
-          "source": "Custom Schema",
+          "source": "Custom schema",
           "message": "사용자 지정 스키마"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.Y3VzdG9tX3NjaGVtYQ.short_desc": {
@@ -3856,7 +3856,7 @@
           "message": "LLM 서비스의 기본 URL입니다. `http` 및 `anthropic` 모드에 필수적입니다(예: `http://localhost:8080` 또는 `https://api.anthropic.com`)."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bGxtX21vZGVs.display_name": {
-          "source": "LLM Model",
+          "source": "LLM model",
           "message": "LLM 모델"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bGxtX21vZGVs.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "LLM 요청에 전달할 모델 이름입니다(예: `gpt-4o`, `claude-sonnet-4-20250514`)."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bGxtX2FwaV9rZXk.display_name": {
-          "source": "LLM API Key",
+          "source": "LLM API key",
           "message": "LLM API 키"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bGxtX2FwaV9rZXk.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "LLM 샘플링 온도입니다. 결정론적 추출을 위해 0.0을 사용하십시오(권장). 값이 클수록 무작위성이 증가합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bWF4X3JldHJpZXM.display_name": {
-          "source": "Max Retries",
+          "source": "Max retries",
           "message": "최대 재시도 횟수"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bWF4X3JldHJpZXM.short_desc": {
@@ -3916,7 +3916,7 @@
           "message": "크로스 인코더 모델을 사용하여 쿼리에 대해 각 후보 구절의 점수를 매겨 검색 정밀도를 높입니다. 쿼리와 구절을 독립적으로 인코딩하는 임베딩 기반 검색과 달리, 크로스 인코더는 두 요소를 동시에 고려하여 더욱 정확한 관련성 점수를 산출합니다.\n\n모든 후보 레코드를 누적하고 점수를 매긴 후, 다음 정보가 추가된 상위 k개의 가장 관련성 높은 레코드를 출력합니다:\n- `reranker_score` — 관련성 점수 (0.0 ~ 1.0)\n- `reranker_rank` — 순위 위치 (1 = 가장 관련성 높음)\n\n다중 출력 ONNX 리랭커 모델의 경우, `output_names`을(를) 사용하여 점수 매기기에 사용되는 로짓 텐서만 요청할 수 있습니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cXVlcnlfZmllbGQ.display_name": {
-          "source": "Query Field",
+          "source": "Query field",
           "message": "쿼리 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cXVlcnlfZmllbGQ.short_desc": {
@@ -3928,7 +3928,7 @@
           "message": "순위 매기기의 기준이 되는 검색 쿼리가 포함된 각 레코드의 필드 이름입니다. 배치의 모든 레코드는 동일한 쿼리를 가져야 합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cGFzc2FnZV9maWVsZA.display_name": {
-          "source": "Passage Field",
+          "source": "Passage field",
           "message": "구절 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cGFzc2FnZV9maWVsZA.short_desc": {
@@ -3940,7 +3940,7 @@
           "message": "쿼리에 대해 점수를 매길 텍스트 구절이 포함된 각 레코드의 필드 이름입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZQ.display_name": {
-          "source": "Reranker Mode",
+          "source": "Reranker mode",
           "message": "리랭커 모드"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZQ.short_desc": {
@@ -3952,7 +3952,7 @@
           "message": "리랭커 백엔드 모드:\n- `http` — HTTP 리랭커 엔드포인트 호출\n- `onnx` — 로컬 ONNX 크로스 인코더 모델 실행"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZQ.allowed-value.c3RyaW5nOmh0dHA.display_name": {
-          "source": "HTTP Endpoint",
+          "source": "HTTP endpoint",
           "message": "HTTP 엔드포인트"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZQ.allowed-value.c3RyaW5nOmh0dHA.desc": {
@@ -3960,7 +3960,7 @@
           "message": "HTTP 리랭커 API 엔드포인트 호출"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZQ.allowed-value.c3RyaW5nOm9ubng.display_name": {
-          "source": "Local ONNX Model",
+          "source": "Local ONNX model",
           "message": "로컬 ONNX 모델"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZQ.allowed-value.c3RyaW5nOm9ubng.desc": {
@@ -3992,7 +3992,7 @@
           "message": "리랭커 엔드포인트의 URL입니다. `http` 모드에 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfYXBpX2tleQ.display_name": {
-          "source": "Reranker API Key",
+          "source": "Reranker API key",
           "message": "리랭커 API 키"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfYXBpX2tleQ.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "리랭커 엔드포인트 인증을 위한 선택적 API 키입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZWxfcGF0aA.display_name": {
-          "source": "ONNX Model Path",
+          "source": "ONNX model path",
           "message": "ONNX 모델 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZWxfcGF0aA.short_desc": {
@@ -4016,7 +4016,7 @@
           "message": "ONNX cross-encoder 모델 파일의 파일 시스템 경로입니다. `onnx` 모드에 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.display_name": {
-          "source": "Tokenizer Config Location",
+          "source": "Tokenizer config location",
           "message": "토크나이저 구성 위치"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.short_desc": {
@@ -4028,7 +4028,7 @@
           "message": "`FileLocationHandler::getTextFileFromLocation()`로 읽은 HuggingFace `tokenizer.json` 파일의 위치(기본 경로 또는 등록된 스키마: `file://`, `http(s)://`, `sftp://`, ...)입니다. `registry_model_name`이(가) 제공되지 않은 경우 `onnx` 모드에 필요합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X2xlbmd0aA.display_name": {
-          "source": "Max Sequence Length",
+          "source": "Max sequence length",
           "message": "최대 시퀀스 길이"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X2xlbmd0aA.short_desc": {
@@ -4040,7 +4040,7 @@
           "message": "쿼리+구절 토큰화의 최대 시퀀스 길이입니다. 더 긴 쌍은 잘립니다. 기본값은 512입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.b3V0cHV0X25hbWVz.display_name": {
-          "source": "Output Tensor Names",
+          "source": "Output tensor names",
           "message": "출력 텐서 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.b3V0cHV0X25hbWVz.short_desc": {
@@ -4052,7 +4052,7 @@
           "message": "점수 추출 전 ONNX Runtime에 요청할 선택적 출력 텐서 이름입니다. 로짓 텐서만 필요한 다중 출력 리랭커 모델(예: `(\"logits\",)`)에 사용하십시오. 모든 모델 출력을 요청하려면 이 옵션을 생략하십시오."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfbW9kZWxfbmFtZQ.display_name": {
-          "source": "Registry Model Name",
+          "source": "Registry model name",
           "message": "레지스트리 모델 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfbW9kZWxfbmFtZQ.short_desc": {
@@ -4064,7 +4064,7 @@
           "message": "ONNX 크로스 인코더 모델 및 `tokenizer.json` 아티팩트를 포함하는 QoreModelRegistry 모델/패키지 이름입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfbW9kZWxfdmVyc2lvbg.display_name": {
-          "source": "Registry Model Version",
+          "source": "Registry model version",
           "message": "레지스트리 모델 버전"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfbW9kZWxfdmVyc2lvbg.short_desc": {
@@ -4076,7 +4076,7 @@
           "message": "선택적 레지스트리 모델 버전 ID입니다. 생략하거나 `latest`을(를) 사용하여 최신 패키지 버전을 로드합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfbW9kZWxfYXJ0aWZhY3RfbmFtZQ.display_name": {
-          "source": "Registry ONNX Artifact",
+          "source": "Registry ONNX artifact",
           "message": "레지스트리 ONNX 아티팩트"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfbW9kZWxfYXJ0aWZhY3RfbmFtZQ.short_desc": {
@@ -4088,7 +4088,7 @@
           "message": "선택적 명명된 ONNX 아티팩트입니다. 기본값은 패키지 실행 엔트리 아티팩트입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.display_name": {
-          "source": "Registry Tokenizer Artifact",
+          "source": "Registry tokenizer artifact",
           "message": "레지스트리 토크나이저 아티팩트"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "선택적 토크나이저 아티팩트 이름입니다. 기본값은 패키지 매니페스트의 `tokenizer.json` 아티팩트입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.display_name": {
-          "source": "Registry Backend Type",
+          "source": "Registry backend type",
           "message": "레지스트리 백엔드 유형"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.short_desc": {
@@ -4124,7 +4124,7 @@
           "message": "REST API"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfcGF0aA.display_name": {
-          "source": "Registry Path",
+          "source": "Registry path",
           "message": "레지스트리 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfcGF0aA.short_desc": {
@@ -4136,7 +4136,7 @@
           "message": "파일 시스템 기반 모델 패키지의 기본 디렉터리입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.display_name": {
-          "source": "Registry Datasource",
+          "source": "Registry datasource",
           "message": "레지스트리 데이터소스"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.short_desc": {
@@ -4148,7 +4148,7 @@
           "message": "데이터베이스 기반 레지스트리 스토리지를 위한 AbstractDatasource 객체입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.display_name": {
-          "source": "Registry Table Prefix",
+          "source": "Registry table prefix",
           "message": "레지스트리 테이블 접두사"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.short_desc": {
@@ -4160,7 +4160,7 @@
           "message": "데이터베이스 레지스트리 테이블의 접두사입니다. 기본값은 `ml_`입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.display_name": {
-          "source": "Registry REST Client",
+          "source": "Registry REST client",
           "message": "레지스트리 REST 클라이언트"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.short_desc": {
@@ -4172,7 +4172,7 @@
           "message": "모델 레지스트리 엔드포인트가 있는 REST 클라이언트 객체입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.display_name": {
-          "source": "Registry REST Base Path",
+          "source": "Registry REST base path",
           "message": "레지스트리 REST 기본 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.short_desc": {
@@ -4184,7 +4184,7 @@
           "message": "레지스트리 REST 엔드포인트의 기본 URL 경로입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfdGVuYW50X2lk.display_name": {
-          "source": "Registry Tenant ID",
+          "source": "Registry tenant ID",
           "message": "레지스트리 테넌트 ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfdGVuYW50X2lk.short_desc": {
@@ -4208,7 +4208,7 @@
           "message": "임의의 토큰 수 대신 의미론적 경계에서 텍스트를 청크로 분할합니다. 연속된 세그먼트 간의 임베딩 유사도를 비교하여 관련된 문장을 함께 묶으며, 유사도가 임계값 아래로 떨어지면 새 청크가 시작됩니다.\n\n각 입력 레코드는 다음을 포함하는 하나 이상의 출력 레코드를 생성합니다:\n- `chunk_text` — 의미론적 청크의 텍스트\n- `chunk_index` — 청크의 0부터 시작하는 인덱스\n- `chunk_token_count` — 청크의 토큰 수\n\n문장 간에 의미가 자연스럽게 이어지는 서술형 문서(기사, 보고서, 트랜스크립트)에 가장 적합합니다. 명확한 제목이 있는 구조화된 문서의 경우 표준 `chunk-text` 프로세서를 대신 사용하세요."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "텍스트 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.dGV4dF9maWVsZA.short_desc": {
@@ -4220,7 +4220,7 @@
           "message": "의미론적 청크로 분할할 각 레코드의 텍스트 필드 이름입니다. 각 출력 레코드에는 원본 레코드 필드와 함께 `chunk_text`, `chunk_index`, `chunk_token_count`이(가) 포함됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGU.display_name": {
-          "source": "Embedding Mode",
+          "source": "Embedding mode",
           "message": "임베딩 모드"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGU.short_desc": {
@@ -4232,7 +4232,7 @@
           "message": "의미론적 유사성을 위한 임베딩 백엔드 모드:\n- `http` — HTTP 임베딩 엔드포인트 호출\n- `onnx` — 로컬 ONNX 임베딩 모델 실행"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOmh0dHA.display_name": {
-          "source": "HTTP Endpoint",
+          "source": "HTTP endpoint",
           "message": "HTTP 엔드포인트"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOmh0dHA.desc": {
@@ -4240,7 +4240,7 @@
           "message": "OpenAI 호환 임베딩 API 엔드포인트 호출"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOm9ubng.display_name": {
-          "source": "Local ONNX Model",
+          "source": "Local ONNX model",
           "message": "로컬 ONNX 모델"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOm9ubng.desc": {
@@ -4248,7 +4248,7 @@
           "message": "로컬 ONNX 임베딩 모델 실행"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.Y2h1bmtfc2l6ZQ.display_name": {
-          "source": "Chunk Size",
+          "source": "Chunk size",
           "message": "조각 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.Y2h1bmtfc2l6ZQ.short_desc": {
@@ -4260,7 +4260,7 @@
           "message": "의미론적 청크당 최대 토큰 수입니다. 의미론적 경계가 우선 적용되지만 청크는 이 제한을 초과하지 않습니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.Y2h1bmtfb3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "청크 중복"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.Y2h1bmtfb3ZlcmxhcA.short_desc": {
@@ -4272,7 +4272,7 @@
           "message": "연속된 청크 간의 중복 토큰 수입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.display_name": {
-          "source": "Similarity Threshold",
+          "source": "Similarity threshold",
           "message": "유사도 임계값"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.short_desc": {
@@ -4284,7 +4284,7 @@
           "message": "의미론적 경계가 감지되는 코사인 유사도 임계값입니다. 값이 작을수록 더 적고 큰 청크가 생성됩니다. 범위: 0.0 ~ 1.0."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.c2VnbWVudF9zaXpl.display_name": {
-          "source": "Segment Size",
+          "source": "Segment size",
           "message": "세그먼트 크기"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.c2VnbWVudF9zaXpl.short_desc": {
@@ -4308,7 +4308,7 @@
           "message": "임베딩 서비스의 기본 URL입니다. `http` 모드에 필수입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "임베딩 모델"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGVs.short_desc": {
@@ -4320,7 +4320,7 @@
           "message": "임베딩 요청에 전달할 모델 이름입니다(예: `bge-m3`)."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX2FwaV9rZXk.display_name": {
-          "source": "Embedding API Key",
+          "source": "Embedding API key",
           "message": "임베딩 API 키"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX2FwaV9rZXk.short_desc": {
@@ -4332,7 +4332,7 @@
           "message": "임베딩 엔드포인트 인증을 위한 선택적 API 키입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGVsX3BhdGg.display_name": {
-          "source": "Embedding ONNX Model Path",
+          "source": "Embedding ONNX model path",
           "message": "임베딩 ONNX 모델 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGVsX3BhdGg.short_desc": {
@@ -4344,7 +4344,7 @@
           "message": "ONNX 임베딩 모델 파일의 파일 시스템 경로입니다. `registry_model_name`이(가) 제공되지 않는 한 `onnx` 모드에 필수입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.display_name": {
-          "source": "Tokenizer Config Location",
+          "source": "Tokenizer config location",
           "message": "토크나이저 구성 위치"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.short_desc": {
@@ -4356,7 +4356,7 @@
           "message": "토큰 계산 및 문장 분할에 사용되는 HuggingFace `tokenizer.json` 파일의 위치이며, `FileLocationHandler::getTextFileFromLocation()`으로 읽습니다(단순 경로 또는 등록된 스키마: `file://`, `http(s)://`, `sftp://`, ...). QoreModelRegistry에서 토크나이저를 로드하려면 이 옵션 또는 `registry_model_name` 중 하나를 지정하세요."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfbW9kZWxfbmFtZQ.display_name": {
-          "source": "Registry Model Name",
+          "source": "Registry model name",
           "message": "레지스트리 모델 이름"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfbW9kZWxfbmFtZQ.short_desc": {
@@ -4368,7 +4368,7 @@
           "message": "`tokenizer.json` 및 (ONNX 임베딩 모드의 경우) ONNX 임베딩 모델 아티팩트를 포함하는 QoreModelRegistry 모델/패키지 이름입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfbW9kZWxfdmVyc2lvbg.display_name": {
-          "source": "Registry Model Version",
+          "source": "Registry model version",
           "message": "레지스트리 모델 버전"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfbW9kZWxfdmVyc2lvbg.short_desc": {
@@ -4380,7 +4380,7 @@
           "message": "선택적 레지스트리 모델 버전 ID입니다. 생략하거나 `latest`을(를) 사용하여 최신 패키지 버전을 로드합니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfbW9kZWxfYXJ0aWZhY3RfbmFtZQ.display_name": {
-          "source": "Registry ONNX Artifact",
+          "source": "Registry ONNX artifact",
           "message": "레지스트리 ONNX 아티팩트"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfbW9kZWxfYXJ0aWZhY3RfbmFtZQ.short_desc": {
@@ -4392,7 +4392,7 @@
           "message": "선택적 명명된 ONNX 아티팩트입니다. 기본값은 패키지 실행 엔트리 아티팩트입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.display_name": {
-          "source": "Registry Tokenizer Artifact",
+          "source": "Registry tokenizer artifact",
           "message": "레지스트리 토크나이저 아티팩트"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.short_desc": {
@@ -4404,7 +4404,7 @@
           "message": "선택적 토크나이저 아티팩트 이름입니다. 기본값은 패키지 매니페스트의 `tokenizer.json` 아티팩트입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.display_name": {
-          "source": "Registry Backend Type",
+          "source": "Registry backend type",
           "message": "레지스트리 백엔드 유형"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.short_desc": {
@@ -4428,7 +4428,7 @@
           "message": "REST API"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfcGF0aA.display_name": {
-          "source": "Registry Path",
+          "source": "Registry path",
           "message": "레지스트리 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfcGF0aA.short_desc": {
@@ -4440,7 +4440,7 @@
           "message": "파일 시스템 기반 모델 패키지의 기본 디렉터리입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.display_name": {
-          "source": "Registry Datasource",
+          "source": "Registry datasource",
           "message": "레지스트리 데이터소스"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.short_desc": {
@@ -4452,7 +4452,7 @@
           "message": "데이터베이스 기반 레지스트리 스토리지를 위한 AbstractDatasource 객체입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.display_name": {
-          "source": "Registry Table Prefix",
+          "source": "Registry table prefix",
           "message": "레지스트리 테이블 접두사"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.short_desc": {
@@ -4464,7 +4464,7 @@
           "message": "데이터베이스 레지스트리 테이블의 접두사입니다. 기본값은 `ml_`입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.display_name": {
-          "source": "Registry REST Client",
+          "source": "Registry REST client",
           "message": "레지스트리 REST 클라이언트"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.short_desc": {
@@ -4476,7 +4476,7 @@
           "message": "모델 레지스트리 엔드포인트가 있는 REST 클라이언트 객체입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.display_name": {
-          "source": "Registry REST Base Path",
+          "source": "Registry REST base path",
           "message": "레지스트리 REST 기본 경로"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.short_desc": {
@@ -4488,7 +4488,7 @@
           "message": "레지스트리 REST 엔드포인트의 기본 URL 경로입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfdGVuYW50X2lk.display_name": {
-          "source": "Registry Tenant ID",
+          "source": "Registry tenant ID",
           "message": "레지스트리 테넌트 ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfdGVuYW50X2lk.short_desc": {
@@ -4512,7 +4512,7 @@
           "message": "구성된 가드레일 규칙에 따라 각 레코드의 텍스트 필드를 평가하고 실패한 레코드를 삭제합니다. 개인 식별 정보(PII), 프롬프트 인젝션 또는 주제를 벗어난 쿼리가 모델에 도달하지 않도록 LLM 호출 전에 이를 사용하세요.\n\n모든 규칙을 통과한 레코드는 파이프라인을 그대로 통과합니다. 어떤 규칙이라도 통과하지 못한 레코드는 알림 없이 삭제됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLWZpbHRlcg.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "텍스트 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLWZpbHRlcg.option.dGV4dF9maWVsZA.short_desc": {
@@ -4524,7 +4524,7 @@
           "message": "가드레일 규칙에 따라 평가할 각 레코드의 텍스트 필드 이름입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLWZpbHRlcg.option.cnVsZXM.display_name": {
-          "source": "Guardrail Rules",
+          "source": "Guardrail rules",
           "message": "가드레일 규칙"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLWZpbHRlcg.option.cnVsZXM.short_desc": {
@@ -4548,7 +4548,7 @@
           "message": "구성된 가드레일 규칙에 따라 각 레코드의 텍스트 필드를 평가하고 그 결과로 레코드를 보강합니다. (필터 프로세서와 달리) 레코드는 항상 통과합니다.\n\n각 레코드에 다음 항목이 추가됩니다:\n- `_guardrail_passed` — 텍스트가 모든 규칙을 통과했는지 여부\n- `_guardrail_violations` — 발견된 위반 사항 목록\n\nPII 마스킹(redaction)이 구성된 경우 텍스트 필드가 마스킹된 버전으로 대체됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLXRyYW5zZm9ybQ.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "텍스트 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLXRyYW5zZm9ybQ.option.dGV4dF9maWVsZA.short_desc": {
@@ -4560,7 +4560,7 @@
           "message": "가드레일 규칙에 따라 평가할 각 레코드의 텍스트 필드 이름입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLXRyYW5zZm9ybQ.option.cnVsZXM.display_name": {
-          "source": "Guardrail Rules",
+          "source": "Guardrail rules",
           "message": "가드레일 규칙"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLXRyYW5zZm9ybQ.option.cnVsZXM.short_desc": {
@@ -4584,7 +4584,7 @@
           "message": "PDF 파일, 문서 사진, 스캔 이미지, 스크린샷 등 사용자가 업로드할 수 있는 모든 문서 형식에서 텍스트를 추출합니다.\n\n프로세서가 파일 형식을 자동으로 감지하고 최적의 추출 전략을 적용합니다:\n- **PDF**: 디지털 텍스트 레이어를 추출합니다(빠름). 스캔된 페이지는 자동으로 래스터화되어 OCR이 적용됩니다.\n- **이미지**(PNG, JPEG, TIFF, BMP, GIF, WebP): OCR을 직접 실행합니다.\n- **SVG 파일**: 먼저 이미지로 렌더링한 다음 OCR을 실행합니다.\n\n각 레코드에 다음 항목이 보강됩니다:\n- `document_text` — 추출된 전체 텍스트\n- `document_format` — 감지된 형식 (예: `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — 페이지 수\n- `document_ocr_pages` — OCR이 필요했던 페이지 수\n- `document_confidence` — 페이지 평균 점수(디지털 텍스트는 1.0, OCR은 인식 점수, 빈 PDF 페이지 또는 완전히 읽지 못한 PDF 페이지는 0.0)\n- `document_page_results` — 페이지별 텍스트, 상태, 신뢰도 및 진단 정보(있는 경우)\n- `document_review_pages` — 일부만 읽거나 읽지 못한 페이지의 0부터 시작하는 인덱스\n\n**선택적 모듈:** `pdf` (PDF용), `imagemagick` (WebP, HEIC 및 100개 이상의 기타 형식용), `cairo` (SVG용)."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.display_name": {
-          "source": "Document Field",
+          "source": "Document field",
           "message": "문서 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.short_desc": {
@@ -4596,7 +4596,7 @@
           "message": "문서를 바이너리 데이터로 포함하는 각 레코드의 필드 이름입니다. 지원 형식: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, SVG 및 ImageMagick에서 지원하는 기타 모든 형식."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWltZV90eXBlX2ZpZWxk.display_name": {
-          "source": "MIME Type Field",
+          "source": "MIME type field",
           "message": "MIME 유형 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWltZV90eXBlX2ZpZWxk.short_desc": {
@@ -4608,7 +4608,7 @@
           "message": "문서의 MIME 유형(예: `application/pdf`, `image/tiff`)을 포함하는 선택적 필드의 이름입니다. 제공된 경우 형식 감지에 도움이 됩니다. 제공되지 않은 경우 파일 콘텐츠에서 형식이 자동으로 감지됩니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bGFuZ3VhZ2U.display_name": {
-          "source": "OCR Language",
+          "source": "OCR language",
           "message": "OCR 언어"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bGFuZ3VhZ2U.short_desc": {
@@ -4620,7 +4620,7 @@
           "message": "OCR용 Tesseract 언어 코드입니다. 여러 언어를 조합하려면 `+`을 사용하세요(예: 영어 및 독일어의 경우 `eng+deu`). 기본값: `eng`."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZHBp.display_name": {
-          "source": "Scan Resolution (DPI)",
+          "source": "Scan resolution (DPI)",
           "message": "스캔 해상도 (DPI)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZHBp.short_desc": {
@@ -4648,7 +4648,7 @@
           "message": "대부분의 문서에 권장"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZHBp.allowed-value.aW50OjYwMA.display_name": {
-          "source": "High Quality (600 DPI)",
+          "source": "High quality (600 DPI)",
           "message": "고품질 (600 DPI)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZHBp.allowed-value.aW50OjYwMA.desc": {
@@ -4656,7 +4656,7 @@
           "message": "작은 텍스트 또는 저품질 스캔에 최적 — 느림"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.c2Nhbm5lZF90aHJlc2hvbGQ.display_name": {
-          "source": "Scanned Page Threshold",
+          "source": "Scanned page threshold",
           "message": "스캔된 페이지 임계값"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.c2Nhbm5lZF90aHJlc2hvbGQ.short_desc": {
@@ -4680,7 +4680,7 @@
           "message": "분석을 위해 이미지를 비전 기능이 있는 LLM(GPT-4o, Claude)으로 전송합니다. OCR만으로는 이해가 필요한 복잡한 레이아웃, 차트, 다이어그램 또는 시각적 콘텐츠를 처리할 수 없을 때 유용합니다.\n\n추출 유형:\n- `describe` — 상세한 이미지 설명\n- `extract_table` — 마크다운 형식의 표\n- `extract_text` — 레이아웃을 유지한 모든 표시 텍스트\n\n각 레코드에는 다음이 추가됩니다:\n- `vision_text` — 추출된 콘텐츠\n- `vision_format` — 사용된 출력 형식"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.aW1hZ2VfZmllbGQ.display_name": {
-          "source": "Image Field",
+          "source": "Image field",
           "message": "이미지 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.aW1hZ2VfZmllbGQ.short_desc": {
@@ -4692,7 +4692,7 @@
           "message": "분석할 이미지 바이너리 데이터가 포함된 각 레코드의 필드 이름입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.display_name": {
-          "source": "Extraction Type",
+          "source": "Extraction type",
           "message": "추출 유형"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.short_desc": {
@@ -4704,7 +4704,7 @@
           "message": "수행할 추출 유형:\n- `describe` — 이미지에 대한 상세한 설명 생성\n- `extract_table` — 표를 마크다운 형식으로 추출\n- `extract_text` — 레이아웃을 유지하며 표시 텍스트 추출"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.allowed-value.c3RyaW5nOmRlc2NyaWJl.display_name": {
-          "source": "Describe Image",
+          "source": "Describe image",
           "message": "이미지 설명"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.allowed-value.c3RyaW5nOmRlc2NyaWJl.desc": {
@@ -4712,7 +4712,7 @@
           "message": "이미지 콘텐츠에 대한 상세한 설명 생성"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.allowed-value.c3RyaW5nOmV4dHJhY3RfdGFibGU.display_name": {
-          "source": "Extract Tables",
+          "source": "Extract tables",
           "message": "표 추출"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.allowed-value.c3RyaW5nOmV4dHJhY3RfdGFibGU.desc": {
@@ -4720,7 +4720,7 @@
           "message": "표를 마크다운 형식으로 추출"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.allowed-value.c3RyaW5nOmV4dHJhY3RfdGV4dA.display_name": {
-          "source": "Extract Text",
+          "source": "Extract text",
           "message": "텍스트 추출"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.allowed-value.c3RyaW5nOmV4dHJhY3RfdGV4dA.desc": {
@@ -4728,7 +4728,7 @@
           "message": "레이아웃을 유지하며 표시되는 모든 텍스트 추출"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.dmlzaW9uX21vZGU.display_name": {
-          "source": "Vision Mode",
+          "source": "Vision mode",
           "message": "비전 모드"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.dmlzaW9uX21vZGU.short_desc": {
@@ -4768,7 +4768,7 @@
           "message": "비전 LLM 서비스의 기본 URL(예: `https://api.openai.com` 또는 `https://api.anthropic.com`)."
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.dmlzaW9uX21vZGVs.display_name": {
-          "source": "Vision Model",
+          "source": "Vision model",
           "message": "비전 모델"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.dmlzaW9uX21vZGVs.short_desc": {
@@ -4780,7 +4780,7 @@
           "message": "모델 이름(예: `gpt-4o`, `claude-sonnet-4-20250514`)."
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.bWltZV90eXBlX2ZpZWxk.display_name": {
-          "source": "MIME Type Field",
+          "source": "MIME type field",
           "message": "MIME 유형 필드"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.bWltZV90eXBlX2ZpZWxk.short_desc": {
@@ -4792,7 +4792,7 @@
           "message": "이미지의 MIME 유형이 포함된 필드 이름입니다(예: `image/png`, `image/jpeg`). 제공되지 않으면 기본값은 `image/png`입니다."
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.dmlzaW9uX2FwaV9rZXk.display_name": {
-          "source": "Vision API Key",
+          "source": "Vision API key",
           "message": "Vision API 키"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.dmlzaW9uX2FwaV9rZXk.short_desc": {

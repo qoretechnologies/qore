@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - all checks run in child processes selecting their execution modes or compiled with qcc
-# test-platform: macos - AOT code generation and native executable linking with qcc
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -22,7 +21,6 @@ class AOTLValuePathCountLimitTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QORE_QCC_EXECUTABLE ?? (libqore_dir + "/qcc");
         TmpDir tmp("aot-lv-path-count-");
 
         # the scripts: name -> (whether its function has more lvalue path instructions than a u8 can count,
@@ -105,6 +103,7 @@ class AOTLValuePathCountLimitTest inherits QUnit::Test {
     testAot(string name, string opt) {
         hash<auto> script = scripts{name};
         string executable = tmp.path + "/" + name + opt;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<ExecModeHarness::ModeRunResult> compiled = ExecModeHarness::run_command(environment()
             + shellQuote(qcc_bin) + " " + opt + " -o " + shellQuote(executable) + " " + shellQuote(script.path));
         # qcc compiles the function whatever the number of its lvalue path instructions

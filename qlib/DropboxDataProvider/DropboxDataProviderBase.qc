@@ -34,7 +34,7 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
         #! Constructor options
         const ConstructorOptions = {
             "oauth2_client_id": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client ID",
+                "display_name": "OAuth2 client ID",
                 "short_desc": "The OAuth2 client ID for the Dropbox API",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The OAuth2 client ID (\"app key\") of the Dropbox app used to reach Dropbox",
@@ -47,7 +47,7 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
                 "sensitive": True,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("DropboxRestClient::DropboxRestClientIo"), NOTHING, {
@@ -56,7 +56,7 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
                 "desc": "The REST client object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options used when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,

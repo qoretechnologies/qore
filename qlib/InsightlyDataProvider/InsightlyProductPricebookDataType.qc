@@ -38,7 +38,7 @@ public class InsightlyProductPricebookDataType inherits HashDataType {
             },
             "CURRENCY_CODE": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "The currency code",
                 "desc": "The ISO 4217 currency code (e.g., `USD`, `EUR`, `GBP`)",
                 "example_value": "USD",

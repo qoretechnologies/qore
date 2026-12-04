@@ -49,6 +49,12 @@
 */
 DLLLOCAL const name_vec_t* qore_intern_call_arg_names(name_vec_t&& names);
 
+//! releases the argument list of a call whose node could not be made (std::bad_alloc; qore#8071)
+/** the list can hold the last reference of an object, whose destructor can raise an exception, which is dropped as
+    the destructor of the call node drops it
+*/
+DLLLOCAL void qore_release_call_args(QoreListNode* args);
+
 //! the arguments of a call initialized by FunctionCallBase::parseInitCallArgs() for
 //! FunctionCallBase::parseFindCallVariant(), which can be called later: a call whose method is bound once the abstract
 //! methods of the classes are resolved (qore#7411)
@@ -143,6 +149,19 @@ protected:
     //! the names of the arguments of such a call until the call is made resolved at run time
     name_vec_t virtual_named_names;
 
+    //! copies the explicit type arguments as parsed (\a src is not empty) into the empty explicit_parse_type_args
+    /** a failed allocation (std::bad_alloc) deletes the copies made and leaves explicit_parse_type_args empty
+        (qore#8071)
+    */
+    DLLLOCAL void copyExplicitParseTypeArgs(const ptype_vec_t& src);
+
+#ifdef DEBUG
+    //! the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -4); debug builds only) in a
+    //! copy of the call: fails the copy with std::bad_alloc as a failed allocation of the storage of a member that the
+    //! copy copied would (qore#8071)
+    DLLLOCAL void dbgFailCopy() const;
+#endif
+
     //! makes a named call of a method for which a child class can have another variant resolved at run time by
     //! parameter name after the checks of its variant (qore#5990); returns 1 if it did
     DLLLOCAL int parseCommitVirtualNamedCall();
@@ -152,9 +171,9 @@ public:
             args(args) {
     }
 
+    //! a copy of the call; the copy takes its references to the argument lists after every allocation of the copy,
+    //! so that a failed allocation (std::bad_alloc) leaves no reference behind (qore#8071)
     DLLLOCAL FunctionCallBase(const FunctionCallBase& old) :
-        parse_args(old.parse_args ? old.parse_args->listRefSelf() : nullptr),
-        args(old.args ? old.args->listRefSelf() : nullptr),
         variant(old.variant),
         receiver_type_info(old.receiver_type_info),
         type_param_instantiation(old.type_param_instantiation),
@@ -163,13 +182,26 @@ public:
         explicit_runtime_type_param_instantiation(old.explicit_runtime_type_param_instantiation),
         runtime_arg_names(old.runtime_arg_names),
         has_explicit_type_args(old.has_explicit_type_args) {
-        explicit_parse_type_args.reserve(old.explicit_parse_type_args.size());
-        for (const QoreParseTypeInfo* pti : old.explicit_parse_type_args) {
-            explicit_parse_type_args.push_back(pti ? pti->copy() : nullptr);
+#ifdef DEBUG
+        dbgFailCopy();
+#endif
+        if (!old.explicit_parse_type_args.empty()) {
+            copyExplicitParseTypeArgs(old.explicit_parse_type_args);
+        }
+        // cannot fail
+        if (old.parse_args) {
+            parse_args = old.parse_args->listRefSelf();
+        }
+        if (old.args) {
+            args = old.args->listRefSelf();
         }
     }
 
-    DLLLOCAL FunctionCallBase(const FunctionCallBase& old, QoreListNode* n_args) : args(n_args),
+    //! a copy of the call with the arguments \a n_args, which the copy takes over, also when the copy fails
+    /** a failed allocation of the copy (std::bad_alloc) releases \a n_args before the exception leaves the
+        constructor: the object is not constructed then, so its destructor does not run (qore#8071)
+    */
+    DLLLOCAL FunctionCallBase(const FunctionCallBase& old, QoreListNode* n_args) try : args(n_args),
             variant(old.variant), receiver_type_info(old.receiver_type_info),
             type_param_instantiation(old.type_param_instantiation),
             explicit_type_args(old.explicit_type_args),
@@ -177,10 +209,16 @@ public:
             explicit_runtime_type_param_instantiation(old.explicit_runtime_type_param_instantiation),
             runtime_arg_names(old.runtime_arg_names),
             has_explicit_type_args(old.has_explicit_type_args) {
-        explicit_parse_type_args.reserve(old.explicit_parse_type_args.size());
-        for (const QoreParseTypeInfo* pti : old.explicit_parse_type_args) {
-            explicit_parse_type_args.push_back(pti ? pti->copy() : nullptr);
+#ifdef DEBUG
+        dbgFailCopy();
+#endif
+        if (!old.explicit_parse_type_args.empty()) {
+            copyExplicitParseTypeArgs(old.explicit_parse_type_args);
         }
+    } catch (...) {
+        // the members are destroyed here; the argument list is released through the parameter
+        qore_release_call_args(n_args);
+        throw;
     }
 
     DLLLOCAL ~FunctionCallBase() {
@@ -252,12 +290,12 @@ public:
     DLLLOCAL int parseFindCallVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
             QoreFunction* func, qore_ns_private* ns, QoreParseCallArgs& call_args,
             bool infer_class_receiver_from_args = false, const char* receiver_inference_call_desc = nullptr,
-            bool dispatch_on_receiver = false);
+            bool dispatch_on_receiver = false, int64* out_call_flags = nullptr);
 
     // ns can be nullptr if the function is a method
     DLLLOCAL int parseArgsVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context, QoreFunction* func,
             qore_ns_private* ns, bool infer_class_receiver_from_args = false,
-            const char* receiver_inference_call_desc = nullptr);
+            const char* receiver_inference_call_desc = nullptr, int64* out_call_flags = nullptr);
 
     DLLLOCAL const AbstractQoreFunctionVariant* getVariant() const {
         return variant;
@@ -427,27 +465,20 @@ public:
     // ns can be nullptr if the function is a method
     DLLLOCAL int parseArgs(QoreParseContext& parse_context, QoreFunction* func, qore_ns_private* ns,
             bool infer_class_receiver_from_args = false, const char* receiver_inference_call_desc = nullptr) {
+        int64 call_flags = QCF_NO_FLAGS;
         int err = parseArgsVariant(loc, parse_context, func, ns, infer_class_receiver_from_args,
-            receiver_inference_call_desc);
-        parseDoCallFlags(func);
+            receiver_inference_call_desc, &call_flags);
+        doFlags(call_flags);
         return err;
     }
 
     //! finds the variant of a call whose arguments parseInitCallArgs() initialized, as parseArgs() does (qore#7411)
     DLLLOCAL int parseArgsFindVariant(QoreParseContext& parse_context, QoreFunction* func, qore_ns_private* ns,
             QoreParseCallArgs& call_args) {
-        int err = parseFindCallVariant(loc, parse_context, func, ns, call_args);
-        parseDoCallFlags(func);
+        int64 call_flags = QCF_NO_FLAGS;
+        int err = parseFindCallVariant(loc, parse_context, func, ns, call_args, false, nullptr, false, &call_flags);
+        doFlags(call_flags);
         return err;
-    }
-
-    //! clears the "effect" flag if possible, only if QCF_CONSTANT is set on the variant or function
-    DLLLOCAL void parseDoCallFlags(QoreFunction* func) {
-        if (variant) {
-            doFlags(variant->getFlags());
-        } else if (func) {
-            doFlags(func->parseGetUniqueFlags());
-        }
     }
 
    DLLLOCAL virtual const char* getName() const = 0;
@@ -562,10 +593,13 @@ public:
 
     //! returns a copy of the call with the given temporary arguments, of the class of this call and with its semantic
     //! policy (see qore_make_function_call())
+    /** takes \a n_args over, also when the copy cannot be made (std::bad_alloc): it is released then (qore#8071)
+    */
     DLLLOCAL virtual FunctionCallNode* copyWithArgs(QoreListNode* n_args) const;
 
     //! returns the call as a named call whose variant is resolved at run time by parameter name
-    /** @param call a call whose runtime argument names are set; it is consumed (dereferenced)
+    /** @param call a call whose runtime argument names are set; it is consumed (dereferenced), except when the new
+        call cannot be allocated (std::bad_alloc): it is then left unchanged, still owned by the caller (qore#8071)
 
         @return a RuntimeNamedFunctionCallNode with the arguments, names and state of the call
     */
@@ -715,9 +749,7 @@ public:
         tmp_args = tmp;
     }
 
-    DLLLOCAL virtual FunctionCallNode* copyWithArgs(QoreListNode* n_args) const {
-        return new RuntimeNamedFunctionCallNode(*this, n_args);
-    }
+    DLLLOCAL virtual FunctionCallNode* copyWithArgs(QoreListNode* n_args) const;
 
 protected:
     using FunctionCallNode::evalImpl;
@@ -846,6 +878,15 @@ protected:
     DLLLOCAL QoreValue execReusableTmpArgs(LexicalSemanticPolicy policy, const QoreMethod& target,
             RuntimeConfig& rc, QoreObject* o, const qore_class_private* ctx,
             const AbstractQoreFunctionVariant* call_variant, ExceptionSink* xsink) const;
+
+    //! the dynamic dispatch of execByNameImpl() with pre-evaluated arguments for a lookup that may hand a Program
+    //! entry over to the call (qore_class_private::mayNeedCrossProgramDispatchEntry(), qore#8207)
+    /** Out of line, so that the dispatch entry, which lives until the call returns, does not enlarge the frame of
+        exec(), which is on the per-call path of interpreted code (tools/stack-usage-budgets.txt)
+    */
+    template <bool Lexical>
+    DLLLOCAL QoreValue execByNameTmpArgsDispatchEntry(LexicalSemanticPolicy policy, QoreObject* o, const char* c_str,
+            const qore_class_private* ctx, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
 public:
     DLLLOCAL AbstractMethodCallNode(const QoreProgramLocation* loc, qore_type_t t, QoreParseListNode* n_args,

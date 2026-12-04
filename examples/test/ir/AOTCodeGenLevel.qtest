@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, its executables and qore --exec-mode=ast in child processes
+# test-platform: macos - the AOT code generation levels of qcc's native object emission and linking of its executables
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTCodeGenLevelTest
+
+#! qcc generates the code of -O0 without optimization and that of every other level at the default level
+/** The code generation level is the one the target machine is created with, in the single-object emission and in
+    the split (parallel) one; QORE_DEBUG_OPT reports it with the enumerator value of llvm::CodeGenOptLevel (0: None,
+    2: Default).  The objects of -O1, -O2 and -O3 keep the code they had: see getCodeGenOptLevel() in QoreAOT.cpp.
+*/
+class AOTCodeGenLevelTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+
+        #! the fixture: loops, floats, strings, exceptions with their locations and a callback
+        const Fixture = "%modern
+float sub accumulate(list<float> values) {
+    float sum = 0.0;
+    foreach float value in (values) {
+        sum += value * 1.5;
+    }
+    return sum;
+}
+int sub divide(int value) {
+    return 1000 / value;
+}
+int sub invoke(code<int(int)> fn, int value) {
+    return fn(value);
+}
+string sub describe(int n) {
+    string rv;
+    for (int i = 0; i < n; ++i) {
+        rv += sprintf(\"%d,\", i * i);
+    }
+    return rv;
+}
+printf(\"%y\\n\", accumulate((1.0, 2.5, -4.25)));
+printf(\"%s\\n\", describe(6));
+try {
+    invoke(\\divide(), 0);
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"%s:%d\\n\", ex.err, ex.line);
+}
+printf(\"%d\\n\", invoke(\\divide(), 8));
+";
+    }
+
+    constructor() : QUnit::Test("AOT code generation level", "1.0", \ARGV) {
+        addTestCase("single-object code generation level of each -O level", \checkSingle());
+        addTestCase("split code generation level of each -O level", \checkSplit());
+        addTestCase("an unknown optimization level is rejected", \checkUnknownLevel());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command and returns its output on stdout followed by that on stderr, apart from the warnings of the
+    #! module loader and the native compilation trace (ExecModeHarness::run_command()), with its exit status
+    private string run(string cmd, *reference<int> status) {
+        # macOS system shells strip inherited DYLD_* variables: give the library directory explicitly
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("LD_LIBRARY_PATH=" + quote(libdir)
+            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " " + cmd, NOTHING, "QORE_JIT_TIMING=1");
+        status = r.rc;
+        return r.out;
+    }
+
+    private string write(TmpDir dir) {
+        string source = dir.path + "/fixture.qr";
+        File file();
+        file.open2(source, O_WRONLY | O_CREAT | O_TRUNC);
+        file.write(Fixture);
+        file.close();
+        return source;
+    }
+
+    #! returns the code generation level that qcc reports for the -O level
+    private static int expectedLevel(int opt) {
+        return opt ? 2 : 0;
+    }
+
+    #! compiles the fixture at each level, checks the reported level and the result of the executable
+    private check(string env, string args, string pattern) {
+        TmpDir dir("qore-aot-codegen-level-");
+        string source = write(dir);
+        int status;
+        string expected = run(quote(qore) + " --exec-mode=ast " + quote(source), \status);
+        assertEq(0, status, expected);
+        assertEq("-1.125\n0,1,4,9,16,25,\nDIVISION-BY-ZERO:10\n125\n", expected, "AST reference result");
+        for (int opt = 0; opt <= 3; ++opt) {
+            string exe = dir.path + "/fixture-O" + opt;
+            string qcc = TestInterpreter::require_qcc_compiler();
+            string out = run(env + " QORE_DEBUG_OPT=1 " + quote(qcc) + " " + args + " -O" + opt + " -o " + quote(exe)
+                + " " + quote(source), \status);
+            assertEq(0, status, out);
+            *list<*string> levels = regex_extract(out, pattern, RE_Global);
+            assertTrue(!!levels, sprintf("-O%d reports its code generation level: %s", opt, out));
+            foreach *string level in (levels) {
+                assertEq(expectedLevel(opt), int(level), sprintf("-O%d code generation level", opt));
+            }
+            assertEq(expected, run(quote(exe), \status), sprintf("-O%d executable result", opt));
+            assertEq(0, status, sprintf("-O%d executable status", opt));
+        }
+    }
+
+    checkSingle() {
+        check("", "", "AOT: Starting object file emission \\(code generation level ([0-9]+)\\)");
+    }
+
+    checkSplit() {
+        # MAKEFLAGS is cleared so that no make jobserver limits the parts; a threshold of 1 splits any module
+        check("MAKEFLAGS= QCC_SPLIT_THRESHOLD=1", "--jobs 2",
+            "AOT: parallel codegen [0-9]+ parts, threads=[0-9]+ \\(jobs=[0-9]+, jobserver=[a-z]+, "
+            "code generation level ([0-9]+)\\)");
+    }
+
+    checkUnknownLevel() {
+        TmpDir dir("qore-aot-codegen-level-");
+        string source = write(dir);
+        int status;
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string out = run(quote(qcc) + " -O9 -o " + quote(dir.path + "/fixture") + " " + quote(source), \status);
+        assertNeq(0, status, "an unknown optimization level is an error: " + out);
+        assertFalse(is_file(dir.path + "/fixture"), "no executable for an unknown optimization level");
+    }
+}

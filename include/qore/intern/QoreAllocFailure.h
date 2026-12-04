@@ -69,6 +69,14 @@ DLLLOCAL void qore_dbg_fail_lvalue_temp_save(int64 n);
 //! true if the debug hook armed with qore_dbg_fail_lvalue_temp_save() makes this save fail
 DLLLOCAL bool qore_dbg_lvalue_temp_save_fails();
 
+//! Makes the \a n th allocation of the setup of a call that follows in the current thread fail with std::bad_alloc
+//! (debug builds only; qore#8071): of the storage of a member of a copy of a call node (FunctionCallBase) or of the
+//! argument list of a call of the comparison of a sort or min()/max() of a list (do_args()); 0 disarms it
+DLLLOCAL void qore_dbg_fail_call_setup(int64 n);
+
+//! true if the debug hook armed with qore_dbg_fail_call_setup() makes this allocation of the setup of a call fail
+DLLLOCAL bool qore_dbg_call_setup_fails();
+
 //! Makes the \a n th allocation of a block of a thread's local or closure variable stack that follows in the current
 //! thread fail with std::bad_alloc (debug builds only; qore#8106); 0 disarms it; see qore_dbg_stack_block_fails()
 DLLLOCAL void qore_dbg_fail_stack_block(int64 n);
@@ -82,6 +90,44 @@ DLLLOCAL void qore_dbg_fail_stack_block(int64 n);
 */
 DLLLOCAL void qore_dbg_take_stack_block_failures(int64& all, int64& local_frame_boundary,
         int64& closure_frame_boundary);
+
+//! Makes the \a n th AOT PARSE_REF normalization or ParseReferenceNode allocation that follows in the current
+//! thread fail with std::bad_alloc (debug builds only; qore#8291); 0 disarms it
+DLLLOCAL void qore_dbg_fail_aot_parse_ref_alloc(int64 n);
+
+//! true if the debug hook armed with qore_dbg_fail_aot_parse_ref_alloc() makes this allocation fail
+DLLLOCAL bool qore_dbg_aot_parse_ref_alloc_fails();
+
+//! Makes the \a n th allocation of the state of a copy of a RuntimeConfig (its copy constructor and copy assignment)
+//! that follows in the current thread fail with std::bad_alloc (debug builds only; PR #5578); 0 disarms it
+DLLLOCAL void qore_dbg_fail_runtime_config_copy(int64 n);
+
+//! true if the debug hook armed with qore_dbg_fail_runtime_config_copy() makes this allocation fail
+DLLLOCAL bool qore_dbg_runtime_config_copy_fails();
+
+//! Makes the \a n th allocation of the construction of an exception (QoreException: its call stack, a copy of its
+//! location) that follows in the current thread fail with std::bad_alloc (debug builds only; qore#8452); 0 disarms it
+DLLLOCAL void qore_dbg_fail_exception_construction(int64 n);
+
+//! true if the debug hook armed with qore_dbg_fail_exception_construction() makes this allocation fail
+DLLLOCAL bool qore_dbg_exception_construction_fails();
+
+//! Makes the \a n th allocation of a string's or a list's storage that follows in the current thread while an
+//! exception is constructed (see QoreDbgExceptionConstructionScope) fail with std::bad_alloc (debug builds only;
+//! qore#8452): the allocations of the code around the construction (the evaluation of the values of a throw, the
+//! hash of a catch block) do not count; 0 disarms it; qore_dbg_fail_allocation() arms the hook for all allocations
+DLLLOCAL void qore_dbg_fail_allocation_in_exception_construction(int64 n);
+
+//! Marks the construction of an exception in the current thread for
+//! qore_dbg_fail_allocation_in_exception_construction() while it exists (debug builds only; qore#8452)
+class QoreDbgExceptionConstructionScope {
+public:
+    DLLLOCAL QoreDbgExceptionConstructionScope();
+    DLLLOCAL ~QoreDbgExceptionConstructionScope();
+
+    QoreDbgExceptionConstructionScope(const QoreDbgExceptionConstructionScope&) = delete;
+    QoreDbgExceptionConstructionScope& operator=(const QoreDbgExceptionConstructionScope&) = delete;
+};
 #endif
 
 //! Throws std::bad_alloc; out of line, so that the allocation functions below add only a test to the code that calls

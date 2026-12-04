@@ -32,8 +32,8 @@
 #include "qore/intern/QC_SSLCertificate.h"
 #include "qore/intern/QoreSSLIntern.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 
-#include <openssl/err.h>
 #include <memory>
 
 QoreSSLCertificate::~QoreSSLCertificate() {
@@ -45,12 +45,13 @@ QoreSSLCertificate::QoreSSLCertificate(X509* c) : priv(new qore_sslcert_private(
 
 QoreSSLCertificate::QoreSSLCertificate(const BinaryNode* bin, ExceptionSink* xsink)
         : priv(new qore_sslcert_private(0)) {
-    OPENSSL_CONST unsigned char* p = (OPENSSL_CONST unsigned char*)bin->getPtr();
+    QoreOpenSSLErrorClearer err_clearer;
+    const unsigned char* p = (const unsigned char*)bin->getPtr();
     priv->cert = d2i_X509(0, &p, (int)bin->size());
     if (!priv->cert) {
-        long e = ERR_get_error();
-        char buf[121];
-        ERR_error_string(e, buf);
+        unsigned long e = ERR_get_error();
+        char buf[256];
+        ERR_error_string_n(e, buf, sizeof(buf));
         xsink->raiseException("SSLCERTIFICATE-CONSTRUCTOR-ERROR", "%s", buf);
     }
 }
@@ -63,6 +64,7 @@ QoreSSLCertificate::QoreSSLCertificate(const char* fn, ExceptionSink* xsink) : p
         return;
     }
 
+    QoreOpenSSLErrorScope err_scope;
     PEM_read_X509(fp, &priv->cert, 0, 0);
     fclose(fp);
     if (!priv->cert) {
@@ -76,6 +78,7 @@ QoreSSLCertificate::QoreSSLCertificate(const QoreString* str, ExceptionSink* xsi
         return;
     }
 
+    QoreOpenSSLErrorScope err_scope;
     QoreMemBIO mbio(str);
     PEM_read_bio_X509(mbio.getBIO(), &priv->cert, 0, 0);
     if (!priv->cert) {
@@ -107,6 +110,7 @@ X509* QoreSSLCertificate::getData() const {
 }
 
 QoreStringNode* QoreSSLCertificate::getPEM(ExceptionSink* xsink) const {
+    QoreOpenSSLErrorScope err_scope;
     QoreMemBIO b;
 
     if (!b.writePEMX509(priv->cert)) {
@@ -118,6 +122,7 @@ QoreStringNode* QoreSSLCertificate::getPEM(ExceptionSink* xsink) const {
 }
 
 BinaryNode* QoreSSLCertificate::getDER(ExceptionSink* xsink) const {
+    QoreOpenSSLErrorScope err_scope;
     QoreMemBIO bio;
     if (i2d_X509_bio(*bio, priv->cert) <= 0) {
         xsink->raiseException("X509-ERROR", "could not create DER binary from X.509 certificate data");
@@ -140,6 +145,7 @@ int64 QoreSSLCertificate::getSerialNumber() const {
 }
 
 QoreStringNode* QoreSSLCertificate::getSerialNumberHex(ExceptionSink* xsink) const {
+    QoreOpenSSLErrorScope err_scope;
     std::unique_ptr<BIGNUM, decltype(&BN_free)> serial(
         ASN1_INTEGER_to_BN(X509_get_serialNumber(priv->cert), nullptr), BN_free);
     if (!serial) {
@@ -181,6 +187,7 @@ QoreStringNode* QoreSSLCertificate::getPublicKeyAlgorithm() const {
 
 // returns the public key for the certificate in DER format
 BinaryNode* QoreSSLCertificate::getPublicKey() const {
+    QoreOpenSSLErrorScope err_scope;
     EVP_PKEY* key = priv->getPublicKey();
     if (!key)
         return nullptr;

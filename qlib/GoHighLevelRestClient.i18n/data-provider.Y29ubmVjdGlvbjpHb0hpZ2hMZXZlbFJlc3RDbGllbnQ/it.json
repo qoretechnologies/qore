@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di GoHighLevel per CRM, contatti, opportunità, calendari, conversazioni e automazione del marketing"
         },
         "connection.R29IaWdoTGV2ZWxSZXN0Q2xpZW50.scheme.R29IaWdoTGV2ZWxSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "GoHighLevel REST Connection",
+          "source": "GoHighLevel REST connection",
           "message": "Connessione REST GoHighLevel"
         },
         "connection.R29IaWdoTGV2ZWxSZXN0Q2xpZW50.scheme.R29IaWdoTGV2ZWxSZXN0Q29ubmVjdGlvbg.option.bG9jYXRpb25faWQ.desc": {

@@ -1,0 +1,31 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A worker of datasource-raw-provider.qtest (qore#8361): as raw-provider-worker.qr, but sandboxed code loads the
+# DatasourceProvider module first: module initialization runs behind the module initialization barrier, which no
+# sandbox governs, so the module's proof is the library's own whichever code loads it, and the results are the same
+
+%no-child-restrictions
+%new-style
+%require-types
+%strict-args
+%enable-all-warnings
+
+%requires dbitargetprobe
+
+%include raw-provider-probes.ql
+
+# the first load of the DatasourceProvider module, by code that a restricting sandbox governs
+{
+    Program first(PO_NEW_STYLE | PO_REQUIRE_TYPES, True);
+    first.setSandboxManager(get_sandbox());
+    first.parse("sub load() { load_module(\"DatasourceProvider\"); }", "sandbox-first");
+    first.callFunction("load");
+}
+if (!get_module_hash().DatasourceProvider) {
+    throw "TEST-ERROR", "the DatasourceProvider module was not loaded by the sandboxed code";
+}
+
+run_probes();

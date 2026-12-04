@@ -39,19 +39,23 @@ static const char* invalid_date_format = "invalid date format";
 static const char* truncated_date = "invalid date format; input truncated";
 static const char* invalid_chars_after_time = "invalid characters after time value";
 
-static DateTimeNode* dt_err(ExceptionSink* xsink, const char* val, const char* msg) {
-    xsink->raiseException(QY_PARSE_ERR, "cannot parse timestamp value '%s': %s", val, msg);
+static DateTimeNode* dt_err(ExceptionSink* xsink, const char* val, size_t len, const char* msg) {
+    QoreString quoted(QCS_UTF8);
+    DateTime::formatErrorInput(quoted, val, len);
+    xsink->raiseException(QY_PARSE_ERR, "cannot parse timestamp value %s: %s", quoted.c_str(), msg);
     return nullptr;
 }
 
 static unsigned is_prec(const char* str, size_t len, ExceptionSink* xsink) {
     unsigned iteration = 0;
-    if (*str != '{')
+    if (len < 3 || str[0] != '{') {
         return 0;
+    }
 
     const char* p = str + 1;
+    const char* end = str + len;
     unsigned prec = 0;
-    while (isdigit(static_cast<unsigned char>(*p))) {
+    while (p < end && isdigit(static_cast<unsigned char>(*p))) {
         if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML scalar parsing")) {
             return 0;
         }
@@ -61,7 +65,7 @@ static unsigned is_prec(const char* str, size_t len, ExceptionSink* xsink) {
         }
         prec = prec * 10 + digit;
     }
-    if (p == (str + 1) || *p != '}' || static_cast<size_t>(p - str + 1) != len) {
+    if (p == (str + 1) || p == end || *p != '}' || (p + 1) != end) {
         return 0;
     }
     return prec;
@@ -157,7 +161,9 @@ double yaml_parse_float(const char* val, size_t len, ExceptionSink* xsink) {
     bool integer;
     if (yaml_scan_numeric(val, len, integer, xsink) != val + len) {
         if (*xsink) return 0.0;
-        xsink->raiseException(QY_PARSE_ERR, "cannot parse floating-point value '%s'", val);
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "cannot parse floating-point value %s", quoted.c_str());
         return 0.0;
     }
     // Use locale-independent parsing
@@ -166,31 +172,65 @@ double yaml_parse_float(const char* val, size_t len, ExceptionSink* xsink) {
 
 QoreNumberNode* yaml_parse_number(const char* val, size_t len, ExceptionSink* xsink) {
     assert(val);
+    auto invalid = [&]() -> QoreNumberNode* {
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "cannot parse number value %s", quoted.c_str());
+        return nullptr;
+    };
+    if (!len || memchr(val, '\0', len)) {
+        return invalid();
+    }
+    const char* end = val + len;
     bool sign = (*val == '-' || *val == '+');
 
     // check for @inf@ and @nan@
-    if (!strncasecmp(val + sign, "@nan@", 5) || !strncasecmp(val + sign, "@inf@", 5)) {
-        if (val[5 + sign] == 'n') {
-            if (len == static_cast<size_t>(6 + sign))
+    if (len >= static_cast<size_t>(5 + sign)
+            && (!strncasecmp(val + sign, "@nan@", 5) || !strncasecmp(val + sign, "@inf@", 5))) {
+        const char* p = val + sign + 5;
+        if (p == end) {
+            return new QoreNumberNode(val);
+        }
+        if (*p == 'n') {
+            ++p;
+            if (p == end) {
                 return new QoreNumberNode(val);
-            else {
-                unsigned prec = is_prec(val + sign + 6, len - sign - 6, xsink);
-                if (prec)
-                    return new QoreNumberNode(val, prec);
+            }
+            unsigned prec = is_prec(p, end - p, xsink);
+            if (*xsink) {
+                return nullptr;
+            }
+            if (prec) {
+                return new QoreNumberNode(val, prec);
             }
         }
+        return invalid();
+    }
+
+    bool integer;
+    const char* p = yaml_scan_numeric(val, len, integer, xsink);
+    if (*xsink) {
         return nullptr;
     }
-
-    const char* p = strchr(val, '{');
-    if (p) {
-        unsigned prec = is_prec(p, len - (p - val), xsink);
-        if (*xsink) return nullptr;
-        if (prec)
-            return new QoreNumberNode(val, prec);
+    if (!p) {
+        return invalid();
     }
-
-    return new QoreNumberNode(val);
+    if (p < end && *p == 'n') {
+        ++p;
+    }
+    if (p == end) {
+        return new QoreNumberNode(val);
+    }
+    if (*p == '{') {
+        unsigned prec = is_prec(p, end - p, xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        if (prec) {
+            return new QoreNumberNode(val, prec);
+        }
+    }
+    return invalid();
 }
 
 QoreValue yaml_try_parse_number(const char* val, size_t len, ExceptionSink* xsink, bool no_simple_numeric) {
@@ -295,35 +335,35 @@ bool yaml_check_absolute_date(size_t len, const char* val, bool quoted) {
     }
 }
 
-bool yaml_check_duration(const char* val, ExceptionSink* xsink) {
+bool yaml_check_duration(const char* val, size_t len, ExceptionSink* xsink) {
     // the duration itself is read by Qore's date() parser, which follows ISO 8601 (see yaml_resolve_duration());
     // here a plain scalar is only checked for the text that a duration in ISO 8601 notation can contain: the "P",
     // the upper-case designators of ISO 8601, the Qore microsecond designator "u", digits, signs, decimal signs and
     // the separators of the alternative format; lower-case designators and white space, which date() also accepts in
     // strings, leave a plain scalar a string
-    if (*val != 'P') {
+    if (!len || val[0] != 'P') {
         return false;
     }
     unsigned iteration = 0;
-    for (const char* p = val + 1; *p; ++p) {
+    for (size_t i = 1; i < len; ++i) {
         if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML scalar parsing")) {
             return false;
         }
-        if (!strchr("0123456789YMWDTHSu-.,:", *p)) {
+        if (val[i] == '\0' || !strchr("0123456789YMWDTHSu-.,:", val[i])) {
             return false;
         }
     }
     return true;
 }
 
-DateTimeNode* yaml_resolve_duration(const char* val, ExceptionSink* xsink) {
-    if (!yaml_check_duration(val, xsink)) {
+DateTimeNode* yaml_resolve_duration(const char* val, size_t len, ExceptionSink* xsink) {
+    if (!yaml_check_duration(val, len, xsink)) {
         return nullptr;
     }
     // a scalar that ISO 8601 does not read as a duration (ex: "PT", the country code of Portugal, or "P1D1D", with a
     // repeated component) is a string
     ExceptionSink dsink;
-    DateTimeNode* rv = yaml_parse_duration(val, &dsink);
+    DateTimeNode* rv = yaml_parse_duration(val, len, &dsink);
     if (dsink) {
         dsink.clear();
         return nullptr;
@@ -338,31 +378,46 @@ static DateTimeNode* yaml_return_date(DateTimeNode* d) {
 }
 
 DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSink* xsink) {
-    if (len < 8)
-        return dt_err(xsink, val, invalid_date_format);
+    if (len < 8) {
+        return dt_err(xsink, val, len, invalid_date_format);
+    }
 
-    int year = atol(val);
+    const char* end = val + len;
+    int year = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (!isdigit(static_cast<unsigned char>(val[i]))) {
+            return dt_err(xsink, val, len, invalid_date_format);
+        }
+        year = year * 10 + (val[i] - '0');
+    }
     const char* p = val + 4;
 
-    if (*p != '-')
-        return dt_err(xsink, val, invalid_date_format);
+    if (p == end || *p != '-') {
+        return dt_err(xsink, val, len, invalid_date_format);
+    }
 
     ++p;
+    if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+        return dt_err(xsink, val, len, invalid_date_format);
+    }
     int month = *p - '0';
     ++p;
-    if (isdigit(static_cast<unsigned char>(*p))) {
+    if (p < end && isdigit(static_cast<unsigned char>(*p))) {
         month = month * 10 + (*p - '0');
         ++p;
     }
 
-    if (*p != '-')
-        return dt_err(xsink, val, invalid_date_format);
+    if (p == end || *p != '-') {
+        return dt_err(xsink, val, len, invalid_date_format);
+    }
 
     ++p;
-
+    if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+        return dt_err(xsink, val, len, invalid_date_format);
+    }
     int day = *p - '0';
     ++p;
-    if (isdigit(static_cast<unsigned char>(*p))) {
+    if (p < end && isdigit(static_cast<unsigned char>(*p))) {
         day = day * 10 + (*p - '0');
         ++p;
     }
@@ -372,68 +427,79 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
     // http://yaml.org/type/timestamp.html
 
     // if there is no time portion, return date in UTC
-    if (!*p)
+    if (p == end) {
         return yaml_return_date(DateTimeNode::makeAbsolute(0, year, month, day));
+    }
 
-    if (*p != ' ' && *p != 't' && *p != 'T')
-        return dt_err(xsink, val, "invalid date/time separator character");
+    if (*p != ' ' && *p != 't' && *p != 'T') {
+        return dt_err(xsink, val, len, "invalid date/time separator character");
+    }
 
     ++p;
-    if (!isdigit(static_cast<unsigned char>(*p)))
-        return dt_err(xsink, val, truncated_date);
+    if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+        return dt_err(xsink, val, len, truncated_date);
+    }
 
     int hour = *p - '0';
     ++p;
-    if (isdigit(static_cast<unsigned char>(*p))) {
+    if (p < end && isdigit(static_cast<unsigned char>(*p))) {
         hour = hour * 10 + (*p - '0');
         ++p;
     }
 
-    if (!*p)
-        return dt_err(xsink, val, truncated_date);
-    if (*p != ':')
-        return dt_err(xsink, val, "invalid hours/minutes separator character");
+    if (p == end) {
+        return dt_err(xsink, val, len, truncated_date);
+    }
+    if (*p != ':') {
+        return dt_err(xsink, val, len, "invalid hours/minutes separator character");
+    }
 
     ++p;
-    if (!isdigit(static_cast<unsigned char>(*p)))
-        return dt_err(xsink, val, truncated_date);
+    if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+        return dt_err(xsink, val, len, truncated_date);
+    }
 
     int minute = *p - '0';
     ++p;
-    if (isdigit(static_cast<unsigned char>(*p))) {
+    if (p < end && isdigit(static_cast<unsigned char>(*p))) {
         minute = minute * 10 + (*p - '0');
         ++p;
     }
 
-    if (!*p)
-        return dt_err(xsink, val, truncated_date);
-    if (*p != ':')
-        return dt_err(xsink, val, "invalid minutes/seconds separator character");
+    if (p == end) {
+        return dt_err(xsink, val, len, truncated_date);
+    }
+    if (*p != ':') {
+        return dt_err(xsink, val, len, "invalid minutes/seconds separator character");
+    }
 
     ++p;
-    if (!isdigit(static_cast<unsigned char>(*p)))
-        return dt_err(xsink, val, truncated_date);
+    if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+        return dt_err(xsink, val, len, truncated_date);
+    }
 
     int second = *p - '0';
     ++p;
-    if (isdigit(static_cast<unsigned char>(*p))) {
+    if (p < end && isdigit(static_cast<unsigned char>(*p))) {
         second = second * 10 + (*p - '0');
         ++p;
     }
 
-    if (!*p)
+    if (p == end) {
         return yaml_return_date(DateTimeNode::makeAbsolute(0, year, month, day, hour, minute, second));
+    }
 
     int us = 0;
     if (*p == '.') {
         ++p;
-        if (!isdigit(static_cast<unsigned char>(*p)))
-            return dt_err(xsink, val, truncated_date);
+        if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+            return dt_err(xsink, val, len, truncated_date);
+        }
 
         // Qore stores microseconds. Consume extra digits without accumulating them.
         unsigned iteration = 0;
         int frac_len = 0;
-        while (isdigit(static_cast<unsigned char>(*p))) {
+        while (p < end && isdigit(static_cast<unsigned char>(*p))) {
             if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML timestamp parsing")) {
                 return nullptr;
             }
@@ -449,16 +515,18 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
         }
     }
 
-    if (!*p)
+    if (p == end) {
         return yaml_return_date(DateTimeNode::makeAbsolute(0, year, month, day, hour, minute, second, us));
+    }
 
     const AbstractQoreZoneInfo* zone = 0;
 
     // read timezone
     if (*p == ' ') {
         ++p;
-        if (!*p)
-            return dt_err(xsink, val, truncated_date);
+        if (p == end) {
+            return dt_err(xsink, val, len, truncated_date);
+        }
     }
     if (*p == 'Z') {
         ++p;
@@ -466,46 +534,51 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
         int mult = *p == '-' ? -1 : 1;
 
         ++p;
-        if (!isdigit(static_cast<unsigned char>(*p)))
-            return dt_err(xsink, val, truncated_date);
+        if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+            return dt_err(xsink, val, len, truncated_date);
+        }
 
         int utc_h = *p - '0';
         ++p;
-        if (isdigit(static_cast<unsigned char>(*p))) {
+        if (p < end && isdigit(static_cast<unsigned char>(*p))) {
             utc_h = utc_h * 10 + (*p - '0');
             ++p;
         }
 
         int offset = utc_h * 3600;
 
-        if (*p) {
-            if (*p != ':')
-                return dt_err(xsink, val, "invalid time zone hours/minutes separator character");
+        if (p < end) {
+            if (*p != ':') {
+                return dt_err(xsink, val, len, "invalid time zone hours/minutes separator character");
+            }
 
             ++p;
-            if (!isdigit(static_cast<unsigned char>(*p)))
-                return dt_err(xsink, val, truncated_date);
+            if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+                return dt_err(xsink, val, len, truncated_date);
+            }
 
             int utc_m = *p - '0';
             ++p;
-            if (isdigit(static_cast<unsigned char>(*p))) {
+            if (p < end && isdigit(static_cast<unsigned char>(*p))) {
                 utc_m = utc_m * 10 + (*p - '0');
                 ++p;
             }
 
             offset += utc_m * 60;
 
-            if (*p) {
-                if (*p != ':')
-                    return dt_err(xsink, val, "invalid time zone hours/minutes separator character");
+            if (p < end) {
+                if (*p != ':') {
+                    return dt_err(xsink, val, len, "invalid time zone hours/minutes separator character");
+                }
 
                 ++p;
-                if (!isdigit(static_cast<unsigned char>(*p)))
-                    return dt_err(xsink, val, truncated_date);
+                if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+                    return dt_err(xsink, val, len, truncated_date);
+                }
 
                 int utc_s = *p - '0';
                 ++p;
-                if (isdigit(static_cast<unsigned char>(*p))) {
+                if (p < end && isdigit(static_cast<unsigned char>(*p))) {
                     utc_s = utc_s * 10 + (*p - '0');
                     ++p;
                 }
@@ -516,53 +589,145 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
 
         zone = findCreateOffsetZone(offset * mult);
     } else {
-        return dt_err(xsink, val, invalid_chars_after_time);
+        return dt_err(xsink, val, len, invalid_chars_after_time);
     }
 
-    if (*p) {
-        return dt_err(xsink, val, invalid_chars_after_time);
+    if (p != end) {
+        return dt_err(xsink, val, len, invalid_chars_after_time);
     }
 
     return yaml_return_date(DateTimeNode::makeAbsolute(zone, year, month, day, hour, minute, second, us));
 }
 
-DateTimeNode* yaml_parse_duration(const char* val, ExceptionSink* xsink) {
+DateTimeNode* yaml_parse_duration(const char* val, size_t len, ExceptionSink* xsink) {
+    if (memchr(val, '\0', len)) {
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException("INVALID-DATE", "cannot parse ISO 8601 duration string %s: embedded NUL byte",
+            quoted.c_str());
+        return nullptr;
+    }
     ReferenceHolder<DateTimeNode> rv(new DateTimeNode(val, xsink), xsink);
     return *xsink ? nullptr : rv.release();
+}
+
+static QoreValue yaml_parse_int(const char* val, size_t len, ExceptionSink* xsink) {
+    if (!len || memchr(val, '\0', len)) {
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "cannot parse integer value %s", quoted.c_str());
+        return QoreValue();
+    }
+    // YAML 1.2 hexadecimal (0x...) or octal (0o...)
+    if (len >= 3 && val[0] == '0' && (val[1] == 'x' || val[1] == 'o')) {
+        int base = val[1] == 'x' ? 16 : 8;
+        for (size_t i = 2; i < len; ++i) {
+            unsigned char c = static_cast<unsigned char>(val[i]);
+            bool ok = base == 16 ? isxdigit(c) : (c >= '0' && c <= '7');
+            if (!ok) {
+                QoreString quoted(QCS_UTF8);
+                DateTime::formatErrorInput(quoted, val, len);
+                xsink->raiseException(QY_PARSE_ERR, "cannot parse integer value %s", quoted.c_str());
+                return QoreValue();
+            }
+        }
+        errno = 0;
+        char* end = nullptr;
+        unsigned long long v = strtoull(val + 2, &end, base);
+        if (errno || end != val + len || v > static_cast<unsigned long long>(LLONG_MAX)) {
+            QoreString quoted(QCS_UTF8);
+            DateTime::formatErrorInput(quoted, val, len);
+            xsink->raiseException(QY_PARSE_ERR, "integer value %s is out of range", quoted.c_str());
+            return QoreValue();
+        }
+        return static_cast<int64>(v);
+    }
+    // Decimal: optional sign followed by one or more ASCII digits (no whitespace or trailing bytes)
+    size_t start = (val[0] == '+' || val[0] == '-') ? 1 : 0;
+    if (start == len) {
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "cannot parse integer value %s", quoted.c_str());
+        return QoreValue();
+    }
+    for (size_t i = start; i < len; ++i) {
+        if (!isdigit(static_cast<unsigned char>(val[i]))) {
+            QoreString quoted(QCS_UTF8);
+            DateTime::formatErrorInput(quoted, val, len);
+            xsink->raiseException(QY_PARSE_ERR, "cannot parse integer value %s", quoted.c_str());
+            return QoreValue();
+        }
+    }
+    errno = 0;
+    char* end = nullptr;
+    long long v = strtoll(val, &end, 10);
+    if (errno == ERANGE || end != val + len) {
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "integer value %s is out of range", quoted.c_str());
+        return QoreValue();
+    }
+    return static_cast<int64>(v);
+}
+
+static bool yaml_is_null_scalar(const char* val, size_t len) {
+    return !len
+        || (len == 1 && val[0] == '~')
+        || (len == 4 && (!memcmp(val, "null", 4) || !memcmp(val, "Null", 4) || !memcmp(val, "NULL", 4)));
 }
 
 QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag, ExceptionSink* xsink) {
     if (!strcmp(tag, YAML_TIMESTAMP_TAG))
         return yaml_parse_absolute_date(val, len, xsink);
-    if (!strcmp(tag, YAML_BINARY_TAG))
-        return parseBase64(val, len, xsink);
+    if (!strcmp(tag, YAML_BINARY_TAG)) {
+        if (len > static_cast<size_t>(INT_MAX)) {
+            xsink->raiseException(QY_PARSE_ERR, "binary scalar length %zu exceeds maximum supported size", len);
+            return QoreValue();
+        }
+        return parseBase64(val, static_cast<int>(len), xsink);
+    }
     if (!strcmp(tag, YAML_STR_TAG))
         return new QoreStringNode(val, len, QCS_UTF8);
-    if (!strcmp(tag, YAML_NULL_TAG))
-        return QoreValue();
-    if (!strcmp(tag, YAML_BOOL_TAG)) {
-        if (!strcmp(val, "true"))
-            return true;
-        if (!strcmp(val, "false"))
-            return false;
-        xsink->raiseException(QY_PARSE_ERR, "cannot parse boolean value '%s'", val);
+    if (!strcmp(tag, YAML_NULL_TAG)) {
+        if (yaml_is_null_scalar(val, len)) {
+            return QoreValue();
+        }
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "cannot parse null value %s", quoted.c_str());
         return QoreValue();
     }
-    if (!strcmp(tag, YAML_INT_TAG))
-        return q_atoll(val);
+    if (!strcmp(tag, YAML_BOOL_TAG)) {
+        if (len == 4 && (!memcmp(val, "true", 4) || !memcmp(val, "True", 4) || !memcmp(val, "TRUE", 4))) {
+            return true;
+        }
+        if (len == 5 && (!memcmp(val, "false", 5) || !memcmp(val, "False", 5) || !memcmp(val, "FALSE", 5))) {
+            return false;
+        }
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "cannot parse boolean value %s", quoted.c_str());
+        return QoreValue();
+    }
+    if (!strcmp(tag, YAML_INT_TAG)) {
+        return yaml_parse_int(val, len, xsink);
+    }
     if (!strcmp(tag, YAML_FLOAT_TAG)) {
         return yaml_parse_float(val, len, xsink);
     }
     if (!strcmp(tag, QORE_YAML_DURATION_TAG)) {
         // a duration tagged as such must be one that Qore reads
         ExceptionSink dsink;
-        DateTimeNode* rv = yaml_parse_duration(val, &dsink);
+        DateTimeNode* rv = yaml_parse_duration(val, len, &dsink);
         if (dsink) {
             // the description belongs to the exception, so it is used before the exception is cleared
             {
                 QoreValue desc = dsink.getExceptionDesc();
                 QoreStringValueHelper desc_str(desc);
-                xsink->raiseException(QY_PARSE_ERR, "cannot parse duration value '%s': %s", val, desc_str->c_str());
+                QoreString quoted(QCS_UTF8);
+                DateTime::formatErrorInput(quoted, val, len);
+                xsink->raiseException(QY_PARSE_ERR, "cannot parse duration value %s: %s",
+                    quoted.c_str(), desc_str->c_str());
             }
             dsink.clear();
             return QoreValue();
@@ -571,28 +736,37 @@ QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag,
     }
     if (!strcmp(tag, QORE_YAML_NUMBER_TAG))
         return yaml_parse_number(val, len, xsink);
-    if (!strcmp(tag, QORE_YAML_SQLNULL_TAG))
-        return &Null;
+    if (!strcmp(tag, QORE_YAML_SQLNULL_TAG)) {
+        if (yaml_is_null_scalar(val, len) || (len == 7 && !memcmp(val, "sqlnull", 7))) {
+            return &Null;
+        }
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "cannot parse null value %s", quoted.c_str());
+        return QoreValue();
+    }
 
-    xsink->raiseException(QY_PARSE_ERR, "don't know how to parse scalar tag '%s'", tag);
+    QoreString quoted(QCS_UTF8);
+    DateTime::formatErrorInput(quoted, tag, strlen(tag));
+    xsink->raiseException(QY_PARSE_ERR, "don't know how to parse scalar tag %s", quoted.c_str());
     return QoreValue();
 }
 
 void yaml_format_finite_float(QoreString& out, double f) {
     assert(std::isfinite(f));
     // a value that round-trips with at most DBL_DIG significant digits is printed with that precision, as %g
-    // drops trailing zeros; other values need more digits, and max_digits10 always suffices
-    char buf[32];
+    // drops trailing zeros; other values need more digits, and max_digits10 always suffices; the text is formatted
+    // and read in the C locale, so its decimal point does not depend on the locale (qore#8421)
     for (int prec = std::numeric_limits<double>::digits10; prec <= std::numeric_limits<double>::max_digits10;
             ++prec) {
-        snprintf(buf, sizeof(buf), "%.*g", prec, f);
-        if (strtod(buf, nullptr) == f) {
+        out.clear();
+        q_concat_float_g(out, f, prec);
+        if (q_strtod(out.c_str()) == f) {
             break;
         }
     }
-    out.set(buf);
     // keep integral floats distinguishable from integers on parse, without adding a decimal point to an exponent
-    if (!strpbrk(buf, ".eE")) {
+    if (!strpbrk(out.c_str(), ".eE")) {
         out.concat(".0");
     }
 }
@@ -667,66 +841,179 @@ static bool yaml_core_is_float(const char* val, size_t len, ExceptionSink* xsink
     return p == end;
 }
 
+enum class CoreScalarType { String, Null, True, False, Decimal, Octal, Hexadecimal, Infinity, NaN, Float };
+
+// Classify the spelling before converting it. Emitters also need the type of keys too large to convert.
+static CoreScalarType yaml_core_plain_type(const char* val, size_t len, ExceptionSink* xsink) {
+    if (!len || !strcmp(val, "~") || !strcmp(val, "null") || !strcmp(val, "Null") || !strcmp(val, "NULL")) {
+        return CoreScalarType::Null;
+    }
+    if (!strcmp(val, "true") || !strcmp(val, "True") || !strcmp(val, "TRUE")) {
+        return CoreScalarType::True;
+    }
+    if (!strcmp(val, "false") || !strcmp(val, "False") || !strcmp(val, "FALSE")) {
+        return CoreScalarType::False;
+    }
+    bool sign = *val == '-' || *val == '+';
+    if (yaml_core_all(val + sign, len - sign, isdigit, xsink)) {
+        return CoreScalarType::Decimal;
+    }
+    if (len > 2 && val[0] == '0' && (val[1] == 'o' || val[1] == 'x')) {
+        bool octal = val[1] == 'o';
+        if (yaml_core_all(val + 2, len - 2, octal ? yaml_core_is_octal : isxdigit, xsink)) {
+            return octal ? CoreScalarType::Octal : CoreScalarType::Hexadecimal;
+        }
+    }
+    const char* f = val + sign;
+    if (len - sign == 4 && (!strcmp(f, ".inf") || !strcmp(f, ".Inf") || !strcmp(f, ".INF"))) {
+        return CoreScalarType::Infinity;
+    }
+    if (!sign && (!strcmp(val, ".nan") || !strcmp(val, ".NaN") || !strcmp(val, ".NAN"))) {
+        return CoreScalarType::NaN;
+    }
+    return !*xsink && yaml_core_is_float(val, len, xsink) ? CoreScalarType::Float : CoreScalarType::String;
+}
+
+// YAML 1.1 readers also resolve booleans, merge/value keys, timestamps and additional numeric spellings.
+static bool yaml_legacy_key_needs_quotes(const char* key, ExceptionSink* xsink) {
+    for (const char* word : {"y", "Y", "n", "N", "yes", "Yes", "YES", "no", "No", "NO",
+            "on", "On", "ON", "off", "Off", "OFF", "<<", "="}) {
+        if (!strcmp(key, word)) {
+            return true;
+        }
+    }
+
+    auto span = [xsink](const char* text, const char* chars) -> size_t {
+        size_t n = 0;
+        while (text[n] && strchr(chars, text[n])) {
+            if (++n % 100 == 0 && qore_check_cancel(xsink, "YAML mapping key emission")) {
+                break;
+            }
+        }
+        return n;
+    };
+    const char* p = key;
+    if (*p == '+' || *p == '-') {
+        ++p;
+    }
+    if (*p == '0' && (p[1] == 'b' || p[1] == 'x')) {
+        const char* digits = p[1] == 'b' ? "01_" : "0123456789abcdefABCDEF_";
+        p += 2;
+        return *p && !p[span(p, digits)];
+    }
+    const char* digits = "0123456789";
+    const char* digits_sep = "0123456789_";
+    bool whole = *p >= '0' && *p <= '9';
+    if (!whole && !(*p == '.' && p[1] >= '0' && p[1] <= '9')) {
+        return false;
+    }
+    p += span(p, digits_sep);
+    if (*p == '-' && p - key == 4 && span(key, digits) == 4) {
+        // A date or timestamp. Include the single-digit month, day, and hour used by YAML 1.1.
+        ++p;
+        size_t month = span(p, digits);
+        if (!month || month > 2 || p[month] != '-') {
+            return false;
+        }
+        p += month + 1;
+        size_t day = span(p, digits);
+        if (!day || day > 2) {
+            return false;
+        }
+        p += day;
+        if (!*p) {
+            return true;
+        }
+        if (*p != 'T' && *p != 't' && *p != ' ' && *p != '\t') {
+            return false;
+        }
+        ++p;
+        // Quote time-like suffixes without interpreting their calendar or timezone values.
+        return *p && !p[span(p, "0123456789:.+-Z \t")];
+    }
+
+    unsigned components = 0;
+    while (*p == ':') {
+        if (++components % 100 == 0 && qore_check_cancel(xsink, "YAML mapping key emission")) {
+            return false;
+        }
+        ++p;
+        size_t component = span(p, digits);
+        if (!component || component > 2 || (component == 2 && *p > '5')) {
+            return false;
+        }
+        p += component;
+    }
+    if (*p == '.') {
+        ++p;
+        p += span(p, digits_sep);
+    }
+    if (*p == 'e' || *p == 'E') {
+        ++p;
+        if (*p == '+' || *p == '-') {
+            ++p;
+        }
+        size_t exponent = span(p, digits);
+        if (!exponent) {
+            return false;
+        }
+        p += exponent;
+    }
+    return !*p;
+}
+
+bool yaml_key_needs_quotes(const char* key, size_t len, ExceptionSink* xsink) {
+    return yaml_core_plain_type(key, len, xsink) != CoreScalarType::String
+        || (!*xsink && yaml_legacy_key_needs_quotes(key, xsink));
+}
+
 QoreValue yaml_parse_core_schema_scalar(const char* val, size_t len, yaml_scalar_style_t style,
                                         ExceptionSink* xsink) {
     // https://yaml.org/spec/1.2.2/#1032-tag-resolution: only plain scalars are resolved
     if (style != YAML_PLAIN_SCALAR_STYLE && style != YAML_ANY_SCALAR_STYLE) {
         return new QoreStringNode(val, len, QCS_UTF8);
     }
-    if (!len || !strcmp(val, "~") || !strcmp(val, "null") || !strcmp(val, "Null") || !strcmp(val, "NULL")) {
-        return QoreValue();
-    }
-    if (!strcmp(val, "true") || !strcmp(val, "True") || !strcmp(val, "TRUE")) {
-        return true;
-    }
-    if (!strcmp(val, "false") || !strcmp(val, "False") || !strcmp(val, "FALSE")) {
-        return false;
-    }
-
-    // integers
-    bool sign = *val == '-' || *val == '+';
-    if (yaml_core_all(val + sign, len - sign, isdigit, xsink)) {
-        errno = 0;
-        char* end;
-        long long v = strtoll(val, &end, 10);
-        if (!errno && end == val + len) {
-            return static_cast<int64>(v);
-        }
-        // out of the integer range: the value is kept exactly
-        return new QoreNumberNode(val);
-    }
+    CoreScalarType type = yaml_core_plain_type(val, len, xsink);
     if (*xsink) return QoreValue();
-    if (len > 2 && val[0] == '0' && (val[1] == 'o' || val[1] == 'x')) {
-        bool octal = val[1] == 'o';
-        if (yaml_core_all(val + 2, len - 2, octal ? yaml_core_is_octal : isxdigit, xsink)) {
+    switch (type) {
+        case CoreScalarType::String:
+            return new QoreStringNode(val, len, QCS_UTF8);
+        case CoreScalarType::Null:
+            return QoreValue();
+        case CoreScalarType::True:
+            return true;
+        case CoreScalarType::False:
+            return false;
+        case CoreScalarType::Decimal: {
             errno = 0;
             char* end;
-            unsigned long long v = strtoull(val + 2, &end, octal ? 8 : 16);
+            long long v = strtoll(val, &end, 10);
+            if (!errno && end == val + len) {
+                return static_cast<int64>(v);
+            }
+            return new QoreNumberNode(val);
+        }
+        case CoreScalarType::Octal:
+        case CoreScalarType::Hexadecimal: {
+            errno = 0;
+            char* end;
+            unsigned long long v = strtoull(val + 2, &end, type == CoreScalarType::Octal ? 8 : 16);
             if (!errno && end == val + len && v <= static_cast<unsigned long long>(LLONG_MAX)) {
                 return static_cast<int64>(v);
             }
-            xsink->raiseException(QY_PARSE_ERR, "integer value '%s' is out of range", val);
+            QoreString quoted(QCS_UTF8);
+            DateTime::formatErrorInput(quoted, val, len);
+            xsink->raiseException(QY_PARSE_ERR, "integer value %s is out of range", quoted.c_str());
             return QoreValue();
         }
+        case CoreScalarType::Infinity:
+            return *val == '-' ? -INFINITY : INFINITY;
+        case CoreScalarType::NaN:
+            return static_cast<double>(NAN);
+        case CoreScalarType::Float:
+            return q_strtod(val);
     }
-
-    if (*xsink) return QoreValue();
-
-    // floats
-    const char* f = val + sign;
-    size_t flen = len - sign;
-    if (flen == 4 && (!strcmp(f, ".inf") || !strcmp(f, ".Inf") || !strcmp(f, ".INF"))) {
-        return *val == '-' ? -INFINITY : INFINITY;
-    }
-    if (!sign && (!strcmp(val, ".nan") || !strcmp(val, ".NaN") || !strcmp(val, ".NAN"))) {
-        return static_cast<double>(NAN);
-    }
-    if (yaml_core_is_float(val, len, xsink)) {
-        return q_strtod(val);
-    }
-
-    if (*xsink) return QoreValue();
-    return new QoreStringNode(val, len, QCS_UTF8);
+    return QoreValue();
 }
 
 QoreValue yaml_parse_implicit_scalar(const char* val, size_t len, yaml_scalar_style_t style,
@@ -769,7 +1056,7 @@ QoreValue yaml_parse_implicit_scalar(const char* val, size_t len, yaml_scalar_st
     }
 
     // check for relative date/time values (durations)
-    if (DateTimeNode* d = yaml_resolve_duration(val, xsink)) {
+    if (DateTimeNode* d = yaml_resolve_duration(val, len, xsink)) {
         return d;
     }
 

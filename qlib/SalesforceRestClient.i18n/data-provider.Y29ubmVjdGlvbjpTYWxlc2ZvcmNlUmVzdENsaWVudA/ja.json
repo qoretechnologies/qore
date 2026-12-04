@@ -8,7 +8,7 @@
           "message": "REST APIを備えたSalesforceインスタンスへの接続"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Salesforce REST Connection",
+          "source": "Salesforce REST connection",
           "message": "Salesforce REST 接続"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.YXBp.desc": {

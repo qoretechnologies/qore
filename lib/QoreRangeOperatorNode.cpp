@@ -151,15 +151,9 @@ FunctionalOperatorInterface* QoreRangeOperatorNode::getFunctionalIteratorImpl(Ru
     int64 stop = rh->getAsBigInt();
 
     value_type = list;
-    bool broken_range = semantic_policy.brokenRange();
-    if (!broken_range) {
-        if (start <= stop) {
-            ++stop;
-        } else {
-            --stop;
-        }
-    }
-    return new QoreFunctionalRangeOperator(start, stop, broken_range, xsink);
+    // the range includes its end, with and without %broken-range, which affects only range() and xrange(); the end is
+    // not moved past it, which would overflow for the smallest or the largest integer (qore#8330)
+    return new QoreFunctionalRangeOperator(start, stop, xsink);
 }
 
 bool QoreFunctionalRangeOperator::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {

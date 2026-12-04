@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
-# test-platform: macos - IR optimization, JIT and AOT code generation of fused local instructions
 
 %modern
 %no-child-restrictions
@@ -22,7 +21,6 @@ class FixedListFusedLocalsTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC_BIN ?? ENV.QORE_QCC_EXECUTABLE ?? libdir + "/qcc";
         string worker = get_script_dir() + "/fixed-list-fused-locals-worker.q";
         string prefix;
     }
@@ -53,6 +51,7 @@ class FixedListFusedLocalsTest inherits QUnit::Test {
             + quote(worker)), ExecModeHarness::IRTierName);
         TmpDir tmp("qore-fused-locals-");
         string exe = tmp.path + DirSep + "fused-locals";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         ExecModeHarness::run_any(prefix + quote(qcc_bin) + " -O2 -o " + quote(exe) + " " + quote(worker));
         assertTrue(is_file(exe), "qcc produced the executable");
         checkOutput(ExecModeHarness::run_any(prefix + quote(exe) + " -b --enable-debug"), "AOT");

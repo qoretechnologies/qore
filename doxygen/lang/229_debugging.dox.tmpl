@@ -134,7 +134,7 @@
     debugger attached keeps running on the tier it was running on until it returns, and with the
     @ref execution_modes "IR, JIT and tiered execution modes" it does not take every request:
     |!Code running when the debugger attached|!Return request|!Break or continue request
-    |native code (JIT and tiered execution)|ignored|ignored
+    |native code (JIT and tiered execution, and AOT-compiled code compiled with <tt>qcc -g</tt>)|ignored|ignored
     |the IR interpreter (IR execution, and the IR tier of tiered execution)|the frame returns without a value, and the handlers of the blocks that it leaves run as when an exception leaves the function; in a handler that runs in a frame of its own, only the handler ends|ignored
 
     A request that is ignored lets the statement run as without the request; the step events of the code and its
@@ -172,6 +172,114 @@
 
     At the stop at the start of a program, before its first statement, the thread has not entered the code of the
     program: expressions are evaluated with its code and global variables, and there are no local variables.
+
+    @subsection debugging_data_breakpoints Data Breakpoints
+
+    A data breakpoint stops the thread that changes a watched value: a global variable, a local variable of a frame, a
+    closure-bound variable or a member of an object, or an element of its value given by a path of hash keys, list
+    indices and member names.  A debugger adds one with
+    @ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()" and gets the stops with
+    @ref Qore::DebugProgram::onDataBreakpoint() "DebugProgram::onDataBreakpoint()", with the old and the new value of
+    each data breakpoint whose value changed (@ref Qore::DataBreakpointHit "DataBreakpointHit"):
+
+    @code{.py}
+class MyDebugger inherits DebugProgram {
+    # ... the other callbacks
+
+    onDataBreakpoint(ProgramControl pgm, int statement_id, list<hash<DataBreakpointHit>> hits, reference rs,
+            reference rts) {
+        foreach hash<DataBreakpointHit> hit in (hits) {
+            printf("%s%y: %y -> %y\n", hit.target.var, hit.target.path ?? (), hit.old_value, hit.new_value);
+        }
+        rs = DebugStep;
+    }
+}
+
+MyDebugger dbg();
+dbg.addProgram(pgm);
+# stops the thread that changes the "port" key of the global variable "config"
+int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "path": ("port",)});
+    @endcode
+
+    - The thread stops at its next debugger event after the statement that made the change: before the next statement,
+      at the exit of the function when the change was made by its last statement, or before the exception event of an
+      exception.  A step or breakpoint stop at the same statement follows, according to the run state that the method
+      returns.
+    - Only a change of the value stops: writing the value that the variable has does not, and the value is compared
+      as with the @ref logical_absolute_equality_operator "=== operator": same type and value, hashes and lists element
+      by element, objects by identity: a data breakpoint on a variable that holds an object stops when another object
+      is assigned, not when a member of the object changes.  The comparison is exact, so a watched value has at most
+      100000 elements and keys in all, or fewer as given by
+      @ref Qore::DataBreakpointTarget::max_elements "DataBreakpointTarget::max_elements": a larger value is refused
+      with \c DATA-BREAKPOINT-ERROR when the data breakpoint is added, and a change to a larger value stops once, and
+      then the data breakpoint ends (@ref Qore::DataBreakpointInfo::end_reason "end_reason" \c "size").  The number of
+      elements and keys of the value is given by @ref Qore::DataBreakpointInfo::elements "DataBreakpointInfo::elements".
+    - A path through an object watches a member of the object: <tt>("o", "count")</tt> watches the member \c count of
+      the object in the variable \c o, and <tt>("h", "obj", "list", 2)</tt> the element \c 2 of the member \c list
+      of the object in the key \c obj of \c h.  The data breakpoint is anchored at the innermost object of the path,
+      which it does not keep alive, so it watches that object also when the variable is assigned another value; a
+      thread of the program that changes the member is stopped, also in another thread or with another variable
+      that holds the object (a writer in the code of another program is reported as below).  A write that was under
+      way when the data breakpoint was added can be seen only with a later change.  When the object is deleted, the
+      data breakpoint ends (@ref Qore::DataBreakpointInfo::end_reason "end_reason" \c "object").  The members that a
+      class reads and writes with accessors and the private:internal members of other classes cannot be watched.  A
+      debugger watches the members that it can read with the reflection module: the code to which the language's
+      member access applies there, as code whose parse options restrict a functional domain, watches only the members
+      of objects of programs whose values it may read, and only the non-public members that the language lets it use,
+      of objects that it owns.
+    - A closure-bound variable, a local variable that a closure uses, is given as a local variable of the frame where
+      it is visible, and is watched in all threads that run code that holds it, also after its frame ended, until no
+      closure holds it (@ref Qore::DataBreakpointInfo::end_reason "end_reason" \c "closure").
+    - A data breakpoint follows the variable: after <tt>h2 = h; h.a = 1</tt>, a data breakpoint on \c h.a stops, and
+      nothing is reported for \c h2.
+    - A data breakpoint of a global variable or of a member stops the thread that wrote the value at its next
+      debugger event, which can be in the destructor of the value that the write replaced.  A writer that has
+      no debugger events of the program, as the code of another program that imports the variable or holds the object
+      (debugged or not), or a thread that runs native code, cannot be stopped: its change is reported without a stop at
+      the next debugger event of any debugged thread of the program, with
+      @ref Qore::DebugProgram::onDataBreakpointForeignChange() "DebugProgram::onDataBreakpointForeignChange()", whose
+      hits have @ref Qore::DataBreakpointHit::foreign "foreign" set and the thread of the writer in
+      @ref Qore::DataBreakpointHit::writer_tid "writer_tid" when it is known.
+    - A local variable is given with its frame in the current thread, counted as for
+      @ref Qore::get_local_vars() "get_local_vars()", so a debugger adds the data breakpoint in a callback of the
+      thread, where frame \c 1 is the debugged code.  The data breakpoint ends with the frame
+      (@ref Qore::DataBreakpointInfo::active "DataBreakpointInfo::active" is @ref False), which the thread tells the
+      debugger with @ref Qore::DebugProgram::onDataBreakpointExpired() "DebugProgram::onDataBreakpointExpired()"
+      without stopping (@ref Qore::DataBreakpointInfo::end_reason "end_reason" \c "scope").  The last change of the
+      variable before its scope ends is not seen, as no debugger event runs between the change and the end of the
+      scope; @ref Qore::DataBreakpointInfo::last_value "DataBreakpointInfo::last_value" gives the value that the data
+      breakpoint saw last, which the debuggers show when they are told that the data breakpoint ended.
+    - Only write access is supported: \c read and \c readWrite data breakpoints raise \c DATA-BREAKPOINT-ERROR.
+    - \c thread_local variables cannot be watched.
+    - @ref Qore::DebugProgram::checkDataBreakpoint() "DebugProgram::checkDataBreakpoint()" makes all checks of a data
+      breakpoint without adding it, and gives what it would watch.
+    - The data breakpoints of a program end when it is removed from the debugger.  Their IDs are distinct from the IDs
+      of breakpoints.
+    - A program without a data breakpoint, and a write of a variable that no data breakpoint watches, run as without
+      them.
+
+    The debuggers of %Qore share the data breakpoints of a debugged program through the debug protocol of
+    @ref DebugProgramControl::DebugProgramControl "DebugProgramControl" (see @ref debugprogramcontrolintro), which
+    adds conditions and hit conditions, as for breakpoints: a data breakpoint with a condition stops the thread only
+    when the condition is true, evaluated with the variables of the frame of the thread that changed the value, and
+    one with a hit condition only at the changes that meet it; a change by a writer that cannot be stopped is sent to
+    the clients as a \c changed event:
+    - \c qdbg: <tt>watch h.lines[1]</tt> watches a local variable of the current frame, a global variable or a member,
+      as <tt>watch self.count</tt>, and <tt>watch list</tt>, <tt>watch delete|enable|disable id</tt>,
+      <tt>watch condition|hitcondition id [value]</tt> and <tt>watch max n path</tt> list, change and limit the data
+      breakpoints; a stop shows the old and new values, as in <tt>h.lines[1] changed from 2 to 5</tt> (see
+      @ref debugging_qdbg)
+    - Visual Studio Code: "Break on Value Change" on a variable, an element, a key or a member in the variables view,
+      and "Add Data Breakpoint" with the path of a variable, such as \c h.lines[1], with a condition and a hit
+      condition (see @ref debugging_vscode)
+    - coding agents: the \c qore_debug_set_data_breakpoint tool of \c qdbg-mcp, with \c condition, \c hit_condition and
+      \c max_elements, whose stops give the old and new values (see @ref debugging_mcp)
+
+    A data breakpoint of a local variable is set while its thread is paused, in a frame of the pause; one of a global
+    variable at any time.  When the frame of a local variable, the object of a member or the last closure of a
+    closure-bound variable ends, or the value grows beyond its maximum, its data breakpoint is removed, and the
+    debuggers are told why, with its last value.  Data breakpoints are not kept in saved sessions, as they refer to
+    the variables of a run.
 
     @subsection debugging_warnings Warnings
 
@@ -225,6 +333,10 @@
     |\c connection, \c headers, \c proxy, \c timeout, \c connTimeout, \c respTimeout, \c maxRedir|attach|the connection to the debug server; a token of the server is given in \c headers as <tt>[{"name": "Authorization", "value": "Bearer &lt;token&gt;"}]</tt>
     |\c logFilename, \c appendToLog, \c verbosity, \c fullException|both|the log of the adapter and the exception information that it gives
 
+    For an attached program, \c qdbg-vsc-adapter waits 1500 milliseconds for each answer of the debug server by
+    default; its \c -w (\c --resp-timeout) option sets the time, and a negative value waits until the answer arrives.
+    The end of the connection ends a wait at once, with an error, also without a time limit.
+
     The exception breakpoints of the adapter stop at user, system or uncaught exceptions, and with the
     "Exceptions by code" filter at the exceptions with the codes of its condition, as in
     <tt>FILE-OPEN-ERROR, SOCKET-CONNECT-ERROR</tt>.
@@ -234,7 +346,9 @@
     (step-in targets), pausing, all threads stopping together, call stacks, variables as trees whose values can be set,
     and expressions for watches, hovers and the debug console, where a line whose first word is a \c qdbg command is
     processed as the command; the shortcuts and aliases of \c qdbg, such as \c n and \c backtrace, are not commands
-    there, as they can be the names of variables, and a line that starts with \c $ is always an expression.
+    there, as they can be the names of variables, and a line that starts with \c $ is always an expression.  It also
+    supports data breakpoints on variables and on the elements and keys of their values (see
+    @ref debugging_data_breakpoints).
 
     Stopping a launched program ends it, also its threads that wait, as for a lock or for input: they end with a
     \c THREAD-CANCELLED exception; disconnecting from an attached program leaves it running.  Restarting ends a
@@ -300,6 +414,8 @@ exception filter uncaught
     |<tt>thread local [name [value]]</tt>|lists the local variables of the current frame, or shows or sets one
     |<tt>thread var path [from index \| = expression]</tt>|shows a variable or an element, key or member of it, as in <tt>h.lines[1]</tt> or <tt>h{key}</tt>, with its elements, keys and members, also from an index, or sets it to the value of an expression
     |<tt>display [expression]</tt>, <tt>undisplay [n]</tt>|adds an expression that is shown at each stop, or lists them, and removes one or all of them
+    |<tt>watch path</tt>|adds a data breakpoint, which pauses the thread that changes a local variable of the current frame or a global variable, or an element or key of its value, as in <tt>h.lines[1]</tt>; the pause shows the old and new values (see @ref debugging_data_breakpoints)
+    |<tt>watch [list [all]]</tt>, <tt>watch enable\|disable\|delete id</tt>|lists the data breakpoints of the current program or of all programs, and enables, disables or deletes one
     |<tt>eval expression</tt>|evaluates an expression with the variables of the current frame
     |<tt>thread list</tt>, <tt>bt all</tt>|lists the threads of the current program, whether they are paused, and where they are, and shows their call stacks
     |<tt>program stop [tid]</tt>|stops the threads of the program, or one of them
@@ -348,7 +464,9 @@ claude mcp add --transport http qore-debug http://127.0.0.1:8100/mcp
 
     The agent launches a script with \c qore_debug_launch, which runs in the process of the server and pauses at its
     start, or attaches to a debug server, such as \c qdbg-server or Qorus, with \c qore_debug_attach.  It sets
-    breakpoints with conditions with \c qore_debug_set_breakpoint, and resumes threads with \c qore_debug_continue,
+    breakpoints with conditions with \c qore_debug_set_breakpoint, data breakpoints, which pause the thread that
+    changes a variable and give the old and new values, with \c qore_debug_set_data_breakpoint, and resumes threads
+    with \c qore_debug_continue,
     which returns when a thread pauses, the program ends, or its timeout passes; then the program is paused, so that
     a loop that does not end can be inspected.  At a pause, \c qore_debug_stack, \c qore_debug_variables and
     \c qore_debug_evaluate read the program; \c qore_debug_command runs any command of \c qdbg.  Each tool reports
@@ -357,7 +475,9 @@ claude mcp add --transport http qore-debug http://127.0.0.1:8100/mcp
     declared but not assigned is marked as such.  A stop is given with its reason, such as \c breakpoint, \c step or
     \c exception; a small list, hash or object is given with its whole value, and a string as it is; the messages of
     logpoints are reported apart from the output of the program; and the end of a program reports the end of each of
-    its threads.  A tool rejects an argument that it does not have, so that a misspelled option is not ignored.
+    its threads.  A tool rejects an argument that it does not have, so that a misspelled option is not ignored.  An
+    attached session waits 15 seconds for each answer of the debug server, and the end of the connection ends a wait
+    at once, with an error.
 
     The tools can run code with the permissions of the server: a launched script, and expressions with the code of
     the debugged programs.  With \c -k, or the \c QDBG_MCP_TOKEN environment variable, the server requires a token,
@@ -391,6 +511,10 @@ qdbg-remote -v localhost:8001
 qdbg-remote localhost:8001 < commands.txt
     @endcode
 
+    \c qdbg-remote waits 1500 milliseconds for each answer of the debug server by default; \c -w (\c --resp-timeout)
+    sets the time, and a negative value, as in <tt>qdbg-remote -w -1 localhost:8001</tt>, waits until the answer
+    arrives.  The end of the connection ends a wait at once, with an error, also without a time limit.
+
     When the last client of a debug server disconnects, the stopped threads continue, and without a client a thread
     stops only at the start of a program, where the server holds it until a client connects.
 
@@ -423,15 +547,18 @@ qdbg-remote localhost:8001 < commands.txt
 
     - A breakpoint is on a statement, so an expression with more than one call, such as <tt>f(g(x))</tt>, has one
       breakpoint location.
-    - Data breakpoints, which stop when a value changes
-      (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>), jumping to a line and restarting
-      a frame (<a href="https://github.com/qoretechnologies/qore/issues/5566">issue 5566</a>) are not supported.
+    - Data breakpoints (see @ref debugging_data_breakpoints) watch changes only, not reads, and cannot watch
+      \c thread_local variables.
+    - Jumping to a line and restarting a frame
+      (<a href="https://github.com/qoretechnologies/qore/issues/5566">issue 5566</a>) are not supported.
     - AOT-compiled code gets complete debug support only when it is compiled with <tt>qcc -g</tt>: code compiled
       without it can miss the entry and exit of calls, some of its functions cannot be stepped, and a warning is
       printed once when a debugger attaches (see @ref aot_debugging).  The user modules of the %Qore build are
       compiled without it unless configured with <tt>-DQORE_QMOD_DEBUGGING=ON</tt>.
     - Use <tt>qcc -O0 -g</tt> to step into pure Qore functions. At <tt>-O3</tt>, qcc can replace a call with its
-      computed result. A call folded away entirely has no runtime frame or statement events, even with <tt>-g</tt>.
+      computed result. A call folded away entirely has no runtime frame or statement events, even with <tt>-g</tt>;
+      code compiled with <tt>-g</tt> does not fold, fuse or project the calls of functions and methods that
+      a debugger can step into at any optimization level, only the calls whose result is known at compile time.
     - In AOT-compiled code, whose calls have no columns, stepping into a call matches the functions that the
       statement calls with the name of the call and the number of its calls before it; when an operand of a
       conditional operator, such as <tt>?:</tt>, <tt>&&</tt> or <tt>||</tt>, is not evaluated, a later call with the
@@ -440,12 +567,13 @@ qdbg-remote localhost:8001 < commands.txt
       stops when it runs again.
     - The columns of the debugger count bytes; the clients convert them to characters with the text of the line, and
       count a character as a byte for a source whose text is not available.
-    - A function of AOT-compiled code that is already running when a debugger attaches does not stop at breakpoints
-      or steps, as it continues in its native code; the closures that it creates are debugged when it was compiled
-      with <tt>qcc -g</tt> (<a href="https://github.com/qoretechnologies/qore/issues/7752">issue 7752</a>), and
-      functions that are called after the debugger attached are debugged
-      (<a href="https://github.com/qoretechnologies/qore/issues/5567">issue 5567</a>), also when such native code calls
-      them, except for the calls that code compiled at <tt>-O3</tt> made part of the expression that uses their
+    - AOT-compiled code that is already running when a debugger attaches, a function or the top-level code, continues
+      in its native code: compiled with <tt>qcc -g</tt>, it steps and stops at breakpoints, but takes no return, break
+      or continue request (see @ref debugger_running_code) and does not show its local variables
+      (<a href="https://github.com/qoretechnologies/qore/issues/5567">issue 5567</a>); compiled without it, it neither
+      steps nor stops.  The closures that it creates are debugged when it was compiled with <tt>qcc -g</tt>
+      (<a href="https://github.com/qoretechnologies/qore/issues/7752">issue 7752</a>), and functions that are called
+      after the debugger attached are debugged, also when such native code calls them, except for the calls that code compiled at <tt>-O3</tt> made part of the expression that uses their
       result (as in <tt>f(x).size()</tt> or <tt>g()[1]</tt>), replaced by the value that they return, or replaced by
       the body of an object's method: they give the debugger no function events in such a running function
       (<a href="https://github.com/qoretechnologies/qore/issues/7697">issue 7697</a>).

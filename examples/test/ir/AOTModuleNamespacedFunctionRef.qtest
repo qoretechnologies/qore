@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - AOT code generation and linking of a qcc-compiled module and its symbol binding
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -130,15 +129,12 @@ printf("script root twin: %d\n", rootTwinRef()(2));
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTModuleNamespacedFunctionRef", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("the module loaded from source gives the expected results", \testSource());
         addTestCase("the module compiled with qcc gives the results of the module loaded from source", \testAot());
@@ -186,6 +182,7 @@ printf("script root twin: %d\n", rootTwinRef()(2));
             string qmod = dir + DirSep + ModuleName + ".qmod";
             write(src, ModuleSource);
             write(dir + DirSep + "probe.qr", Script);
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
                 "%s --module %s -o %s %s 2>&1", libqore_dir, libqore_dir, libqore_dir, moduleDirs(dir), qcc_bin, opt,
                 qmod, src));

@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation of the exception edge of an @assert message
 
 %modern
 %no-child-restrictions
@@ -49,7 +48,6 @@ class AssertMessageExceptionTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string worker;
         #! the output expected from the worker
         list<string> expected = ();
@@ -67,8 +65,6 @@ class AssertMessageExceptionTest inherits QUnit::Test {
             }
         }
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
         worker = get_script_dir() + DirSep + "assert-message-exception-worker.q";
 
         # the worker runs every case in three rounds
@@ -93,13 +89,11 @@ class AssertMessageExceptionTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        if (!is_file(qcc_bin)) {
-            testSkip(sprintf("no qcc binary at %y", qcc_bin));
-        }
         TmpDir tmp("qore-assert-message-exception-");
         foreach int level in (0, 3) {
             string exe = sprintf("%s%sworker-O%d", tmp.path, DirSep, level);
             # the @assert statements are compiled with the PO_ENABLE_DEBUG parse option, as --enable-debug gives it
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s --parse-option=PO_ENABLE_DEBUG -O%d -o %s %s 2>&1",
                 libqore_dir, qcc_bin, level, exe, worker));
             assertTrue(is_file(exe), sprintf("compiled the executable at -O%d: %s", level, out));

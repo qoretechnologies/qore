@@ -1171,6 +1171,57 @@ private:
     RuntimeConfig* rc = nullptr;
     QoreParseOptions old_rc_po;
 };
+
+//! The nested local variables of top-level code that its compiled code runs with (qore#8324)
+/** They are uninstantiated in reverse order when they are released.  An instantiation that fails (std::bad_alloc)
+    leaves none of the variables instantiated before it on the thread's stack: until all of them are instantiated
+    (instantiated()), they are uninstantiated when the instantiation is left with an exception; afterwards only
+    release() uninstantiates them, as the compiled code that runs with them leaves the stack as it found it only when
+    it returns
+*/
+class ToplevelNestedLocals {
+public:
+    ToplevelNestedLocals(ExceptionSink* xsink) : xsink(xsink) {
+    }
+
+    ~ToplevelNestedLocals() {
+        if (!complete) {
+            release();
+        }
+    }
+
+    //! instantiates the variable, which is uninstantiated with the others
+    /** @throw std::bad_alloc if the variable cannot be instantiated
+    */
+    void instantiate(LocalVar* lv, const QoreParseOptions& po) {
+        // recorded first, so that a vector that cannot grow leaves the variable uninstantiated
+        locals.push_back(lv);
+        try {
+            lv->instantiate(po);
+        } catch (...) {
+            locals.pop_back();
+            throw;
+        }
+    }
+
+    //! called when all of the variables are instantiated
+    void instantiated() {
+        complete = true;
+    }
+
+    //! uninstantiates the variables in reverse order
+    void release() {
+        for (size_t i = locals.size(); i; --i) {
+            locals[i - 1]->uninstantiate(xsink);
+        }
+        locals.clear();
+    }
+
+private:
+    std::vector<LocalVar*> locals;
+    ExceptionSink* xsink;
+    bool complete = false;
+};
 }
 
 int TopLevelStatementBlock::execImpl(QoreValue& return_value, ExceptionSink* xsink) {
@@ -1238,13 +1289,13 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                     toplevel_set.insert(toplevel_lvars->lv[i]);
                 }
             }
-            std::vector<LocalVar*> nested_locals;
+            ToplevelNestedLocals nested_locals(xsink);
             for (LocalVar* lv : cached_toplevel_aot_ctx->runtime_body_locals) {
                 if (toplevel_set.count(lv) == 0 && !lv->closureUse()) {
-                    lv->instantiate(runtime_parse_options);
-                    nested_locals.push_back(lv);
+                    nested_locals.instantiate(lv, runtime_parse_options);
                 }
             }
+            nested_locals.instantiated();
 
             uint64_t result_bits = 0;
             {
@@ -1263,9 +1314,7 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
             }
 
             // Uninstantiate nested locals after AOT execution (reverse order)
-            for (auto it = nested_locals.rbegin(); it != nested_locals.rend(); ++it) {
-                (*it)->uninstantiate(xsink);
-            }
+            nested_locals.release();
 
             QoreValue result;
             std::memcpy(&result, &result_bits, sizeof(result));
@@ -1307,10 +1356,17 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
             || (exec_mode == QEM_TIERED
                 && qore_parse_options_support_ir(runtime_parse_options))) {
             // the IR is lowered once; every run goes through the once flag, which makes what the lowering stored (the
-            // IR, its options, the failure) visible to the threads that run the code later
+            // IR, its options, the failure) visible to the threads that run the code later.  A lowering that a request
+            // pending for the thread stopped (a Program interrupt, a sandbox limit, a thread cancellation) is not a
+            // failure: the flag stays unset, and the next run lowers the code again (qore#8321)
             QoreIRFunction* ir_func = nullptr;
+            // true if this run's lowering was stopped by a request pending for the thread
+            bool stopped = false;
             {
-                std::call_once(toplevel_ir_once, [this, pgm]() {
+                toplevel_ir_once.call([this, pgm, &stopped]() {
+                    // a failure after one of the lowering's cancellation checks found a request is not a failure of
+                    // the lowering
+                    const unsigned found_count = qore_get_cancel_found_count();
                     // Make the top-level function name unique per TopLevelStatementBlock
                     // to avoid name collisions in the JIT's compiled_functions map.
                     // Different child Programs each have their own TopLevelStatementBlock
@@ -1373,9 +1429,13 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                         QoreIRLowering lowering(builder, &parse_context);
                         std::string error;
                         if (!lowering.lowerStatementBlock(this, error)) {
+                            delete func;
+                            if (qore_cancel_stopped(found_count, nullptr, "top-level code IR lowering")) {
+                                stopped = true;
+                                return nullptr;
+                            }
                             toplevel_ir_failed = true;
                             toplevel_ir_fail_reason = std::string("lowering: ") + error;
-                            delete func;
                             printd(1, "IR lowering failed: %s\n", error.c_str());
                             qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
                             return nullptr;
@@ -1384,9 +1444,13 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                             builder.createReturnNothing();
                         }
                         if (!QoreIRVerifier::verify(*func, error)) {
+                            delete func;
+                            if (qore_cancel_stopped(found_count, nullptr, "top-level code IR lowering")) {
+                                stopped = true;
+                                return nullptr;
+                            }
                             toplevel_ir_failed = true;
                             toplevel_ir_fail_reason = std::string("verification: ") + error;
-                            delete func;
                             printd(1, "IR verification failed: %s\n", error.c_str());
                             qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
                             return nullptr;
@@ -1401,9 +1465,13 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                         std::string handler_compile_error;
                         int handlers_compiled = lowering.compileAllHandlerIRs(handler_compile_error);
                         if (handlers_compiled < 0) {
+                            delete func;
+                            if (qore_cancel_stopped(found_count, nullptr, "top-level code IR lowering")) {
+                                stopped = true;
+                                return nullptr;
+                            }
                             toplevel_ir_failed = true;
                             toplevel_ir_fail_reason = std::string("handler lowering: ") + handler_compile_error;
-                            delete func;
                             printd(1, "Top-level handler compilation failed: %s\n", handler_compile_error.c_str());
                             qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
                             return nullptr;
@@ -1426,19 +1494,37 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                         }
                         return func;
                     };
-                    cached_toplevel_ir = lower(false);
-                    if (cached_toplevel_ir && cached_toplevel_ir->has_throw_dismissal) {
-                        cached_toplevel_ir->native_throw_body.reset(lower(true));
+                    // the code is stored only when its lowering is complete: a lowering that is stopped or that
+                    // throws stores nothing, and the next run lowers the code again
+                    std::unique_ptr<QoreIRFunction> toplevel(lower(false));
+                    if (toplevel && toplevel->has_throw_dismissal) {
+                        toplevel->native_throw_body.reset(lower(true));
                     }
+                    if (stopped) {
+                        cached_toplevel_ir_po_set = false;
+                        return false;
+                    }
+                    cached_toplevel_ir = toplevel.release();
+                    return true;
                 });
-                ir_func = cached_toplevel_ir;
+                // a run whose lowering was stopped reads nothing that the lowering stores: another thread can be
+                // lowering the code now
+                if (stopped) {
+                    // the request is raised if it is still pending; otherwise this run runs the code in the AST
+                    // interpreter, as the request no longer applies
+                    if (qore_check_cancel(xsink, "top-level code IR lowering")) {
+                        return -1;
+                    }
+                } else {
+                    ir_func = cached_toplevel_ir;
+                }
             }
 
             // If IR lowering failed, raise a hard error instead of silently
             // falling back to AST.  This path runs only under %modern
             // (ensureIrExecMode guarantees it), so any lowering gap is a
             // bug in the IR implementation that must surface.
-            if (toplevel_ir_failed
+            if (!stopped && toplevel_ir_failed
                     && !(exec_mode == QEM_TIERED && native_parse_info.legacy_location)) {
                 xsink->raiseException("IR-COMPILATION-ERROR",
                     "IR lowering of top-level code failed: %s (silent AST fallback "
@@ -1584,13 +1670,13 @@ int TopLevelStatementBlock::execIR(QoreIRFunction* ir_func, bool use_jit, const 
             toplevel_set.insert(toplevel_lvars->lv[i]);
         }
     }
-    std::vector<LocalVar*> nested_locals;
+    ToplevelNestedLocals nested_locals(xsink);
     for (LocalVar* lv : ir_func->all_body_locals) {
         if (toplevel_set.count(lv) == 0 && !lv->closureUse()) {
-            lv->instantiate(runtime_parse_options);
-            nested_locals.push_back(lv);
+            nested_locals.instantiate(lv, runtime_parse_options);
         }
     }
+    nested_locals.instantiated();
 
     std::string error;
     if (use_jit) {
@@ -1611,9 +1697,7 @@ int TopLevelStatementBlock::execIR(QoreIRFunction* ir_func, bool use_jit, const 
     }
 
     // Uninstantiate nested locals after JIT execution (reverse order)
-    for (auto it = nested_locals.rbegin(); it != nested_locals.rend(); ++it) {
-        (*it)->uninstantiate(xsink);
-    }
+    nested_locals.release();
 
     if (ok && !*xsink) {
         return_value = ir_return_value;
@@ -1838,14 +1922,10 @@ namespace {
 thread_local int qore_parse_deferred_depth = 0;
 //! true if the code being parsed is directly in a deferred scope; see parse_in_deferred_expression()
 thread_local bool qore_parse_in_deferred_expression = false;
-//! the effects of the on_exit, on_success and on_error blocks of each statement block being parsed on the current
-//! thread, innermost last: the variable, and whether it may be assigned or cleared
-struct qore_block_exit_effect_t {
-    LocalVar* lvar;
-    bool assigned;
-    bool cleared;
-};
-thread_local std::vector<std::vector<qore_block_exit_effect_t>> qore_parse_block_exit_effects;
+//! the helper of the innermost statement block being parsed on the current thread, which holds the effects of its
+//! on_exit, on_success and on_error blocks; a pointer without a destructor, as code can parse on the thread that calls
+//! exit() after its thread-local objects were destroyed (qore#8424)
+constinit thread_local ParseStatementBlockScopeHelper* qore_parse_block_scope = nullptr;
 //! the sequence of changes of the assignment state of local variables; one for all threads, as a top-level local
 //! variable of a Program can be parsed on more than one thread (each parse holds the parse lock of its Program)
 std::atomic<uint64_t> qore_parse_assignment_seq(0);
@@ -1887,16 +1967,16 @@ ParseDeferredScopeHelper::~ParseDeferredScopeHelper() {
 }
 
 ParseStatementBlockScopeHelper::ParseStatementBlockScopeHelper()
-        : old_in_expression(qore_parse_in_deferred_expression) {
+        : prev(qore_parse_block_scope), old_in_expression(qore_parse_in_deferred_expression) {
     qore_parse_in_deferred_expression = false;
-    qore_parse_block_exit_effects.emplace_back();
+    qore_parse_block_scope = this;
 }
 
 ParseStatementBlockScopeHelper::~ParseStatementBlockScopeHelper() {
-    assert(!qore_parse_block_exit_effects.empty());
+    assert(qore_parse_block_scope == this);
     // the on_exit, on_success and on_error blocks of the block run when it exits, after its code (the code after the
     // block follows them)
-    for (const qore_block_exit_effect_t& effect : qore_parse_block_exit_effects.back()) {
+    for (const exit_effect_t& effect : exit_effects) {
         if (effect.assigned) {
             effect.lvar->parseMayBeAssigned();
         }
@@ -1904,13 +1984,13 @@ ParseStatementBlockScopeHelper::~ParseStatementBlockScopeHelper() {
             effect.lvar->parseUnassigned();
         }
     }
-    qore_parse_block_exit_effects.pop_back();
+    qore_parse_block_scope = prev;
     qore_parse_in_deferred_expression = old_in_expression;
 }
 
 void parse_add_block_exit_effect(LocalVar* lvar, bool assigned, bool cleared) {
-    if (!qore_parse_block_exit_effects.empty()) {
-        qore_parse_block_exit_effects.back().push_back({lvar, assigned, cleared});
+    if (qore_parse_block_scope) {
+        qore_parse_block_scope->addExitEffect(lvar, assigned, cleared);
     }
 }
 

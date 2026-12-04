@@ -119,7 +119,7 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "sensitive": True,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(new Type("RestClientIo::RestClientIo"), NOTHING, {
                     DTT_ClientOnly: True,
@@ -127,7 +127,7 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "desc": "The REST client object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "The options to use when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,
@@ -136,7 +136,7 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
                     "call",
             },
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "The API version to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The API version to use",

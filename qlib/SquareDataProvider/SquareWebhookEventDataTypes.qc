@@ -38,7 +38,7 @@ public class SquareWebhookEventDataType inherits HashDataType {
             },
             "event_type": {
                 "type": StringOrNothingType,
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The type of event",
                 "desc": "The Square event type (e.g. 'payment.created', 'order.updated')",
             },
@@ -56,7 +56,7 @@ public class SquareWebhookEventDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the event occurred",
                 "desc": "The timestamp when the event was created (RFC 3339 format)",
             },

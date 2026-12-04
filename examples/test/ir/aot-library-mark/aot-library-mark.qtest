@@ -45,7 +45,6 @@ C runs A's init closure: MODULE-INIT-CLOSURE-ERROR
 
     private {
         string qore_bin;
-        string qcc_bin;
         #! the library path of the qcc compiles and of the runs
         string lib_env;
         #! the module path of the runs, after the directory of the test's library modules
@@ -55,7 +54,6 @@ C runs A's init closure: MODULE-INIT-CLOSURE-ERROR
     constructor() : QUnit::Test("AotLibraryMarkTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         module_path = ENV.QORE_MODULE_DIR ?? "";
         addTestCase("a compiled module loaded by its path is not library code", \markTest());
@@ -103,6 +101,7 @@ C runs A's init closure: MODULE-INIT-CLOSURE-ERROR
     #! compiles a module with qcc
     private compile(string opt, string target, string source, string mod_path) {
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string output = backquote(sprintf("%s QORE_MODULE_DIR=%s %s %s --module -o %s %s 2>&1", lib_env, mod_path,
             qcc_bin, opt, target, source), \rc);
         assertEq(0, rc, sprintf("qcc %s %s: %s", opt, basename(source), output.substr(-2000)));

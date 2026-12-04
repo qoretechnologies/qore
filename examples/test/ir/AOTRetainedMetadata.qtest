@@ -14,7 +14,6 @@ class AOTRetainedMetadataTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE ?? libdir + "/qcc";
         string root = realpath(get_script_dir() + "/../../..");
         string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_INCLUDE_DIR=%s",
             libdir, libdir, libdir, root + "/include");
@@ -86,7 +85,7 @@ int sub retainedMain() {
             string out;
             if (mode == "none") {
                 string object = dir + "/metadata.qo";
-                out = run(sprintf("%s -O0 -c -o %s %s", qcc, object, script));
+                out = run(sprintf("%s -O0 -c -o %s %s", TestInterpreter::require_qcc_compiler(), object, script));
                 assertTrue(is_file(object), "compile host metadata: " + out);
                 string exe = dir + "/host";
                 out = run(sprintf("%s -std=c++17 -I%s/include -I%s/include %s/examples/test/ir/"
@@ -101,14 +100,14 @@ int sub retainedMain() {
                 }
             }
             string qmod = dir + "/RetainedMetadata.qmod";
-            out = run(sprintf("%s -O0 --aot-metadata-compression=%s -m -o %s %s", qcc, mode, qmod, module));
+            out = run(sprintf("%s -O0 --aot-metadata-compression=%s -m -o %s %s", TestInterpreter::require_qcc_compiler(), mode, qmod, module));
             assertTrue(is_file(qmod), "compile module " + mode + ": " + out);
             checkRetention(run(sprintf("QORE_MODULE_DIR=%s:$QORE_MODULE_DIR "
                 "QORE_AOT_TRACE_RETAINED_METADATA=1 QORE_AOT_LAZY_CONTEXT_TRACE=1 %s %s",
                 dir, qore_bin, runner)), False, compressions{mode});
             string executable = dir + "/standalone";
             out = run(sprintf("%s -O0 --aot-metadata-compression=%s -o %s %s",
-                qcc, mode, executable, standalone));
+                TestInterpreter::require_qcc_compiler(), mode, executable, standalone));
             assertTrue(is_file(executable), "compile executable " + mode + ": " + out);
             checkRetention(run(sprintf("QORE_AOT_TRACE_RETAINED_METADATA=1 "
                 "QORE_AOT_LAZY_CONTEXT_TRACE=1 %s", executable)), False, compressions{mode});

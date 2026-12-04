@@ -196,6 +196,14 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
 }
     @endverbatim
 
+    @par Success status
+    Use \c \@status followed by a three-digit HTTP status in the 200–399 range to override the
+    default for the HTTP method. For example, \c "\@status 202" on a POST publishes a 202 response
+    with the schema from \c \@return, if supplied. Statuses 204, 205 and 304 have no response body.
+    For a redirect (300, 301, 302, 303, 307 or 308), the generated response has a \c Location
+    header and no body. An explicitly annotated HEAD response also has no body. Without \c \@status, POST uses 201, DELETE without \c \@return uses 204,
+    and other operations use 200.
+
     @par Parameter Location Prefixes
     - No prefix: body parameter (for POST/PUT/PATCH)
     - \c Q: query parameter
@@ -479,18 +487,17 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
     #! Constructor.
     /** @param obj_type the type of object
         @param oh deserialized hash from the source schema description
+        @param keywords the names of all declared keywords
      */
-    public constructor(string obj_type, hash<auto> oh) {
-        # Most schemas declare few constraints. Only prepare a target reference or validate a value for a
-        # keyword the schema actually declares; hasKey also retains explicitly null values for validation.
-        if (oh.hasKey("minimum") || oh.hasKey("maximum")) {
+    public constructor(string obj_type, hash<auto> oh, hash<string, bool> keywords) {
+        if (keywords.minimum || keywords.maximum) {
             optional_field(obj_type, oh, "maximum", (NT_FLOAT: True, NT_INT: True, NT_NUMBER: True), \maximum);
             optional_field(obj_type, oh, "minimum", (NT_FLOAT: True, NT_INT: True, NT_NUMBER: True), \minimum);
             normalizeNumericBounds(oh);
         }
 
         # Handle exclusiveMaximum - can be boolean (3.0) or numeric (3.1)
-        if (oh.hasKey("exclusiveMaximum")) {
+        if (keywords.exclusiveMaximum) {
             int tc = oh.exclusiveMaximum.typeCode();
             if (tc == NT_BOOLEAN) {
                 exclusiveMax = oh.exclusiveMaximum;
@@ -503,7 +510,7 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
         }
 
         # Handle exclusiveMinimum - can be boolean (3.0) or numeric (3.1)
-        if (oh.hasKey("exclusiveMinimum")) {
+        if (keywords.exclusiveMinimum) {
             int tc = oh.exclusiveMinimum.typeCode();
             if (tc == NT_BOOLEAN) {
                 exclusiveMin = oh.exclusiveMinimum;
@@ -515,27 +522,27 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
             }
         }
 
-        if (oh.hasKey("maxLength")) {
+        if (keywords.maxLength) {
             maxLength = checked_field_value(obj_type, oh, "maxLength", NT_INT);
         }
-        if (oh.hasKey("minLength")) {
+        if (keywords.minLength) {
             minLength = checked_field_value(obj_type, oh, "minLength", NT_INT);
         }
-        if (oh.hasKey("pattern")) {
+        if (keywords.pattern) {
             pattern = checked_field_value(obj_type, oh, "pattern", NT_STRING);
             # a pattern that is not valid is an error of the schema, not of each request (qore#6603)
             checkPattern();
         }
-        if (oh.hasKey("maxItems")) {
+        if (keywords.maxItems) {
             maxItems = checked_field_value(obj_type, oh, "maxItems", NT_INT);
         }
-        if (oh.hasKey("minItems")) {
+        if (keywords.minItems) {
             minItems = checked_field_value(obj_type, oh, "minItems", NT_INT);
         }
-        if (oh.hasKey("uniqueItems")) {
+        if (keywords.uniqueItems) {
             uniqueItems = checked_field_value(obj_type, oh, "uniqueItems", NT_BOOLEAN);
         }
-        if (oh.hasKey("enum")) {
+        if (keywords."enum") {
             optional_field(obj_type, oh, "enum", OpenApi3ListToAnySet, \enumValues);
             # the values of an enumeration can be of any type; one that is a list or a hash cannot be a key of
             # enumValues, so the enumeration is kept as declared too
@@ -544,7 +551,7 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
                 enumValueList = select oh."enum", exists $1;
             }
         }
-        if (oh.hasKey("multipleOf")) {
+        if (keywords.multipleOf) {
             optional_field(obj_type, oh, "multipleOf", (NT_FLOAT: True, NT_INT: True), \multipleOf);
         }
     }
@@ -879,8 +886,20 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
     #! Adds the external references and discriminator mappings that a parsed document names (qore#6980)
     private:internal static addExtRefs(auto v, reference<hash<string, bool>> refs) {
         switch (v.typeCode()) {
-            case NT_HASH:
-                foreach hash<auto> i in (v.pairIterator()) {
+            case NT_HASH: {
+                auto node = v;
+                # An ordinary hash with no reference or discriminator only has children to visit. Walk them in
+                # document order without allocating a pair for every field. Strings cannot contain references.
+                if (node instanceof hash && !exists node."$ref" && !exists node.discriminator
+                        && !exists node.pairIterator) {
+                    foreach string key in (keys node) {
+                        if (!(node{key} instanceof string)) {
+                            OpenApi3Schema::addExtRefs(node{key}, \refs);
+                        }
+                    }
+                    break;
+                }
+                foreach hash<auto> i in (node.pairIterator()) {
                     if (i.key == "$ref") {
                         if (i.value.typeCode() == NT_STRING && i.value !~ /^#/) {
                             refs{i.value} = True;
@@ -897,6 +916,7 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
                     }
                 }
                 break;
+            }
             case NT_LIST:
                 map OpenApi3Schema::addExtRefs($1, \refs), v;
                 break;
@@ -6103,6 +6123,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         names
         @param location the location of the schema in its document, if known; see
         @ref RestSchemaValidator::AbstractRestSchemaObject::getSchemaIdentity() "getSchemaIdentity()"
+        @param keywords the names of all declared keywords, including keywords with null values
 
         @throws INVALID-FIELD-FORMAT field has invalid format
         @throws INVALID-FIELD-TYPE field has invalid type
@@ -6111,13 +6132,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @throws REQUIRED-FIELD-MISSING required field is missing
     */
     private constructor(string name, hash<auto> oh, OpenApi3Schema openapi3, *string hash_str, *bool require_items,
-            *bool composed, *string location)
-            : ObjectBase(oh), SchemaBase("Schema", oh) {
+            *bool composed, *string location, hash<string, bool> keywords)
+            : ObjectBase(oh), SchemaBase("Schema", oh, keywords) {
         self.name = name;
         self.openapi3 := openapi3;
         # set before any schema it declares is parsed, which can refer back to it
         schema_identity = location;
-        has_const = oh.hasKey("const");
+        has_const = exists keywords."const";
         if (has_const) {
             const_value = oh."const";
             # Scalar constants also supply field dropdowns through the existing enum metadata.
@@ -6134,7 +6155,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         string obj_type = "Schema";
 
         # Parse type - supports both string (3.0) and array (3.1) formats
-        if (oh.hasKey("type")) {
+        if (keywords.type) {
             own_type = True;
             if (oh.type.typeCode() == NT_LIST) {
                 # OpenAPI 3.1 style: type: ["string", "null"]
@@ -6177,7 +6198,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
 
             if (type == "array") {
-                if (oh.hasKey("prefixItems")) {
+                if (keywords.prefixItems) {
                     if (!openapi3.is31OrLater() || oh.prefixItems.typeCode() != NT_LIST) {
                         throw "INVALID-FIELD-FORMAT", "prefixItems requires an OpenAPI 3.1 schema array";
                     }
@@ -6193,7 +6214,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
             }
 
-            if (oh.hasKey("default")) {
+            if (keywords."default") {
                 defaultVal = oh."default";
                 SchemaObject::checkValueType(\defaultVal, type, items);
             }
@@ -6204,15 +6225,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
 
         # check for x-nullable (3.0 style) and nullable (standard)
-        if (oh.hasKey("x-nullable")) {
+        if (keywords."x-nullable") {
             nullable = checked_field_value(obj_type, oh, "x-nullable", NT_BOOLEAN);
         }
         # Also support standard nullable keyword (OpenAPI 3.0)
-        if (!nullable && oh.hasKey("nullable")) {
+        if (!nullable && keywords.nullable) {
             nullable = checked_field_value(obj_type, oh, "nullable", NT_BOOLEAN);
         }
 
-        if (oh.hasKey("format")) {
+        if (keywords.format) {
             format = checked_field_value(obj_type, oh, "format", NT_STRING);
             # unrecognized format values should be ignored
             if (!format.val()) {
@@ -6221,10 +6242,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        if (oh.hasKey("title")) {
+        if (keywords.title) {
             title = checked_field_value(obj_type, oh, "title", NT_STRING);
         }
-        if (oh.hasKey("description")) {
+        if (keywords.description) {
             optional_field(obj_type, oh, "description", (NT_STRING: True, NT_NOTHING: True), \desc);
         }
 
@@ -6236,20 +6257,20 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return;
         }
 
-        if (oh.hasKey("maxProperties")) {
+        if (keywords.maxProperties) {
             maxProperties = checked_field_value(obj_type, oh, "maxProperties", NT_INT);
             checkObjectProperty(name, "maxProperties");
             if (maxProperties < 0)
                 throw "INVALID-FIELD-FORMAT", sprintf("Schema Object %y: 'maxProperties' field less than 0", name);
         }
-        if (oh.hasKey("minProperties")) {
+        if (keywords.minProperties) {
             minProperties = checked_field_value(obj_type, oh, "minProperties", NT_INT);
             checkObjectProperty(name, "minProperties");
             if (minProperties < 0)
                 throw "INVALID-FIELD-FORMAT", sprintf("Schema Object %y: 'minProperties' field less than 0", name);
         }
 
-        if (oh.hasKey("properties")) {
+        if (keywords.properties) {
             hash props = checked_field_value(obj_type, oh, "properties", NT_HASH);
             checkObjectProperty(name, "properties");
             *string props_location = AbstractRestSchemaObject::childSchemaIdentity(location, "properties");
@@ -6268,7 +6289,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             additionalProperties = True;
         }
 
-        if (oh.hasKey("additionalProperties") && optional_field(obj_type, oh, "additionalProperties",
+        if (keywords.additionalProperties && optional_field(obj_type, oh, "additionalProperties",
                 (NT_BOOLEAN: True, NT_HASH: True), \additionalProperties)) {
             checkObjectProperty(name, "additionalProperties");
             if (additionalProperties.typeCode() == NT_HASH)
@@ -6278,7 +6299,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
 
         # process "required"
-        if (oh.hasKey("required") && optional_field(obj_type, oh, "required", OpenApi3ListToStringSet, \required)) {
+        if (keywords.required && optional_field(obj_type, oh, "required", OpenApi3ListToStringSet, \required)) {
             # JSON Schema 2020-12 allows an empty required array, equivalent to omitting the keyword.
             # OpenAPI 3.0 retains the older non-empty array constraint.
             if (!required && !openapi3.is31OrLater()) {
@@ -6316,33 +6337,33 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             # NOTE: OpenAPI 3.x says the discriminator property SHOULD be in the "required" list, not MUST, so no
             # exception is thrown here if it's missing; the Swagger 2.0 string form below requires it (MUST)
-        } else if (oh.hasKey("discriminator")) {
+        } else if (keywords.discriminator) {
             discriminator = checked_field_value(obj_type, oh, "discriminator", NT_STRING);
             if (!required{discriminator})
                 throw "INVALID-FIELD-VALUE", sprintf("Schema Object %y: 'discriminator' field value not in the "
                     "'required' list", name);
         }
 
-        if (oh.hasKey("readOnly")) {
+        if (keywords.readOnly) {
             readOnly = checked_field_value(obj_type, oh, "readOnly", NT_BOOLEAN);
         }
-        if (oh.hasKey("writeOnly")) {
+        if (keywords.writeOnly) {
             writeOnly = checked_field_value(obj_type, oh, "writeOnly", NT_BOOLEAN);
         }
-        if (oh.hasKey("deprecated")) {
+        if (keywords.deprecated) {
             deprec = checked_field_value(obj_type, oh, "deprecated", NT_BOOLEAN);
         }
 
         # OpenAPI 3.1+: contentEncoding and contentMediaType for binary data
-        if (oh.hasKey("contentEncoding")) {
+        if (keywords.contentEncoding) {
             contentEncoding = checked_field_value(obj_type, oh, "contentEncoding", NT_STRING);
         }
-        if (oh.hasKey("contentMediaType")) {
+        if (keywords.contentMediaType) {
             contentMediaType = checked_field_value(obj_type, oh, "contentMediaType", NT_STRING);
         }
 
         {
-            if (oh.hasKey("allOf")) {
+            if (keywords.allOf) {
                 list allOfList = checked_field_value(obj_type, oh, "allOf", NT_LIST);
                 if (allOfList.size() < 1)
                     throw "INVALID-FIELD-FORMAT", sprintf("Schema Object %y: field 'allOf' is an empty list", name);
@@ -6403,7 +6424,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
                 if (type == "any" && properties) {
                     type = "object";
-                } else if (type == "any" && !oh.hasKey("type")) {
+                } else if (type == "any" && !keywords.type) {
                     # "allOf" is an intersection, so a member's type constrains the composition as a whole.  A
                     # one-member "allOf" wrapping a scalar $ref -- the standard way to attach a description or
                     # an example to a reusable scalar type -- would otherwise leave the schema unconstrained,
@@ -6437,7 +6458,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        if (oh.hasKey("oneOf")) {
+        if (keywords.oneOf) {
             list oneOfList = checked_field_value(obj_type, oh, "oneOf", NT_LIST);
             if (oneOfList.size() < 1)
                 throw "INVALID-FIELD-FORMAT", sprintf("Schema Object %y: field 'oneOf' is an empty list", name);
@@ -6456,7 +6477,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        if (oh.hasKey("anyOf")) {
+        if (keywords.anyOf) {
             list anyOfList = checked_field_value(obj_type, oh, "anyOf", NT_LIST);
             if (anyOfList.size() < 1)
                 throw "INVALID-FIELD-FORMAT", sprintf("Schema Object %y: field 'anyOf' is an empty list", name);
@@ -6475,7 +6496,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        if (oh.hasKey("not")) {
+        if (keywords."not") {
             hash notObj = checked_field_value(obj_type, oh, "not", NT_HASH);
             notSchema = SchemaObject::newSchemaObject(name + "Not", notObj, openapi3, NOTHING, True,
                 AbstractRestSchemaObject::childSchemaIdentity(location, "not"));
@@ -6486,18 +6507,18 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             inheritDescriptionFromWrapper();
         }
 
-        if (oh.hasKey("xml")) {
+        if (keywords.xml) {
             xml = new XmlObject(checked_field_value(obj_type, oh, "xml", NT_HASH));
         }
 
-        if (oh.hasKey("externalDocs")) {
+        if (keywords.externalDocs) {
             externalDocs = new ExternalDocumentationObject(checked_field_value(obj_type, oh, "externalDocs", NT_HASH));
         }
 
         # Parse example (3.0 style) and examples (3.1 style)
-        if (oh.hasKey("example"))
+        if (keywords.example)
             example = oh.example;
-        if (oh.hasKey("examples")) {
+        if (keywords.examples) {
             if (oh.examples.typeCode() == NT_LIST) {
                 examples = oh.examples;
             } else {
@@ -7782,11 +7803,20 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (rv) {
             return rv;
         }
-        return new SchemaObject(name, oh, openapi3, hash_str, require_items, composed, location);
+        # Record presence once for both constructors. A declared null keyword still requires validation.
+        hash<string, bool> keywords = map {$1: True}, keys oh;
+        return new SchemaObject(name, oh, openapi3, hash_str, require_items, composed, location, keywords);
     }
 
-    #! throws an \c "INVALID-FIELD-TYPE" exception
-    /** @throws INVALID-FIELD-TYPE due to a type error in the call
+    #! Throws an \c "INVALID-FIELD-TYPE" exception for a non-hash schema definition
+    /** @param name the name of the object
+        @param error the invalid schema definition to identify in the exception
+        @param openapi3 the REST schema; unused because this overload always throws
+        @param require_items the array-item requirement; unused because this overload always throws
+        @param composed the composition context; unused because this overload always throws
+        @param location the schema location; unused because this overload always throws
+
+        @throws INVALID-FIELD-TYPE the schema definition is not a hash
     */
     static SchemaObject newSchemaObject(string name, auto error, OpenApi3Schema openapi3, *bool require_items,
             *bool composed, *string location) {
@@ -8487,6 +8517,8 @@ public hashdecl SchemaBlockInfo {
     *list<hash<ParamInfo>> params;
     #! Return type information
     *hash<ReturnInfo> return_info;
+    #! HTTP success status from \@status (200–399); defaults to the status for the HTTP method
+    *int success_status;
     #! Error responses: HTTP code -> description
     *hash<string, string> errors;
     #! Required permissions
@@ -8537,6 +8569,7 @@ public class OpenApi3SchemaTokenizer {
         const TokenDesc = "@desc";
         const TokenParams = "@params";
         const TokenReturn = "@return";
+        const TokenStatus = "@status";
         const TokenError = "@error";
         const TokenPerms = "@perms";
         const TokenSince = "@since";
@@ -8604,6 +8637,14 @@ public class OpenApi3SchemaTokenizer {
                 state = "return";
                 current_fields = ();
                 base_depth = depth;
+                continue;
+            }
+            if (trimmed =~ /^@status(?:\s|$)/) {
+                *list<string> parts = (trimmed =~ x/^@status\s+([23][0-9]{2})$/);
+                if (parts) {
+                    rv.success_status = parts[0].toInt();
+                }
+                state = "";
                 continue;
             }
             if (trimmed =~ /^@error\s+/) {
@@ -9599,11 +9640,29 @@ public class OpenApi3SchemaGenerator {
 
     #! Generate responses from method info
     private hash<auto> generateResponses(hash<RestMethodInfo> method_info) {
-        # Build success response
-        hash<auto> success_response;
-        string status_code;
-
-        if (method_info.schema.return_info) {
+        string method = method_info.http_method.lwr();
+        int status_code = method_info.schema.success_status ?? 200;
+        if (!exists method_info.schema.success_status) {
+            switch (method) {
+                case "post":
+                    status_code = 201;
+                    break;
+                case "delete":
+                    status_code = method_info.schema.return_info ? 200 : 204;
+                    break;
+            }
+        }
+        if (status_code < 200 || status_code > 399) {
+            throw "OPENAPI3-SCHEMA-ERROR", sprintf("success status %d must be in the range 200–399", status_code);
+        }
+        string status_key = status_code.toString();
+        hash<auto!> success_response = {"description": (exists method_info.schema.success_status
+            ? HttpServer::HttpCodes{status_key} : NOTHING) ?? "Successful response"};
+        if ((300, 301, 302, 303, 307, 308).contains(status_code)) {
+            success_response.headers = {"Location": {"description": "Redirect target",
+                "schema": {"type": "string", "format": "uri-reference"}}};
+        } else if (method_info.schema.return_info && !(204, 205, 304).contains(status_code)
+                && !(method == "head" && exists method_info.schema.success_status)) {
             hash<auto> response_schema = OpenApi3TypeMapper::mapType(method_info.schema.return_info.type_str);
 
             # Auto-register component schemas from field descriptions so $ref entries resolve
@@ -9627,34 +9686,17 @@ public class OpenApi3SchemaGenerator {
                 };
             }
 
-            success_response = {
-                "description": "Successful response",
-                "content": content_map,
-            };
-
-            # Use 201 Created for POST with response body
-            status_code = method_info.http_method.lwr() == "post" ? "201" : "200";
-        } else {
-            success_response = {"description": "Successful response"};
-
-            # Use 204 No Content for DELETE without response body, 201 for POST
-            switch (method_info.http_method.lwr()) {
-                case "delete":
-                    status_code = "204";
-                    break;
-                case "post":
-                    status_code = "201";
-                    break;
-                default:
-                    status_code = "200";
-            }
+            success_response.content = content_map;
         }
 
-        hash<auto> responses = {status_code: success_response};
+        hash<auto> responses = {status_key: success_response};
 
         # Error responses
         if (method_info.schema.errors) {
             foreach hash<auto> err in (method_info.schema.errors.pairIterator()) {
+                if (exists method_info.schema.success_status && err.key == status_key) {
+                    continue;
+                }
                 responses{err.key} = {
                     "description": err.value,
                     "content": {

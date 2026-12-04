@@ -83,6 +83,7 @@ struct dbi_cap_hash dbi_cap_list[] =
   { DBI_CAP_HAS_BULK_LOAD,          "HasBulkLoad" },
   { DBI_CAP_LOCAL_ONLY,             "LocalOnly" },
   { DBI_CAP_SENSITIVE_DBNAME,       "SensitiveDbName" },
+  { DBI_CAP_DESTINATION_OPTIONS,    "DestinationOptions" },
 };
 
 #define NUM_DBI_CAPS (sizeof(dbi_cap_list) / sizeof(dbi_cap_hash))
@@ -98,10 +99,11 @@ struct qore_dbi_mlist_private {
         assert(omap.find(name) == omap.end());
         // fail-closed: a flag that this library does not know (of a driver built for a later library) can mean that
         // the value must not be shown, so the option counts as sensitive (qore#7070)
-        if (flags & ~QDBI_OPT_SENSITIVE) {
-            flags = QDBI_OPT_SENSITIVE;
+        // the same holds for whether the option chooses the connection target (qore#8343)
+        if (flags & ~(QDBI_OPT_SENSITIVE | QDBI_OPT_DESTINATION)) {
+            flags = QDBI_OPT_SENSITIVE | QDBI_OPT_DESTINATION;
         }
-        omap[name] = DbiOptInfo(desc, type, flags & QDBI_OPT_SENSITIVE, declared);
+        omap[name] = DbiOptInfo(desc, type, flags & (QDBI_OPT_SENSITIVE | QDBI_OPT_DESTINATION), declared);
     }
 
     DLLLOCAL static qore_dbi_mlist_private* get(const qore_dbi_method_list& ml) {
@@ -785,7 +787,7 @@ void DBI_concat_numeric(QoreString* str, QoreValue v) {
     QoreStringValueHelper string_value(v);
     if (t == NT_FLOAT || (t == NT_STRING && strchr(string_value->c_str(), '.'))) {
         size_t offset = str->size();
-        str->sprintf("%g", v.getAsFloat());
+        q_concat_float_printf(*str, "%g", v.getAsFloat());
         // issue 1556: external modules that call setlocale() can change
         // the decimal point character used here from '.' to ','
         // only search the double added, QoreString::sprintf() concatenates
@@ -1297,7 +1299,8 @@ QoreHashNode* q_ds_masked_hash(const QoreHashNode* h, unsigned flags) {
             // the value of an option is shown only if the driver is already loaded and declares the option without
             // declaring it sensitive (QDBI_OPT_SENSITIVE), and if the value can be shown in a datasource string;
             // every other value is masked: an option of a driver that is not loaded, that the driver does not declare
-            // (such as an option of a driver with DBI_CAP_OPTION_PASSTHRU) or that it declares sensitive (qore#7070);
+            // (a defensive backstop: the library refuses to set such an option) or that it declares sensitive
+            // (qore#7070);
             // the driver is never loaded here
             ReferenceHolder<QoreHashNode> oh(new QoreHashNode(autoTypeInfo), nullptr);
             bool valid = true;

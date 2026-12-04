@@ -119,10 +119,14 @@ class CaseRunner {
     }
 
     #! makes a request from this (unrestricted) Program or from the sandboxed Program
-    private request(int tid, string who, string reason) {
+    /** The sandboxed Program's request is delivered only if the thread runs its code (\a in_scope): a worker of a pool
+        does not exist for it otherwise (qore#6750)
+    */
+    private request(int tid, string who, string reason, bool in_scope = False) {
         bool delivered = who == "host" ? cancel_thread(tid, reason) : pgm.callFunction("do_cancel", tid, reason);
-        if (!delivered) {
-            throw "TEST-ERROR", sprintf("the request of %y was not delivered", who);
+        bool expected = who == "host" || in_scope;
+        if (delivered != expected) {
+            throw "TEST-ERROR", sprintf("the request of %y was %sdelivered", who, delivered ? "" : "not ");
         }
     }
 
@@ -177,7 +181,7 @@ class CaseRunner {
             ev.push(r);
         });
         int tid = ev.get(Timeout);
-        request(tid, who, "during");
+        request(tid, who, "during", loc != "host");
         list<string> results;
         auto e = ev.get(Timeout);
         if (e.typeCode() != NT_HASH) {

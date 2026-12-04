@@ -119,7 +119,7 @@ public class UnleashedCustomerCurrencyDataType inherits HashDataType {
         const Fields = {
             "CurrencyCode": {
                 "type": SoftStringType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency code",
                 "desc": "ISO currency code (e.g., NZD, USD, GBP)",
                 "required": True,
@@ -138,7 +138,7 @@ public class UnleashedCustomerAddressDataType inherits HashDataType {
         const Fields = {
             "AddressType": {
                 "type": SoftStringType,
-                "display_name": "Address Type",
+                "display_name": "Address type",
                 "short_desc": "Type of address",
                 "desc": "The type of address",
                 "required": True,
@@ -150,14 +150,14 @@ public class UnleashedCustomerAddressDataType inherits HashDataType {
             },
             "AddressName": {
                 "type": SoftStringType,
-                "display_name": "Address Name",
+                "display_name": "Address name",
                 "short_desc": "Name for this address",
                 "desc": "Descriptive name for this address (e.g., 'Main Office', 'Warehouse')",
                 "required": True,
             },
             "StreetAddress": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Street Address",
+                "display_name": "Street address",
                 "short_desc": "Street address",
                 "desc": "Street address line",
             },
@@ -169,7 +169,7 @@ public class UnleashedCustomerAddressDataType inherits HashDataType {
             },
             "PostalCode": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal/ZIP code",
                 "desc": "Postal or ZIP code",
             },
@@ -193,27 +193,27 @@ public class UnleashedCreateCustomerRequestDataType inherits HashDataType {
         const Fields = {
             "CustomerCode": {
                 "type": SoftStringType,
-                "display_name": "Customer Code",
+                "display_name": "Customer code",
                 "short_desc": "Unique customer code",
                 "desc": "The unique customer code (required, cannot be modified after creation)",
                 "required": True,
             },
             "CustomerName": {
                 "type": SoftStringType,
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "The customer's display name (required)",
                 "required": True,
             },
             "ContactFirstName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact First Name",
+                "display_name": "Contact first name",
                 "short_desc": "Primary contact first name",
                 "desc": "First name of the primary contact",
             },
             "ContactLastName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact Last Name",
+                "display_name": "Contact last name",
                 "short_desc": "Primary contact last name",
                 "desc": "Last name of the primary contact",
             },
@@ -225,7 +225,7 @@ public class UnleashedCreateCustomerRequestDataType inherits HashDataType {
             },
             "PhoneNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "Phone number",
                 "desc": "Customer's phone number",
             },
@@ -237,13 +237,13 @@ public class UnleashedCreateCustomerRequestDataType inherits HashDataType {
             },
             "CreditLimit": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Credit Limit",
+                "display_name": "Credit limit",
                 "short_desc": "Customer credit limit",
                 "desc": "The customer's credit limit",
             },
             "DiscountRate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Discount Rate",
+                "display_name": "Discount rate",
                 "short_desc": "Default discount rate",
                 "desc": "The customer's default discount rate",
             },

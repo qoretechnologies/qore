@@ -14,14 +14,14 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
         #! Base constructor options for Katana data providers
         const BaseConstructorOptions = {
             "katanarestclient": <DataProviderOptionInfo>{
-                "display_name": "Katana REST Client",
+                "display_name": "Katana REST client",
                 "short_desc": "The KatanaRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo")),
                 "desc": "The RestClientIo object to use for API calls",
             },
             "katanarestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Katana REST Client Options",
+                "display_name": "Katana REST client options",
                 "short_desc": "Options for creating a KatanaRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a KatanaRestClientIo object if one is not provided",
@@ -50,31 +50,31 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
                 "desc": "Filter results to only the records with the given integer IDs",
             },
             "created_at_min": <DataProviderOptionInfo>{
-                "display_name": "Created At (Min)",
+                "display_name": "Created at (min)",
                 "short_desc": "Only return records created on/after this UTC timestamp",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only return records created on or after this UTC timestamp (ISO 8601)",
             },
             "created_at_max": <DataProviderOptionInfo>{
-                "display_name": "Created At (Max)",
+                "display_name": "Created at (max)",
                 "short_desc": "Only return records created on/before this UTC timestamp",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only return records created on or before this UTC timestamp",
             },
             "updated_at_min": <DataProviderOptionInfo>{
-                "display_name": "Updated At (Min)",
+                "display_name": "Updated at (min)",
                 "short_desc": "Only return records updated on/after this UTC timestamp",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only return records updated on or after this UTC timestamp",
             },
             "updated_at_max": <DataProviderOptionInfo>{
-                "display_name": "Updated At (Max)",
+                "display_name": "Updated at (max)",
                 "short_desc": "Only return records updated on/before this UTC timestamp",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only return records updated on or before this UTC timestamp",
             },
             "include_deleted": <DataProviderOptionInfo>{
-                "display_name": "Include Deleted",
+                "display_name": "Include deleted",
                 "short_desc": "Include soft-deleted records",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, includes soft-deleted records in the response",

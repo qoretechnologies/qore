@@ -38,7 +38,7 @@ public class ChargebeeCreateInvoiceRequestDataType inherits HashDataType {
             },
             "currency_code": {
                 "type": StringOrNothingType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Invoice currency",
                 "desc": "The currency code for the invoice (e.g., `USD`, `EUR`)",
             },
@@ -62,7 +62,7 @@ public class ChargebeeCreateInvoiceRequestDataType inherits HashDataType {
             },
             "shipping_address": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Shipping Address",
+                "display_name": "Shipping address",
                 "short_desc": "Shipping address for the invoice",
                 "desc": "The shipping address associated with the invoice",
             },

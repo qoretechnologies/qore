@@ -38,13 +38,13 @@ public class GoHighLevelContactDataType inherits HashDataType {
             },
             "firstName": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The contact's first name",
             },
             "lastName": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The contact's last name",
             },
@@ -68,7 +68,7 @@ public class GoHighLevelContactDataType inherits HashDataType {
             },
             "companyName": {
                 "type": StringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "The contact's company name",
                 "desc": "The contact's company name",
             },
@@ -98,7 +98,7 @@ public class GoHighLevelContactDataType inherits HashDataType {
             },
             "postalCode": {
                 "type": StringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "The contact's postal/zip code",
                 "desc": "The contact's postal/zip code",
             },
@@ -128,7 +128,7 @@ public class GoHighLevelContactDataType inherits HashDataType {
             },
             "assignedTo": {
                 "type": StringOrNothingType,
-                "display_name": "Assigned To",
+                "display_name": "Assigned to",
                 "short_desc": "User ID the contact is assigned to",
                 "desc": "User ID the contact is assigned to",
             },
@@ -140,7 +140,7 @@ public class GoHighLevelContactDataType inherits HashDataType {
             },
             "dateUpdated": {
                 "type": DateOrNothingType,
-                "display_name": "Date Updated",
+                "display_name": "Date updated",
                 "short_desc": "Timestamp when the contact was last updated",
                 "desc": "Timestamp when the contact was last updated",
             },
@@ -158,7 +158,7 @@ public class GoHighLevelContactDataType inherits HashDataType {
             },
             "customFields": {
                 "type": new SoftListDataType(new GoHighLevelCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values for the contact",
                 "desc": "Custom field values for the contact; each entry has an `id` "
                     "(custom field ID) and `field_value`",

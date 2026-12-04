@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation and linking, and the loading of a qcc -m module's signatures
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -49,11 +48,6 @@ class AbstractSignatureKeyTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private string qccBin() {
-        string qcc_bin = ENV.QCC ?? ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        return is_file(qcc_bin) ? qcc_bin : "qcc";
-    }
-
     private string expected() {
         return ReadOnlyFile::readTextFile(dir + "/" + Name + ".expected");
     }
@@ -93,7 +87,7 @@ class AbstractSignatureKeyTest inherits QUnit::Test {
         # the module compiled by qcc -m, whose signatures the AOT loader reads resolved
         TmpDir tmp("qore-abstract-signature-key-qmod-");
         string out = backquote(sprintf("%s -m -o %s/AbstractSignatureKey.qmod %s/AbstractSignatureKey.qm 2>&1",
-            qccBin(), tmp.path, dir), \rc);
+            TestInterpreter::require_qcc_compiler(), tmp.path, dir), \rc);
         if (rc || !is_file(tmp.path + "/AbstractSignatureKey.qmod")) {
             testSkip("qcc is not available or cannot compile the module: " + out);
         }
@@ -103,7 +97,7 @@ class AbstractSignatureKeyTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        string qcc_bin = qccBin();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-abstract-signature-key-");
         foreach string opt in (("0", "3")) {
             string exe = sprintf("%s/%s-O%s", tmp.path, Name, opt);

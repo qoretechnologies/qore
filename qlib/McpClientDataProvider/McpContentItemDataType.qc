@@ -64,7 +64,7 @@ public class McpContentItemDataType inherits HashDataType {
             },
             "mimeType": {
                 "type": StringOrNothingType,
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "Content MIME type",
                 "desc": "MIME type of the content",
                 "example_value": "text/plain",

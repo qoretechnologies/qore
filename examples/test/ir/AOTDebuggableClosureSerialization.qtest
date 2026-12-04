@@ -46,11 +46,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 # warmComparator() creates a multi-statement comparator closure (as OMQ::QorusMapManager::sortFields does) and
 # calls it in a loop so it is promoted to the IR tier and its body is cached as IR with per-statement
@@ -116,6 +112,10 @@ foreach string mode in (("ast", "ir", "tiered", "jit")) {
 string exe_path = tmp.path + "/debuggable-closure";
 on_exit {
     unlink(exe_path);
+}
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
 }
 string compile_out = backquote(sprintf(
     "QORE_IR_THRESHOLD=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --parse-option=PO_ALLOW_DEBUGGER -O3 -o %s %s 2>&1",

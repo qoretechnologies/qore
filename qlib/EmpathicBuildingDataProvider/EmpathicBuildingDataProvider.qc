@@ -48,7 +48,7 @@ public class EmpathicBuildingDataProvider inherits EmpathicBuildingDataProviderB
         #! Constructor options
         const ConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client to use",
                 "type": AbstractDataProviderType::get(new Type("AbstractRestClient")),
                 "desc": "The REST client to use to communicate with the EmpathicBuilding server; typically an "
@@ -64,7 +64,7 @@ public class EmpathicBuildingDataProvider inherits EmpathicBuildingDataProviderB
                 "default_value": "https://eu-api.empathicbuilding.com",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options to the REST client constructor",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the REST client constructor; only used if a REST client object is created for a "

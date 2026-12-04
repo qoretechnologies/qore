@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - TLS reads and writes of the server's WebSocket poll operation on a non-blocking socket
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

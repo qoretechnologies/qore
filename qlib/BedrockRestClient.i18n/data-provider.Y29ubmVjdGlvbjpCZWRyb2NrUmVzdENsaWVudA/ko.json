@@ -8,7 +8,7 @@
           "message": "SigV4 서명된 REST 호출을 통해 채팅, 임베딩 및 모델 관리 작업을 위한 [AWS Bedrock](https://aws.amazon.com/bedrock/) 연결.\n\n런타임 엔드포인트는 `aws_region`에서 유도됩니다. 제공된 경우 명시적 액세스 키를 사용하여 인증하지만, 그렇지 않으면 표준 AWS 환경, ECS 작업 역할 또는 IMDSv2 자격 증명 체인을 사용합니다. 선택적 역할 ARN은 기본 자격 증명을 해결한 후 STS AssumeRole를 적용합니다. 연결 핑은 인증된, 추론 없이 `ListFoundationModels` 요청을 수행합니다."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AWS Bedrock Connection",
+          "source": "AWS Bedrock connection",
           "message": "AWS Bedrock 연결"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.desc": {

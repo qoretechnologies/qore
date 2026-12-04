@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%exec-class NestedPhiSelectLifetimeTest
+
+#! native code (JIT, qcc) releases elements read through nested Phi chains in select predicates in AST order (qore#8312)
+class NestedPhiSelectLifetimeTest inherits QUnit::Test {
+    private {
+        string qore_bin = executablePath(TestInterpreter::qore_interpreter());
+        string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string probe = get_script_dir() + "/NestedPhiSelectLifetime/probe.q";
+        *string ast_out;
+    }
+
+    constructor() : Test("nested Phi select predicate element lifetime", "1.0", \ARGV) {
+        addTestCase("AST reference releases each element before the next and before the iterator", \astReference());
+        addTestCase("JIT (synchronous compilation) matches AST", \jitMode());
+        addTestCase("qcc executables (-O0, -O3, with and without QORE_AOT_EH=1) match AST", \compiled());
+        set_return_value(main());
+    }
+
+    astReference() {
+        string out = getAst();
+        foreach string p in ("npp", "ter", "qst", "tri", "lft", "dia", "msl", "hms", "loc", "try", "mxf", "cotf") {
+            assertRegex("rel " + p + "1\nrel " + p + "2\nrel " + p + "3\nrel iterator " + p
+                + "\ndone 3\nrel " + p + "1x\nrel " + p + "2x\nrel " + p + "3x\n", out, p);
+        }
+        assertRegex("== np_try_catch_pred_throw ==\nrel pth1\nrel pth2\nrel pth1x\nrel iterator pth\n"
+            + "caught PRED-ERR pth2\n", out, "pred throw unwind");
+        assertRegex("== np_try_catch_map_throw ==\nrel mth1\nrel mth2\nrel mth1x\nrel iterator mth\n"
+            + "caught MAP-ERR mth2\n", out, "map throw unwind");
+        assertRegex("== np_mixed_mxt ==\nrel tmp\nrel mxt1\nrel tmp\nrel mxt2\nrel tmp\nrel mxt3\n"
+            + "rel iterator mxt\ndone 3\nrel mxt1x\nrel mxt2x\nrel mxt3x\n", out, "mxt");
+        assertRegex("== np_call_outer_cott ==\nrel otmp\nrel cott1\nrel otmp\nrel cott2\nrel otmp\nrel cott3\n"
+            + "rel iterator cott\ndone 3\nrel cott1x\nrel cott2x\nrel cott3x\n", out, "cott");
+        assertRegex("== np_foreach ==\nrel fe1\nbody fe1x\nrel fe2\nrel fe1x\nbody fe2x\nrel fe3\nrel fe2x\n"
+            + "body fe3x\nrel iterator fe\nrel fe3x\ndone fe\n", out, "foreach");
+        assertRegex("== np_foldl_nested ==\nrel fld2\nrel fld3\nrel iterator fld\ndone fld1\nrel fld1\n", out,
+            "foldl nested");
+        assertRegex("== np_consumable_chain ==\nrel c1\nafter c1\n", out, "consumable chain");
+    }
+
+    jitMode() {
+        string expected = getAst();
+        assertEq(expected, run(("QORE_JIT_SYNC_COMPILE=1", "QORE_JIT_THRESHOLD=1", qore_bin, "-b",
+            "--exec-mode=jit", probe)), "jit sync");
+    }
+
+    compiled() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        string qcc_bin = executablePath(qcc);
+        string expected = getAst();
+        foreach string level in ("-O0", "-O3") {
+            TmpDir dir("qore-nested-phi-select-lifetime-");
+            string exe = dir.path + "/probe";
+            run((qcc_bin, level, "-o", exe, probe));
+            assertEq(expected, run((exe, "-b")), "qcc " + level);
+            string exe_eh = dir.path + "/probe_eh";
+            run(("QORE_AOT_EH=1", qcc_bin, level, "-o", exe_eh, probe));
+            assertEq(expected, run((exe_eh, "-b")), "qcc " + level + " QORE_AOT_EH=1");
+        }
+    }
+
+    private string getAst() {
+        if (!exists ast_out) {
+            ast_out = run((qore_bin, "-b", "--exec-mode=ast", probe));
+        }
+        return ast_out;
+    }
+
+    private static string quote(string value) {
+        return "'" + join("'\\''", split("'", value)) + "'";
+    }
+
+    private static string executablePath(string name) {
+        if (name.regex("/")) {
+            return realpath(name);
+        }
+        foreach string directory in (split(":", ENV.PATH ?? "")) {
+            string path = (directory ? directory : ".") + "/" + name;
+            if (is_executable(path)) {
+                return realpath(path);
+            }
+        }
+        throw "TEST-SETUP-ERROR", "cannot locate Qore executable " + name;
+    }
+
+    private string run(list<string> args) {
+        string loader_var = PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH" : "LD_LIBRARY_PATH";
+        *string old_paths = PlatformOS == "Darwin" ? ENV.DYLD_LIBRARY_PATH : ENV.LD_LIBRARY_PATH;
+        string loader_val = old_paths ? lib_dir + ":" + old_paths : lib_dir;
+        string command = "env " + loader_var + "=" + quote(loader_val) + " QORE_LIBDIR=" + quote(lib_dir) + " "
+            + (map quote($1), args).join(" ");
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        if (r.mode) {
+            ExecModeHarness::check_native(r);
+        }
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+}

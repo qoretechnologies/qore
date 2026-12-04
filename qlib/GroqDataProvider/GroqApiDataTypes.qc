@@ -217,8 +217,8 @@ public class GroqCreateBatchRequestDataType inherits HashDataType {
                 "default_value": "/v1/chat/completions",
             },
             "completion_window": {
-                "display_name": "Completion Window",
-                "short_desc": "Completion Window",
+                "display_name": "Completion window",
+                "short_desc": "Completion window",
                 "desc": "Maximum processing duration, from `24h` through `7d`, for example `36h`.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
@@ -271,8 +271,8 @@ public class GroqCreateFineTuningRequestDataType inherits HashDataType {
                 "example_value": "invoice-extractor",
             },
             "base_model": {
-                "display_name": "Base Model",
-                "short_desc": "Base Model",
+                "display_name": "Base model",
+                "short_desc": "Base model",
                 "desc": "Exact Groq base model version used when training the adapter externally.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
@@ -611,8 +611,8 @@ public class GroqTranscriptionRequestDataType inherits HashDataType {
                 "example_value": "Qore Technologies customer support call.",
             },
             "response_format": {
-                "display_name": "Response Format",
-                "short_desc": "Response Format",
+                "display_name": "Response format",
+                "short_desc": "Response format",
                 "desc": "Return JSON, timestamped verbose JSON, or plain text.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (<AllowedValueInfo>{
@@ -711,8 +711,8 @@ public class GroqTranslationRequestDataType inherits HashDataType {
                 "example_value": "Qore Technologies customer support call.",
             },
             "response_format": {
-                "display_name": "Response Format",
-                "short_desc": "Response Format",
+                "display_name": "Response format",
+                "short_desc": "Response format",
                 "desc": "Return JSON, timestamped verbose JSON, or plain text.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (<AllowedValueInfo>{
@@ -808,8 +808,8 @@ public class GroqSpeechRequestDataType inherits HashDataType {
                 "default_value": "wav",
             },
             "sample_rate": {
-                "display_name": "Sample Rate",
-                "short_desc": "Sample Rate",
+                "display_name": "Sample rate",
+                "short_desc": "Sample rate",
                 "desc": "Output samples per second, where supported by the model.",
                 "type": AbstractDataProviderTypeMap."*int",
                 "allowed_values": (<AllowedValueInfo>{
@@ -865,8 +865,8 @@ public class GroqFileResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Type",
-                "short_desc": "Object Type",
+                "display_name": "Object type",
+                "short_desc": "Object type",
                 "desc": "Resource discriminator.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -877,7 +877,7 @@ public class GroqFileResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Created At",
                 "desc": "Creation time in Unix seconds.",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -919,8 +919,8 @@ public class GroqDeleteResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "object": {
-                "display_name": "Object Type",
-                "short_desc": "Object Type",
+                "display_name": "Object type",
+                "short_desc": "Object type",
                 "desc": "Resource discriminator.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -955,8 +955,8 @@ public class GroqBatchResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Type",
-                "short_desc": "Object Type",
+                "display_name": "Object type",
+                "short_desc": "Object type",
                 "desc": "Resource discriminator.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -998,8 +998,8 @@ public class GroqBatchResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "completion_window": {
-                "display_name": "Completion Window",
-                "short_desc": "Completion Window",
+                "display_name": "Completion window",
+                "short_desc": "Completion window",
                 "desc": "Maximum processing duration.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -1040,7 +1040,7 @@ public class GroqBatchResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Created At",
                 "desc": "Event time in Unix seconds, when available.",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -1052,7 +1052,7 @@ public class GroqBatchResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "expires_at": {
-                "display_name": "Expires At",
+                "display_name": "Expires at",
                 "short_desc": "Expires At",
                 "desc": "Event time in Unix seconds, when available.",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -1064,13 +1064,13 @@ public class GroqBatchResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "completed_at": {
-                "display_name": "Completed At",
+                "display_name": "Completed at",
                 "short_desc": "Completed At",
                 "desc": "Event time in Unix seconds, when available.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "failed_at": {
-                "display_name": "Failed At",
+                "display_name": "Failed at",
                 "short_desc": "Failed At",
                 "desc": "Event time in Unix seconds, when available.",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -1124,8 +1124,8 @@ public class GroqFineTuningDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "base_model": {
-                "display_name": "Base Model",
-                "short_desc": "Base Model",
+                "display_name": "Base model",
+                "short_desc": "Base model",
                 "desc": "Base model identifier.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -1142,7 +1142,7 @@ public class GroqFineTuningDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Created At",
                 "desc": "Creation time in Unix seconds.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
@@ -1178,8 +1178,8 @@ public class GroqFineTuningResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "object": {
-                "display_name": "Object Type",
-                "short_desc": "Object Type",
+                "display_name": "Object type",
+                "short_desc": "Object type",
                 "desc": "Resource discriminator.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -1208,8 +1208,8 @@ public class GroqListFilesResponseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "object": {
-                "display_name": "Object Type",
-                "short_desc": "Object Type",
+                "display_name": "Object type",
+                "short_desc": "Object type",
                 "desc": "List discriminator.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -1256,8 +1256,8 @@ public class GroqListBatchesResponseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "object": {
-                "display_name": "Object Type",
-                "short_desc": "Object Type",
+                "display_name": "Object type",
+                "short_desc": "Object type",
                 "desc": "List discriminator.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -1304,8 +1304,8 @@ public class GroqListFineTuningsResponseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "object": {
-                "display_name": "Object Type",
-                "short_desc": "Object Type",
+                "display_name": "Object type",
+                "short_desc": "Object type",
                 "desc": "List discriminator.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -1418,8 +1418,8 @@ public class GroqResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Type",
-                "short_desc": "Object Type",
+                "display_name": "Object type",
+                "short_desc": "Object type",
                 "desc": "Resource discriminator.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -1443,7 +1443,7 @@ public class GroqResponseDataType inherits HashDataType {
                     },),
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Created At",
                 "desc": "Creation time in Unix seconds.",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -1491,7 +1491,7 @@ public class GroqResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "previous_response_id": {
-                "display_name": "Previous Response ID",
+                "display_name": "Previous response ID",
                 "short_desc": "Previous Response ID",
                 "desc": "Reserved continuation identifier; currently absent.",
                 "type": AbstractDataProviderTypeMap."*string",

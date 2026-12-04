@@ -202,7 +202,22 @@ const S_ISVTX = S_ISVTX;
     as the read starts to wait, while \c select(2) reports it; there, the reads of a named pipe or a socket wait
     until it is readable before they read it, including the reads of lines, characters and binary integers (see
     <a href="https://github.com/qoretechnologies/qore/issues/8008">issue #8008</a>).  Regular files, anonymous pipes
-    and devices are read at once.
+    and devices are read at once.  On macOS, no wait reports the end of a named pipe once a read of any of its
+    descriptors has returned it, while each descriptor's \c read(2) still returns it; so when a read of a file of the
+    process returns the end, the other files of the pipe in the process that were open then take it as theirs (see
+    <a href="https://github.com/qoretechnologies/qore/issues/8413">issue #8413</a>): their reads, also those already
+    waiting, return the end unless the pipe has data at once, and
+    @ref Qore::ReadOnlyFile::isDataAvailable() "isDataAvailable()" reports it.  Like the file whose read returned the
+    end, such a file with a blocking descriptor returns the end also when a new writer has opened the pipe without
+    writing yet; a nonblocking descriptor is read at once instead, and its reads wait for that writer.  A file opened
+    after the end does not take it: as on Linux, its reads wait for the writers that the pipe has, and with a
+    nonblocking descriptor, return the end at once when the pipe has none; only a file opened in the moment between
+    the other file's read returning the end and that read noting it takes it (see
+    <a href="https://github.com/qoretechnologies/qore/issues/8473">issue #8473</a>).  On macOS, the end that a reader
+    in another process has read is not seen; a wait for the file's pollable descriptor (an event loop) does not report
+    the end until a read of the file, or \c isDataAvailable(), has taken it; and a read of a nonblocking descriptor
+    that finds no data, made just as the last writer closes the pipe, can make the end unseen by the waits (see
+    <a href="https://github.com/qoretechnologies/qore/issues/8453">issue #8453</a>).
 
     @anchor file_close_on_exec
     The descriptors of files opened with this class and with @ref Qore::File "File", of sockets created or accepted by
@@ -344,7 +359,7 @@ nothing ReadOnlyFile::open(string path, *string encoding) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
-    if (check_system_object_change(self, "ReadOnlyFile::open", xsink))
+    if (check_standard_descriptor_change(self, *f, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
     if (q_check_path(*path, "READONLYFILE-OPEN-ERROR", xsink)) {
@@ -377,7 +392,7 @@ int ReadOnlyFile::close() {
         return QoreValue();
     }
 
-    if (check_system_object_change(self, "ReadOnlyFile::close", xsink)) {
+    if (check_standard_descriptor_change(self, *f, "ReadOnlyFile::close", xsink)) {
         return QoreValue();
     }
 
@@ -995,7 +1010,7 @@ int ReadOnlyFile::setPos(int position = 0) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::setPos", xsink))
         return QoreValue();
 
-    if (check_system_object_change(self, "ReadOnlyFile::setPos", xsink))
+    if (check_standard_stream_change(self, *f, "ReadOnlyFile::setPos", xsink))
         return QoreValue();
 
     return f->setPos(position, xsink);
@@ -1301,10 +1316,19 @@ bool ReadOnlyFile::isForegroundTty() [flags=CONSTANT] {
     @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow the file to
     be read
     @throw FILE-OPEN-ERROR the path contains a NUL character; see @ref path_nul_characters
+    @throw ILLEGAL-EXPRESSION called with a system constant object (@ref stdin, @ref stdout, @ref stderr) for code
+    that is restricted from @ref no-terminal-io "terminal I/O"
+    @throw SHARED-OBJECT-ERROR called with a system constant object by code that a restricting sandbox or a sandbox
+    with an isolation domain governs, as for open() (see @ref Qore::File "File")
 
     @since %Qore 1.19
 */
 AbstractPollOperation<auto> ReadOnlyFile::startPollRead(string path, bool as_string = True, int max_bytes = -1) [flags=NAMED_ARGS;dom=FILESYSTEM] {
+    // the file is reopened as by open() (qore#8338)
+    if (check_terminal_io(self, "ReadOnlyFile::startPollRead", xsink)
+        || check_standard_descriptor_change(self, *f, "ReadOnlyFile::startPollRead", xsink)) {
+        return QoreValue();
+    }
     TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
     if (*xsink || q_check_path(**npath, "FILE-OPEN-ERROR", xsink)) {
         return QoreValue();

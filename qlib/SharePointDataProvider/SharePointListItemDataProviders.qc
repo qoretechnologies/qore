@@ -72,7 +72,7 @@ public const SharePointListItemsSearchOptions = SiteIdSearchOption + {
         "preselected": True,
     },
     "orderby": <DataProviderOptionInfo>{
-        "display_name": "Order By",
+        "display_name": "Order by",
         "short_desc": "Sort field and direction",
         "type": AbstractDataProviderTypeMap."*string",
         "desc": "Sort order for results, for example `fields/Title asc` or `createdDateTime desc`",

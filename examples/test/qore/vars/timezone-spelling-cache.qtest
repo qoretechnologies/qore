@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - time zones: zoneinfo region spellings (case variants on a file system that does not distinguish case)
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # Spellings of a time zone region (names that reach a file in the zoneinfo directory but are not the name of the entry

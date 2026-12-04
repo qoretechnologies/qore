@@ -8,7 +8,7 @@
           "message": "RestClientIo를 사용하여 HTTP/1.1, HTTP/2, HTTP/3 연결을 다중화하는 DataStream API 서버로의 연결"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudElv.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb25Jbw.display_name": {
-          "source": "DataStream REST Connection (Multiplexed I/O)",
+          "source": "DataStream REST connection (multiplexed I/O)",
           "message": "DataStream REST 연결 (다중화 I/O)"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudElv.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb25Jbw.option.bWF4X21lc3NhZ2Vfc2l6ZQ.desc": {

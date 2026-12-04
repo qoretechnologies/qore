@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation of weak and opaque stores and of the reads of their lvalues
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -121,15 +120,7 @@ class WeakStoreDeletedObjectTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            *string path = backquote("command -v qcc 2>/dev/null");
-            trim path;
-            if (!path) {
-                testSkip("qcc is not available");
-            }
-            qcc_bin = path;
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-weak-store-deleted-object-");
         foreach string opt in (("0", "3")) {
             string exe = sprintf("%s/weak-store-deleted-object-O%s", tmp.path, opt);

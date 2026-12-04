@@ -8,7 +8,7 @@
           "message": "連線至 [Stripe](https://stripe.com) 的 REST API，用於付款、帳單與連接帳戶。\n\nStripe 處理付款並管理相關物件——客戶、交易、發票、訂閱、退款與付款——因此整合程式可直接向客戶收費、發出發票、核對付款或引導連接帳戶，而無需處理信用卡資料。\n\n**驗證** 使用的是承載令牌，其形式為：\n- Stripe 控制台中的秘密金鑰或限制金鑰，設定為 `api_key`，適用於以自身帳戶身份執行的整合；或\n- Stripe Connect 的 OAuth2 流程所產生的存取令牌，適用於代表已授權帳戶執行的平台。\n\n**限制金鑰** 可依整合程式實際需求限制存取資源，是生產環境的較佳選擇；秘密金鑰則提供帳戶的完整存取權限。\n\n**速率限制** 在正式模式下為每秒 100 筆讀取與 100 筆寫入請求，在測試模式下為每秒 25 筆；超過限制時，Stripe 會回傳 HTTP 429。\n\nStripe 是 Stripe, Inc. 的商標。"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Stripe REST Connection",
+          "source": "Stripe REST connection",
           "message": "Stripe REST 連線"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {

@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: parent - its comparisons run in its own process, and its probe in a child process and qcc executables
-# test-platform: macos - the plugin operations of the dataframe module's native library, and qcc code generation and linking
 
 /*  dataframe-plugin-ornothing-dispatch.qtest Copyright 2026 Qore Technologies, s.r.o.
     MIT License

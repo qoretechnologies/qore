@@ -1,0 +1,338 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# test-platform: macos - JIT and AOT code generation of fused member reads and of the self call check, with qcc executables
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%exec-class ComparedMemberReadsTest
+
+#! The reads of members that compiled code makes only for a comparison (qore#8233)
+/** JIT and AOT code read a member of self that only a following hard comparison uses in one call with the comparison
+    (qore_rt_self_member_cached_hard_eq()), and AOT code reads a hashdecl member of a local that only a comparison uses
+    without a reference (qore_rt_hashdecl_member_peek_slot()); a repeated read of a member of self in one expression
+    takes the first read's value, and an unqualified self call of a private:internal method tests only that self has
+    not been deleted.  The values, the exceptions and the debugger's statements are those of the AST interpreter in
+    every execution mode and in qcc executables, and the generated code uses the new paths only where they apply.
+*/
+class ComparedMemberReadsTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string fixture = get_script_dir() + "/ComparedMemberReads.qr";
+        *string expected;
+
+        #! the environment of the control, which compiles the code of the base
+        const DisabledEnv = "QORE_DISABLE_COMPARED_MEMBER_READS=1 QORE_DISABLE_AOT_NON_VIRTUAL_SELF_CALL_CHECK=1 ";
+        const Controls = ({"name": "enabled", "env": "", "enabled": True},
+            {"name": "disabled", "env": DisabledEnv, "enabled": False});
+
+        #! the directory of the compiled files, removed when the test ends
+        TmpDir dir("qore-compared-member-reads-");
+        #! the LLVM IR dumps by control name
+        hash<string, string> dumps;
+    }
+
+    constructor() : Test("compared member reads", "1.0", \ARGV) {
+        addTestCase("interpreter results", \interpreter());
+        addTestCase("execution modes match the interpreter", \modes());
+        addTestCase("qcc executables match the interpreter", \aot());
+        addTestCase("the generated code", \code());
+        addTestCase("debugger statements", \debugger());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env() {
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " ";
+    }
+
+    #! runs a qcc compile and returns its output
+    private string compile(string args, string prefix = "") {
+        int status;
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string out = backquote(prefix + env() + quote(qcc) + " " + args + " 2>&1", \status);
+        assertEq(0, status, out);
+        # negative: the compile does not refuse any function
+        assertNRegex("cannot serialize function|slot map walk did not assign|LLVM lowering failed", out);
+        return out;
+    }
+
+    #! runs a qcc executable: its output on stdout, with its stderr checked
+    private string runExecutable(string executable, string prefix = "") {
+        hash<ModeRunResult> r = ExecModeHarness::run_command(env() + prefix + quote(executable), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, executable);
+        return r.stdout;
+    }
+
+    private string getExpected() {
+        return expected ?? (expected = ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=ast "
+            + quote(fixture)));
+    }
+
+    private assertLine(string out, string line) {
+        assertTrue(inlist(line, out.split("\n")), line);
+    }
+
+    interpreter() {
+        string out = getExpected();
+        # checked by hand
+        assertLine(out, "kept: True");
+        assertLine(out, "not kept: False");
+        assertLine(out, "context: {a: 1}");
+        # a private:internal method is called as it is, also on an object of a subclass that declares a method of
+        # the same name
+        assertLine(out, "who: \"handler\"");
+        assertLine(out, "derived who: \"handler\"");
+        # a hashdecl member removed and assigned again is read by its key
+        assertLine(out, "reordered: True");
+        assertLine(out, "any member: True");
+        # weak references read as their objects
+        assertLine(out, "weak member: True");
+        assertLine(out, "weak self member: True");
+        # NaN is not identical to itself
+        assertLine(out, "floats: [False, True, True, False]");
+        assertLine(out, "strings: [True, False, False, False]");
+        assertLine(out, "any values int: [True, False, False, True]");
+        assertLine(out, "any values string: [True, True, False, False]");
+        assertLine(out, "any values nothing: [True, False, False, True]");
+        assertLine(out, "any values hash: [True, True, False, False]");
+        assertLine(out, "twice: [True, False, True]");
+        assertLine(out, "twice nothing: [False, False, False]");
+        # the read after the call sees the member that the call changed
+        assertLine(out, "changed between: [True, True, True, False]");
+        assertLine(out, "loop: 100");
+        assertLine(out, "temporary kept: True");
+        assertLine(out, "temporary context: {t: 1}");
+        # negative: another executor, no trust, another epoch, no executor
+        assertLine(out, "other kept: False");
+        assertLine(out, "other not kept: True");
+        assertLine(out, "other context: {filtered: True}");
+        assertLine(out, "no trust kept: False");
+        assertLine(out, "no trust not kept: True");
+        assertLine(out, "no trust context: {filtered: True}");
+        assertLine(out, "epoch kept: False");
+        assertLine(out, "epoch not kept: True");
+        assertLine(out, "no executor kept: False");
+        assertLine(out, "no executor not kept: True");
+        # the base class reads its own private:internal member, not the subclass's of the same name
+        assertLine(out, "derived kept: True");
+        assertLine(out, "derived context: {b: 2}");
+        assertLine(out, "derived own trust: null");
+        assertLine(out, "wide kept: True");
+        assertLine(out, "wide twice: [True, False, True]");
+        # a member that holds a reference is compared with the value of the reference, which a change of the local,
+        # of the member, of the hash member or of the other member of self that the reference refers to changes
+        assertLine(out, "ref local: [True, True, False, False, True, True, True, False, True, 3, True, True, True, "
+            "False, 4, True, False, False]");
+        assertLine(out, "ref member: [True, True, True, True, False, True, True, 3, True, False]");
+        assertLine(out, "ref key: [True, True, True, False, True, True, False, True, True, False]");
+        # the reference to a local that holds an object: the object, and nothing once it is deleted
+        assertLine(out, "ref object: [True, True, False, False, True, True, True, True, False]");
+        # a reference to a local of a frame that has ended
+        assertLine(out, "ref kept: [True, False, False, True]");
+        # unqualified self calls on objects of classes that inherit the method's class privately (private) or
+        # private:internal: a private:internal method is found from the code of its class, also beside a
+        # method of the same name of a subclass
+        foreach hash<auto> k in (({"kind": "private", "cls": "CmPrivate", "v": 1},
+            {"kind": "private child", "cls": "CmPrivateChild", "v": 2},
+            {"kind": "internal", "cls": "CmInternal", "v": 3})) {
+            string kind = k.kind;
+            assertLine(out, sprintf("%s pin: \"CmAccess::pin %d\"", kind, k.v));
+            assertLine(out, sprintf("%s pfin: \"CmAccess::pfin %d\"", kind, k.v));
+            # a final method called from the code of a subclass
+            assertLine(out, sprintf("%s own fin: \"CmAccess::fin %d\"", kind, k.v));
+            # negative: a deleted object
+            foreach string m in (("pin", "fin")) {
+                assertLine(out, sprintf("%s %s deleted: OBJECT-ALREADY-DELETED: cannot call %s::%s() on an object "
+                    "that has already been deleted", kind, m, k.cls, m));
+            }
+            if (kind =~ /^private/) {
+                assertLine(out, sprintf("%s fin: \"CmAccess::fin %d\"", kind, k.v));
+                assertLine(out, sprintf("%s prv: \"CmAccess::prv %d\"", kind, k.v));
+            } else {
+                # negative: from the code of the parent class, the public and private methods of the class are not
+                # found by name on an object of a class that inherits it private:internal, a final one neither
+                foreach string m in (("fin", "prv")) {
+                    assertLine(out, sprintf("%s %s: METHOD-DOES-NOT-EXIST: no method %s::%s() has been defined and "
+                        "no pseudo-method <object>::%s() is available (class lang: Qore)", kind, m, k.cls, m, m));
+                }
+            }
+        }
+        # negative: the exceptions
+        assertLine(out, "raises between: CM-ERROR: between");
+        assertLine(out, "deleted member: False");
+        assertLine(out, "deleted self: OBJECT-ALREADY-DELETED: attempt to access member 'executor' of an "
+            "already-deleted object of class 'CmHandler'");
+        assertLine(out, "deleted call: OBJECT-ALREADY-DELETED: cannot call CmHandler::who() on an object that has "
+            "already been deleted");
+        assertLine(out, "threads bad: 0");
+        assertLine(out, "threads kept: True");
+    }
+
+    modes() {
+        string ast = getExpected();
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=" + mode + " "
+                + quote(fixture)), mode);
+        }
+        assertEq(ast, ExecModeHarness::run_ir_tier(env() + quote(qore) + " --exec-mode=tiered " + quote(fixture)),
+            "IR tier");
+        # the control without the new paths
+        assertEq(ast, ExecModeHarness::run_stdout(env() + DisabledEnv + quote(qore) + " --exec-mode=jit "
+            + quote(fixture)), "jit control");
+    }
+
+    aot() {
+        string ast = getExpected();
+        foreach string opt in (("-O0", "-O3")) {
+            foreach hash<auto> control in (Controls) {
+                string executable = dir.path + "/aot" + opt + "-" + control.name;
+                compile(opt + " -o " + quote(executable) + " " + quote(fixture), control.env);
+                assertEq(ast, runExecutable(executable), opt + " " + control.name);
+            }
+        }
+    }
+
+    #! returns the bodies of the functions of the LLVM IR dump of the method (the function and its fast entry)
+    private static list<string> getBodies(string dump, string method) {
+        list<string> bodies = ();
+        # the name of a method is followed by its parameter types and the hash: Class__method_<types>__h<hash>
+        string marker = "__" + method + "_";
+        foreach string def in (dump.split("\ndefine ")) {
+            int end = def.find("\n}\n");
+            string head = def.substr(0, def.find("\n"));
+            if (end > 0 && head.find(marker) >= 0) {
+                bodies += def.substr(0, end);
+            }
+        }
+        return bodies;
+    }
+
+    #! returns the number of calls of the runtime function \a name in the code
+    private static int countCalls(string code, string name) {
+        *list<*string> called = (code =~ x/@(qore_rt_[a-z_0-9]+)\(/g);
+        return (select called ?? (), $1 == name).size();
+    }
+
+    #! returns the number of calls of the runtime function \a name in each body of the method (its function and its
+    #! fast entry, if it has one), checking that every body has the same number
+    private int countInMethod(string dump, string method, string name) {
+        list<string> bodies = getBodies(dump, method);
+        assertGt(0, bodies.size(), method);
+        list<int> counts = map countCalls($1, name), bodies;
+        foreach int count in (counts) {
+            assertEq(counts[0], count, method + " " + name + " in each body");
+        }
+        return counts[0];
+    }
+
+    #! returns the LLVM IR dump of the fixture compiled with qcc -O0 (before optimization, so that every call is seen)
+    private string getDump(hash<auto> control) {
+        if (*string dump = dumps{control.name}) {
+            return dump;
+        }
+        string executable = dir.path + "/dump-" + control.name;
+        string dump = compile("-O0 -o " + quote(executable) + " " + quote(fixture),
+            control.env + "QORE_DUMP_IR_BEFORE_OPT=1 ");
+        return dumps{control.name} = dump;
+    }
+
+    code() {
+        foreach hash<auto> control in (Controls) {
+            string dump = getDump(control);
+            bool on = control.enabled;
+            # the trust checks: the member of self read by the comparison, the hashdecl members read without a
+            # reference
+            foreach string method in (("notKept", "kept", "getContext")) {
+                assertEq(on ? 1 : 0, countInMethod(dump, method, "qore_rt_self_member_cached_hard_eq"),
+                    control.name + " " + method);
+                assertEq(on ? 2 : 0, countInMethod(dump, method, "qore_rt_hashdecl_member_peek_slot_guarded"),
+                    control.name + " " + method);
+                # the member of the trust hash, read with a reference to store it to the local, and the compared
+                # member when it is not fused
+                assertEq(on ? 1 : 2, countInMethod(dump, method, "qore_rt_load_self_member_cached"),
+                    control.name + " " + method);
+                assertEq(on ? 0 : 2, countInMethod(dump, method, "qore_rt_hashdecl_member_access_slot_guarded"),
+                    control.name + " " + method);
+            }
+            # the self call of the private:internal method tests only that self has not been deleted
+            foreach string method in (("callContext", "callWho")) {
+                assertEq(on ? 0 : 1, countInMethod(dump, method, "qore_rt_call_target_needs_no_check_aot"),
+                    control.name + " " + method);
+                assertEq(on ? 1 : 0, countInMethod(dump, method, "qore_rt_call_target_is_valid_object"),
+                    control.name + " " + method);
+            }
+            # the self calls of private:internal methods on objects of classes that inherit privately
+            foreach string method in (("accPin", "accPfin")) {
+                assertEq(on ? 0 : 1, countInMethod(dump, method, "qore_rt_call_target_needs_no_check_aot"),
+                    control.name + " " + method);
+                assertEq(on ? 1 : 0, countInMethod(dump, method, "qore_rt_call_target_is_valid_object"),
+                    control.name + " " + method);
+            }
+            # negative: a final method that is not private:internal is found by name on an object of another class,
+            # which can miss it (a class that inherits its class private:internal): the call target is checked
+            foreach string method in (("accFin", "privFin", "internalFin")) {
+                assertEq(1, countInMethod(dump, method, "qore_rt_call_target_needs_no_check_aot"),
+                    control.name + " " + method);
+                assertEq(0, countInMethod(dump, method, "qore_rt_call_target_is_valid_object"),
+                    control.name + " " + method);
+            }
+            # the second and third reads of the member in one expression take the first read's value
+            assertEq(on ? 1 : 3, countInMethod(dump, "twice", "qore_rt_load_self_member_cached"),
+                control.name + " twice");
+            # a read that a later one shares is not fused
+            assertEq(0, countInMethod(dump, "twice", "qore_rt_self_member_cached_hard_eq"),
+                control.name + " twice fused");
+            # negative: the call between the first and the second read: the second read is made, the first is fused
+            # with its comparison, and the third shares the second
+            assertEq(on ? 1 : 3, countInMethod(dump, "changedBetween", "qore_rt_load_self_member_cached"),
+                control.name + " changedBetween");
+            assertEq(on ? 1 : 0, countInMethod(dump, "changedBetween", "qore_rt_self_member_cached_hard_eq"),
+                control.name + " changedBetween fused");
+            # the comparisons of members that hold references are fused: the reference is evaluated after the read
+            foreach string method in (("refLocal", "refMember", "refKey", "refObject", "keptEq", "keptNe")) {
+                int fused = countInMethod(dump, method, "qore_rt_self_member_cached_hard_eq");
+                if (on) {
+                    assertGt(0, fused, control.name + " " + method);
+                } else {
+                    assertEq(0, fused, control.name + " " + method);
+                }
+            }
+            # negative: a member that admits any value (a weak reference to a hash or a list) keeps its reference
+            assertEq(0, countInMethod(dump, "anyMember", "qore_rt_hashdecl_member_peek_slot"),
+                control.name + " anyMember");
+            # negative: an exception can be raised between the read of the hashdecl member and the comparison
+            assertEq(0, countInMethod(dump, "raisesBetween", "qore_rt_hashdecl_member_peek_slot_guarded"),
+                control.name + " raisesBetween");
+        }
+    }
+
+    #! a debugger attached to the qcc executable gets the statements of the checks as the AST interpreter gives them
+    debugger() {
+        string source = get_script_dir() + "/ComparedMemberReadsDebug.qr";
+        string ast = ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=ast " + quote(source));
+        assertRegex("step ComparedMemberReadsDebug.qr:[0-9]+", ast);
+        assertLine(ast, "result: [True, False, {a: 1}]");
+        foreach string mode in (("ir", "jit")) {
+            assertEq(ast, ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=" + mode + " "
+                + quote(source)), mode);
+        }
+        string executable = dir.path + "/debug";
+        compile("-O3 -g -o " + quote(executable) + " " + quote(source));
+        assertEq(ast, runExecutable(executable), "qcc -O3");
+    }
+}

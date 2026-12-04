@@ -1315,7 +1315,7 @@ public:
                     assigned = true;
                     return v.i = i;
                 }
-                return v.i += i;
+                return v.i = qore_int_add(v.i, i);
 
                 // to avoid warnings about missing enum values
             default:
@@ -1353,9 +1353,9 @@ public:
             case QV_Int:
                 if (!assigned) {
                     assigned = true;
-                    return v.i = -i;
+                    return v.i = qore_int_neg(i);
                 }
-                return v.i -= i;
+                return v.i = qore_int_sub(v.i, i);
 
             // to avoid warnings about missing enum values
             default:
@@ -1455,7 +1455,7 @@ public:
                     assigned = true;
                     return v.i = 0;
                 }
-                return v.i *= i;
+                return v.i = qore_int_mul(v.i, i);
 
             // to avoid warnings about missing enum values
             default:
@@ -1516,7 +1516,7 @@ public:
                     assigned = true;
                     return v.i = 0;
                 }
-                return v.i <<= i;
+                return v.i = qore_int_shl(v.i, i);
 
             // to avoid warnings about missing enum values
             default:
@@ -1536,7 +1536,7 @@ public:
                     assigned = true;
                     return v.i = 0;
                 }
-                return v.i >>= i;
+                return v.i = qore_int_shr(v.i, i);
 
             // to avoid warnings about missing enum values
             default:
@@ -1558,7 +1558,7 @@ public:
                     return 0;
                 }
                 int64 rv = (int64)v.i;
-                ++v.i;
+                v.i = qore_int_add(v.i, 1);
                 return rv;
             }
 
@@ -1580,7 +1580,7 @@ public:
                     assigned = true;
                     return v.i = 1;
                 }
-                return ++v.i;
+                return v.i = qore_int_add(v.i, 1);
 
             // to avoid warnings about missing enum values
             default:
@@ -1601,7 +1601,11 @@ public:
                     v.i = -1;
                     return 0;
                 }
-                return v.i--;
+                {
+                    int64 rv = v.i;
+                    v.i = qore_int_sub(v.i, 1);
+                    return rv;
+                }
 
             // to avoid warnings about missing enum values
             default:
@@ -1621,7 +1625,7 @@ public:
                     assigned = true;
                     return v.i = -1;
                 }
-                return --v.i;
+                return v.i = qore_int_sub(v.i, 1);
 
                 // to avoid warnings about missing enum values
             default:

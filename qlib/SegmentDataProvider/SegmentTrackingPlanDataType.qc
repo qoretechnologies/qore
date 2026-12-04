@@ -62,13 +62,13 @@ public class SegmentTrackingPlanDataType inherits HashDataType {
             },
             "updatedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "The timestamp of the last update",
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The timestamp when the tracking plan was created",
             },

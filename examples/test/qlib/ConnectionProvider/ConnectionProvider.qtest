@@ -96,6 +96,10 @@ public class ConnectionProviderTest inherits QUnit::Test {
     }
 
     ftpConnectionTest() {
+        foreach string scheme in ("ftp", "ftps") {
+            assertEq("FTP connection",
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).display_name);
+        }
         FtpServer ftp(0, m_options.verbose, "127.0.0.1");
         on_exit ftp.shutdown();
 
@@ -126,6 +130,10 @@ public class ConnectionProviderTest inherits QUnit::Test {
     }
 
     httpConnectionTest() {
+        foreach string scheme in ("http", "https") {
+            assertEq("HTTP connection",
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).display_name);
+        }
         TestSslServer server();
         on_exit
             server.stop();
@@ -272,6 +280,10 @@ public class ConnectionProviderTest inherits QUnit::Test {
     }
 
     fsConnectionTest() {
+        foreach string scheme in ("dir", "file") {
+            assertEq("Filesystem connection",
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).display_name);
+        }
         string url = Util::tmp_location();
         hash<auto> opts = (
             "readonly": False,

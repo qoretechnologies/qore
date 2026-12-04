@@ -94,6 +94,22 @@ hash<auto> sub case_list_parameter(int n) {
     return {"err": err, "same": l == (mk().a, mk().b)};
 }
 
+# the cast copies the list before it converts it (qore#8176)
+hash<auto> sub case_list_cast(int n) {
+    hash<auto> h = mk();
+    list<auto> l = (h.a, h.b);
+    *string err;
+    try {
+        dbg_fail_allocation(n, 0);
+        auto t = cast<list<hash<string, softstring>>>(l);
+        dbg_fail_allocation(0);
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    dbg_fail_allocation(0);
+    return {"err": err, "same": l == (mk().a, mk().b)};
+}
+
 hash<auto> sub case_nested_list_parameter(int n) {
     list<auto> l = ((1, 2), (3,));
     *string err;
@@ -169,6 +185,7 @@ sweep("assignment", \case_assignment());
 sweep("cast", \case_cast());
 sweep("parameter", \case_parameter());
 sweep("list parameter", \case_list_parameter());
+sweep("list cast", \case_list_cast());
 sweep("nested list parameter", \case_nested_list_parameter());
 sweep("member", \case_member());
 sweep("return value", \case_return_value());

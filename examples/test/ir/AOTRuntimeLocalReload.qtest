@@ -1,0 +1,91 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore and qcc and its executables in child processes
+# test-platform: macos - the AOT code generation of the reload of native local caches in qcc executables
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class AOTRuntimeLocalReloadTest
+
+/*  AOT code reloads the native cache of a local whose runtime value a call can replace (set_local_var_value()) when
+    the local's epoch is stale; it compares the epoch inline and calls qore_rt_reload_local_if_stale_aot() only for a
+    stale cache (#5578 port of 66031ad544; QORE_DISABLE_AOT_INLINE_RELOAD_GUARD).  The top-level code reloads its
+    locals so (a function reloads its locals after the calls that can replace them).  The fixture's top-level locals,
+    which a call replaces with a return or an exception, must have the new values at their next read, also with no
+    replacement in between, and the values replaced must be released, as in the AST interpreter.
+*/
+class AOTRuntimeLocalReloadTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        # the build's qcc (TestInterpreter: the environment's, the one next to the interpreter, or the PATH's)
+        *string qcc = TestInterpreter::qcc_compiler();
+        string source = get_script_dir() + "/AOTRuntimeLocalReload.qr";
+        const Expected = "runtime-local-reload: ok\n";
+    }
+
+    constructor() : Test("AOT runtime-backed local reload", "1.0", \ARGV) {
+        addTestCase("each mode", \checkModes());
+        addTestCase("qcc executables", \checkQcc());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command, checks that it succeeds and returns its standard output
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + (map quote($1), args).join(" "));
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+
+    #! returns the body of the top-level code in the LLVM IR
+    private string toplevel(string ir) {
+        *list<*string> found = regex_extract(ir, "(?s)\ndefine [^\n]*@_toplevel\\([^\n]*\n(.*?)\n\\}");
+        assertTrue(!!found, "top-level code in the LLVM IR");
+        return found[0] ?? "";
+    }
+
+    private checkModes() {
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq(Expected, run((qore, "--exec-mode=" + mode, source)), mode);
+        }
+    }
+
+    private checkQcc() {
+        if (!qcc) {
+            testSkip("no qcc: none in the environment, next to the interpreter or in the PATH");
+        }
+        string compiler = qcc;
+        TmpDir dir("qore-runtime-local-reload-");
+        foreach string prefix in (("", "QORE_AOT_EH=1 ", "QORE_AOT_NO_DEBUG_INFO=1 ",
+                "QORE_DISABLE_AOT_INLINE_RELOAD_GUARD=1 ",
+                "QORE_DISABLE_AOT_NATIVE_BODY_LOCALS=1 QORE_DISABLE_AOT_STRING_BODY_LOCALS=1 ",
+                "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {
+            foreach string level in (("-O0", "-O3")) {
+                string executable = dir.path + "/fixture";
+                string ir = run((compiler, level, "--strip-source", "-o", executable, source),
+                    prefix + "QORE_DUMP_LLVM_IR=1 ");
+                # the top-level code reloads its locals lazily, with the helper behind the inline epoch compare
+                string top = toplevel(ir);
+                assertRegex("@qore_rt_reload_local_if_stale_aot\\(", top, prefix + level + " lazy reload");
+                assertEq(prefix != "QORE_DISABLE_AOT_INLINE_RELOAD_GUARD=1 ", regex(top, "aot_local_cache_stale"),
+                    prefix + level + " inline guard");
+                foreach string runtime in (("", "QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 ",
+                        "QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY=1 ")) {
+                    assertEq(Expected, run((executable,), runtime), prefix + level + runtime);
+                }
+            }
+        }
+    }
+}

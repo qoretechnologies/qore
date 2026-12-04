@@ -96,15 +96,12 @@ list<auto> sub run() {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
     }
 
     constructor() : QUnit::Test("remove and delete of a cast", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("a cast as the lvalue of remove or delete is a parse error", \rejectedTest());
@@ -194,6 +191,7 @@ list<auto> sub run() {
     }
 
     aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

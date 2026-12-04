@@ -431,6 +431,8 @@ class JsonFileDataProviderTest inherits QUnit::Test {
     }
 
     testWriteDataAction() {
+        assertEq("File path",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("JsonFile", "read").options{"path"}.display_name);
         hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx("JsonFile", "write-data");
         assertEq(DPAD_CREATE_OUTPUT, info.output_data_type);
         assertEq("GeneratedDataOutput", info.output_type.getName());

@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - background threads that start background threads with copies of calls through self
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -24,7 +23,6 @@ class NestedBackgroundSelfCallTest inherits QUnit::Test {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
         string probe = get_script_dir() + "/nested-background-self-call/probe.q";
         *string ast_out;
     }
@@ -57,6 +55,7 @@ class NestedBackgroundSelfCallTest inherits QUnit::Test {
         foreach string level in ("-O0", "-O3") {
             TmpDir dir("qore-nested-background-self-call-");
             string exe = dir.path + "/probe";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             run((qcc_bin, level, "-o", exe, probe));
             assertEq(expected, runProbe((exe, "-b", "--enable-debug"), "qcc " + level), "qcc " + level);
         }

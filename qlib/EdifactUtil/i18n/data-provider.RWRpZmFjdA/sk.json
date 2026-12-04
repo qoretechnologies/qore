@@ -136,7 +136,7 @@
           "message": "Zapísať dáta správ EDIFACT do konkrétneho umiestnenia súboru"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.short_desc": {

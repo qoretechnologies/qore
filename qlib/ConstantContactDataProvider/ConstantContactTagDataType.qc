@@ -48,13 +48,13 @@ public class ConstantContactTagDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the tag was created",
                 "desc": "The timestamp when the tag was created (ISO-8601 format)",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the tag was last updated",
                 "desc": "The timestamp when the tag was last updated (ISO-8601 format)",
             },

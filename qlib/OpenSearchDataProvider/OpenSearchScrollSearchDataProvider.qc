@@ -207,7 +207,7 @@ public class OpenSearchScrollSearchRequestDataType inherits DataProvider::HashDa
             },
             "size": {
                 "type": IntOrNothingType,
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Hits per scroll page",
                 "desc": "The number of hits to return per scroll page. Default: 1000",
                 "default_value": 1000,

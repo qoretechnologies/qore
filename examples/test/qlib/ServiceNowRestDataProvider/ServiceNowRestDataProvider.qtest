@@ -158,6 +158,8 @@ public class ServiceNowRestDataProviderTest inherits QUnit::Test {
     }
 
     testActionDataDependentOptions() {
+        assertEq("API version",
+            ServiceNowRestDataProvider::ServiceNowRestDataProvider::ConstructorOptions{"api"}.display_name);
         list<string> expected_actions = (
             "create-incident", "find-single-incident", "find-incidents",
             "update-incidents", "delete-incidents",

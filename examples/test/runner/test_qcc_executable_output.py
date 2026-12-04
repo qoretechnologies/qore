@@ -102,7 +102,7 @@ TOOL = re.compile(r"(?:^|[\s;&|({])(?:nm|ldd|strings|codesign|install_name_tool|
 NOT_RUN = re.compile(r"--compile\b|-m -o|--module\b|--dump|-std=")
 #: an argument that is the qore or qcc binary (or a command of it), as the whole argument after its quoting wrapper
 QORE_OR_QCC = re.compile(r"(?:qore_bin|qore|qcc_bin|qcc|qcc_path|qore_path|compile|qpp|qccBin\(\)|qcc_compiler\(\)"
-                         r"|(?:TestInterpreter::)?(?:qore_interpreter|qcc_compiler)\(\))")
+                         r"|(?:TestInterpreter::)?(?:qore_interpreter|(?:require_)?qcc_compiler)\(\))")
 #: a quoting wrapper of an argument: quote(x), shellQuote(x), q(x), Class::shellQuote(x)
 WRAPPER = re.compile(r"^(?:\w+::)?(?:shellQuote|quote|q)\((.*)\)$", re.S)
 #: a run whose output is not kept: its stdout goes to /dev/null
@@ -196,7 +196,7 @@ ALLOWED = {
         "reads only the result lines of the output (a regex filter of its lines) and the exit status",
     ("examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary.qc", '(plain_exit ? " --plain-exit" : "")'):
         "runHeldCompileFixture(): finds and a multiline regex match of lines of the output, and the exit status",
-    ("examples/test/qore/threads/frame-check-stack.qtest",
+    ("examples/test/qore/threads/FrameCheckStack.qc",
         'backquote((map quote($1), args).join(" ") + " 2>&1", \\status)'):
         "compiles the C++ fixture with the C++ compiler (the command in args): its exit status only",
     ("examples/test/ir/AOTCrossModuleFastCall.qtest", '" QORE_AOT_TRACE_LINK_RELOCS=1") + " 2>&1")'):
@@ -665,6 +665,7 @@ class QccExecutableOutputTest(unittest.TestCase):
         for snippet in (
                 'out = backquote(sprintf("%s -b --exec-mode=ast %s 2>&1", qore_bin, src));',
                 'out = backquote(sprintf("%s -O%s -o %s %s 2>&1", qcc_bin, opt, exe, src), \\rc);',
+                'out = backquote(sprintf("%s -O3 -o %s %s 2>&1", TestInterpreter::require_qcc_compiler(), exe, src));',
                 'out = backquote(sprintf("%s -o %s %s 2>&1", shellQuote(TestInterpreter::qcc_compiler() ?? "qcc"), '
                 'exe, src));',
                 'out = backquote(sprintf("QORE_LIBDIR=%s %s -b --compile --output %s %s 2>&1", libqore_dir, q, o, s));',

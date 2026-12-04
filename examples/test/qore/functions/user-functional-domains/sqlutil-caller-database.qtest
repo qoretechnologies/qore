@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - the case code runs as JIT and tiered native code and the host as a qcc-compiled executable
 
 %modern
 %no-child-restrictions
@@ -24,8 +23,11 @@
     and the Table and Database constructors that take one are in the DATABASE domain, so a direct call is refused
     when it is parsed and a call made at run time with INVALID-FUNCTION-ACCESS.  Code without the restriction can,
     also when a sandbox governs it (a trusted Qorus interface), and so can a function of the trusted host that the
-    restricted code calls, as the host's code decides.  Sandboxed code cannot deserialize a table or a connection at
-    all, as their classes have non-public members (qore#7146).
+    restricted code calls, as the host's code decides, when the sandbox allows raw datasources
+    (SandboxManager::setRawDatasourcePolicy()).  A sandbox that does not (the default) refuses any connection target
+    that the code it governs chooses with DATASOURCE-ACCESS-DENIED, also through module code, a closure or a function
+    of the host that serves it; only a connection that the host created and lent can be used (qore#8320).  Sandboxed
+    code cannot deserialize a table or a connection at all, as their classes have non-public members (qore#7146).
 
     The worker opens a datasource of a driver that does not exist, so an allowed call fails with LOAD-MODULE-ERROR when
     the connection is used.  It runs in every execution mode, and its case Programs in the same mode; as a
@@ -36,7 +38,6 @@ class SqlUtilCallerDatabaseTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string worker;
         string module_dir;
     }
@@ -44,7 +45,6 @@ class SqlUtilCallerDatabaseTest inherits QUnit::Test {
     constructor() : QUnit::Test("SqlUtilCallerDatabase", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         worker = get_script_dir() + DirSep + "sqlutil-caller-database" + DirSep + "sqlutil-caller-database-worker.q";
         # the qlib modules and the modules of the test (CallerDbInner, CallerDbOuter)
         string qlib = get_script_dir() + "/../../../../../qlib:" + dirname(worker);
@@ -70,6 +70,7 @@ class SqlUtilCallerDatabaseTest inherits QUnit::Test {
     testCompiled() {
         TmpDir tmp("qore-sqlutil-caller-database-");
         string exe = tmp.path + DirSep + "worker";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -O0 -o %s %s 2>&1", libqore_dir,
             module_dir, qcc_bin, exe, worker));
         assertTrue(is_file(exe), "compiled the executable: " + out);
@@ -82,26 +83,29 @@ class SqlUtilCallerDatabaseTest inherits QUnit::Test {
         hash<string, string> rv;
         # a call that is allowed opens the datasource
         const string Allowed = "LOAD-MODULE-ERROR";
-        foreach string caller in (("trusted", "trusted-sandboxed", "restricted", "restricted-sandboxed")) {
+        foreach string caller in (("trusted", "trusted-sandboxed", "trusted-sandboxed-raw", "restricted",
+                "restricted-sandboxed")) {
             bool restricted = caller =~ /^restricted/;
+            # the cases of this caller
+            hash<string, string> cr;
             foreach string call in (("getDatabase", "getDatabase-hash", "getTable", "getTable-hash", "Table",
                     "Table-hash", "Database", "Database-hash")) {
-                rv{sprintf("%s.direct.%s", caller, call)} = restricted ? "PARSE-EXCEPTION-DATABASE" : Allowed;
+                cr{sprintf("%s.direct.%s", caller, call)} = restricted ? "PARSE-EXCEPTION-DATABASE" : Allowed;
             }
             # a function of the trusted host decides for itself, and a connection that the host created can be used
-            rv{caller + ".host-function"} = Allowed;
+            cr{caller + ".host-function"} = Allowed;
             # (a sandboxed caller's restrictions are composed into the module code that runs for it, so the
             # connection's own code is refused the Datasource that it creates for such a caller)
-            rv{caller + ".host-connection"} = caller == "restricted-sandboxed" ? "INVALID-FUNCTION-ACCESS" : Allowed;
+            cr{caller + ".host-connection"} = caller == "restricted-sandboxed" ? "INVALID-FUNCTION-ACCESS" : Allowed;
             # a subclass that replaces the setup of the connection still checks the caller; with a sandbox, the
             # subclass cannot set the connection's private members at all (qore#6843)
-            bool sandboxed = caller =~ /-sandboxed$/;
-            rv{caller + ".subclass-connection"} = sandboxed ? "PARSE-EXCEPTION-PRIVATE"
+            bool sandboxed = caller =~ /-sandboxed/;
+            cr{caller + ".subclass-connection"} = sandboxed ? "PARSE-EXCEPTION-PRIVATE"
                 : (restricted ? "PERMISSION-DENIED" : Allowed);
             # a subclass deserialized from data without the connection's own members, which gives its URL itself
-            rv{caller + ".subclass-deserialize-connection"} = sandboxed ? "PARSE-EXCEPTION-PRIVATE"
+            cr{caller + ".subclass-deserialize-connection"} = sandboxed ? "PARSE-EXCEPTION-PRIVATE"
                 : (restricted ? "PERMISSION-DENIED" : Allowed);
-            rv{caller + ".runtime.getDatabase"} = restricted ? "INVALID-FUNCTION-ACCESS" : Allowed;
+            cr{caller + ".runtime.getDatabase"} = restricted ? "INVALID-FUNCTION-ACCESS" : Allowed;
             foreach string call in (("dbdataprovider", "deserialize", "connection", "deserialize-connection")) {
                 # sandboxed code cannot deserialize the classes of the modules, whose non-public members it would set,
                 # and the host's function that serializes its connection for sandboxed code cannot give it the
@@ -109,13 +113,26 @@ class SqlUtilCallerDatabaseTest inherits QUnit::Test {
                 string err = (sandboxed && call == "deserialize-connection") ? "SERIALIZATION-ERROR"
                     : ((sandboxed && call == "deserialize") ? "DESERIALIZATION-ERROR"
                         : (restricted ? "PERMISSION-DENIED" : Allowed));
-                rv{sprintf("%s.module.%s", caller, call)} = err;
-                rv{sprintf("%s.callback.%s", caller, call)} = err;
+                cr{sprintf("%s.module.%s", caller, call)} = err;
+                cr{sprintf("%s.callback.%s", caller, call)} = err;
             }
             # another module that opens a table for the caller calls a variant in the DATABASE domain: it is refused
             # when it is entered, as the calling code is restricted from the domain (qore#6337)
-            rv{caller + ".module.module-chain"} = restricted ? "INVALID-FUNCTION-ACCESS" : Allowed;
-            rv{caller + ".callback.module-chain"} = restricted ? "INVALID-FUNCTION-ACCESS" : Allowed;
+            cr{caller + ".module.module-chain"} = restricted ? "INVALID-FUNCTION-ACCESS" : Allowed;
+            cr{caller + ".callback.module-chain"} = restricted ? "INVALID-FUNCTION-ACCESS" : Allowed;
+            # a sandbox that does not allow raw datasources (the default) refuses a connection target that the code
+            # that it governs chooses, also through module code, a closure or a function of the host that serves it,
+            # which runs governed by the sandbox; a connection that the host created and lent is the host's choice
+            # (qore#8320; "trusted-sandboxed-raw" has a sandbox that allows them, so the calling code's DATABASE
+            # domain decides, qore#6257)
+            if (caller == "trusted-sandboxed" || caller == "restricted-sandboxed") {
+                foreach hash<auto> i in (cr.pairIterator()) {
+                    if (i.value == Allowed && i.key != caller + ".host-connection") {
+                        cr{i.key} = "DATASOURCE-ACCESS-DENIED";
+                    }
+                }
+            }
+            rv += cr;
         }
         rv += {
             "host.getDatabase": Allowed,

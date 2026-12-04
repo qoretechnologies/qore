@@ -430,7 +430,7 @@
     |<tt>${SCRIPT_PATH}</tt>|absolute path of the file containing the directive
     |<tt>${PROGRAM_DIR}</tt>|absolute directory of the top-level program file
     |<tt>${QORE_VERSION}</tt>|\%Qore library version string (e.g. \c "3.0.0")
-    |<tt>${QORE_PREFIX}</tt>|\%Qore install prefix (e.g. \c "/usr")
+    |<tt>${QORE_PREFIX}</tt>|\%Qore install prefix (e.g. \c "/usr"); the prefix that a @ref module_relocated_install "relocated installation" was moved to
     |<tt>${QORE_MODULE_VERSION}</tt>|module API version (e.g. \c "2.0")
 
     Anything not in this table falls through to the process environment. \c \\$ escapes
@@ -1998,7 +1998,8 @@ ArrayList l();
     "Program::subscribeThreadEvents()") of the threads of a Program with this option, which are made in the thread,
     and the messages of a module load that the host makes while a load for such code is in progress, or of a module
     that such code loaded first (the \c desc of its child modules); and the exceptions caught in threads that the
-    code of a module that such code loaded first starts, as that module inherited the option.
+    code of a module that such code loaded first starts, when that module inherited the option (a module that is not
+    library code: a library module is parsed with its own options, see @ref module_parse_option_masks).
 
     <hr>
     @section no-external-process %no-external-process

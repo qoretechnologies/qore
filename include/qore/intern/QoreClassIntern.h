@@ -86,6 +86,10 @@ DLLLOCAL extern std::atomic<int64> qore_class_hierarchy_steps;
     checks independent of the timing
 */
 DLLLOCAL extern std::atomic<int64> qore_generic_parent_check_steps;
+//! the number of calls of the fast call paths that bound parameters on the thread's local variable stack
+//! (instantiateFastCallParams()), in all threads, since the library was loaded: debug builds only, counted by
+//! dbg_aot_stack_bound_calls(); a test takes the difference over its calls to show that a call took the fast entry (#8015)
+DLLLOCAL extern std::atomic<int64> qore_aot_stack_bound_calls;
 #define QORE_GENERIC_PARENT_CHECK_STEP() qore_generic_parent_check_steps.fetch_add(1, std::memory_order_relaxed)
 //! the parent class edges that the walks of class hierarchies that set up a class have visited (qore#6499)
 /** BCList::findInHierarchy(), BCList::addBaseClassesToSubclass(), the walks that build the inheritance lists of
@@ -155,6 +159,28 @@ DLLLOCAL extern std::atomic<int64> qore_param_class_check_steps;
 */
 DLLLOCAL extern std::atomic<bool> qore_sandboxed_code_present;
 
+//! Creates the manager that denies every policy access, which the policy lookup of code that a policy governs and
+//! whose policy cannot be resolved takes (issue #6942), if it does not exist yet (qore#8286)
+/** Called before the gate of sandboxed code (qore_sandboxed_code_present) is opened (see
+    qore_program_private::setSandboxedFlag()), so that the gate is never open without the manager and the lookup,
+    which runs inside a policy check, never allocates; not at library initialization: the constructor of a manager
+    marks the process as one that has sandboxed code, which would take the fast paths of trusted code from every
+    process (qore#7374), so it is created only once a manager of the application exists.  Race-free: concurrent
+    callers keep one manager.
+
+    @throw std::bad_alloc the manager cannot be created; nothing is changed, and the gate must not be opened
+*/
+DLLLOCAL void qore_sandbox_prepare_deny_all();
+
+//! Returns true if the manager created by qore_sandbox_prepare_deny_all() exists
+DLLLOCAL bool qore_sandbox_deny_all_exists();
+
+#ifdef DEBUG
+//! Makes qore_sandbox_prepare_deny_all() fail with std::bad_alloc in the current thread if the manager does not exist
+//! yet (a debug hook; qore#8286); returns the old value
+DLLLOCAL bool qore_sandbox_dbg_set_deny_all_fails(bool fail);
+#endif
+
 //! True once the code of a Program in the process is sandboxed (as qore_sandboxed_code_present) or a class exists whose
 //! source Program restricted a functional domain that a host grant lends (the file system, the network, external
 //! information; qore#8007); never cleared
@@ -215,6 +241,60 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_owner_rules_active(const qore_class_p
 static inline bool qore_sandbox_owner_rules_active() {
     return __builtin_expect(qore_sandboxed_code_present.load(std::memory_order_relaxed), 0);
 }
+
+//! True once a sandbox manager has been created or the code of a Program has been marked sandboxed in the process;
+//! never cleared (qore#7374)
+/** Set with release ordering by qore_note_sandbox_seen(), which the constructor of QoreSandboxManager (the only one)
+    and qore_program_private::setSandboxedFlag() call before the manager or the Program's mark can be seen by other
+    code: while it is not set, no sandbox manager exists and no Program is sandboxed, so no code is sandboxed or
+    governed by a sandbox, and the checks that classify the calling code (qore_caller_sandbox_state_intern() and the
+    lookups of the governing sandbox managers) answer at once with what they answer for code that no sandbox governs.
+    Read with acquire ordering by qore_sandbox_seen().  See design/sandbox-trusted-fast-path.md.
+*/
+DLLLOCAL extern std::atomic<bool> qore_sandbox_seen_flag;
+
+//! Returns true once a sandbox manager has been created or a Program has been marked sandboxed (qore#7374)
+/** An acquire load: a thread that finds a sandbox manager or a sandboxed Program (through any synchronization) finds
+    the flag set in its later reads; a thread that finds the flag not set gets the answers of the checks as they were
+    when no sandbox existed (see qore_sandbox_seen_flag).  The layout favors the fast path, which is what the flag is
+    for: a process with a sandbox takes the branch
+*/
+static inline bool qore_sandbox_seen() {
+    return __builtin_expect(qore_sandbox_seen_flag.load(std::memory_order_acquire), 0);
+}
+
+//! Sets qore_sandbox_seen_flag (release); called by the constructor of QoreSandboxManager and by
+//! qore_program_private::setSandboxedFlag() (qore#7374)
+DLLLOCAL void qore_note_sandbox_seen();
+
+#ifdef DEBUG
+//! Counts a call of qore_program_private::setSandboxedFlag() (debug builds, tests; qore#7374)
+DLLLOCAL void qore_dbg_sandbox_mark_counted();
+
+//! Returns true once qore_dbg_sandbox_seen_clear() has cleared qore_sandbox_seen_flag in the process with the
+//! exemption (debug builds, tests; qore#7374): the invariant that QORE_ASSERT_SANDBOX_SEEN() checks is then broken on
+//! purpose
+DLLLOCAL bool qore_dbg_sandbox_seen_was_cleared();
+#endif
+
+//! Asserts the invariant of qore_sandbox_seen_flag in debug builds: the flag is set while a sandbox manager exists
+//! and once a Program is marked sandboxed
+/** The trusted-only fast paths (qore#7374) and the fail-closed policy lookups (issue #6942) rest on it: the policy
+    lookups refuse only the code of a Program that has a sandbox manager, and every manager sets the flag in its
+    constructor before it can be published, so a fast path that answers while the flag is not set never answers for
+    code that a lookup would refuse; the classification of the calling code answers that the code is trusted while
+    the flag is not set, as qore_program_private::setSandboxedFlag() sets it before it marks a Program sandboxed.
+    Used where a manager is created or found and where a Program is marked or found sandboxed; nothing in release
+    builds.  A process whose flag a test cleared (qore_dbg_sandbox_seen_clear() with the exemption) breaks the
+    invariant on purpose and is exempt.  See design/sandbox-trusted-fast-path.md
+
+    @param site a string literal that names the check, which the message of a failed assertion shows
+*/
+#ifdef DEBUG
+#define QORE_ASSERT_SANDBOX_SEEN(site) assert((qore_sandbox_seen() || qore_dbg_sandbox_seen_was_cleared()) && site)
+#else
+#define QORE_ASSERT_SANDBOX_SEEN(site)
+#endif
 
 //! Process-wide epoch incremented whenever a callable method table changes or a class or hashdecl is destroyed
 /** A dispatch cache keyed by class, hashdecl or type pointers matches only entries made in the current epoch: the
@@ -421,6 +501,7 @@ protected:
     bool final;                             // is the variant final or not
     bool abstract;                          // is the variant abstract or not
     bool const_method;                      // true for const-qualified instance methods
+    bool is_override;                       // true for @override-qualified instance methods (qore#8386)
     // the abstract signature, only set for abstract method variants; the abstract variant maps keep pointers to it
     // as their keys, so neither string is changed once it is set (qore#7331)
     std::string asig;
@@ -434,13 +515,13 @@ public:
     // if %broken-varargs is set, add QCF_USES_EXTRA_ARGS to abstract methods by default as derived methods could use
     // extra arguments
     DLLLOCAL MethodVariantBase(ClassAccess n_access, bool n_final, int64 n_flags, bool n_is_user = false,
-            bool n_is_abstract = false, bool n_const_method = false) :
+            bool n_is_abstract = false, bool n_const_method = false, bool n_is_override = false) :
             AbstractQoreFunctionVariant(n_flags |
                 (n_is_abstract && (getProgram()->getParseOptions() & PO_BROKEN_VARARGS)
                     ? QCF_USES_EXTRA_ARGS
                     : 0
                 ), n_is_user), access(n_access), final(n_final), abstract(n_is_abstract),
-                const_method(n_const_method) {
+                const_method(n_const_method), is_override(n_is_override) {
     }
 
     DLLLOCAL bool isAbstract() const {
@@ -471,6 +552,10 @@ public:
 
     DLLLOCAL bool isConstMethod() const {
         return const_method;
+    }
+
+    DLLLOCAL bool isOverride() const {
+        return is_override;
     }
 
     DLLLOCAL virtual bool isMethodSynchronized() const {
@@ -557,8 +642,8 @@ public:
 class MethodVariant : public MethodVariantBase {
 public:
     DLLLOCAL MethodVariant(ClassAccess n_access, bool n_final, int64 n_flags, bool n_is_user = false,
-            bool is_abstract = false, bool n_const_method = false)
-            : MethodVariantBase(n_access, n_final, n_flags, n_is_user, is_abstract, n_const_method) {
+            bool is_abstract = false, bool n_const_method = false, bool n_is_override = false)
+            : MethodVariantBase(n_access, n_final, n_flags, n_is_user, is_abstract, n_const_method, n_is_override) {
     }
     DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh, ExceptionSink* xsink) const = 0;
     DLLLOCAL virtual QoreValue evalLexicalMethod(QoreObject* self, CodeEvaluationHelper& ceh,
@@ -661,8 +746,8 @@ protected:
 public:
     DLLLOCAL UserMethodVariant(ClassAccess n_access, bool n_final, StatementBlock* b, int n_sig_first_line,
             int n_sig_last_line, QoreValue params, RetTypeInfo* rv, bool synced, int64 n_flags, bool is_abstract,
-            bool n_const_method = false)
-            : MethodVariant(n_access, n_final, n_flags, true, is_abstract, n_const_method),
+            bool n_const_method = false, bool n_is_override = false)
+            : MethodVariant(n_access, n_final, n_flags, true, is_abstract, n_const_method, n_is_override),
             UserVariantBase(b, n_sig_first_line, n_sig_last_line, params, rv, false), synchronized(synced) {
          if (signature.hasVarargs()) {
             flags |= QCF_USES_EXTRA_ARGS;
@@ -926,7 +1011,7 @@ public:
       abstract = true;
    }
 
-   DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh, ExceptionSink* xsink) const {
+   DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh, ExceptionSink* xsink) const override {
       assert(false);
       return QoreValue();
    }
@@ -984,8 +1069,11 @@ protected:
 public:
     DLLLOCAL BuiltinExternalNormalMethodValueVariant(const void* n_ptr, q_external_method_t m, ClassAccess n_access, bool n_final = false, int64 n_flags = QCF_USES_EXTRA_ARGS, int64 n_functionality = QDOM_DEFAULT, const QoreTypeInfo* n_returnTypeInfo = 0, const type_vec_t &n_typeList = type_vec_t(), const arg_vec_t &n_defaultArgList = arg_vec_t(), const name_vec_t& n_names = name_vec_t(), bool n_const_method = false) : BuiltinNormalMethodVariantBase(n_access, n_final, n_flags, n_functionality, n_returnTypeInfo, n_typeList, n_defaultArgList, n_names, n_const_method), method(m), ptr(n_ptr) {
     }
+
+    //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
+    DLLLOCAL bool isCallableNow() const override;
     DLLLOCAL virtual QoreValue evalImpl(QoreObject* self, AbstractPrivateData* private_data, const QoreListNode* args,
-            RuntimeConfig& rc, ExceptionSink* xsink) const {
+            RuntimeConfig& rc, ExceptionSink* xsink) const override {
         return method(*qmethod, ptr, self, private_data, args, rc, xsink);
     }
 };
@@ -1016,7 +1104,11 @@ public:
     DLLLOCAL BuiltinExternalStaticMethodValueVariant(const void* n_ptr, q_external_static_method_t m, ClassAccess n_access, bool n_final = false, int64 n_flags = QCF_USES_EXTRA_ARGS, int64 n_functionality = QDOM_DEFAULT, const QoreTypeInfo* n_returnTypeInfo = 0, const type_vec_t &n_typeList = type_vec_t(), const arg_vec_t &n_defaultArgList = arg_vec_t(), const name_vec_t& n_names = name_vec_t()) : BuiltinMethodVariant(n_access, n_final, n_flags, n_functionality, n_returnTypeInfo, n_typeList, n_defaultArgList, n_names), static_method(m), ptr(n_ptr) {
     }
 
-    DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh, ExceptionSink* xsink) const {
+    //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
+    DLLLOCAL bool isCallableNow() const override;
+
+    DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh,
+            ExceptionSink* xsink) const override {
         CodeContextHelper cch(xsink, CT_BUILTIN, qmethod->getName(), 0, getClassPriv());
 
         return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
@@ -1038,7 +1130,7 @@ public:
     // the following defines the pure virtual functions that are common to all builtin variants
     COMMON_BUILTIN_VARIANT_FUNCTIONS
 
-    DLLLOCAL virtual const BCAList* getBaseClassArgumentList() const {
+    DLLLOCAL virtual const BCAList* getBaseClassArgumentList() const override {
         return nullptr;
     }
 };
@@ -1051,7 +1143,7 @@ public:
     DLLLOCAL BuiltinConstructorValueVariant(q_constructor_t m, ClassAccess n_access, int64 n_flags = QCF_USES_EXTRA_ARGS, int64 n_functionality = QDOM_DEFAULT, const type_vec_t &n_typeList = type_vec_t(), const arg_vec_t &n_defaultArgList = arg_vec_t(), const name_vec_t& n_names = name_vec_t()) : BuiltinConstructorVariantBase(n_access, n_flags, n_functionality, n_typeList, n_defaultArgList, n_names), constructor(m) {
     }
 
-    DLLLOCAL virtual bool evalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
+    DLLLOCAL virtual bool evalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override;
 
     DLLLOCAL bool evalLexicalConstructor(const QoreClass& thisclass, QoreObject* self,
             CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override {
@@ -1087,7 +1179,10 @@ public:
     DLLLOCAL BuiltinExternalConstructorValueVariant(const void* n_ptr, q_external_constructor_t m, ClassAccess n_access, int64 n_flags = QCF_USES_EXTRA_ARGS, int64 n_functionality = QDOM_DEFAULT, const type_vec_t &n_typeList = type_vec_t(), const arg_vec_t &n_defaultArgList = arg_vec_t(), const name_vec_t& n_names = name_vec_t()) : BuiltinConstructorVariantBase(n_access, n_flags, n_functionality, n_typeList, n_defaultArgList, n_names), constructor(m), ptr(n_ptr) {
     }
 
-    DLLLOCAL virtual bool evalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
+    //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
+    DLLLOCAL bool isCallableNow() const override;
+
+    DLLLOCAL virtual bool evalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override;
 
     DLLLOCAL bool evalLexicalConstructor(const QoreClass& thisclass, QoreObject* self,
             CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override {
@@ -3905,6 +4000,11 @@ public:
     q_member_write_gate_t member_write_gate = nullptr;
     qore_classid_t member_write_gate_classid = 0;
 
+    //! the check of the external builtin variants of the class with QCF_CONDITIONAL_ACCESS (qore#8285)
+    /** see QoreClass::setVariantCallableCheck(); atomic, as a module can register it while searches run
+    */
+    std::atomic<q_external_variant_callable_t> variant_callable_check{nullptr};
+
     //! set when the class declares or inherits a member whose value is held in external storage
     /** see QoreClass::addBuiltinMemberWithAccessors(); set before the class is published, so that member access
         only looks for the accessors of such classes
@@ -4076,12 +4176,6 @@ public:
         reexport : 1,
         raw_accepts_parameterized : 1,
         raw_construction_defaults_to_auto : 1,
-        //! set when the parent namespace was destroyed while this class was still referenced
-        /** Distinguishes "the owning Program's namespace tree is gone" from "this class was
-            never assigned a namespace": both leave ns null, but only the former means the
-            class must no longer be executed.
-        */
-        ns_deleted : 1 = false,
         //! set when initializeHierarchy() has succeeded, so that it is not done again for each subclass
         /** The methods' inheritance lists are built there, and each subclass's hierarchy is initialized through its
             base classes (issue #6106)
@@ -4244,6 +4338,16 @@ public:
         was deleted, which would have been taken for it.
     */
     std::atomic<qore_program_id_t> released_spgm_id{0};
+
+    //! set when the parent namespace was destroyed while this class was still referenced
+    /** Distinguishes "the owning Program's namespace tree is gone" from "this class was never assigned a namespace":
+        both leave ns null, but only the former means the class must no longer be executed.  Set by the thread that
+        destroys the namespace tree while other threads call methods of objects of the class (which hold the class, not
+        its Program) and check it without a lock: an atomic of its own, not a bit of the class's flags, whose other bits
+        those threads read meanwhile; and those threads check it instead of the namespace pointer, which is cleared with
+        it (see namespaceDeleted())
+    */
+    std::atomic<bool> ns_deleted{false};
 
     //! true once a call has found that the source Program has module lifetime (see
     //! qore_program_has_module_lifetime()): it stays allocated while any code can run, so a call from another Program
@@ -4838,13 +4942,13 @@ public:
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
         if (ns == n) {
             ns = nullptr;
-            ns_deleted = true;
+            ns_deleted.store(true, std::memory_order_release);
         }
     }
 
     //! Returns true if the namespace that declared this class has been destroyed
     DLLLOCAL bool namespaceIsDeleted() const {
-        return ns_deleted;
+        return ns_deleted.load(std::memory_order_acquire);
     }
 
     //! resolves the copies of the base classes and of the classes in the method lists after all namespaces and classes
@@ -6101,6 +6205,13 @@ public:
         */
         // the source Program releases itself before its reference in data_refs, so that the Program that releases the
         // last one, possibly in another thread, does not release it again
+#ifdef DEBUG
+        if (pgm && spgm.load() == pgm) {
+            if (dbg_class_release_t hook = dbg_class_release.load()) {
+                hook(this, pgm);
+            }
+        }
+#endif
         if (pgm && spgm.load() == pgm) {
             QoreProgram* expected = const_cast<QoreProgram*>(pgm);
             bool taken;
@@ -6390,6 +6501,11 @@ public:
 
     //! the part of getSourceProgramForCall() for a source Program that is neither current nor has module lifetime
     DLLLOCAL QORE_INTERN_NOINLINE QoreProgram* getSourceProgramForCallSlow(bool& referenced, bool* deleted) const {
+        // If dynamic method lookup already holds a source-Program reference and entered it for this call (qore#8207),
+        // reuse that holder (which lives on the caller's stack above CodeEvaluationHelper) instead of re-locking.
+        if (QoreProgram* pending = qore_get_pending_source_program(spgm.load())) {
+            return pending;
+        }
         QoreProgram* p;
         {
             // see getReferencedSourceProgram()
@@ -6427,6 +6543,12 @@ public:
     */
     typedef void (*dbg_source_program_taken_t)(const qore_class_private* cls, QoreProgram* pgm, bool referenced);
     DLLLOCAL static std::atomic<dbg_source_program_taken_t> dbg_source_program_taken;
+
+    //! debug-only hook called when the source Program of the class releases it while it is deleted, before the
+    //! release is stored (deleteClassData()); called without locks; tests call the class's code in another thread at
+    //! this point (qore#8162)
+    typedef void (*dbg_class_release_t)(const qore_class_private* cls, const QoreProgram* pgm);
+    DLLLOCAL static std::atomic<dbg_class_release_t> dbg_class_release;
 #endif
 
     //! Keeps the source Program of the class while the thread evaluates member initializers declared in the class
@@ -6630,8 +6752,41 @@ public:
         return !released_spgm_id.load() && ownedByProgram(pgm);
     }
 
+    //! Returns true if this class's namespace belongs to a Program other than \a cur (qore#8207)
+    DLLLOCAL bool nsProgramDiffers(const QoreProgram* cur) const;
+
+    //! Fast check for whether getMethodForEval() may need a cross-Program QoreMethodDispatchEntry hand-over (qore#8207)
+    DLLLOCAL bool mayNeedCrossProgramDispatchEntry(const QoreProgram* obj_pgm,
+            const QoreProgram* explicit_pgm_ctx = nullptr) const {
+        const QoreProgram* cur = getProgram();
+        if (explicit_pgm_ctx && explicit_pgm_ctx != cur) {
+            return true;
+        }
+        return mayNeedCrossProgramDispatchEntryFrom(cur, obj_pgm);
+    }
+
+    //! as mayNeedCrossProgramDispatchEntry() without an explicit Program context, for a caller that has read the
+    //! thread's current Program \a cur (getProgram()) already (qore#8163)
+    DLLLOCAL bool mayNeedCrossProgramDispatchEntryFrom(const QoreProgram* cur, const QoreProgram* obj_pgm) const {
+        // Acquire-load spgm so observing nullptr synchronizes with deleteClassData()'s release-store of
+        // released_spgm_id before clearing spgm: a released class (released_spgm_id != 0) must not dereference
+        // ns, whose owning Program may be tearing down concurrently.
+        const QoreProgram* s = spgm.load(std::memory_order_acquire);
+        if (s && s != cur) {
+            return true;
+        }
+        if (obj_pgm && obj_pgm != cur) {
+            return true;
+        }
+        // Only for classes with no spgm that have not been released (released_spgm_id == 0): check whether
+        // the class's namespace belongs to a different Program (matching qore_get_method_pgm_context()).
+        return !s && !released_spgm_id.load(std::memory_order_acquire) && ns && nsProgramDiffers(cur);
+    }
+
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
-        const qore_class_private* class_ctx, ExceptionSink* xsink) const;
+        const qore_class_private* class_ctx, ExceptionSink* xsink,
+        struct QoreMethodDispatchEntry* dispatch_entry = nullptr,
+        QoreProgram* explicit_pgm_ctx = nullptr) const;
 
     //! Returns true if a call of a method through an object of this class can be made without further checks
     /** True for a class held by its source Program (one pointer test) and for a class with a namespace that no source
@@ -6661,6 +6816,69 @@ public:
     //! raises the PROGRAM-ERROR of a call of method \a nme once the Program that owns the class has been deleted
     DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void raiseDeletedOwnerMethodCall(const char* nme,
             ExceptionSink* xsink) const;
+
+    //! runs \a f in the context of a method lookup of getMethodForEval(), with its checks: with the class's source
+    //! Program held and entered, unless the class's Program cannot be used (deleted, released to another Program,
+    //! refused to the calling code: an exception is raised in \a xsink and \a f is not called) (qore#8162); defined
+    //! and used in QoreClass.cpp only, where it is kept the same as the block of getMethodForEval()
+    /** A Program that the isolation of the thread's trusted build refuses is entered without its context and the
+        refusal is raised as getMethodForEval() raises it (raiseIsolatedMethodLookup(), qore#8174): \a found tells
+        whether the call goes to a method (refused) or to a pseudo-method of <object> (not refused, unless the class
+        declares a member of the name); \a f is not called if it was raised
+    */
+    template <typename F>
+    DLLLOCAL void inMethodEvalContext(const char* nme, QoreProgram* pgm, const qore_class_private* class_ctx,
+        bool found, ExceptionSink* xsink, F&& f) const;
+
+    //! makes the checks of the context of a method lookup of getMethodForEval() (inMethodEvalContext()) for a call
+    //! whose method (\a found) or pseudo-method (not \a found) a call site's cache resolved; returns false with an
+    //! exception raised if the call cannot be made
+    DLLLOCAL bool enterMethodEvalContext(const char* nme, QoreProgram* pgm, const qore_class_private* class_ctx,
+        bool found, ExceptionSink* xsink) const;
+
+    //! returns true if the Program of a method lookup of getMethodForEval() is \a current (getProgram()), the common
+    //! case, whose context enterMethodEvalContext() neither checks nor enters: a class whose source Program is the
+    //! current one, or a class without one (a builtin class) whose namespace's Program is the current one or none
+    DLLLOCAL bool methodEvalContextIsCurrent(const QoreProgram* current) const {
+        if (const QoreProgram* source = spgm.load()) {
+            return source == current;
+        }
+        return methodEvalContextNsIsCurrent(current);
+    }
+
+    //! as enterMethodEvalContext() for a call of the method \a w that a call site's cache resolved, when the Program
+    //! of the lookup is not the current one (methodEvalContextIsCurrent()): the Program is entered with \a entry,
+    //! which is handed over to the call that follows as getMethodForEval() hands over the entry of its lookup, so
+    //! that the call enters the Program once (qore#8207, qore#8383)
+    /** the arguments of the call must be evaluated and released before, so that no other code adopts the entry
+    */
+    DLLLOCAL bool enterMethodEvalContext(const char* nme, QoreProgram* pgm, const qore_class_private* class_ctx,
+        const QoreMethod& w, struct QoreMethodDispatchEntry& entry, ExceptionSink* xsink) const;
+
+    //! the case of methodEvalContextIsCurrent() of a class without a source Program
+    DLLLOCAL bool methodEvalContextNsIsCurrent(const QoreProgram* current) const;
+
+    //! keeps the Program entry of a method lookup for the call of the method \a w that follows (activates it), or
+    //! releases it if that call does not run in the Program entered (qore#8207)
+    /** @param lookup true for getMethodForEval(), whose entry the debug hook of
+        dbg_force_keep_next_pending_program_entry() keeps (debug builds)
+    */
+    DLLLOCAL static void handOverDispatchEntry(struct QoreMethodDispatchEntry& entry, const QoreMethod& w,
+        QoreProgram* explicit_pgm_ctx, bool lookup = false);
+
+    //! calls the method \a w of \a self that getMethodForEval() found for \a nme and \a class_ctx, as evalMethod()
+    //! calls the method that it finds, without the lookup (a call site's cache, qore#8162)
+    /** The checks of evalMethod() that do not depend on the lookup's key are made: a deleted object and a class that
+        is not initialized are called by evalMethod(), and the context of the lookup is checked
+        (enterMethodEvalContext())
+    */
+    DLLLOCAL QoreValue evalFoundMethod(const QoreMethod& w, QoreObject* self, const char* nme,
+            const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc,
+            ExceptionSink* xsink) const;
+
+    //! as evalFoundMethod(), as evalMethodGivenArgs() calls the method that it finds (qore#8162)
+    DLLLOCAL QoreValue evalFoundMethodGivenArgs(const QoreMethod& w, QoreObject* self, const char* nme,
+            QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
     // allow_abstract = true if only for other languages that have inherited this class and have implemented
     // the abstract methods
@@ -6791,6 +7009,16 @@ public:
     DLLLOCAL int checkMethodForEval(const QoreObject* self, const char* nme, const qore_class_private* class_ctx,
             ExceptionSink* xsink, bool* found_method = nullptr) const;
 
+    //! The part of checkMethodForEval() after a lookup by name (getMethodForEval()) that found no method
+    /** A member holding a call reference, a pseudo-method of the "<object>" class or a methodGate lets the call be
+        made; otherwise the error of a missing method is raised.  For a caller that made the lookup itself
+        (RunTimeObjectMethodReferenceNode::checkCallBeforeArgs(), qore#8371)
+
+        @return -1 if the error was raised, 0 if the call can be made
+    */
+    DLLLOCAL int checkMissingMethodForEval(const QoreObject* self, const char* nme,
+            const qore_class_private* class_ctx, ExceptionSink* xsink) const;
+
     //! Returns true if the lookup of a method of the class by name depends only on the class and the class context
     /** The class's source Program is the thread's current Program, which cannot be deleted while the thread runs in
         it, or a module Program within the module lifetime: getMethodForEval() then raises no error for the lifecycle
@@ -6829,6 +7057,23 @@ public:
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
             QoreProgram* pgm_ctx = nullptr) const;
 
+    //! returns the pseudo-method that evalMethod() calls for a name that is not a method of this class, if the
+    //! choice depends only on the class and the class context, otherwise nullptr (qore#8144)
+    /** The caller has found no method of the name with getMethodForEval() for \a class_ctx.  A member that can hold
+        a call reference is chosen by its value, which can change, and a name without a pseudo-method goes to
+        methodGate() or raises an exception: nullptr is returned for both.  The result is stable until the method
+        dispatch epoch changes (qore_bump_method_dispatch_epoch()): methods are added and classes destroyed only with
+        a new epoch, and the pseudo-methods of objects are builtin and never change
+    */
+    DLLLOCAL const QoreMethod* getStableMissingMethodPseudoMethod(const char* nme,
+            const qore_class_private* class_ctx) const;
+
+    //! calls the pseudo-method \a w, which getStableMissingMethodPseudoMethod() returned, as evalMethod() calls it
+    //! for a name that is not a method of the class, without the method lookups (qore#8144)
+    DLLLOCAL QoreValue evalStableMissingMethodPseudoMethod(const QoreMethod& w, QoreObject* self, const char* nme,
+            const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc,
+            ExceptionSink* xsink) const;
+
     //! calls the method of the name of an object for builtin code called by code of a class (call_object_method())
     /** As evalMethod() without a class context, except that when that finds no method of the name, a public method
         that the class context of the caller reaches through a \c private:internal parent class of its own, which
@@ -6844,6 +7089,13 @@ public:
     DLLLOCAL QoreValue evalMethodFromCallerImpl(LexicalSemanticPolicy policy, QoreObject* self, const char* nme,
             const QoreListNode* args, const qore_class_private* caller_ctx, RuntimeConfig& rc,
             ExceptionSink* xsink) const;
+
+    //! true if the code of \a caller_ctx calls its own method \a nme on an object of this class
+    /** a public method of \a caller_ctx with private:internal variants beside its public ones, when this class is
+        \a caller_ctx or inherits it, as a call in that code calls it (see runtimeFindCommittedMethodForEval();
+        qore#7456)
+    */
+    DLLLOCAL bool callerCallsOwnMethod(const char* nme, const qore_class_private& caller_ctx) const;
 
     //! see evalMethodFromCallerImpl()
     DLLLOCAL QoreValue evalMethodFromCaller(QoreObject* self, const char* nme, const QoreListNode* args,
@@ -7084,6 +7336,22 @@ public:
     DLLLOCAL QORE_INTERN_NOINLINE const QoreMethod* raiseInaccessibleMethodError(const char* nme, const QoreMethod* w,
             ExceptionSink* xsink) const;
 
+    //! decides a method lookup of getMethodForEval() in a Program that the isolation of the thread's trusted build
+    //! refuses, and returns nullptr
+    /** Not inlined: called only in a trusted build that a tenant called, for an object of a class of another tenant.
+        Raises the isolation error unless the call goes to a pseudo-method of \c <object> (no method was found and no
+        member of the name is declared in the class, which the call could call instead), which runs in the caller's
+        context as the operators on the object do (qore#8174).
+
+        @param nme the method name
+        @param lookup_pgm the Program refused
+        @param class_ctx the class context of the call
+        @param found true if the lookup found a method of the name
+        @param xsink for the isolation error
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE const QoreMethod* raiseIsolatedMethodLookup(const char* nme, QoreProgram* lookup_pgm,
+            const qore_class_private* class_ctx, bool found, ExceptionSink* xsink) const;
+
     //! returns true if code of the class context can call a method of the method \a m found by a run-time lookup
     /** A method whose variants are all private needs a class context that can access the private declarations of
         the method's class (qore#6759); a private:internal method is only found from its own class
@@ -7154,6 +7422,7 @@ public:
         @return 0 for OK, -1 if a parse exception was raised
     */
     DLLLOCAL int parseCheckFinalHierarchy() const;
+    DLLLOCAL int parseCheckOverrideHierarchy() const;
 
     //! checks that no generic class is inherited with different type arguments through the parent classes (qore#6027)
     /** The members of a generic class that is inherited through two paths belong to one parent, so its type
@@ -8141,7 +8410,12 @@ public:
         setInline(c);
     }
 
-    //! takes the source Program of the class, always inlined; may be called once
+    //! takes the source Program of the class as set() does, inlined explicitly; may be called once
+    /** For the inline calls of methods in the IR interpreter (executeInterpreterInlineIRMethodTarget(),
+        tryExecuteInterpreterInlineIRStaticMethod()), which are on the path of a recursion of interpreted code: called
+        out of line there, set() puts the holder in their frames (16 bytes each; GCC stopped inlining it when the unit
+        grew, qore#8170, see tools/hot-inlining.txt), while set() stays as GCC compiles it for its other callers
+    */
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE void setInline(const qore_class_private* c) {
         assert(!pgm);
         pgm = c ? c->getSourceProgramForCall(referenced, &deleted) : nullptr;
@@ -8196,6 +8470,16 @@ public:
         return xsink;
     }
 
+    //! releases any held reference and resets the holder so it may be reused
+    DLLLOCAL void reset() {
+        if (referenced) {
+            release();
+            referenced = false;
+        }
+        pgm = nullptr;
+        deleted = false;
+    }
+
 private:
     QoreProgram* pgm = nullptr;
     ExceptionSink* xsink;
@@ -8207,6 +8491,51 @@ private:
 
     //! releases the reference taken to the Program
     DLLLOCAL QORE_INTERN_NOINLINE void release();
+};
+
+//! Pairs QoreSourceProgramHolder and QoreProgramLookupEntry in the required destruction order
+//! (leave the Program before releasing the source Program reference) for dynamic method dispatch (qore#8207)
+struct QoreMethodDispatchEntry {
+    QoreSourceProgramHolder source_pgm_holder;
+    QoreProgramLookupEntry pgm_entry;
+
+    DLLLOCAL QoreMethodDispatchEntry(ExceptionSink* xsink)
+        : source_pgm_holder(xsink), pgm_entry(xsink) {
+    }
+
+    QoreMethodDispatchEntry(const QoreMethodDispatchEntry&) = delete;
+    QoreMethodDispatchEntry& operator=(const QoreMethodDispatchEntry&) = delete;
+
+    DLLLOCAL void release() {
+        pgm_entry.release();
+        source_pgm_holder.reset();
+    }
+};
+
+//! Releases a QoreMethodDispatchEntry when it goes out of scope, if set()
+/** Declared before a lock that the code holds while it looks up a method, so that the entry, and with it a reference
+    to the source Program that can be the last one, is released after the lock is released
+*/
+class QoreMethodDispatchEntryReleaser {
+public:
+    DLLLOCAL QoreMethodDispatchEntryReleaser() = default;
+
+    DLLLOCAL ~QoreMethodDispatchEntryReleaser() {
+        if (entry) {
+            entry->release();
+        }
+    }
+
+    QoreMethodDispatchEntryReleaser(const QoreMethodDispatchEntryReleaser&) = delete;
+    QoreMethodDispatchEntryReleaser& operator=(const QoreMethodDispatchEntryReleaser&) = delete;
+
+    //! releases \a e when this object goes out of scope
+    DLLLOCAL void set(QoreMethodDispatchEntry& e) {
+        entry = &e;
+    }
+
+private:
+    QoreMethodDispatchEntry* entry = nullptr;
 };
 
 //! Returns the Program that a method of the class runs in; \a holder keeps the source Program for the call
@@ -8842,6 +9171,18 @@ public:
         return m.priv;
     }
 };
+
+//! Returns the variant that every call of \a method resolves to, or nullptr if the method has more than one variant or
+//! inherits variants that a call could resolve to as well (qore#8255)
+/** The JIT takes it as the variant of a call of the method whose variant is not resolved when the call is parsed (the
+    arguments of the call have types known only at run time); the fast entry of the variant is called only with the
+    arguments that it takes as they are (checked when the call runs), and any other call takes the runtime path, which
+    selects and binds the variant as before
+*/
+DLLLOCAL inline const AbstractQoreFunctionVariant* qore_method_single_call_variant(const QoreMethod& method) {
+    const MethodFunctionBase* func = qore_method_private::get(method)->getFunction();
+    return func && func->hasSingleCallVariant() ? func->first() : nullptr;
+}
 
 template <class T>
 class PrivateIteratorBase {

@@ -182,7 +182,7 @@ public class DeepSeekRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("deepseek");
-        assertEq("DeepSeek REST Connection", info.display_name);
+        assertEq("DeepSeek REST connection", info.display_name);
         assertTrue(info.schemes.deepseek);
         assertEq("apikey", info.required_options);
     }

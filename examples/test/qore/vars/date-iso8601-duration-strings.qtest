@@ -145,8 +145,8 @@ class DateIso8601DurationStringsTest inherits QUnit::Test {
     private malformedDurations() {
         foreach string str in (Malformed) {
             assertThrows("INVALID-DATE", "ISO 8601 duration string", \date(), (str,), str);
-            # the message names the string
-            string prefix = sprintf("cannot parse ISO 8601 duration string '%s' at ", str);
+            # the message names the string, with a control character escaped (qore#8401)
+            string prefix = sprintf("cannot parse ISO 8601 duration string '%s' at ", replace(str, "\t", "\\x09"));
             try {
                 date d = date(str);
                 fail(sprintf("no exception for %y: %y", str, d));

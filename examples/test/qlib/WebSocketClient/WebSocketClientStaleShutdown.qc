@@ -76,6 +76,16 @@ class LifecycleWsConnection inherits WebSocketConnection {
 }
 
 class LifecycleWsHandler inherits WebSocketHandler {
+    public {
+        #! the heartbeat interval of the server's connections in seconds: far longer than any wait of the cases, so
+        #! that no case waiting for a delivery that never comes is ended by the client receiving a heartbeat (issue
+        #! #7059; the default interval is 20 seconds)
+        const HeartbeatInterval = 3600;
+    }
+
+    constructor() : WebSocketHandler(NOTHING, {"heartbeat": HeartbeatInterval}) {
+    }
+
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
         LifecycleWsConnection c(self, exists hdr."x-greet");
         c.discord = exists hdr."x-discord";
@@ -551,11 +561,12 @@ class LifecycleWsClient inherits WebSocketClient {
         return WebSocketClient::readHandshakeResponse();
     }
 
-    private hash<auto> connectHttp1WebSocketViaHcio(hash<auto> hdr, *reference<hash<auto>> info, *bool reconnect) {
+    private hash<auto> connectHttp1WebSocketViaHcio(hash<auto> hdr, *reference<hash<auto>> info, *bool reconnect,
+            *int deadline) {
         if (report_h1_upgrade) {
             events.push("h1-upgrade");
         }
-        return WebSocketClient::connectHttp1WebSocketViaHcio(hdr, \info, reconnect);
+        return WebSocketClient::connectHttp1WebSocketViaHcio(hdr, \info, reconnect, deadline);
     }
 
     private cancelHandshakeForDestroy() {
@@ -785,8 +796,11 @@ class LifecycleWsClient inherits WebSocketClient {
             close_answer_claimed.push(claimed);
             close_answer_seen.dec();
         }
+        # read before the delivery is scheduled: a delivery scheduled before the test set it (the one of the task that
+        # the test then gates) does not release the gate, also if the gated task started before this call returned
+        bool release = release_gate_on_schedule;
         WebSocketClient::scheduleDelivery(c);
-        if (release_gate_on_schedule) {
+        if (release) {
             release_gate_on_schedule = False;
             release_gated_task.dec();
         }
@@ -1470,6 +1484,11 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         LifecycleCtx ctx();
         hash<auto> o = {};
         o.logger = logger;
+        # no heartbeat unless a case asks for it: a heartbeat frame (the client's PING, answered by a PONG, or the
+        # server's, see LifecycleWsHandler) is delivered like any other frame, so a case waiting for a delivery that
+        # never comes would otherwise end its wait at the first heartbeat, 20 seconds after the connection was opened,
+        # instead of failing (issue #7059)
+        o.heartbeat = 0;
         o += opts;
         if (proto == "h1") {
             o.url = "ws://" + host + ":" + ports.h1;
@@ -2408,8 +2427,9 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     firstDeliveryTaskTest(string proto) {
         LifecycleCtx ctx = makeCtx(proto);
         ctx.wsc.gate_next_task = True;
-        # the server sends a frame as soon as the connection is registered (X-Greet), so that frames arrive with the
-        # handshake; without it, the first frame would be the server's heartbeat ping, 20 seconds later
+        # the server greets the client when the connection is registered, so the connection has a first delivery
+        # task: a connect that received nothing schedules none (issue #6154), and the next task would then be the
+        # one of the first heartbeat, 20 seconds later (issue #7059)
         ctx.wsc.connect({"hdr": {"X-Greet": "1"}});
         if (proto == "h2" && !ctx.wsc.isHttp2()) {
             testSkip("HTTP/2 was not negotiated");
@@ -2418,7 +2438,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
             testSkip("HTTP/3 was not negotiated");
         }
         assertTrue(ctx.wsc.isOpen(), "the connection is open");
-        # the delivery task scheduled for the frames received with the handshake runs after connect() returned
+        # the delivery task scheduled for the greeting is held when it starts, which can be after connect() returned
         assertEq("task-gated", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
         assertTrue(ctx.wsc.deliveryActive(), "the connection's first delivery task is still running");
         # it is released once the echo of the next message is queued: it delivers the greeting and the echo, the
@@ -3103,7 +3123,9 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
             }
             return WSC_Process;
         };
-        LifecycleCtx ctx = makeCtx(proto, {"raw_callback": raw, "timeout": 3000});
+        # the connection is made with a long I/O timeout, as making one can take longer than 3 seconds under load
+        # (issue #7059); only the action timeout, which bounds a wait for the action that the case rules out, is short
+        LifecycleCtx ctx = makeCtx(proto, {"raw_callback": raw, "timeout": LifecycleWsClient::HandoffTimeout});
         client = ctx.wsc;
         on_exit {
             remove client;
@@ -3112,6 +3134,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
             }
         }
         connectChecked(ctx, proto);
+        ctx.wsc.setActionTimeoutForTest(3000);
         ctx.wsc.send("raw-quit");
         assertEq("raw-in", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
         # another thread disconnects and waits for the close handshake, which the callback's thread must process
@@ -3374,7 +3397,9 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
             }
             return WSC_Process;
         };
-        LifecycleCtx ctx = makeCtx(proto, {"raw_callback": raw, "timeout": 3000});
+        # the connection is made with a long I/O timeout, as making one can take longer than 3 seconds under load
+        # (issue #7059); only the action timeout, which bounds a wait for the action that the case rules out, is short
+        LifecycleCtx ctx = makeCtx(proto, {"raw_callback": raw, "timeout": LifecycleWsClient::HandoffTimeout});
         client = ctx.wsc;
         on_exit {
             remove client;
@@ -3383,6 +3408,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
             }
         }
         connectChecked(ctx, proto);
+        ctx.wsc.setActionTimeoutForTest(3000);
         ctx.wsc.send("raw-ca");
         assertEq("raw-in", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
         ctx.wsc.report_handshake_wait = True;
@@ -3641,7 +3667,10 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     #! A connect that times out waiting for another action does not cancel the HELLO watchdog of the connection the
     #! client keeps
     discordWatchdogFailedConnectTest() {
-        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger, "connect_timeout": 500});
+        # the connection is made with a long connect timeout, as making one can take longer than the short timeout
+        # under load (issue #7059); only the connect that waits for the action has a short one
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger,
+            "connect_timeout": LifecycleWsClient::HandoffTimeout});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3659,6 +3688,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
             }
         });
         assertEq("explicit-held", d.events.get(LifecycleWsClient::HandoffTimeout));
+        d.setConnectTimeoutForTest(500);
         assertThrows("WEBSOCKET-ACTION-TIMEOUT", \d.connect());
         assertEq(cid, d.getCurrentConnectionId(), "the connection is kept");
         hash<auto> st = d.wdState();
@@ -5258,6 +5288,11 @@ class WdDiscord inherits DiscordWebSocketClient {
     }
 
     constructor(hash<auto> opts) : DiscordWebSocketClient(opts) {
+    }
+
+    #! sets the connect timeout, which is also the time that a connect waits for an action in progress
+    setConnectTimeoutForTest(timeout connect_timeout) {
+        http_opts.connect_timeout = connect_timeout;
     }
 
     releaseAll() {

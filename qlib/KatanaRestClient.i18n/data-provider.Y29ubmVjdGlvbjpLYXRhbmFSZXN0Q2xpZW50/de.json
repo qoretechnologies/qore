@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur **Katana MRP** REST-API zur Verwaltung von Produkten, Materialien, Lagerbeständen, Verkaufsaufträgen, Einkaufsaufträgen, Fertigungsaufträgen und verwandten Fertigungs-/Lagerressourcen.\n\nKatana ist eine cloudbasierte Plattform für Fertigungs- und Lagerverwaltung (MRP). Die API verwendet Bearer-Token-Authentifizierung; der API-Schlüssel wird bei jeder Anfrage im `Authorization: Bearer <apikey>`-Header gesendet.\n\n**So erhalten Sie Ihren API-Schlüssel:**\n1. Melden Sie sich bei Ihrem Katana-Konto an\n2. Öffnen Sie **Einstellungen** > **API**\n3. Klicken Sie auf **+ Neuen API-Schlüssel hinzufügen** und kopieren Sie den generierten Schlüssel\n\n**Wichtig:** Der API-Zugriff erfordert den **Professional-Plan** (oder höher). Der Schlüssel hat vollen Zugriff auf Ihre Katana-Daten – bewahren Sie ihn sicher auf und teilen Sie ihn niemals öffentlich."
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Katana MRP REST Connection",
+          "source": "Katana MRP REST connection",
           "message": "Katana MRP REST-Verbindung"
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -16,7 +16,7 @@
           "message": "Diese Integration erfordert einen **Katana MRP-API-Schlüssel**.\n\n**Schritte zum Generieren eines Schlüssels:**\n1. Melden Sie sich bei Ihrem Katana-Konto an\n2. Öffnen Sie **Einstellungen** > **API**\n3. Klicken Sie auf **+ Neuen API-Schlüssel hinzufügen**\n4. Kopieren Sie den generierten Schlüsselwert\n\n**Plan-Anforderung:** Der API-Zugriff ist nur im **Professional-Plan** (oder höher) verfügbar. Wenn Sie unter Einstellungen keinen API-Bereich sehen, aktualisieren Sie bitte Ihr Abonnement.\n\n**Verwendung:**\n- Der Schlüssel wird bei jeder Anfrage als `Authorization: Bearer <apikey>`-HTTP-Header gesendet\n- Der Schlüssel gewährt vollen Zugriff auf Ihre Katana-Daten; bewahren Sie ihn sicher auf und teilen Sie ihn niemals öffentlich"
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.title": {
-          "source": "How to Obtain Your API Key",
+          "source": "How to obtain your API key",
           "message": "So erhalten Sie Ihren API-Schlüssel"
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

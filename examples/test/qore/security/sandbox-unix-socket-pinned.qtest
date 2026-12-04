@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - UNIX socket bind and connection relative to a pinned directory (bindat(), connectat())
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The UNIX socket paths of sandboxed code reach the socket file that the sandbox file-system policy checked: a

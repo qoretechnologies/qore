@@ -94,6 +94,36 @@ public class HttpServerUtilTest inherits QUnit::Test {
         assertEq("https://my-host:8011",
             http_get_url_from_bind("https://[::]:8011", "my-host"));
 
+        # qore#8429: only a host with a ':' is an IPv6 address; a hostname of hex digits only is not enclosed
+        assertEq("http://cda913a73891:8080", http_get_url_from_bind("8080", "cda913a73891"));
+        assertEq("https://cafe:8011", http_get_url_from_bind("https://cafe:8011"));
+        assertEq("http://beef", http_get_url_from_bind("beef"));
+        assertEq("http://1234:8080", http_get_url_from_bind("8080", "1234"));
+        # an IPv6 address with an IPv4 part is enclosed, also in a bind address in brackets
+        assertEq("http://[::ffff:192.168.1.1]:8080", http_get_url_from_bind("8080", "::ffff:192.168.1.1"));
+        assertEq("https://[::ffff:192.168.1.1]:8011", http_get_url_from_bind("https://[::ffff:192.168.1.1]:8011"));
+        assertEq("https://[2001:db8::1]:8011", http_get_url_from_bind("https://[2001:db8::1]:8011"));
+        assertEq("http://[::1]:8080", http_get_url_from_bind("8080", "::1"));
+        # a host given in brackets is not enclosed again
+        assertEq("http://[::1]:8080", http_get_url_from_bind("8080", "[::1]"));
+        # IPv4 addresses and names are not enclosed
+        assertEq("https://192.168.55.1:8011", http_get_url_from_bind("https://192.168.55.1:8011"));
+        assertEq("http://my-host.example.com:8080", http_get_url_from_bind("8080", "my-host.example.com"));
+        # an IPv6 address with a zone ID is enclosed with its zone ID
+        assertEq("http://[fe80::1%eth0]:8080", http_get_url_from_bind("[fe80::1%eth0]:8080"));
+        # the path of a UNIX domain socket is given with every reserved character encoded, so a ':' in it is not
+        # read as a port or an IPv6 address, and the URL gives the path back
+        assertEq("http://socket=%2Frun%2Fqore.sock", http_get_url_from_bind("/run/qore.sock"));
+        foreach string path in (("/run/a:b", "/run/a:1", "/run/a b", "/run/x%y", "/run/a@b", "/run/a#b?c",
+            "/run/a:1@b%2F", "/run/u:p@h:80/x%y?q#f", "/run/a%2F")) {
+            string url = http_get_url_from_bind(path);
+            assertNRegex("\\[", url, path);
+            assertEq(path, parse_url(url).host, path);
+        }
+        assertEq("http://socket=%2Frun%2Fa%3Ab", http_get_url_from_bind("/run/a:b"));
+        # an absolute path is not parsed as a URL: its '@' is not user information (qore#8429)
+        assertEq("http://socket=%2Frun%2Fa%3A1%40b%252F", http_get_url_from_bind("/run/a:1@b%2F"));
+
         assertEq("passenger", http_mask_data("passenger"));
         assertEq("pass: <masked>...", http_mask_data("pass: 1"));
         assertEq("\"pass\": <masked>...", http_mask_data("\"pass\": 1"));

@@ -45,7 +45,7 @@ public class QoreHoltWintersProcessor inherits DataProvider::AbstractAnalyticsPr
         #! Constructor options
         const ConstructorOptions = AbstractAnalyticsProcessor::BaseConstructorOptions + {
             "period": <DataProviderOptionInfo>{
-                "display_name": "Seasonal Period",
+                "display_name": "Seasonal period",
                 "short_desc": "Records per seasonal cycle",
                 "desc": "The number of records that make up one complete repeating cycle; "
                     "for example, `7` for daily data with weekly patterns, `12` for monthly "
@@ -56,7 +56,7 @@ public class QoreHoltWintersProcessor inherits DataProvider::AbstractAnalyticsPr
                 "example_value": 12,
             },
             "alpha": <DataProviderOptionInfo>{
-                "display_name": "Level Sensitivity",
+                "display_name": "Level sensitivity",
                 "short_desc": "How fast the baseline adapts to changes",
                 "desc": "Controls how quickly the baseline level responds to new data; "
                     "a value between `0.0` and `1.0`; higher values react faster to recent "
@@ -67,7 +67,7 @@ public class QoreHoltWintersProcessor inherits DataProvider::AbstractAnalyticsPr
                 "example_value": 0.2,
             },
             "beta": <DataProviderOptionInfo>{
-                "display_name": "Trend Sensitivity",
+                "display_name": "Trend sensitivity",
                 "short_desc": "How fast the trend adapts to changes",
                 "desc": "Controls how quickly the upward or downward trend responds to new "
                     "data; a value between `0.0` and `1.0`; higher values track trend changes "
@@ -79,7 +79,7 @@ public class QoreHoltWintersProcessor inherits DataProvider::AbstractAnalyticsPr
                 "example_value": 0.05,
             },
             "gamma": <DataProviderOptionInfo>{
-                "display_name": "Seasonal Sensitivity",
+                "display_name": "Seasonal sensitivity",
                 "short_desc": "How fast seasonal patterns adapt to changes",
                 "desc": "Controls how quickly the repeating seasonal pattern adjusts to new "
                     "observations; a value between `0.0` and `1.0`; higher values allow the "
@@ -91,7 +91,7 @@ public class QoreHoltWintersProcessor inherits DataProvider::AbstractAnalyticsPr
                 "example_value": 0.1,
             },
             "forecast_steps": <DataProviderOptionInfo>{
-                "display_name": "Forecast Steps",
+                "display_name": "Forecast steps",
                 "short_desc": "How many future values to predict",
                 "desc": "The number of future time steps to predict for each record; "
                     "for example, with daily data and `forecast_steps` = `7`, it predicts "
@@ -100,7 +100,7 @@ public class QoreHoltWintersProcessor inherits DataProvider::AbstractAnalyticsPr
                 "example_value": 1,
             },
             "seasonal_type": <DataProviderOptionInfo>{
-                "display_name": "Seasonal Type",
+                "display_name": "Seasonal type",
                 "short_desc": "How seasonal patterns combine with the trend",
                 "desc": "Controls how seasonal patterns are applied to the underlying trend; "
                     "default: `additive`",
@@ -123,7 +123,7 @@ public class QoreHoltWintersProcessor inherits DataProvider::AbstractAnalyticsPr
                 ),
             },
             "damped": <DataProviderOptionInfo>{
-                "display_name": "Damped Trend",
+                "display_name": "Damped trend",
                 "short_desc": "Limit trend growth in long-range forecasts",
                 "desc": "When enabled, the trend gradually flattens out for distant future "
                     "predictions instead of growing indefinitely; this produces more "
@@ -131,7 +131,7 @@ public class QoreHoltWintersProcessor inherits DataProvider::AbstractAnalyticsPr
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "phi": <DataProviderOptionInfo>{
-                "display_name": "Damping Strength",
+                "display_name": "Damping strength",
                 "short_desc": "How quickly the trend flattens out",
                 "desc": "A value between `0.0` and `1.0` controlling how rapidly the trend "
                     "flattens in long-range forecasts; values closer to `1.0` allow the trend "

@@ -193,8 +193,8 @@ printf(\"%d\\n\", AOTRuntimeIdentity::value());
         assertNeq(other_identity, runtime_identity[0]);
 
         # qcc --version reports the same runtime identity
-        string qcc_bin = dirname(qore_bin) + "/qcc";
-        if (is_executable(qcc_bin)) {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (qcc_bin) {
             string version_out = backquote(sprintf("QORE_LIBDIR=%s LD_LIBRARY_PATH=%s %s --version 2>&1",
                 libqore_dir, libqore_dir, qcc_bin));
             assertRegex("AOT runtime identity: " + runtime_identity[0], version_out);

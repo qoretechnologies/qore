@@ -741,6 +741,16 @@ public class NamedArgumentsTest inherits QUnit::Test {
         assertEq(16, pbkdf2(digest: "sha256", password: "password", salt: "salt", iterations: 1,
             key_length: 16).size(), "pbkdf2 exposes key_length");
         assertEq(4, get_random_bytes(size: 4).size(), "random helper exposes size");
+        assertEq(16, scrypt(password: "password", salt: "salt", n: 16, r: 1, p: 1, key_length: 16).size(),
+            "scrypt exposes key_length");
+        assertEq(16, argon2id(password: "password", salt: "somesalt", iterations: 1, memory_kib: 8,
+            parallelism: 1, key_length: 16, ad: "ad").size(), "argon2id exposes ad");
+        string phash = password_hash(password: "password", algorithm: PasswordHashAlgorithm::Bcrypt,
+            options: <PasswordHashOptions>{"cost": 4});
+        assertTrue(password_verify(password: "password", hash: phash), "password_verify exposes hash");
+        assertFalse(password_needs_rehash(hash: phash, algorithm: PasswordHashAlgorithm::Bcrypt,
+            options: <PasswordHashOptions>{"cost": 4}), "password_needs_rehash exposes options");
+        assertEq("bcrypt", password_get_info(hash: phash).algorithm, "password_get_info exposes hash");
         assertThrows("SSLCERTIFICATE-CONSTRUCTOR-ERROR", sub () { new SSLCertificate(pem: "not a certificate"); });
         assertThrows("SSLCERTIFICATE-CONSTRUCTOR-ERROR", sub () { new SSLCertificate(der: <00>); });
         assertThrows("SSLPRIVATEKEY-CONSTRUCTOR-ERROR",
@@ -2172,11 +2182,15 @@ public class NamedArgumentsTest inherits QUnit::Test {
         assertTrue(h.hasKey(key: "a"), "hash hasKey exposes key");
         assertTrue(h.hasKeyValue(key: "a"), "hash hasKeyValue exposes key");
         assertTrue(h.compareKeys(other_hash: {"a": 2}), "hash compareKeys exposes other_hash");
+        assertEq(1, h.at(key: "a"), "hash at exposes key");
+        assertEq(2, h.get(key: "b", default_value: 2), "hash get exposes key and default_value");
         assertFalse(NOTHING.hasKey(key: "a"), "nothing hasKey exposes key");
         assertFalse(NOTHING.hasKeyValue(key: "a"), "nothing hasKeyValue exposes key");
 
         assertEq("a:b:c", ("a", "b", "c").join(separator: ":"), "list join exposes separator");
         assertTrue((1, 2, 3).contains(value: 2), "list contains exposes value");
+        assertEq(3, (1, 2, 3).at(index: -1), "list at exposes index");
+        assertEq(0, (1, 2, 3).get(index: 5, default_value: 0), "list get exposes index and default_value");
         assertTrue((1, 2, 3).rangeIterator(value: "x") != NOTHING, "list rangeIterator exposes value");
 
         assertTrue(self.hasCallableMethod(method: "reviewedPseudoMethodOptIn"),

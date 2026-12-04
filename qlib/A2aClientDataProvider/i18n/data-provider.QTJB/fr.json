@@ -232,7 +232,7 @@
           "message": "ID de contexte optionnel pour filtrer les tâches"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de la page"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVNpemU.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Taille de page optionnelle pour la pagination basée sur un curseur"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Jeton de page"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVRva2Vu.short_desc": {

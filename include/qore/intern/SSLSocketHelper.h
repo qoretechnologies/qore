@@ -39,13 +39,28 @@
 #include <string>
 #include <vector>
 
-#ifdef NEED_SSL_CTX_NEW_CONST
-#define SSL_METHOD_CONST const
-#else
-#define SSL_METHOD_CONST
-#endif
-
 struct qore_socket_private;
+
+//! Sets the host name or IP address that the certificate of the peer must be valid for (qore#3808)
+/** As SSL_set1_host(), which OpenSSL 4.0 deprecates for SSL_set1_dnsname() and SSL_set1_ipaddr() (qore#8464):
+    with OpenSSL 4.0 and later, the expected DNS names and IP addresses are cleared, then \a host is the expected IP
+    address if it parses as one and otherwise the expected DNS name, as OpenSSL 4.0's own SSL_set1_host() does; with
+    an earlier OpenSSL, SSL_set1_host() is called
+
+    @return 1 for success, 0 if \a host cannot be set
+*/
+DLLLOCAL inline int qore_ssl_set1_host(SSL* ssl, const char* host) {
+#if OPENSSL_VERSION_NUMBER >= 0x40000000L
+    (void)SSL_set1_dnsname(ssl, nullptr);
+    (void)SSL_set1_ipaddr(ssl, nullptr);
+    if (!host) {
+        return 1;
+    }
+    return SSL_set1_ipaddr(ssl, host) || SSL_set1_dnsname(ssl, host);
+#else
+    return SSL_set1_host(ssl, host);
+#endif
+}
 
 typedef enum {
     READ,
@@ -220,7 +235,14 @@ public:
     DLLLOCAL X509* getPeerCertificate() const;
     DLLLOCAL long verifyPeerCertificate() const;
 
-    //! Sets the verification mode; returns -1 if the configured CA locations cannot be loaded
+    //! The return value of setVerifyMode() when the host that the certificate must be valid for cannot be set
+    static constexpr int VERIFY_HOST_ERROR = -2;
+
+    //! Sets the verification mode
+    /** @return 0 for success, -1 if the configured CA locations cannot be loaded, or @ref VERIFY_HOST_ERROR if
+        \a target cannot be set as the host that the certificate of the peer must be valid for (qore#8464): OpenSSL 4.0
+        refuses some names that earlier versions take, such as a fully qualified name with its trailing dot
+    */
     DLLLOCAL int setVerifyMode(int mode, bool accept_all_certs, const std::string& target);
 
     DLLLOCAL bool captureRemoteCert() const;
@@ -276,7 +298,7 @@ public:
 
 private:
     qore_socket_private& qs;
-    SSL_METHOD_CONST SSL_METHOD* meth = nullptr;
+    const SSL_METHOD* meth = nullptr;
     SSL_CTX* ctx = nullptr;
     SSL* ssl = nullptr;
     //! the references to this object: the socket's own and those of the calls using it; see qore_socket_private::getSsl()
@@ -333,7 +355,6 @@ private:
     DLLLOCAL int setIntern(ExceptionSink* xsink, const char* meth, int sd, QoreSSLCertificate* cert = nullptr,
             QoreSSLPrivateKey* pkey = nullptr);
 
-#ifdef HAVE_BIO_METH_NEW
     //! Returns the BIO method that reads and writes through the outer connection of a layered connection
     DLLLOCAL static BIO_METHOD* getLayeredBioMethod();
     DLLLOCAL static int layeredBioWrite(BIO* bio, const char* data, size_t len, size_t* written);
@@ -344,7 +365,6 @@ private:
     /** @return true if the call can be retried
     */
     DLLLOCAL static bool setLayeredBioRetry(BIO* bio, SSL* outer_ssl, int rc);
-#endif
 
     //! Advances the TLS state generation of the socket when a handshake starts or completes
     /** A handshake can change the cipher of the connection; see qore_socket_private::tls_state_gen.

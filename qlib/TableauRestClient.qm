@@ -354,7 +354,7 @@ public class TableauRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("TableauRestClient",
             "TableauRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Tableau REST Connection",
+            "display_name": "Tableau REST connection",
             "short_desc": "A connection to the Tableau REST API",
             "desc": "A connection to the Tableau REST API for analytics and data management",
             "cls": Class::forName("TableauRestConnection"),

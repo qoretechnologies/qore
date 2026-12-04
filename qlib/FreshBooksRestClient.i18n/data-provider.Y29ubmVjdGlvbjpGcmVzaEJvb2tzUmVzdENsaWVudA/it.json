@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di FreshBooks per la contabilità, la fatturazione e il tracciamento del tempo"
         },
         "connection.RnJlc2hCb29rc1Jlc3RDbGllbnQ.scheme.RnJlc2hCb29rc1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "FreshBooks REST Connection",
+          "source": "FreshBooks REST connection",
           "message": "Connessione REST di FreshBooks"
         },
         "connection.RnJlc2hCb29rc1Jlc3RDbGllbnQ.scheme.RnJlc2hCb29rc1Jlc3RDb25uZWN0aW9u.option.YWNjb3VudF9pZA.desc": {

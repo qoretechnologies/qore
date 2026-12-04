@@ -31,24 +31,32 @@ public class StreamPipeTest inherits QUnit::Test {
         addTestCase("readWithTimeout and the pipe's own timeout", \readTimeoutPipeTimeout());
         addTestCase("readWithTimeout and readNonBlock errors", \readTimeoutErrors());
         addTestCase("readWithTimeout positive cancelled", \readTimeoutCancel());
+        addTestCase("readWithTimeout positive: a write wakes a reader that waits already", \blockedWriteTest());
+        addTestCase("readWithTimeout positive: a close wakes a reader that waits already", \blockedCloseTest());
+        addTestCase("readWithTimeout positive: a cancellation wakes a reader that waits already",
+            \blockedCancelTest());
+        addTestCase("readWithTimeout with a negative timeout: a write wakes a reader that waits already", \blockedNoTimeoutTest());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
     }
 
     finishClose() {
-        StreamPipe pipe();
+        StreamPipe pipe(True, 10s);
         string s = "";
 
-        background sub() {
-            usleep(100ms);
-            s += "X";
+        int reader = background sub() {
+            InputStream input = pipe.getInputStream();
+            if (input.read(1) == NOTHING) {
+                s += "X";
+            }
             pipe.getInputStream().finishClose();
         }();
 
         s += "A";
         pipe.getOutputStream().close();
         s += "B";
+        assertTrue(thread_join(reader, 10s));
         assertEq("AXB", s);
     }
 
@@ -326,6 +334,77 @@ public class StreamPipeTest inherits QUnit::Test {
         assertThrows("BROKEN-PIPE-ERROR", \is.readWithTimeout(), (1, 0));
         assertThrows("BROKEN-PIPE-ERROR", \is.readWithTimeout(), (1, 60000));
         assertThrows("BROKEN-PIPE-ERROR", \is.readNonBlock(), 1);
+    }
+
+    # the reader of the cases below waits for data before the other thread acts: the debug hook
+    # dbg_stream_pipe_wait_readers() returns when the reader waits, and the other thread then takes the pipe's lock only
+    # once the reader's wait has released it (qore#8159)
+    private checkHook() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_stream_pipe_wait_readers() is only available in debug builds");
+        }
+    }
+
+    # waits until a reader of a pipe waits for data
+    private static waitForReader() {
+        if (!call_function("dbg_stream_pipe_wait_readers", 1, 60s)) {
+            throw "TEST-ERROR", "no reader waits";
+        }
+    }
+
+    blockedWriteTest() {
+        checkHook();
+        StreamPipe pipe(False);
+        InputStream is = pipe.getInputStream();
+        background sub () {
+            StreamPipeTest::waitForReader();
+            pipe.getOutputStream().write(<1f>);
+        }();
+        date start = now_us();
+        assertEq(<1f>, is.readWithTimeout(10, 60000), "the write wakes the reader that waits");
+        assertLt(60s, now_us() - start, "the write ends the wait");
+    }
+
+    blockedCloseTest() {
+        checkHook();
+        StreamPipe pipe(False);
+        InputStream is = pipe.getInputStream();
+        background sub () {
+            StreamPipeTest::waitForReader();
+            pipe.getOutputStream().close();
+        }();
+        date start = now_us();
+        assertEq(NOTHING, is.readWithTimeout(10, 60000), "the close wakes the reader that waits, with no data");
+        assertLt(60s, now_us() - start, "the close ends the wait");
+    }
+
+    blockedCancelTest() {
+        checkHook();
+        Queue result();
+        int tid = background sub () {
+            try {
+                StreamPipe pipe();
+                InputStream is = pipe.getInputStream();
+                is.readWithTimeout(1, 600000);
+                result.push("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        StreamPipeTest::waitForReader();
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.pop(), "the cancellation wakes the reader that waits");
+    }
+
+    blockedNoTimeoutTest() {
+        checkHook();
+        StreamPipe pipe(False);
+        InputStream is = pipe.getInputStream();
+        background sub () {
+            StreamPipeTest::waitForReader();
+            pipe.getOutputStream().write(<2e>);
+        }();
+        assertEq(<2e>, is.readWithTimeout(10, -1), "the write wakes the reader that waits without a timeout");
     }
 
     readTimeoutCancel() {

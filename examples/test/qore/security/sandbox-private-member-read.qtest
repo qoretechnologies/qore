@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: parent - its sandbox cases run in Programs of the test's own process
-# test-platform: macos - member reads of JIT-compiled and qcc-compiled native code (an executable)
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -403,15 +402,7 @@ class SandboxPrivateMemberReadTest inherits QUnit::Test {
     constructor() : QUnit::Test("sandboxed private member read", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE;
-        if (!qcc_bin) {
-            foreach string dir in ((libqore_dir, dirname(qore_bin))) {
-                if (is_file(dir + DirSep + "qcc")) {
-                    qcc_bin = dir + DirSep + "qcc";
-                    break;
-                }
-            }
-        }
+        qcc_bin = TestInterpreter::qcc_compiler();
         foreach string mode in (keys ExecModes) {
             addTestCase("tenant reads in " + mode, getTenantTest(mode));
             addTestCase("held merge in " + mode, getHeldTest(mode));

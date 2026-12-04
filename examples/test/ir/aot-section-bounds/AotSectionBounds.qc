@@ -96,7 +96,6 @@ class AotSectionBoundsBase inherits QUnit::Test {
 
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
-        string qcc_bin;
         string libqore_dir;
         TmpDir tmp("aot-section-bounds-");
         binary qmod;
@@ -120,7 +119,6 @@ class AotSectionBoundsBase inherits QUnit::Test {
     constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
         self.part = part;
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         reseal_bin = ENV.QORE_AOT_RESEAL ?? dirname(qore_bin) + "/qore-aot-reseal";
         addPartCase(1, "hand-picked malformed sections", \handPicked());
         # each part loads every SystematicParts-th variant, so that the parts take about as long
@@ -139,6 +137,7 @@ class AotSectionBoundsBase inherits QUnit::Test {
     }
 
     globalSetUp() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
@@ -406,6 +405,7 @@ class AotSectionBoundsBase inherits QUnit::Test {
             f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
             f.write(patch32(qmod, ns.data_pos, 0xffffffff));
             f.close();
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --dump-info %s 2>&1",
                 libqore_dir, libqore_dir, qcc_bin, path));
             assertTrue(out =~ /invalid: the AOT metadata does not match its checksum/,

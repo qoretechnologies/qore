@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - deletion of Socket, File, FTP and HTTPClient poll operations while an async I/O thread continues them
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

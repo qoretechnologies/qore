@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST Cin7Core do zarządzania zapasami, sprzedaży i przetwarzania zamówień.\n\nCin7Core (wcześniej DEAR Inventory) to kompleksowy system zarządzania zapasami i ERP, który pozwala zarządzać produktami, sprzedażą, zakupami, klientami, dostawcami i poziomem zapasów.\n\n**Funkcje:**\n- Zarządzanie klientami i dostawcami\n- Tworzenie i śledzenie zamówień sprzedaży\n- Przetwarzanie płatności i faktur\n- Monitorowanie zapasów i poziomu magazynowego\n- Obsługa korekt zapasów\n- Śledzenie wysyłek i realizacji\n\n**Uwierzytelnianie:**\nCin7Core używa uwierzytelniania na podstawie ID konta i klucza API. Oba parametry są wymagane."
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Cin7Core REST Connection",
+          "source": "Cin7Core REST connection",
           "message": "Połączenie REST Cin7Core"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

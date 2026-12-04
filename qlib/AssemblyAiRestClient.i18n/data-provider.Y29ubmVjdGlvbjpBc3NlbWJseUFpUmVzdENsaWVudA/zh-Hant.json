@@ -8,7 +8,7 @@
           "message": "連接到 [AssemblyAI](https://www.assemblyai.com) 語音轉文字 REST API 的連接。\n\nAssemblyAI 提供錄音與即時轉錄、短音訊口述、語言模型、語音代理與語音分析（摘要、情緒、實體偵測、內容安全、主題偵測）。\n\n需要 API 金鑰以進行 `Authorization` 標頭驗證（注意：AssemblyAI 以原始金鑰傳送，不帶 `Bearer` / `Token` 前綴）。請從 [AssemblyAI 控制台](https://www.assemblyai.com/app) 取得您的 API 金鑰"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AssemblyAI REST Connection",
+          "source": "AssemblyAI REST connection",
           "message": "AssemblyAI REST 連接"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.desc": {

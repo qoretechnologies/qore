@@ -51,6 +51,22 @@ string sub url_without_auth(string url) {
 #! A local ShipStation API server that records requests
 class FakeShipStationHandler inherits AbstractHttpRequestHandler {
     public {
+        #! Two entries from the ShipStation List Services example response
+        const Services = (
+            {"carrierCode": "fedex", "code": "fedex_ground", "name": "FedEx Ground®",
+                "domestic": True, "international": False},
+            {"carrierCode": "fedex", "code": "fedex_ground_international", "name": "FedEx Ground® International",
+                "domestic": False, "international": True},
+        );
+
+        #! Two entries from the ShipStation List Packages example response
+        const Packages = (
+            {"carrierCode": "express_1", "code": "cubic", "name": "Cubic",
+                "domestic": True, "international": False},
+            {"carrierCode": "express_1", "code": "dvd_flat_rate_box", "name": "DVD Flat Rate Box",
+                "domestic": False, "international": True},
+        );
+
         #! the requests received
         list<hash<auto>> requests = ();
         #! the rate-limit headers for requests still to be answered with 429 Too Many Requests
@@ -72,11 +88,32 @@ class FakeShipStationHandler inherits AbstractHttpRequestHandler {
                 "body": make_json({"Message": "Too Many Requests"}),
             };
         }
+        if (hdr.path == "carriers/listservices?carrierCode=fedex") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(Services),
+            };
+        }
+        if (hdr.path == "carriers/listpackages?carrierCode=express_1") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(Packages),
+            };
+        }
         if (hdr.path =~ /orders\/404$/) {
             return <HttpResponseInfo>{
                 "code": 404,
                 "hdr": {"Content-Type": MimeTypeJson},
                 "body": make_json({"Message": "Order not found"}),
+            };
+        }
+        if (hdr.path =~ /^orders\?.*\borderNumber=TEST-001\b/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"orders": ({"orderNumber": "TEST-001"},)}),
             };
         }
         if (hdr.method == "POST") {
@@ -360,6 +397,8 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         assertTrue(carrierFields.hasKey("name"));
         assertTrue(carrierFields.hasKey("accountNumber"));
         assertTrue(carrierFields.hasKey("shippingProviderId"));
+        assertEq("Shipping provider ID", carrierFields.shippingProviderId.getDisplayName());
+        assertEq("Account number", carrierFields.accountNumber.getDisplayName());
 
         # Test warehouse data type
         ShipStationDataProvider::ShipStationWarehouseDataType warehouseType();
@@ -444,7 +483,7 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("shipstation");
-        assertEq("ShipStation REST Connection", scheme.display_name);
+        assertEq("ShipStation REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("api_key"));
         assertTrue(scheme.options.hasKey("api_secret"));
         assertTrue(scheme.options."api_key".sensitive);
@@ -530,6 +569,26 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
             ShipStationDataProvider::AppName, "order-notify");
         assertTrue(exists orderNotifyAction, "order-notify action should exist");
         assertEq(DPAT_EVENT, orderNotifyAction.action_code);
+
+        # Every native search option must be available to callers of the registered find action (#8362).
+        foreach hash<DataProviderActionInfo> action in (select actions, $1.action_code == DPAT_FIND) {
+            foreach string name in (keys action.data_provider_info.search_options) {
+                hash<DataProviderOptionInfo> opt = action.data_provider_info.search_options{name};
+                string label = action.action + "." + name;
+                assertTrue(action.options.hasKey(name), label);
+                hash<ActionOptionInfo> declared = action.options{name};
+                assertEq("options", declared.loc, label);
+                assertEq(opt.type[0].getName(), declared.type.getName(), label);
+                assertEq(opt.allowed_values, declared.allowed_values, label);
+                assertEq(opt.ref_data, declared.ref_data, label);
+            }
+        }
+        hash<DataProviderActionInfo> orders = DataProviderActionCatalog::getAppActionEx(
+            ShipStationDataProvider::AppName, "list-orders");
+        assertTrue(orders.options.orderStatus.preselected);
+        assertTrue(orders.options.storeId.preselected);
+        assertTrue(DataProviderActionCatalog::getAppActionEx(ShipStationDataProvider::AppName,
+            "list-shipments").options.carrierCode.preselected);
 
         # these actions only make GET requests: they declare that they are read-only, which the catalogue reports
         # as such (qore#7454)
@@ -1153,30 +1212,24 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
 
         # Test list-services
         AbstractDataProvider listServicesProvider = prov.getChildProvider("list-services");
-        auto servicesResult = listServicesProvider.doRequest({"carrierCode": testCarrierCode});
-
-        if (servicesResult.typeCode() == NT_LIST) {
-            if (m_options.verbose) {
-                printf("  Found %d services for carrier %s\n", elements servicesResult, testCarrierCode);
-            }
-            if (elements servicesResult > 0) {
-                assertTrue(servicesResult[0].hasKey("code") || servicesResult[0].hasKey("serviceCode"),
-                    "Service should have code or serviceCode");
-            }
+        list<auto> services = listServicesProvider.doRequest({"carrierCode": testCarrierCode}).services;
+        if (m_options.verbose) {
+            printf("  Found %d services for carrier %s\n", services.size(), testCarrierCode);
+        }
+        if (services.size()) {
+            assertTrue(services[0].hasKey("code") || services[0].hasKey("serviceCode"),
+                "Service should have code or serviceCode");
         }
 
         # Test list-packages
         AbstractDataProvider listPackagesProvider = prov.getChildProvider("list-packages");
-        auto packagesResult = listPackagesProvider.doRequest({"carrierCode": testCarrierCode});
-
-        if (packagesResult.typeCode() == NT_LIST) {
-            if (m_options.verbose) {
-                printf("  Found %d packages for carrier %s\n", elements packagesResult, testCarrierCode);
-            }
-            if (elements packagesResult > 0) {
-                assertTrue(packagesResult[0].hasKey("code") || packagesResult[0].hasKey("packageCode"),
-                    "Package should have code or packageCode");
-            }
+        list<auto> packages = listPackagesProvider.doRequest({"carrierCode": testCarrierCode}).packages;
+        if (m_options.verbose) {
+            printf("  Found %d packages for carrier %s\n", packages.size(), testCarrierCode);
+        }
+        if (packages.size()) {
+            assertTrue(packages[0].hasKey("code") || packages[0].hasKey("packageCode"),
+                "Package should have code or packageCode");
         }
 
         if (m_options.verbose) {
@@ -2188,6 +2241,21 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         assertEq("carriers", handler.requests[0].path);
         assertEq(auth, handler.requests[0].authorization);
 
+        # Use the registered action path and its option type, then inspect the request seen by the server.
+        handler.requests = ();
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+            ShipStationDataProvider::AppName, "list-orders");
+        assertEq("options", action.options.orderNumber.loc);
+        hash<auto> opts = DataProviderActionCatalog::getTypeForActionOptions(action).acceptsValue({
+            "orderNumber": "TEST-001",
+        });
+        recs = map $1, provider.getChildProviderPath(action.path).searchRecords(NOTHING, opts);
+        assertEq(("TEST-001",), map $1.orderNumber, recs);
+        assertEq(1, handler.requests.size());
+        assertEq("GET", handler.requests[0].method);
+        assertRegex("^orders\\?", handler.requests[0].path);
+        assertRegex("[?&]orderNumber=TEST-001(&|$)", handler.requests[0].path);
+
         # a POST request sends the body
         handler.requests = ();
         hash<auto> resp = provider.getChildProviderEx("add-tag-to-order").doRequest({"orderId": 1, "tagId": 2});
@@ -2197,6 +2265,22 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         assertEq("orders/addtag", handler.requests[0].path);
         assertEq(auth, handler.requests[0].authorization);
         assertEq({"orderId": 1, "tagId": 2}, handler.requests[0].body);
+
+        # the list-services action wraps the carrier's service list in its declared output field
+        handler.requests = ();
+        auto services = provider.getChildProviderEx("list-services").doRequest({"carrierCode": "fedex"});
+        assertEq({"services": FakeShipStationHandler::Services}, services);
+        assertEq(1, handler.requests.size());
+        assertEq("GET", handler.requests[0].method);
+        assertEq("carriers/listservices?carrierCode=fedex", handler.requests[0].path);
+
+        # the list-packages action wraps the carrier's package list in its declared output field
+        handler.requests = ();
+        auto packages = provider.getChildProviderEx("list-packages").doRequest({"carrierCode": "express_1"});
+        assertEq({"packages": FakeShipStationHandler::Packages}, packages);
+        assertEq(1, handler.requests.size());
+        assertEq("GET", handler.requests[0].method);
+        assertEq("carriers/listpackages?carrierCode=express_1", handler.requests[0].path);
 
         # rate-limited requests are retried after the time given by the server in either header
         handler.requests = ();

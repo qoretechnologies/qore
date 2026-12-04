@@ -38,7 +38,7 @@
 #include <typeinfo>
 
 //! the innermost temporary scope of the thread
-thread_local QoreStatementTempScope* qore_current_temp_scope = nullptr;
+thread_local constinit QoreStatementTempScope* qore_current_temp_scope = nullptr;
 
 //! the functional operators whose element scope flags are decided when the parse of the Program's code ends
 static thread_local std::vector<std::pair<AbstractQoreNode*, q_element_scope_decider_t>>* element_scope_ops = nullptr;

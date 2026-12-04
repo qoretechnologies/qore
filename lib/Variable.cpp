@@ -334,7 +334,7 @@ int qore_gvar_ref_u::write(ExceptionSink* xsink) const {
 Var::Var(Var* ref, bool ro, bool is_thread_local, const char* import_as) : loc(ref->loc), val(QV_Ref),
         is_ref(true),
         name(import_as ? import_as : ref->name),
-        typeInfo(ref->typeInfo), pub(false), finalized(false), is_thread_local(false) {
+        typeInfo(ref->typeInfo), pub(false), is_thread_local(false) {
     ref->ROreference();
     // set local reference
     val.v.setPtr(ref, ro);
@@ -492,8 +492,12 @@ const char* Var::getClassName() const {
 //! Returns the lvalue type of a variable declared with auto!, which LValueHelper::assign() needs to see
 /** A variable declared as \c hash<auto!> or \c list<auto!> stores the plain auto container type; its lvalue must
     have the no-narrow version of the type so that an assignment drops the narrowed type of the value assigned.
+
+    Inlined explicitly: Var::getLValueIntern() and Var::getLValueFlagged() both call it, and with the second caller
+    GCC called it out of line in getLValueIntern(), where the LValueHelper is live after the call, which made
+    getLValueIntern() save a callee-saved register in its prologue on every path (qore#5565; tools/hot-inlining.txt)
 */
-static const QoreTypeInfo* get_no_narrow_lvalue_type(const QoreTypeInfo* ti) {
+static QORE_INTERN_ALWAYS_INLINE const QoreTypeInfo* get_no_narrow_lvalue_type(const QoreTypeInfo* ti) {
     if (ti == autoHashTypeInfo) {
         return autoNoNarrowHashTypeInfo;
     }
@@ -586,6 +590,23 @@ int Var::checkModuleVarWrite(ExceptionSink* xsink) const {
     return -1;
 }
 
+int Var::getLValueFlagged(LValueHelper& lvh, QoreLValue<qore_gvar_ref_u>& val) const {
+    // a thread_local variable is also finalized in a thread that is ending, for that thread only
+    uint8_t flags = write_flags;
+    if ((flags & VAR_FINALIZED) || (is_thread_local && thread_local_vars_finalizing())) {
+        lvh.vl.xsink->raiseException("DESTRUCTOR-ERROR", "illegal variable assignment after second phase of " \
+            "variable destruction");
+        return -1;
+    }
+    // the thread compares the watches of the variable at its next debugger event (qore#5565)
+    if (flags & VAR_WATCHED) {
+        qore_data_watch_note_write(this);
+    }
+    // see getLValueIntern()
+    lvh.setValue((QoreLValueGeneric&)val, no_narrowing ? get_no_narrow_lvalue_type(typeInfo) : typeInfo);
+    return 0;
+}
+
 int Var::getLValue(LValueHelper& lvh, bool for_remove) const {
     return getLValueIntern(lvh, for_remove, true);
 }
@@ -627,8 +648,10 @@ int Var::getLValueIntern(LValueHelper& lvh, bool for_remove, bool check_import) 
         lvh.setAndLock(rwl);
     }
 
-    if (checkFinalized(lvh.vl.xsink))
-        return -1;
+    // a variable that is finalized or watched is written by a tail call, which keeps nothing live here (qore#5565)
+    if (hasWriteFlags()) {
+        return getLValueFlagged(lvh, val);
+    }
 
     // a global declared with auto! drops the narrowed type of the values assigned to it, as a local does
     lvh.setValue((QoreLValueGeneric&)val, no_narrowing ? get_no_narrow_lvalue_type(typeInfo) : typeInfo);
@@ -658,6 +681,11 @@ void Var::removeIntern(LValueRemoveHelper& lvrh, bool check_import) {
         lvrh.doRemove((QoreLValueGeneric&)val, typeInfo);
     } else {
         QoreAutoVarRWWriteLocker al(rwl);
+        // the thread compares the watches of the variable at its next debugger event (qore#5565); a thread_local
+        // variable is never watched
+        if (write_flags & VAR_WATCHED) {
+            qore_data_watch_note_write(this);
+        }
         lvrh.doRemove((QoreLValueGeneric&)val, typeInfo);
     }
 }
@@ -724,6 +752,23 @@ QoreValue Var::eval() const {
             return static_cast<WeakListReferenceNode*>(val.v.n)->lock();
     }
     return val.getReferencedValue();
+}
+
+bool Var::referenceFastRead(QoreValue& rv) const {
+    assert(referenceFastReadable());
+    QoreAutoVarRWReadLocker al(rwl);
+    switch (val.getType()) {
+        case NT_REFERENCE:
+        case NT_WEAKREF:
+        case NT_WEAKREF_HASH:
+        case NT_WEAKREF_LIST:
+            return false;
+        default:
+            break;
+    }
+    // as eval()
+    rv = val.getReferencedValue();
+    return true;
 }
 
 int Var::evalInt(int64& result) const {
@@ -1006,7 +1051,7 @@ LValueHelper::LValueHelper(const QoreValue& exp, RuntimeConfig& rc, ExceptionSin
 }
 
 // the binding of reference elements outside the lvalue locks of a store (qore#7391; see QoreReferenceBind.h)
-thread_local QoreReferenceBindProbe* qore_reference_bind_probe = nullptr;
+thread_local constinit QoreReferenceBindProbe* qore_reference_bind_probe = nullptr;
 
 //! the innermost bind of a reference in progress in the current thread (see QoreReferenceBindFrame)
 static thread_local QoreReferenceBindFrame* qore_reference_bind_frame = nullptr;
@@ -1496,6 +1541,31 @@ LValueHelper::LValueHelper(QoreObject& self, ExceptionSink* xsink, ObjectScan) :
 
 LValueHelper::LValueHelper(ExceptionSink* xsink, bool for_assignment) : vl(xsink), assignment_only(for_assignment) {
 }
+
+constinit thread_local void* qore_objcount_rec_block = nullptr;
+
+void qore_free_objcount_rec_block() {
+    if (reinterpret_cast<uintptr_t>(qore_objcount_rec_block) > 1) {
+        std::allocator<ObjCountRec>().deallocate(static_cast<ObjCountRec*>(qore_objcount_rec_block), 1);
+    }
+    qore_objcount_rec_block = QORE_OBJCOUNT_REC_BLOCK_CLOSED;
+}
+
+void qore_open_objcount_rec_block() {
+    if (qore_objcount_rec_block == QORE_OBJCOUNT_REC_BLOCK_CLOSED) {
+        qore_objcount_rec_block = nullptr;
+    }
+}
+
+#ifdef DEBUG
+bool qore_dbg_objcount_rec_release(const QoreListNode* l) {
+    {
+        ocvec_t recs;
+        recs.emplace_back(l);
+    }
+    return reinterpret_cast<uintptr_t>(qore_objcount_rec_block) > 1;
+}
+#endif
 
 LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::move(o.tvec)), lvid_set(o.lvid_set),
         ref_pgms(std::move(o.ref_pgms)), ocvec(std::move(o.ocvec)), path_has_weak_step(o.path_has_weak_step),
@@ -5962,7 +6032,7 @@ int LValueHelper::makeNumber(const char* desc) {
 
 int64 LValueHelper::plusEqualsBigInt(int64 va, const char* desc) {
     if (intResultNeedsConversion()) {
-        return storeIntResult(getAsBigInt() + va, desc);
+        return storeIntResult(qore_int_add(getAsBigInt(), va), desc);
     }
     if (val) {
         if (makeIntVal(desc)) {
@@ -5973,7 +6043,7 @@ int64 LValueHelper::plusEqualsBigInt(int64 va, const char* desc) {
     if (makeIntQv(desc)) {
         return 0;
     }
-    int64 newVal = qv->getAsBigInt() + va;
+    int64 newVal = qore_int_add(qv->getAsBigInt(), va);
     saveTempKept(*qv);
     qv->set(newVal);
     return newVal;
@@ -5981,7 +6051,7 @@ int64 LValueHelper::plusEqualsBigInt(int64 va, const char* desc) {
 
 int64 LValueHelper::minusEqualsBigInt(int64 va, const char* desc) {
     if (intResultNeedsConversion()) {
-        return storeIntResult(getAsBigInt() - va, desc);
+        return storeIntResult(qore_int_sub(getAsBigInt(), va), desc);
     }
     if (val) {
         if (makeIntVal(desc)) {
@@ -5992,7 +6062,7 @@ int64 LValueHelper::minusEqualsBigInt(int64 va, const char* desc) {
     if (makeIntQv(desc)) {
         return 0;
     }
-    int64 newVal = qv->getAsBigInt() - va;
+    int64 newVal = qore_int_sub(qv->getAsBigInt(), va);
     saveTempKept(*qv);
     qv->set(newVal);
     return newVal;
@@ -6000,7 +6070,7 @@ int64 LValueHelper::minusEqualsBigInt(int64 va, const char* desc) {
 
 int64 LValueHelper::multiplyEqualsBigInt(int64 va, const char* desc) {
     if (intResultNeedsConversion()) {
-        return storeIntResult(getAsBigInt() * va, desc);
+        return storeIntResult(qore_int_mul(getAsBigInt(), va), desc);
     }
     if (val) {
         if (makeIntVal(desc)) {
@@ -6011,7 +6081,7 @@ int64 LValueHelper::multiplyEqualsBigInt(int64 va, const char* desc) {
     if (makeIntQv(desc)) {
         return 0;
     }
-    int64 newVal = qv->getAsBigInt() * va;
+    int64 newVal = qore_int_mul(qv->getAsBigInt(), va);
     saveTempKept(*qv);
     qv->set(newVal);
     return newVal;
@@ -6115,7 +6185,7 @@ int64 LValueHelper::andEqualsBigInt(int64 va, const char* desc) {
 
 int64 LValueHelper::shiftLeftEqualsBigInt(int64 va, const char* desc) {
     if (intResultNeedsConversion()) {
-        return storeIntResult(getAsBigInt() << va, desc);
+        return storeIntResult(qore_int_shl(getAsBigInt(), va), desc);
     }
     if (val) {
         if (makeIntVal(desc)) {
@@ -6126,7 +6196,7 @@ int64 LValueHelper::shiftLeftEqualsBigInt(int64 va, const char* desc) {
     if (makeIntQv(desc)) {
         return 0;
     }
-    int64 newVal = qv->getAsBigInt() << va;
+    int64 newVal = qore_int_shl(qv->getAsBigInt(), va);
     saveTempKept(*qv);
     qv->set(newVal);
     return newVal;
@@ -6134,7 +6204,7 @@ int64 LValueHelper::shiftLeftEqualsBigInt(int64 va, const char* desc) {
 
 int64 LValueHelper::shiftRightEqualsBigInt(int64 va, const char* desc) {
     if (intResultNeedsConversion()) {
-        return storeIntResult(getAsBigInt() >> va, desc);
+        return storeIntResult(qore_int_shr(getAsBigInt(), va), desc);
     }
     if (val) {
         if (makeIntVal(desc)) {
@@ -6145,7 +6215,7 @@ int64 LValueHelper::shiftRightEqualsBigInt(int64 va, const char* desc) {
     if (makeIntQv(desc)) {
         return 0;
     }
-    int64 newVal = qv->getAsBigInt() >> va;
+    int64 newVal = qore_int_shr(qv->getAsBigInt(), va);
     saveTempKept(*qv);
     qv->set(newVal);
     return newVal;
@@ -6157,7 +6227,7 @@ int64 LValueHelper::preIncrementBigInt(const char* desc) {
 
 int64 LValueHelper::preDecrementBigInt(const char* desc) {
     if (intResultNeedsConversion()) {
-        return storeIntResult(getAsBigInt() - 1, desc);
+        return storeIntResult(qore_int_sub(getAsBigInt(), 1), desc);
     }
     if (val) {
         if (makeIntVal(desc)) {
@@ -6172,14 +6242,14 @@ int64 LValueHelper::preDecrementBigInt(const char* desc) {
     // value that is both stored and returned
     int64 oldVal = qv->getAsBigInt();
     saveTempKept(*qv);
-    qv->set(oldVal - 1);
-    return oldVal - 1;
+    qv->set(qore_int_sub(oldVal, 1));
+    return qore_int_sub(oldVal, 1);
 }
 
 int64 LValueHelper::postIncrementBigInt(const char* desc) {
     if (intResultNeedsConversion()) {
         int64 oldVal = getAsBigInt();
-        storeIntResult(oldVal + 1, desc);
+        storeIntResult(qore_int_add(oldVal, 1), desc);
         return oldVal;
     }
     if (val) {
@@ -6194,14 +6264,14 @@ int64 LValueHelper::postIncrementBigInt(const char* desc) {
     }
     int64 oldVal = qv->getAsBigInt();
     saveTempKept(*qv);
-    qv->set(oldVal + 1);
+    qv->set(qore_int_add(oldVal, 1));
     return oldVal;
 }
 
 int64 LValueHelper::postDecrementBigInt(const char* desc) {
     if (intResultNeedsConversion()) {
         int64 oldVal = getAsBigInt();
-        storeIntResult(oldVal - 1, desc);
+        storeIntResult(qore_int_sub(oldVal, 1), desc);
         return oldVal;
     }
     if (val) {
@@ -6215,7 +6285,7 @@ int64 LValueHelper::postDecrementBigInt(const char* desc) {
     }
     int64 oldVal = qv->getAsBigInt();
     saveTempKept(*qv);
-    qv->set(oldVal - 1);
+    qv->set(qore_int_sub(oldVal, 1));
     return oldVal;
 }
 
@@ -7584,13 +7654,11 @@ public:
 };
 
 ClosureVarValue* LocalVar::createGenericClosureValue(const QoreTypeInfo* ti, QoreValue& nval, bool assign) const {
-    // The caller transfers the initializer. Keep it owned if substitution or declaration retention throws.
-    ValueOptionalRefHolder initializer(nval, assign, nullptr);
+    // The initializer stays the caller's if substitution or declaration retention throws: the caller releases it
+    // then (thread_instantiate_closure_var(), qore#8324).
     ti = qore_substitute_type_params_if_needed(ti);
     // Declaration references are acquired before the base constructor takes ownership of nval.
-    ClosureVarValue* value = new GenericClosureVarValue(name.c_str(), ti, nval, assign, read_only);
-    initializer.clearTemp();
-    return value;
+    return new GenericClosureVarValue(name.c_str(), ti, nval, assign, read_only);
 }
 
 void LocalVarValue::resolveLValueTypeInfo(const QoreTypeInfo*& typeInfo, const QoreTypeInfo*& refTypeInfo,
@@ -7690,8 +7758,60 @@ QoreValue reference_fast_read(const lvalue_ref& lr, const ClosureVarValue& cvv, 
     return cvv.val.getReferencedValue();
 }
 
+//! Reads a global variable that a reference refers to without the context of the reference (qore#8263)
+/** The read is the one that RuntimeReferenceHelper makes in the context of the reference with VarRefNode::evalImpl()
+    and Var::eval(), with the same reasoning as reference_fast_read() for a closure-bound variable: the Program of
+    the reference is the one that the thread runs, the stack check and the circular-reference detection are made in
+    the same order, and the read runs no code and reads no context.  The variable is read here only if:
+    - the VarRefNode is not a declaration (VarRefNode::isGlobalDecl()): a declaration can also assign the variable
+      when it is evaluated, as the constructor call of a VarRefNewObjectNode does (\our Foo x())
+    - its evaluation has no effect (ParseNode::has_effect()): a node whose evaluation runs code before it reads the
+      variable is evaluated, e.g. the AOTGlobalVarRefInitNode that a qcc executable has for such a declaration
+      (qore#8291), which is not a declaration
+    - the variable is neither imported nor thread_local (Var::referenceFastReadable()); Var::eval() of such a variable
+      does not depend on the Program that the thread runs
+    - the variable holds neither a reference nor a weak reference (Var::referenceFastRead())
+    so that Var::eval() would read the same value under the same lock.
+
+    Not inlined, so that the checks of a global do not change the code of the fast read of a closure-bound variable
+    in qore_local_reference_eval().
+
+    @param lr the reference
+    @param v the lvalue of the reference, a VarRefNode of a global variable (VT_GLOBAL)
+    @param needs_deref set to true if the variable was read
+    @param read set to true if the variable was read or an exception was raised; false if the reference must be read
+    with RuntimeReferenceHelper (nothing was changed then)
+    @param xsink for the exception of the stack check
+
+    @return the value of the variable, referenced, if it was read
+*/
+QORE_INTERN_NOINLINE QoreValue reference_fast_read_global(const lvalue_ref& lr, const VarRefNode& v,
+        bool& needs_deref, bool& read, ExceptionSink* xsink) {
+    assert(v.getType() == VT_GLOBAL);
+    const Var* var = v.ref.var;
+    if (v.isGlobalDecl() || v.has_effect() || !var->referenceFastReadable()) {
+        read = false;
+        return QoreValue();
+    }
+    int rc = qore_reference_fast_resolution_enter(lr.pgm, &lr, xsink);
+    if (rc <= 0) {
+        read = rc < 0;
+        return QoreValue();
+    }
+    ReferenceFastResolutionHelper rfrh(&lr);
+    QoreValue rv;
+    read = var->referenceFastRead(rv);
+    if (read) {
+        needs_deref = true;
+    }
+    return rv;
+}
+
 //! Returns the value read through a reference as qore_local_reference_eval() returns it
-QoreValue reference_read_result(QoreValue rv, bool& needs_deref, ExceptionSink* xsink) {
+/** inlined in each of its callers, as when qore_local_reference_eval() had only one fast read (qore#8263)
+*/
+QORE_INTERN_ALWAYS_INLINE QoreValue reference_read_result(QoreValue rv, bool& needs_deref,
+        ExceptionSink* xsink) {
     if (rv.needsEval()) {
         bool ref_needs_deref = needs_deref;
         bool eval_needs_deref = true;
@@ -7703,6 +7823,23 @@ QoreValue reference_read_result(QoreValue rv, bool& needs_deref, ExceptionSink* 
         return *xsink ? QoreValue() : resolved;
     }
     return rv;
+}
+
+//! Returns the value of a fast read through a reference (reference_fast_read(), reference_fast_read_global())
+/** inlined in each of its callers, so that the fast read of a closure-bound variable is not changed by the second
+    fast read (qore#8263)
+*/
+QORE_INTERN_ALWAYS_INLINE QoreValue reference_fast_read_result(QoreValue rv, bool& needs_deref,
+        ExceptionSink* xsink) {
+    // an exception raised before the read (one being propagated while a destructor runs) gives no value, as with
+    // RuntimeReferenceHelper in qore_local_reference_eval()
+    if (*xsink) {
+        if (needs_deref) {
+            rv.discard(xsink);
+        }
+        return QoreValue();
+    }
+    return reference_read_result(rv, needs_deref, xsink);
 }
 }
 
@@ -7724,6 +7861,9 @@ QoreValue qore_local_reference_eval(const ReferenceNode& ref, bool& needs_deref,
     lvalue_ref* lr = lvalue_ref::get(&ref);
     // a reference to a closure-bound variable itself has the variable as its lvalue (ClosureVarValue::getReference()),
     // which is read without the context of the reference if that changes nothing (qore#7268)
+    // a reference to a global variable of the current Program that is not imported is read the same way, unless its
+    // lvalue is a declaration or a node whose evaluation has an effect (reference_fast_read_global(); qore#8263,
+    // qore#8291)
     if (lr->vexp.getType() == NT_VARREF) {
         const VarRefNode* v = lr->vexp.get<const VarRefNode>();
         if (v->getType() == VT_IMMEDIATE) {
@@ -7731,15 +7871,13 @@ QoreValue qore_local_reference_eval(const ReferenceNode& ref, bool& needs_deref,
             bool read;
             QoreValue rv = reference_fast_read(*lr, *v->ref.cvv, needs_deref, read, xsink);
             if (read) {
-                // an exception raised before the read (one being propagated while a destructor runs) gives no value,
-                // as with RuntimeReferenceHelper below
-                if (*xsink) {
-                    if (needs_deref) {
-                        rv.discard(xsink);
-                    }
-                    return QoreValue();
-                }
-                return reference_read_result(rv, needs_deref, xsink);
+                return reference_fast_read_result(rv, needs_deref, xsink);
+            }
+        } else if (v->getType() == VT_GLOBAL) {
+            bool read;
+            QoreValue rv = reference_fast_read_global(*lr, *v, needs_deref, read, xsink);
+            if (read) {
+                return reference_fast_read_result(rv, needs_deref, xsink);
             }
         }
     }
@@ -7972,6 +8110,11 @@ void ClosureVarValue::deref(ExceptionSink* xsink, bool real) {
             while (true) {
                 {
                     QoreRSectionLocker al(rml);
+                    // an rsection held by a thread that does not exist in this child of fork() is never released,
+                    // and the variable's graph is not collectable in this process: nothing is decided (qore#8345)
+                    if (!al.hasRSection()) {
+                        return;
+                    }
 #ifdef DEBUG
                     q_inc_deref_rsection_count();
 #endif
@@ -8015,6 +8158,12 @@ void ClosureVarValue::deref(ExceptionSink* xsink, bool real) {
                 // need to recalculate references: a scan deferred while the frame held the variable is made here,
                 // after which the loop decides collection with the set it found
                 RSetHelper rsh(*this, xsink);
+                // a scan that collided with a lock held by a thread that does not exist in this child of fork()
+                // committed nothing, and the graph is not collectable in this process: deciding again would scan
+                // again (qore#8345)
+                if (rsh.failed()) {
+                    return;
+                }
                 // a scan another thread made instead can predate an edge the set is marked for
                 if (!rsh.skipped()) {
                     rescanned = true;

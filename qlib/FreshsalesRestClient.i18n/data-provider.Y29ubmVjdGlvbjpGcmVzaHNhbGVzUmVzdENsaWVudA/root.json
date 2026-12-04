@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Freshsales REST Connection",
-          "message": "Freshsales REST Connection"
+          "source": "Freshsales REST connection",
+          "message": "Freshsales REST connection"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Freshsales CRM REST API",

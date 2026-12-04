@@ -75,7 +75,7 @@ public class ConvertApiConvertExcelToPdfRequestDataType inherits HashDataType {
             },
             "PageSize": {
                 "type": StringOrNothingType,
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "The page size",
                 "desc": "The page size of the PDF",
                 "allowed_values": (
@@ -150,7 +150,7 @@ public class ConvertApiConvertExcelToPdfRequestDataType inherits HashDataType {
             },
             "DateFormat": {
                 "type": StringOrNothingType,
-                "display_name": "Date Format",
+                "display_name": "Date format",
                 "short_desc": "The format of dates",
                 "desc": "The format of the dates in the PDF, whatever the regional settings of the workbook",
                 "allowed_values": (

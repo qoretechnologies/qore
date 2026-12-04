@@ -9,7 +9,7 @@ public class EasyPostGetCustomsInfoRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "customs_info_id": {
-                "display_name": "Customs Info ID",
+                "display_name": "Customs info ID",
                 "short_desc": "Customs info ID (cstinfo_xxx)",
                 "desc": "Customs info ID to retrieve",
                 "type": SoftStringType,

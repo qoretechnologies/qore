@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Pinecone Vector Database Connection",
-          "message": "Pinecone Vector Database Connection"
+          "source": "Pinecone vector database connection",
+          "message": "Pinecone vector database connection"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Pinecone managed vector database",
@@ -28,8 +28,8 @@
           "message": "The Pinecone API key, sent as the `Api-Key` header (NOT `Authorization: Bearer`).\n\nCreate one in the [Pinecone console](https://app.pinecone.io/) under **API keys**.  A key belongs to one project and carries its own permissions, so a key that can read may not be able to create or delete an index."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Pinecone Admin Connection",
-          "message": "Pinecone Admin Connection"
+          "source": "Pinecone Admin connection",
+          "message": "Pinecone Admin connection"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "Manage Pinecone organizations with a service account",

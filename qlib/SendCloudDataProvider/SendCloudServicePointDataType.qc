@@ -103,7 +103,7 @@ public class SendCloudServicePointDataType inherits HashDataType {
             },
             "postal_code": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal code",
                 "desc": "Postal code of the service point",
             },

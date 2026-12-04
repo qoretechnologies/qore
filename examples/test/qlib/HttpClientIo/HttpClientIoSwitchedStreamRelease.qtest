@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - 101 responses to streamed HTTP/1.1 requests read from TCP sockets, socket hand-over and close
 # Copyright 2026 Qore Technologies, s.r.o.
 
 # The connection of a streamed HttpClientIo request that asked for a protocol upgrade and was answered with 101

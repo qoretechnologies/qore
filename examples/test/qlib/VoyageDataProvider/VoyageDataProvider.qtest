@@ -333,6 +333,8 @@ public class VoyageDataProviderTest inherits QUnit::Test {
     }
 
     embeddingsRequestTypeTest() {
+        assertEq("Total tokens",
+            (new VoyageUsageDataType()).getFields(){"total_tokens"}.getDisplayName());
         auto req_type = new VoyageDataProvider::VoyageEmbeddingsRequestDataType();
         hash<string, AbstractDataField> fields = req_type.getFields();
 

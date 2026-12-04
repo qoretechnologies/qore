@@ -41,12 +41,12 @@ public class BigCommerceOrderDataType inherits HashDataType {
                 "desc": "ID of the customer who placed the order",
             },
             "date_created": {
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "type": SoftDateOrNothingType,
                 "desc": "Date/time the order was created",
             },
             "date_modified": {
-                "display_name": "Date Modified",
+                "display_name": "Date modified",
                 "type": SoftDateOrNothingType,
                 "desc": "Date/time the order was last modified",
             },
@@ -96,27 +96,27 @@ public class BigCommerceOrderDataType inherits HashDataType {
                 "desc": "Number of items shipped",
             },
             "payment_method": {
-                "display_name": "Payment Method",
+                "display_name": "Payment method",
                 "type": SoftStringOrNothingType,
                 "desc": "Payment method used",
             },
             "payment_status": {
-                "display_name": "Payment Status",
+                "display_name": "Payment status",
                 "type": SoftStringOrNothingType,
                 "desc": "Payment status",
             },
             "currency_code": {
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "type": SoftStringOrNothingType,
                 "desc": "Currency code for the order",
             },
             "billing_address": {
-                "display_name": "Billing Address",
+                "display_name": "Billing address",
                 "type": AutoHashOrNothingType,
                 "desc": "Billing address object",
             },
             "ip_address": {
-                "display_name": "IP Address",
+                "display_name": "IP address",
                 "type": SoftStringOrNothingType,
                 "desc": "IP address of the customer",
             },
@@ -136,7 +136,7 @@ public class BigCommerceOrderDataType inherits HashDataType {
                 "desc": "Products resource URL object",
             },
             "shipping_addresses": {
-                "display_name": "Shipping Addresses",
+                "display_name": "Shipping addresses",
                 "type": AutoHashOrNothingType,
                 "desc": "Shipping addresses resource URL object",
             },

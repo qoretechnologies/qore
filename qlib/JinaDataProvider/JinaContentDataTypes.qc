@@ -57,7 +57,7 @@ public class JinaBatchInputRecordDataType inherits HashDataType {
                 "example_value": "ticket-1",
             },
             "body": {
-                "display_name": "Request Body",
+                "display_name": "Request body",
                 "type": JinaBatchInputBodyDataType,
                 "desc": "Embedding input for this individual batch record.",
                 "attr": {"required": True},
@@ -129,17 +129,17 @@ public class JinaTokenUsageDataType inherits HashDataType {
                 "desc": "Tokens used by content processing.",
             },
             "prompt_tokens": {
-                "display_name": "Prompt Tokens",
+                "display_name": "Prompt tokens",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Tokens consumed by the input.",
             },
             "completion_tokens": {
-                "display_name": "Completion Tokens",
+                "display_name": "Completion tokens",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Tokens generated in the response.",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Total tokens consumed.",
             },
@@ -1124,7 +1124,7 @@ public class JinaChatChoiceDataType inherits HashDataType {
                 "desc": "The completed assistant response.",
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Why generation stopped.",
             },
@@ -1150,7 +1150,7 @@ public class JinaChatResponseDataType inherits HashDataType {
                 "desc": "Identifier of the generated response.",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Response object kind.",
             },

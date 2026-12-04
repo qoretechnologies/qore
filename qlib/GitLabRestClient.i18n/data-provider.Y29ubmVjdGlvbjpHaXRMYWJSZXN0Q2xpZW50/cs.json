@@ -8,7 +8,7 @@
           "message": "Připojení k [GitLab](https://gitlab.com) pro zdrojový kód, problémy, požadavky na slučování, proměnné CI/CD a wiki.\n\n**Instancí je připojení.** `hostname` určuje instalaci GitLab, proti které toto připojení pracuje – `https://gitlab.com` nebo vlastní instance – a cílová adresa a obě koncové body OAuth2 jsou z ní odvozeny. GitLab.com a vlastní instance provozují stejné API nad zcela odlišnými daty, takže integrace směřující na špatnou instanci se nezakládá; úspěšně pracuje s nesprávnými úložišti.\n\n**Autentizace** je buď přístupový token nebo tok autorizace OAuth2:\n- osobní, projektový nebo skupinový přístupový token s oprávněním `api`, vytvořený v **Nastavení uživatele > Přístupové tokeny**, odesílaný jako nosič tokenu; nebo\n- `oauth2_client_id` a `oauth2_client_secret` z aplikace zaregistrované přímo v instanci. Žádná sdílená aplikace neexistuje, takže vlastní instance potřebuje svou vlastní.\n\nGitLab je ochranná známka společnosti GitLab B.V."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitLab REST Connection",
+          "source": "GitLab REST connection",
           "message": "REST připojení k GitLabu"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {

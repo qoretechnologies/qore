@@ -46,7 +46,7 @@ public class ChargebeeAddPromotionalCreditRequestDataType inherits HashDataType 
             },
             "currency_code": {
                 "type": StringType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency for the credits",
                 "desc": "The currency code for the promotional credits (e.g., `USD`, `EUR`)",
                 "required": True,
@@ -59,7 +59,7 @@ public class ChargebeeAddPromotionalCreditRequestDataType inherits HashDataType 
             },
             "credit_type": {
                 "type": StringOrNothingType,
-                "display_name": "Credit Type",
+                "display_name": "Credit type",
                 "short_desc": "Type of promotional credit",
                 "desc": "The type of promotional credit being added",
                 "allowed_values": (

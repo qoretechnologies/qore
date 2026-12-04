@@ -56,13 +56,13 @@ public class ShippoOrderDataType inherits HashDataType {
             },
             "order_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "Customer order number",
                 "desc": "Your internal order number or reference",
             },
             "order_status": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Order Status",
+                "display_name": "Order status",
                 "short_desc": "Order status",
                 "desc": "The current status of the order",
                 "allowed_values": (
@@ -82,19 +82,19 @@ public class ShippoOrderDataType inherits HashDataType {
             },
             "to_address": {
                 "type": new ShippoAddressDataType(),
-                "display_name": "Shipping Address",
+                "display_name": "Shipping address",
                 "short_desc": "Customer shipping address",
                 "desc": "The destination address for the order",
             },
             "from_address": {
                 "type": new ShippoAddressDataType(),
-                "display_name": "From Address",
+                "display_name": "From address",
                 "short_desc": "Sender address",
                 "desc": "The origin address for the order (optional)",
             },
             "line_items": {
                 "type": new ListDataType("line_items", new ShippoLineItemDataType(), True),
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Order items",
                 "desc": "Array of line items in the order",
             },
@@ -136,7 +136,7 @@ public class ShippoOrderDataType inherits HashDataType {
             },
             "total_tax": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Total Tax",
+                "display_name": "Total tax",
                 "short_desc": "Tax amount",
                 "desc": "The total tax amount for the order",
             },
@@ -154,7 +154,7 @@ public class ShippoOrderDataType inherits HashDataType {
             },
             "weight_unit": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Weight Unit",
+                "display_name": "Weight unit",
                 "short_desc": "Weight unit",
                 "desc": "The unit of measurement for weight",
             },
@@ -234,7 +234,7 @@ public class ShippoLineItemDataType inherits HashDataType {
             },
             "weight_unit": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Weight Unit",
+                "display_name": "Weight unit",
                 "short_desc": "Weight unit",
                 "desc": "The unit of measurement for weight",
             },

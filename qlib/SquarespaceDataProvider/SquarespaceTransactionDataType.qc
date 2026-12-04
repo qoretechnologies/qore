@@ -50,13 +50,13 @@ public class SquarespaceTransactionDataType inherits HashDataType {
             },
             "customerEmail": {
                 "type": StringOrNothingType,
-                "display_name": "Customer Email",
+                "display_name": "Customer email",
                 "short_desc": "The customer's email address",
                 "desc": "The email address of the customer associated with the transaction",
             },
             "salesOrderId": {
                 "type": StringOrNothingType,
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "The associated sales order ID",
                 "desc": "The ID of the sales order associated with the transaction",
             },
@@ -68,7 +68,7 @@ public class SquarespaceTransactionDataType inherits HashDataType {
             },
             "totalSales": {
                 "type": new SquarespaceMoneyDataType(AutoHashOrNothingType),
-                "display_name": "Total Sales",
+                "display_name": "Total sales",
                 "short_desc": "The total sales amount",
                 "desc": "The total sales amount for the transaction",
             },

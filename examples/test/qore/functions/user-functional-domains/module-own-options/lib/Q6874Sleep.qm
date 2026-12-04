@@ -1,0 +1,49 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q6874Sleep.qm - test module: a library module whose own code uses the PROCESS_CONTROL functional domain without
+# declaring it in its header, at load time and in its functions, and one function that hands the domain to its
+# caller and declares it (qore#6874)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module Q6874Sleep {
+    version = "1.0";
+    desc = "test module using PROCESS_CONTROL in its own code";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+#! The public definitions of the test module
+public namespace Q6874Sleep {
+    #! evaluated when the module is loaded: module code that runs at load time
+    public const Loaded = Priv::sleepAtLoad();
+
+    #! the module's own use of the domain, for its own work (a back-off): any caller may call it
+    public string sub wait() {
+        usleep(1);
+        return "waited " + view();
+    }
+
+    #! what the module's own code sees of its Program's options
+    public string sub view() {
+%ifdef PO_NO_PROCESS_CONTROL
+        return "restricted";
+%else
+        return "own";
+%endif
+    }
+
+    #! hands the domain to its caller: declares it, so that a caller restricted from it is refused
+    public string sub hand_out(int us) [dom=PROCESS_CONTROL] {
+        usleep(us);
+        return "handed";
+    }
+}
+
+namespace Priv {
+    int sub sleepAtLoad() {
+        usleep(0);
+        return 1;
+    }
+}

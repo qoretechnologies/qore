@@ -38,14 +38,14 @@ public class ApolloContactDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "First name",
                 "desc": "The first name of the contact",
                 "example_value": "John",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Last name",
                 "desc": "The last name of the contact",
                 "example_value": "Doe",
@@ -72,7 +72,7 @@ public class ApolloContactDataType inherits HashDataType {
             },
             "organization_name": {
                 "type": StringOrNothingType,
-                "display_name": "Organization Name",
+                "display_name": "Organization name",
                 "short_desc": "Company name",
                 "desc": "The name of the company the contact belongs to",
             },
@@ -132,7 +132,7 @@ public class ApolloContactDataType inherits HashDataType {
             },
             "email_status": {
                 "type": StringOrNothingType,
-                "display_name": "Email Status",
+                "display_name": "Email status",
                 "short_desc": "Email verification status",
                 "desc": "The verification status of the contact's email address",
             },
@@ -144,7 +144,7 @@ public class ApolloContactDataType inherits HashDataType {
             },
             "time_zone": {
                 "type": StringOrNothingType,
-                "display_name": "Time Zone",
+                "display_name": "Time zone",
                 "short_desc": "Timezone",
                 "desc": "The timezone of the contact",
             },
@@ -156,13 +156,13 @@ public class ApolloContactDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Created timestamp",
                 "desc": "The timestamp when the contact was created",
             },
             "updated_at": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Updated timestamp",
                 "desc": "The timestamp when the contact was last updated",
             },
@@ -174,7 +174,7 @@ public class ApolloContactDataType inherits HashDataType {
             },
             "typed_custom_fields": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom fields",
                 "desc": "Custom fields associated with the contact",
             },

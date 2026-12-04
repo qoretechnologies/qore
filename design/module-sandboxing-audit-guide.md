@@ -257,12 +257,28 @@ application's sandbox even though the I/O executes in the module's program.
   rule costs unrestricted code one relaxed load of a process-wide flag (`qore_sandboxed_code_active()`, set once code
   in the process is sandboxed) on the null path.  Debug builds can drop the resolved policy of the calling thread with
   `dbg_sandbox_drop_policy()` (`examples/test/qore/security/sandbox-policy-lookup-fail-closed.qtest`).
+  The deny-all manager is created once, before the gate of sandboxed code (`qore_sandboxed_code_present`) first
+  opens (`qore_sandbox_prepare_deny_all()`, called by `qore_program_private::setSandboxedFlag()` and first thing by
+  `setOwnSandboxManager()`), so the lookup, which runs inside a policy check, only takes a reference and never
+  allocates; a failure to create it fails the operation that sandboxes the Program with `std::bad_alloc` before the
+  gate opens (qore#8286).  It is not created at library initialization: a manager's constructor marks the process as
+  one with sandboxed code, which would take the trusted fast paths from every process (qore#7374).  Debug builds
+  show it with `dbg_sandbox_deny_all_state()` and fail its creation with `dbg_sandbox_deny_all_fail()` and
+  `dbg_sandbox_deny_all_fail_set_manager()` (`examples/test/qore/security/sandbox-deny-all-eager.qtest`).
   Every place that resolves a policy without the helper applies the same rule
   (`qore_sandbox_policy_fail_closed()`): a capture of the sandbox (`QoreSandboxCapture`, the context that a thread,
   task or operation continues), the creator policy of a Program that the code creates, and the policy that a
   datasource records for the code that configures it.  The `Policy` check of uncontrolled APIs
   (`qore_sandbox_allows_uncontrolled_apis()`, which visits the managers without combining them) refuses them when
   no manager is visited for such code.
+- The walk itself fails closed at each Program that it visits (issue #8133), as a defense in depth: a manager set on
+  a Program is always referenced by it (its slots are written under `sm_lock`, and a manager is released only after it
+  is taken out of its slot), but a policy lookup that found one that it could not reference
+  (`qore_program_private::getSandboxManagerRefs()` with `policy` true) would get the deny-all manager in its place,
+  so the checks of trusted code that runs for a sandboxed caller would deny, as the checks of the caller's own code
+  do.  A policy barrier or a system-policy
+  capability is honoured: the Programs that it hides are not visited.  Debug builds simulate such a Program with
+  `dbg_sandbox_unresolve_program()` (`examples/test/qore/security/sandbox-policy-walk-fail-closed.qtest`).
 - The explicit `QoreSandboxManagerHelper(QoreProgram* pgm)` constructor still means "this
   specific program" and does **not** walk the stack; use the no-arg form for I/O on behalf
   of user code.

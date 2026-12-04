@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
-# test-platform: macos - JIT and AOT code generation of native int reads of hash values of enum types
 
 %modern
 %no-child-restrictions
@@ -55,10 +54,7 @@ class EnumHashIntOperandTest inherits QUnit::Test {
 
     #! compiles the fixture with qcc and compares the output of the program
     private checkQcc(int opt) {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         string program = dir + "/enum-hash-int-operand";
@@ -76,10 +72,7 @@ class EnumHashIntOperandTest inherits QUnit::Test {
     #! checks the IR of the functions: the int operands of the loops are read with the int read, which can be hoisted
     #! and needs no reference, and the observed values are not (qore#6477)
     private checkIntReads() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         # the IR of each function is written on stdout

@@ -32,13 +32,13 @@ public class GoHighLevelCreateContactRequestDataType inherits HashDataType {
         const Fields = {
             "firstName": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The contact's first name",
             },
             "lastName": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The contact's last name",
             },
@@ -63,7 +63,7 @@ public class GoHighLevelCreateContactRequestDataType inherits HashDataType {
             },
             "companyName": {
                 "type": StringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "The contact's company name",
                 "desc": "The contact's company name",
             },
@@ -93,7 +93,7 @@ public class GoHighLevelCreateContactRequestDataType inherits HashDataType {
             },
             "postalCode": {
                 "type": StringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "The contact's postal/zip code",
                 "desc": "The contact's postal/zip code",
             },
@@ -123,7 +123,7 @@ public class GoHighLevelCreateContactRequestDataType inherits HashDataType {
             },
             "assignedTo": {
                 "type": StringOrNothingType,
-                "display_name": "Assigned To",
+                "display_name": "Assigned to",
                 "short_desc": "User ID to assign the contact to",
                 "desc": "User ID to assign the contact to",
             },
@@ -135,7 +135,7 @@ public class GoHighLevelCreateContactRequestDataType inherits HashDataType {
             },
             "customFields": {
                 "type": new SoftListDataType(new GoHighLevelCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values for the contact",
                 "desc": "Custom field values for the contact; each entry has an `id` "
                     "(custom field ID) and `field_value`",

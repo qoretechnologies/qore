@@ -51,7 +51,6 @@ class NoopParseErrorsTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
         string dir;
     }
@@ -59,8 +58,6 @@ class NoopParseErrorsTest inherits QUnit::Test {
     constructor() : QUnit::Test("noop parse errors", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
         dir = get_script_dir();
         addTestCase("NOTHING arguments are parse errors", \parseErrorTest());
@@ -109,6 +106,7 @@ class NoopParseErrorsTest inherits QUnit::Test {
     }
 
     qccParseErrorTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
@@ -151,6 +149,7 @@ class NoopParseErrorsTest inherits QUnit::Test {
     }
 
     aotTest(string opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

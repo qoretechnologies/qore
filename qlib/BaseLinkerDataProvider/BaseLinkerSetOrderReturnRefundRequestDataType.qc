@@ -25,7 +25,7 @@ public class BaseLinkerSetOrderReturnRefundRequestDataType inherits HashDataType
                 "example_value": 49.99,
             },
             "refund_date": {
-                "display_name": "Refund Date",
+                "display_name": "Refund date",
                 "short_desc": "Refund timestamp",
                 "type": DateType,
                 "required": True,

@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in children that set their own execution modes and in qcc executables
-# test-platform: macos - the release of method call receivers in the native code of qcc executables
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -36,7 +35,6 @@ class AOTReceiverReferenceReleaseTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         #! the library path of the qcc compiles and of the executables
         string lib_env;
     }
@@ -44,7 +42,6 @@ class AOTReceiverReferenceReleaseTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTReceiverReferenceReleaseTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         addTestCase("a receiver read through a reference lives until the end of its statement", \receiverTest());
         set_return_value(main());
@@ -61,6 +58,7 @@ class AOTReceiverReferenceReleaseTest inherits QUnit::Test {
     #! Compiles \a src with qcc to \a out with the options \a opts
     private compile(string src, string out, string opts) {
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string output = backquote(sprintf("%s %s %s -o %s %s 2>&1", lib_env, qcc_bin, opts, out, src), \rc);
         assertEq(0, rc, sprintf("qcc %s %s: exit status (output: %s)", opts, src, output.substr(-2000)));
     }

@@ -1,0 +1,199 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT and AOT code generation of integer arithmetic and shifts
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class IntegerOverflowWrapsTest
+
+#! Tests the integer operations whose results do not fit in an integer (qore#8330)
+/** Integer arithmetic wraps (64-bit two's complement), and a shift uses the low six bits of its count, in every
+    execution mode: the C++ code of the AST interpreter, of the IR interpreter and of the native code's runtime
+    computed these results with signed overflow and shift counts out of range, which C++ leaves undefined.  The
+    smallest integer has no positive counterpart: <int>::toBase() recursed without end for it, and a range (\c ..,
+    range(), xrange()) with an end of the smallest or the largest integer, or one whose step passes it, wrapped and
+    never ended.
+*/
+class IntegerOverflowWrapsTest inherits QUnit::Test {
+    public {
+        const Max = "9223372036854775807";
+        const Min = "-9223372036854775808";
+
+        #! the result of each case of the worker
+        const Expected = {
+            "add": Min,
+            "sub": Max,
+            "mul": "-2",
+            "mul-min": Min,
+            "neg": Min,
+            "shl-64": "1",
+            "shl-65": "2",
+            "shl-neg": Min,
+            "shl-63": Min,
+            "shr-64": Min,
+            "shr-100": "-1",
+            "shr-neg": "0",
+            "shr-63": "-1",
+            "untyped-add": Min,
+            "untyped-sub": Max,
+            "untyped-mul": "-2",
+            "untyped-neg": Min,
+            "untyped-shl": "2",
+            "untyped-shr": Min,
+            "add-assign": Min,
+            "sub-assign": Max,
+            "mul-assign": "-2",
+            "shl-assign": "2",
+            "shr-assign": Min,
+            "untyped-add-assign": Min,
+            "untyped-sub-assign": Max,
+            "untyped-mul-assign": "-2",
+            "untyped-shl-assign": "2",
+            "untyped-shr-assign": Min,
+            "nothing-sub-assign": Min,
+            "increments-max": "[" + Min + ", " + Max + ", " + Min + ", 9223372036854775806, " + Max
+                + ", 9223372036854775806]",
+            "increments-min": "[-9223372036854775807, " + Min + ", -9223372036854775807, " + Max + ", " + Min + ", "
+                + Max + "]",
+            "untyped-increments-max": "[" + Min + ", " + Max + ", " + Min + ", 9223372036854775806, " + Max
+                + ", 9223372036854775806]",
+            "untyped-increments-min": "[-9223372036854775807, " + Min + ", -9223372036854775807, " + Max + ", "
+                + Min + ", " + Max + "]",
+            "member-ops": "{add: " + Min + ", sub: " + Max + ", mul: -2, inc: " + Min + ", dec: " + Max
+                + ", shl: 2, shr: " + Min + ", neg: " + Min + "}",
+            "object-member-ops": "[" + Min + ", " + Max + ", -2, " + Min + ", " + Max + "]",
+            "closure-increment": Min,
+            "abs": Min,
+            "abs-method": Min,
+            "to-base-16": "\"-8000000000000000\"",
+            "to-base-2": "\"-1" + strmul("0", 63) + "\"",
+            "to-base-36": "\"-1Y2P0IJ32E8E8\"",
+            "to-base-max": "\"1Y2P0IJ32E8E7\"",
+            "fold-map": "{foldl-sum: " + Min + ", foldl-prod: -2, foldl-diff: " + Max + ", foldr-sum: " + Min
+                + ", foldr-prod: -2, foldr-diff: " + Max + ", map-offset: [" + Min + ", 2], map-scale: [-2, 2], "
+                "map-square: [1, 1], map-hash-key-offset: [" + Min + "], map-hash-key-scale: [-2], "
+                "map-select-offset: [2], map-foldl-sum-offset: -9223372036854775806, map-foldl-sum-scale: 0, "
+                "map-foldl-sum-square: 2, map-foldl-prod-scale: -4}",
+            "broken-range": "[[9223372036854775806, " + Max + "], [-9223372036854775807, " + Min + "], [" + Max
+                + "], [9223372036854775806, " + Max + "]]",
+            "broken-list-range": "[2, 2]",
+            "buffer-add": Min,
+            "buffer-sum": Min,
+            "buffer-sub": Max,
+            "buffer-mul": "-2",
+            "range-max": "[9223372036854775806, " + Max + "]",
+            "range-min": "[-9223372036854775807, " + Min + "]",
+            "range-max-one": "[" + Max + "]",
+            "range-min-one": "[" + Min + "]",
+            "range-foreach-max": "[9223372036854775806, " + Max + "]",
+            "range-foreach-min": "[-9223372036854775807, " + Min + "]",
+            "range-map-max": "[9223372036854775806, " + Max + "]",
+            "range-map-min": "[-9223372036854775807, " + Min + "]",
+            "range-step-max": "[9223372036854775805]",
+            "range-step-min": "[-9223372036854775806]",
+            "range-step-span": "[" + Min + ", -1, 9223372036854775806]",
+            "range-all-step": "3",
+            "xrange-step-max": "[9223372036854775805]",
+            "xrange-step-min": "[-9223372036854775806]",
+            "xrange-end-max": "[9223372036854775806]",
+            "xrange-span": "[" + Min + ", -1, 9223372036854775806]",
+        };
+
+        #! the rounds that the worker runs
+        const Rounds = 3;
+
+        #! the limit of the virtual memory of a run of the worker, in KiB
+        /** A range that wraps at the largest or the smallest integer builds a list without end: the limit ends such a
+            run with a memory allocation error instead of taking the memory of the host; a run takes far less
+        */
+        const MemoryLimitKiB = 4194304;
+    }
+
+    private {
+        #! the shell command that limits the virtual memory of a run, if any
+        /** Sanitizers reserve address space of their own, so it is not limited under them
+        */
+        string limit = (ENV.ASAN_OPTIONS || ENV.TSAN_OPTIONS || ENV.MSAN_OPTIONS)
+            ? ""
+            : sprintf("ulimit -v %d 2>/dev/null; ", MemoryLimitKiB);
+
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+    }
+
+    constructor() : QUnit::Test("IntegerOverflowWraps", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "integer-overflow-wraps-worker.q";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executable", \testCompiledExecutable());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "%sLD_LIBRARY_PATH=%s %s --exec-mode=%s %s", limit, libqore_dir, qore_bin, mode, worker));
+            ExecModeHarness::check_loader_warnings(r);
+            if (checkRun(mode, r)) {
+                ExecModeHarness::check_native(r);
+            }
+        }
+    }
+
+    testCompiledExecutable() {
+        TmpDir tmp("qore-integer-overflow-wraps-");
+        string exe = tmp.path + DirSep + "overflow";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(sprintf("QORE_LIBDIR=%s %s -o %s %s",
+            libqore_dir, qcc_bin, exe, worker));
+        assertEq(0, c.rc, "qcc: " + c.out);
+        assertTrue(is_file(exe), "compiled the executable: " + c.out);
+        if (is_file(exe)) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "%sLD_LIBRARY_PATH=%s %s", limit, libqore_dir, exe));
+            ExecModeHarness::check_loader_warnings(r);
+            checkRun("executable", r);
+        }
+    }
+
+    #! checks the exit status, the output on stderr and the results of a run of the worker
+    /** @return True if the run ended normally with no output on stderr
+    */
+    private bool checkRun(string label, hash<ExecModeHarness::ModeRunResult> r) {
+        assertEq(0, r.rc, sprintf("%s: exit status; stderr: %s", label, r.stderr));
+        assertEq("", r.stderr, label + ": stderr");
+        checkOutput(label, r.stdout);
+        return !r.rc && r.stderr == "";
+    }
+
+    private checkOutput(string label, string out) {
+        list<string> lines = (select out.split("\n"), $1);
+        assertEq(Rounds * Expected.size(), lines.size(), label + ": lines: " + out);
+        for (int round = 0; round < Rounds; ++round) {
+            hash<string, string> results;
+            foreach string line in (lines[(round * Expected.size())..((round + 1) * Expected.size() - 1)]) {
+                *list<*string> m = line =~ x/^([^:]+): (.*)$/;
+                assertTrue(exists m, sprintf("%s: round %d: result line: %y", label, round, line));
+                if (m) {
+                    results{m[0]} = m[1];
+                }
+            }
+            foreach hash<auto> i in (Expected.pairIterator()) {
+                assertEq(i.value, results{i.key}, sprintf("%s: round %d: %s", label, round, i.key));
+            }
+        }
+    }
+}

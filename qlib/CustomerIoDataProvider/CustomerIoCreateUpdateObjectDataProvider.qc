@@ -31,7 +31,7 @@ public class CustomerIoCreateUpdateObjectRequestDataType inherits HashDataType {
         const Fields = {
             "object_type_id": {
                 "type": StringType,
-                "display_name": "Object Type ID",
+                "display_name": "Object type ID",
                 "short_desc": "The object type identifier",
                 "desc": "The object type identifier",
                 "required": True,

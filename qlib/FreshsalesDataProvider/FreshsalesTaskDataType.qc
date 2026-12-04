@@ -50,7 +50,7 @@ public class FreshsalesTaskDataType inherits HashDataType {
             },
             "due_date": {
                 "type": StringOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Completion deadline",
                 "desc": "The due date for the task",
             },
@@ -103,13 +103,13 @@ public class FreshsalesTaskDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The timestamp when the task was created",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "The timestamp when the task was last updated",
             },
@@ -144,7 +144,7 @@ public class FreshsalesCreateTaskRequestDataType inherits HashDataType {
             },
             "due_date": {
                 "type": StringOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Completion deadline",
                 "desc": "The due date for the task (format: `YYYY-MM-DD`)",
                 "preselected": True,

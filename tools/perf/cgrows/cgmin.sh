@@ -191,8 +191,9 @@ while [ $k -lt "$LAYOUTS" ]; do
     fi
     case $M in
         # the script's modules, if any, in a subshell
-        aot*) if ! (if [ -n "$MDIR" ]; then QORE_MODULE_DIR=$MDIR; export QORE_MODULE_DIR; fi
-                    LD_LIBRARY_PATH=$B exec "$B/qcc" -O"${M#aot}" -o "$O/exe" "$O/bench.q") > "$O/qcc.log" 2>&1; then
+        aot*) # shellcheck disable=SC2086
+              if ! (if [ -n "$MDIR" ]; then QORE_MODULE_DIR=$MDIR; export QORE_MODULE_DIR; fi
+                    LD_LIBRARY_PATH=$B exec "$B/qcc" $CGROW_QCC_FLAGS -O"${M#aot}" -o "$O/exe" "$O/bench.q") > "$O/qcc.log" 2>&1; then
                   cat "$O/qcc.log" >&2
                   exit 1
               fi ;;

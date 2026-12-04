@@ -547,7 +547,7 @@ public class ImapAppendRequestDataType inherits DataProvider::HashDataType {
                 "example_value": ("\\Seen",),
             },
             "internal_date": {
-                "display_name": "Internal Date",
+                "display_name": "Internal date",
                 "short_desc": "The arrival time to record for the message",
                 "type": AbstractDataProviderTypeMap."*date",
                 "desc": "The arrival time to record for the message; defaults to the time the server "
@@ -644,7 +644,7 @@ public class ImapAttachmentEventDataType inherits DataProvider::HashDataType {
                 "desc": "The attachment filename",
             },
             "mime": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "The attachment MIME type",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The attachment MIME type",

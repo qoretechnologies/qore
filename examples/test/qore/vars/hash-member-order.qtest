@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT code generation and a qcc executable compiled and linked from the driver
 
 %modern
 %no-child-restrictions
@@ -30,7 +29,6 @@ class HashMemberOrderTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string probe = get_script_dir() + "/hash-member-order/probe.q";
         string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/hash-member-order/expected.txt");
     }
@@ -38,7 +36,6 @@ class HashMemberOrderTest inherits QUnit::Test {
     constructor() : QUnit::Test("hash member order test", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         addTestCase("hash member order in every execution mode and in AOT", \testOrder());
         set_return_value(main());
     }
@@ -61,6 +58,7 @@ class HashMemberOrderTest inherits QUnit::Test {
         }
         TmpDir tmp("qore-hash-member-order-");
         string exe = tmp.path + DirSep + "probe";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_LIBDIR=%s %s -o %s %s 2>&1", env, libqore_dir, qcc_bin, exe, probe));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         checkExecutable(sprintf("%s %s", env, exe), expected, "executable");

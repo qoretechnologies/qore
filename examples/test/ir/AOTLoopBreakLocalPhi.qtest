@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
-# test-platform: macos - AOT code generation (qcc) and LLVM lowering of the debug IR of loops
 
 %modern
 %no-child-restrictions
@@ -71,13 +70,10 @@ printf(\"%d %d %d %s %n %d %d %d %s\\n\", for_break(11), for_break_none(5), for_
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin;
         string prefix;
     }
 
     constructor() : QUnit::Test("AOTLoopBreakLocalPhiTest", "1.0", \ARGV) {
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         prefix = "LD_LIBRARY_PATH=" + quote(libqore_dir) + " DYLD_LIBRARY_PATH=" + quote(libqore_dir) + " ";
         addTestCase("every execution mode prints the output of the AST", \testModes());
         addTestCase("qcc executables print the output of the AST", \testCompiled());
@@ -109,6 +105,7 @@ printf(\"%d %d %d %s %n %d %d %d %s\\n\", for_break(11), for_break_none(5), for_
     }
 
     testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_executable(qcc_bin) && !trim(backquote("command -v " + quote(qcc_bin) + " 2>/dev/null || true"))) {
             testSkip("qcc is not available");
         }

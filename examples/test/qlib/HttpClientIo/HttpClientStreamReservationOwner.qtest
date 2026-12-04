@@ -1,0 +1,588 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/1.1 connections over loopback sockets, their readiness waits and the stream reservations of their requests
+# HttpClientStreamReservationOwner.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
+
+/*  The stream handle that took a stream reservation of a connection releases it exactly once, after the submit of its
+    request (on success or failure) or when it abandons the request; the submit of a connection releases no
+    reservation (qore#7309).  The connection's submit released the reservation on success, so a stream whose
+    reservation was already released (after a failed start, a start on a connection that was not ready, or an expired
+    wait for its connection) released the reservation of another request of the connection when it was used again.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%exec-class HttpClientStreamReservationOwnerTest
+
+#! A logger that runs hooks, each once, when a message matching its pattern is logged
+/** HttpClientConnection logs "waitForReady()" when a request starts to wait for its connection and "submitting
+    request:" just before it submits a request; the hooks run in the thread that logs.
+*/
+class HookLogger inherits LoggerWrapper {
+    private {
+        Mutex m();
+        list<hash<auto>> hooks = ();
+    }
+
+    #! Arms a hook: it runs once, for the next message matching @p pattern
+    arm(string pattern, code<nothing()> hook) {
+        AutoLock al(m);
+        hooks += {"pattern": pattern, "hook": hook};
+    }
+
+    #! Removes the hooks that have not run
+    disarm() {
+        AutoLock al(m);
+        hooks = ();
+    }
+
+    #! The streams and connections log through this method
+    log(int level, string message, ...) {
+        *code<nothing()> run;
+        {
+            AutoLock al(m);
+            for (int i = 0; i < hooks.size(); ++i) {
+                if (regex(message, hooks[i].pattern)) {
+                    run = hooks[i].hook;
+                    splice hooks, i, 1;
+                    break;
+                }
+            }
+        }
+        if (run) {
+            run();
+        }
+    }
+}
+
+#! An HTTP/2 server with prior knowledge (h2c) that answers each request without a body with 204 No Content
+/** The server can hold its SETTINGS frame, which keeps the client's connection from becoming ready, until
+    @ref sendSettings() is called.
+*/
+class H2ProbeServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Counter running();
+        Mutex m();
+        bool stopping;
+        #! Receives a value when the server may send its SETTINGS frame
+        Queue settings_gate();
+        bool hold_settings;
+    }
+
+    const Preface = binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+    const FrameHeaders = 1;
+    const FrameSettings = 4;
+    const FramePing = 6;
+    const FlagEndStream = 0x1;
+    const FlagAck = 0x1;
+    const FlagEndHeaders = 0x4;
+
+    #! The time the server waits for data
+    const Wait = 30s;
+
+    constructor(bool hold_settings = False) {
+        self.hold_settings = hold_settings;
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    string getUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    #! Lets the server send its SETTINGS frame
+    sendSettings() {
+        settings_gate.push(True);
+    }
+
+    #! Ends the accept loop and waits until the connections, which the client must have closed, have been served
+    stop() {
+        {
+            AutoLock al(m);
+            stopping = True;
+        }
+        # a held SETTINGS frame is released
+        settings_gate.push(True);
+        # the accept loop ends with the next connection
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 10s);
+            s.close();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        running.waitForZero();
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            Socket conn;
+            try {
+                conn = listener.accept(60s);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    conn.close();
+                    return;
+                }
+            }
+            running.inc();
+            background serve(conn);
+        }
+    }
+
+    private static binary frame(int type, int flags, int stream, *binary payload) {
+        int len = payload ? payload.size() : 0;
+        binary rv = parse_hex_string(sprintf("%06x%02x%02x%08x", len, type, flags, stream & 0x7fffffff));
+        if (payload) {
+            rv += payload;
+        }
+        return rv;
+    }
+
+    private serve(Socket conn) {
+        on_exit {
+            conn.close();
+            running.dec();
+        }
+        try {
+            binary preface = conn.recvBinary(Preface.size(), Wait);
+            if (preface != Preface) {
+                return;
+            }
+            if (hold_settings) {
+                settings_gate.get(Wait);
+            }
+            conn.send(frame(FrameSettings, 0, 0));
+            while (True) {
+                binary hdr = conn.recvBinary(9, Wait);
+                int len = (hdr[0] << 16) | (hdr[1] << 8) | hdr[2];
+                int type = hdr[3];
+                int flags = hdr[4];
+                int stream = ((hdr[5] & 0x7f) << 24) | (hdr[6] << 16) | (hdr[7] << 8) | hdr[8];
+                *binary payload = len ? conn.recvBinary(len, Wait) : NOTHING;
+                switch (type) {
+                    case FrameSettings:
+                        if (!(flags & FlagAck)) {
+                            conn.send(frame(FrameSettings, FlagAck, 0));
+                        }
+                        break;
+                    case FramePing:
+                        if (!(flags & FlagAck)) {
+                            conn.send(frame(FramePing, FlagAck, 0, payload));
+                        }
+                        break;
+                    case FrameHeaders:
+                        if (flags & FlagEndStream) {
+                            # ":status: 204" is entry 9 of the HPACK static table
+                            conn.send(frame(FrameHeaders, FlagEndStream | FlagEndHeaders, stream, <89>));
+                        }
+                        break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+}
+
+#! Answers "/held" only when the test releases it, and every other request at once
+class HoldHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue release();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "held") {
+            release.get(60s);
+        }
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+class HttpClientStreamReservationOwnerTest inherits QUnit::Test {
+    constructor() : Test("HttpClientStreamHandle stream reservation ownership", "1.0", \ARGV) {
+        addTestCase("HTTP/2: a stream reused after a start on a connection that was not ready keeps the other "
+            "reservation", \testH2ReuseAfterNotReady());
+        addTestCase("HTTP/2: a stream reused after its wait for the connection expired keeps the other reservation",
+            \testH2ReuseAfterExpiredWait());
+        addTestCase("HTTP/2: a stream reused after a failed submit keeps the other reservation",
+            \testH2ReuseAfterFailedSubmit());
+        addTestCase("HTTP/2: a stream reused after a failed notifier-mode submit keeps the other reservation",
+            \testH2ReuseAfterFailedNotifierSubmit());
+        addTestCase("HTTP/2: a second request() on a stream in use is refused", \testH2ConcurrentRequest());
+        addTestCase("HTTP/2: a stream cancelled while request() waits for its connection releases its reservation "
+            "once", \testH2CancelDuringRequestWait());
+        addTestCase("HTTP/2: a stream cancelled while request() waits for its connection reports the cancellation "
+            "when the wait expires", \testH2CancelDuringExpiredWait());
+        addTestCase("HTTP/2: the reservations of submitted, failed and cancelled requests", \testH2Counts());
+        addTestCase("HTTP/1.1: the reservations of submitted, failed and cancelled requests", \testH1Counts());
+        set_return_value(main());
+    }
+
+    #! Creates an HTTP/2 (h2c) connection manager whose requests do not end on their own while a test runs
+    private static HttpClientConnectionManager getH2Manager(HookLogger logger) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "request_timeout": 3600s,
+            "idle_timeout": 3600s,
+        });
+        mgr.setLogger(logger);
+        return mgr;
+    }
+
+    #! Returns two streams with reservations of one HTTP/2 connection
+    private list<HttpClientStreamHandle> getTwoStreams(HttpClientConnectionManager mgr, string url) {
+        HttpClientStreamHandle a = mgr.acquireStream(url);
+        HttpClientStreamHandle b = mgr.acquireStream(url);
+        assertEq("h2", a.getConnection().getProtocol());
+        assertTrue(a.getConnection() == b.getConnection(), "both streams are on one connection");
+        assertEq(2, a.getConnection().getPendingStreamCount(), "two reservations");
+        return (a, b);
+    }
+
+    #! Uses the second stream, whose reservation must have been kept, and checks that no reservation is left
+    private checkOtherStream(HttpClientStreamHandle b) {
+        HttpClientConnection conn = b.getConnection();
+        assertEq(1, conn.getPendingStreamCount(), "the reservation of the other stream is kept");
+        assertEq(204, b.request("GET", "/b").status_code, "the other stream's request is answered");
+        assertEq(0, conn.getPendingStreamCount(), "no reservation is left");
+    }
+
+    #! A start on a connection that is not ready gives up the stream's reservation; the stream is used again later
+    testH2ReuseAfterNotReady() {
+        H2ProbeServer server(True);
+        on_exit server.stop();
+        HookLogger logger();
+        HttpClientConnectionManager mgr = getH2Manager(logger);
+        on_exit mgr.closeAll();
+
+        (HttpClientStreamHandle a, HttpClientStreamHandle b) = getTwoStreams(mgr, server.getUrl());
+        HttpClientConnection conn = a.getConnection();
+        assertFalse(conn.isReady(), "the connection waits for the server's SETTINGS frame");
+        assertThrows("HTTPCLIENT-STATE-ERROR", "connection not ready", \a.submitAsyncNonBlocking(), ("GET", "/a"));
+        assertEq(1, conn.getPendingStreamCount(), "the start released the stream's reservation");
+        assertEq(HttpClientStreamState::Pending, a.getState(), "the stream can be used again");
+
+        server.sendSettings();
+        assertTrue(conn.waitForReady(60s), "the connection is ready");
+        hash<auto> result = a.submitAsync("GET", "/a");
+        assertEq(204, result.future.get(60s).status_code, "the reused stream's request is answered");
+        checkOtherStream(b);
+    }
+
+    #! An expired wait for the connection gives up the stream's reservation; the stream is used again later
+    testH2ReuseAfterExpiredWait() {
+        H2ProbeServer server(True);
+        on_exit server.stop();
+        HookLogger logger();
+        HttpClientConnectionManager mgr = getH2Manager(logger);
+        on_exit mgr.closeAll();
+
+        (HttpClientStreamHandle a, HttpClientStreamHandle b) = getTwoStreams(mgr, server.getUrl());
+        HttpClientConnection conn = a.getConnection();
+        # the deadline of the request has passed: the wait for the connection expires at once
+        a.setRequestDeadline(clock_get_monotonic_us() - 1000000, 1ms);
+        assertThrows("HTTPCLIENT-TIMEOUT", \a.request(), ("GET", "/a"));
+        assertEq(1, conn.getPendingStreamCount(), "the expired wait released the stream's reservation");
+        assertEq(HttpClientStreamState::Pending, a.getState(), "the stream can be used again");
+
+        a.setRequestDeadline();
+        server.sendSettings();
+        assertTrue(conn.waitForReady(60s), "the connection is ready");
+        assertEq(204, a.request("GET", "/a").status_code, "the reused stream's request is answered");
+        checkOtherStream(b);
+    }
+
+    #! A submit that fails while the connection stays ready gives up the stream's reservation; the stream is used
+    #! again later
+    testH2ReuseAfterFailedSubmit() {
+        H2ProbeServer server();
+        on_exit server.stop();
+        HookLogger logger();
+        HttpClientConnectionManager mgr = getH2Manager(logger);
+        on_exit mgr.closeAll();
+
+        (HttpClientStreamHandle a, HttpClientStreamHandle b) = getTwoStreams(mgr, server.getUrl());
+        HttpClientConnection conn = a.getConnection();
+        assertTrue(conn.waitForReady(60s), "the connection is ready");
+        # the submit fails before the request is queued
+        logger.arm("submitting request:", sub () { throw "TRANSIENT-ERROR", "the submit fails"; });
+        assertThrows("TRANSIENT-ERROR", \a.request(), ("GET", "/a"));
+        assertTrue(conn.isReady(), "the connection stays ready");
+        assertEq(1, conn.getPendingStreamCount(), "the failed submit released the stream's reservation");
+        assertEq(HttpClientStreamState::Pending, a.getState(), "the stream can be used again");
+
+        assertEq(204, a.request("GET", "/a").status_code, "the reused stream's request is answered");
+        checkOtherStream(b);
+    }
+
+    #! As testH2ReuseAfterFailedSubmit() with submitAsyncWithNotifier()
+    testH2ReuseAfterFailedNotifierSubmit() {
+        H2ProbeServer server();
+        on_exit server.stop();
+        HookLogger logger();
+        HttpClientConnectionManager mgr = getH2Manager(logger);
+        on_exit mgr.closeAll();
+
+        (HttpClientStreamHandle a, HttpClientStreamHandle b) = getTwoStreams(mgr, server.getUrl());
+        HttpClientConnection conn = a.getConnection();
+        assertTrue(conn.waitForReady(60s), "the connection is ready");
+        logger.arm("submitting request with notifier:", sub () { throw "TRANSIENT-ERROR", "the submit fails"; });
+        assertThrows("TRANSIENT-ERROR", \a.submitAsyncWithNotifier(), ("GET", "/a", NOTHING, NOTHING,
+            new EventNotifier()));
+        assertEq(1, conn.getPendingStreamCount(), "the failed submit released the stream's reservation");
+
+        hash<auto> result = a.submitAsyncWithNotifier("GET", "/a", NOTHING, NOTHING, new EventNotifier());
+        assertEq(204, result.future.get(60s).status_code, "the reused stream's request is answered");
+        checkOtherStream(b);
+    }
+
+    #! A second request() made on a stream whose request() waits for its connection is refused
+    testH2ConcurrentRequest() {
+        H2ProbeServer server(True);
+        on_exit server.stop();
+        HookLogger logger();
+        HttpClientConnectionManager mgr = getH2Manager(logger);
+        on_exit mgr.closeAll();
+        on_exit logger.disarm();
+
+        (HttpClientStreamHandle a, HttpClientStreamHandle b) = getTwoStreams(mgr, server.getUrl());
+        HttpClientConnection conn = a.getConnection();
+
+        # set when the second request() has returned or waits for the connection
+        Counter second_started(1);
+        Counter second_done(1);
+        *hash<ExceptionInfo> second_err;
+        *hash<auto> second_resp;
+        Mutex m();
+        code signal_second = sub () {
+            AutoLock al(m);
+            if (second_started.getCount()) {
+                second_started.dec();
+            }
+        };
+        logger.arm("waitForReady\\(\\)", sub () {
+            # the first request() waits for the connection: a second one is made on the same stream
+            logger.arm("waitForReady\\(\\)", signal_second);
+            background sub () {
+                on_exit second_done.dec();
+                try {
+                    second_resp = a.request("GET", "/second");
+                } catch (hash<ExceptionInfo> ex) {
+                    second_err = ex;
+                }
+                signal_second();
+            }();
+            second_started.waitForZero();
+            server.sendSettings();
+        });
+        hash<auto> resp = a.request("GET", "/first");
+        second_done.waitForZero();
+        assertEq(204, resp.status_code, "the first request is answered");
+        assertEq("HTTPCLIENT-STATE-ERROR", second_err.err, "the second request is refused; got "
+            + (second_resp ? sprintf("a response: %y", second_resp.status_code) : "no response"));
+        checkOtherStream(b);
+    }
+
+    #! The stream is cancelled while request() waits for its connection: one release
+    testH2CancelDuringRequestWait() {
+        H2ProbeServer server(True);
+        on_exit server.stop();
+        HookLogger logger();
+        HttpClientConnectionManager mgr = getH2Manager(logger);
+        on_exit mgr.closeAll();
+
+        (HttpClientStreamHandle a, HttpClientStreamHandle b) = getTwoStreams(mgr, server.getUrl());
+        HttpClientConnection conn = a.getConnection();
+        logger.arm("waitForReady\\(\\)", sub () {
+            a.cancel();
+            # cancel() leaves the reservation to the thread that waits for the connection
+            assertEq(2, conn.getPendingStreamCount(), "the reservation is kept while request() waits");
+            server.sendSettings();
+        });
+        assertThrows("HTTPCLIENT-CANCELLED", "cancelled during connection setup", \a.request(), ("GET", "/a"));
+        assertEq(HttpClientStreamState::Cancelled, a.getState(), "the stream is cancelled");
+        assertThrows("HTTPCLIENT-STATE-ERROR", \a.request(), ("GET", "/a"));
+        checkOtherStream(b);
+    }
+
+    #! The stream is cancelled while request() waits for a connection that does not become ready: the expired wait
+    #! reports the cancellation and releases the reservation once
+    /** The cancel is made when request() starts to wait for the connection, and the request's deadline has passed
+        already, so the wait expires at once after the cancel, whatever the time request() takes to get there (the
+        same expiry as that of a wait that ran out of its time)
+    */
+    testH2CancelDuringExpiredWait() {
+        H2ProbeServer server(True);
+        on_exit server.stop();
+        HookLogger logger();
+        HttpClientConnectionManager mgr = getH2Manager(logger);
+        on_exit mgr.closeAll();
+        on_exit logger.disarm();
+
+        (HttpClientStreamHandle a, HttpClientStreamHandle b) = getTwoStreams(mgr, server.getUrl());
+        HttpClientConnection conn = a.getConnection();
+        bool cancelled_in_wait = False;
+        logger.arm("request waits for its connection:", sub () {
+            a.cancel();
+            cancelled_in_wait = True;
+            # cancel() leaves the reservation to the thread that waits for the connection
+            assertEq(2, conn.getPendingStreamCount(), "the reservation is kept while request() waits");
+        });
+        # the server holds its SETTINGS frame, and the request's deadline has passed: the wait expires
+        a.setRequestDeadline(clock_get_monotonic_us() - 1000000, 1ms);
+        assertThrows("HTTPCLIENT-CANCELLED", "cancelled during connection setup", \a.request(), ("GET", "/a"));
+        assertTrue(cancelled_in_wait, "the stream was cancelled when request() started to wait for the connection");
+        assertEq(1, conn.getPendingStreamCount(), "the expired wait released the stream's reservation once");
+        assertEq(HttpClientStreamState::Cancelled, a.getState(), "the stream is cancelled");
+        assertThrows("HTTPCLIENT-STATE-ERROR", \a.request(), ("GET", "/a"));
+
+        server.sendSettings();
+        assertTrue(conn.waitForReady(60s), "the connection is ready");
+        checkOtherStream(b);
+    }
+
+    #! Checks the reservations of requests that succeed, fail or are cancelled, with another reservation held
+    testH2Counts() {
+        H2ProbeServer server();
+        on_exit server.stop();
+        HookLogger logger();
+        HttpClientConnectionManager mgr = getH2Manager(logger);
+        on_exit mgr.closeAll();
+        string url = server.getUrl();
+
+        HttpClientStreamHandle other = mgr.acquireStream(url);
+        HttpClientConnection conn = other.getConnection();
+        assertTrue(conn.waitForReady(60s), "the connection is ready");
+        assertEq(1, conn.getPendingStreamCount(), "the other stream's reservation");
+
+        code check = sub (string label, code<nothing(HttpClientStreamHandle)> test) {
+            HttpClientStreamHandle s = mgr.acquireStream(url);
+            assertTrue(s.getConnection() == conn, label + ": the stream is on the connection");
+            assertEq(2, conn.getPendingStreamCount(), label + ": two reservations");
+            test(s);
+            assertEq(1, conn.getPendingStreamCount(), label + ": only the other stream's reservation is left");
+        };
+
+        check("request()", sub (HttpClientStreamHandle s) {
+            assertEq(204, s.request("GET", "/").status_code);
+        });
+        check("submitAsync()", sub (HttpClientStreamHandle s) {
+            assertEq(204, s.submitAsync("GET", "/").future.get(60s).status_code);
+        });
+        check("submitAsyncNonBlocking()", sub (HttpClientStreamHandle s) {
+            assertEq(204, s.submitAsyncNonBlocking("GET", "/").future.get(60s).status_code);
+        });
+        check("submitAsyncWithNotifier()", sub (HttpClientStreamHandle s) {
+            assertEq(204, s.submitAsyncWithNotifier("GET", "/", NOTHING, NOTHING, new EventNotifier())
+                .future.get(60s).status_code);
+        });
+        check("startStreaming()", sub (HttpClientStreamHandle s) {
+            assertGt(0, s.startStreaming("GET", "/"));
+        });
+        check("startSseStreaming()", sub (HttpClientStreamHandle s) {
+            s.startSseStreaming("GET", "/");
+        });
+        check("cancel() before the submission", sub (HttpClientStreamHandle s) {
+            s.cancel();
+            assertEq(1, conn.getPendingStreamCount(), "cancel() released the reservation");
+            assertThrows("HTTPCLIENT-STATE-ERROR", \s.request(), ("GET", "/"));
+        });
+        check("cancel() during the submission", sub (HttpClientStreamHandle s) {
+            # a request with a body is not answered by the server: it ends with the cancel
+            logger.arm("submitting request:", sub () { s.cancel(); });
+            assertThrows("HTTPCLIENT-CANCELLED", \s.request(), ("POST", "/held", {"Content-Type": "text/plain"},
+                "body"));
+        });
+        check("cancel() after the submission", sub (HttpClientStreamHandle s) {
+            assertEq(204, s.request("GET", "/").status_code);
+            s.cancel();
+        });
+        check("a failed submission", sub (HttpClientStreamHandle s) {
+            logger.arm("submitting request:", sub () { throw "TRANSIENT-ERROR", "the submit fails"; });
+            assertThrows("TRANSIENT-ERROR", \s.request(), ("GET", "/"));
+            s.cancel();
+        });
+        check("a released stream", sub (HttpClientStreamHandle s) {
+            # the handle's destructor releases the reservation of a stream that is never used
+            delete s;
+        });
+
+        assertEq(204, other.request("GET", "/").status_code);
+        assertEq(0, conn.getPendingStreamCount(), "no reservation is left");
+    }
+
+    #! Checks the reservation of HTTP/1.1 requests that succeed, fail or are cancelled
+    testH1Counts() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        HoldHandler handler();
+        # a request left waiting is answered when the test ends
+        on_exit handler.release.push(True);
+        server.setDefaultHandler("hold", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string url = sprintf("http://127.0.0.1:%d", port);
+
+        HookLogger logger();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "request_timeout": 3600s,
+            "idle_timeout": 3600s,
+        });
+        mgr.setLogger(logger);
+        on_exit mgr.closeAll();
+
+        # the connection is ready before the test
+        assertEq(200, mgr.acquireStream(url).request("GET", "/").status_code);
+
+        code check = sub (string label, code<nothing(HttpClientStreamHandle, HttpClientConnection)> test) {
+            HttpClientStreamHandle s = mgr.acquireStream(url);
+            HttpClientConnection conn = s.getConnection();
+            assertEq("h1", conn.getProtocol(), label + ": an HTTP/1.1 connection");
+            assertEq(1, conn.getPendingStreamCount(), label + ": the stream's reservation");
+            test(s, conn);
+            assertEq(0, conn.getPendingStreamCount(), label + ": no reservation is left");
+        };
+
+        check("request()", sub (HttpClientStreamHandle s, HttpClientConnection conn) {
+            assertEq(200, s.request("GET", "/").status_code);
+        });
+        check("submitAsync()", sub (HttpClientStreamHandle s, HttpClientConnection conn) {
+            assertEq(200, s.submitAsync("GET", "/").future.get(60s).status_code);
+        });
+        check("cancel() before the submission", sub (HttpClientStreamHandle s, HttpClientConnection conn) {
+            s.cancel();
+            assertThrows("HTTPCLIENT-STATE-ERROR", \s.request(), ("GET", "/"));
+        });
+        check("cancel() during the submission", sub (HttpClientStreamHandle s, HttpClientConnection conn) {
+            # the request is answered only at the end of the test: it ends with the cancel
+            logger.arm("submitting request:", sub () { s.cancel(); });
+            assertThrows("HTTPCLIENT-CANCELLED", \s.request(), ("GET", "/held"));
+        });
+        check("a failed submission, then a request on the stream", sub (HttpClientStreamHandle s,
+                HttpClientConnection conn) {
+            logger.arm("submitting request:", sub () { throw "TRANSIENT-ERROR", "the submit fails"; });
+            assertThrows("TRANSIENT-ERROR", \s.request(), ("GET", "/"));
+            assertEq(0, conn.getPendingStreamCount(), "the failed submit released the stream's reservation");
+            assertEq(200, s.request("GET", "/").status_code);
+        });
+    }
+}

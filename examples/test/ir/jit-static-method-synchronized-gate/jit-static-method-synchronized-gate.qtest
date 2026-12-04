@@ -1,0 +1,82 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
+# test-platform: macos - JIT code generation of static method calls, thread lock gates and deadlock detection
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class SynchronizedStaticGateTest
+
+#! Tests that a synchronized static method holds the gate of its class when native code calls it (qore#5697)
+/** JIT code calls the fast entry of a static method of its batch directly (qore#5697), but not that of a synchronized
+    static method, whose call the runtime makes holding the gate of its class.  SynchronizedStaticGate.q calls a
+    synchronized static method whose body only computes from a native function while another thread holds the class
+    gate (in another synchronized static method) and waits for a mutex that the caller holds: the call is a deadlock,
+    which one of the two threads detects.  A call that skipped the gate would complete.  The output must be the one in
+    SynchronizedStaticGate.expected in every execution mode and in programs compiled with qcc -O0 and -O3.
+*/
+class SynchronizedStaticGateTest inherits QUnit::Test {
+    public {
+        const Fixture = "SynchronizedStaticGate";
+        #! makes the functions native at their first calls, so that native code makes the calls
+        const Env = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+    }
+
+    constructor() : QUnit::Test("parameter slot seeding", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                assertEq(expected(), ExecModeHarness::run(command(execution_mode)));
+            });
+        }
+        addTestCase("qcc -O0", sub () { checkQcc(0); });
+        addTestCase("qcc -O3", sub () { checkQcc(3); });
+
+        set_return_value(main());
+    }
+
+    private string path() {
+        return get_script_dir() + "/" + Fixture + ".q";
+    }
+
+    private string expected() {
+        return ReadOnlyFile::readTextFile(get_script_dir() + "/" + Fixture + ".expected");
+    }
+
+    private string command(string mode) {
+        return sprintf("%s %s --enable-debug --exec-mode=%s %s", Env, shellQuote(qore_bin), mode, shellQuote(path()));
+    }
+
+    #! compiles the fixture with qcc and compares the output of the program
+    private checkQcc(int opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string program = dir + "/" + Fixture.lwr();
+        string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt, shellQuote(program),
+            shellQuote(path())));
+        assertTrue(is_file(program), "the fixture compiled: " + output);
+        # the program runs in its default environment; a warning of the module loader on stderr is not its output
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program), NOTHING,
+            "QORE_JIT_TIMING=1 " + Env);
+        assertEq(0, r.rc, "exit status: " + r.out);
+        assertEq(expected(), r.stdout);
+        assertEq("", r.stderr, "stderr");
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

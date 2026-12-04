@@ -33,6 +33,9 @@
 #include "qore/intern/QC_ColumnarResult.h"
 #include "qore/intern/QC_Datasource.h"
 #include "qore/intern/qore_ds_private.h"
+#include "qore/intern/qore_dbi_private.h"
+#include "qore/intern/QC_DatasourcePool.h"
+#include "qore/intern/DatasourcePool.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QC_Serializable.h"
@@ -43,6 +46,44 @@ DLLLOCAL extern QoreClass* QC_ABSTRACTSQLSTATEMENT;
 DLLLOCAL extern QoreClass* QC_SQLSTATEMENT;
 
 static const char* DSC_ERR = "DATASOURCE-CONSTRUCTOR-ERROR";
+
+// returns true if the calling code may choose the connection target of a datasource (qore#8320)
+static bool ds_raw_setter_allowed() {
+    return qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Policy)
+        && !qore_caller_restricts_domain(QDOM_DATABASE);
+}
+
+// raises DATASOURCE-ACCESS-DENIED if the calling code may not choose the connection target of a datasource, which
+// the value named by "what" (never null) chooses (qore#8320)
+static int ds_check_raw_field(const char* what, ExceptionSink* xsink) {
+    assert(what);
+    if (ds_raw_setter_allowed()) {
+        return 0;
+    }
+    xsink->raiseException("DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of a "
+        "datasource, so it may not set its %s; it may use only the datasources and pools that trusted code lends it",
+        what);
+    return -1;
+}
+
+// raises DATASOURCE-ACCESS-DENIED if the calling code may not choose the connection target of ds and the option
+// (never null) chooses it, as the check when the datasource connects classifies it
+// (qore_dbi_private::isDestinationOption() with the option table of the datasource's own driver), so that the same
+// options are refused at once and at the open (qore#8320)
+static int ds_check_raw_option(const ManagedDatasource& ds, const char* option, ExceptionSink* xsink) {
+    assert(option);
+    if (ds_raw_setter_allowed()) {
+        return 0;
+    }
+    const DBIDriver* drv = ds.getDriver();
+    if (drv && !qore_dbi_private::get(*drv)->isDestinationOption(option)) {
+        return 0;
+    }
+    xsink->raiseException("DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of a "
+        "datasource, so it may not set option '%s', which chooses the target; it may use only the datasources and "
+        "pools that trusted code lends it", option);
+    return -1;
+}
 
 static int ds_set_options(ManagedDatasource* ds, const QoreHashNode* opts, ExceptionSink* xsink) {
     ConstHashIterator hi(opts);
@@ -57,23 +98,25 @@ static int ds_set_options(ManagedDatasource* ds, const QoreHashNode* opts, Excep
     return 0;
 }
 
-static void ds_constructor_hash(const QoreHashNode* opts, QoreObject* self, Queue* queue, const QoreValue& arg,
-        ExceptionSink* xsink) {
+// returns a new datasource from a hash, or nullptr with an exception; for the choice of the code of source if given
+// (qore#8320)
+static ManagedDatasource* ds_create_from_hash(const QoreHashNode* opts, Queue* queue, const QoreValue& arg,
+        ExceptionSink* xsink, const std::shared_ptr<const qore_ds_option_setter>* source = nullptr) {
     ReferenceHolder<Queue> q(queue, xsink);
 
     std::string str;
     // the driver name, user name, password and database name are not shown in an exception (qore#6961)
     bool has_type = check_hash_key(opts, "type", DSC_ERR, str, xsink, true);
-    if (*xsink) return;
+    if (*xsink) return nullptr;
 
     if (!has_type) {
         xsink->raiseException(DSC_ERR, "expecting a string value with the 'type' key giving the driver name");
-        return;
+        return nullptr;
     }
 
     if (!q_dbi_valid_driver_name(str.c_str())) {
         q_dbi_raise_invalid_driver_name(xsink, "DATASOURCE-UNSUPPORTED-DATABASE");
-        return;
+        return nullptr;
     }
 
     DBIDriver* db_driver = DBI.find(str.c_str(), xsink);
@@ -81,29 +124,30 @@ static void ds_constructor_hash(const QoreHashNode* opts, QoreObject* self, Queu
         if (!*xsink)
             xsink->raiseException("DATASOURCE-UNSUPPORTED-DATABASE", "DBI driver '%s' cannot be loaded",
                 str.c_str());
-        return;
+        return nullptr;
     }
 
-    ReferenceHolder<ManagedDatasource> ds(new ManagedDatasource(db_driver), xsink);
+    ReferenceHolder<ManagedDatasource> ds(source ? new ManagedDatasource(db_driver, *source)
+        : new ManagedDatasource(db_driver), xsink);
 
     bool found = check_hash_key(opts, "user", DSC_ERR, str, xsink, true);
-    if (*xsink) return;
+    if (*xsink) return nullptr;
     if (found) ds->setPendingUsername(str.c_str());
 
     found = check_hash_key(opts, "pass", DSC_ERR, str, xsink, true);
-    if (*xsink) return;
+    if (*xsink) return nullptr;
     if (found) ds->setPendingPassword(str.c_str());
 
     found = check_hash_key(opts, "db", DSC_ERR, str, xsink, true);
-    if (*xsink) return;
+    if (*xsink) return nullptr;
     if (found) ds->setPendingDBName(str.c_str());
 
     found = check_hash_key(opts, "charset", DSC_ERR, str, xsink);
-    if (*xsink) return;
+    if (*xsink) return nullptr;
     if (found) ds->setPendingDBEncoding(str.c_str());
 
     found = check_hash_key(opts, "host", DSC_ERR, str, xsink);
-    if (*xsink) return;
+    if (*xsink) return nullptr;
     if (found) ds->setPendingHostName(str.c_str());
 
     int port = (int)opts->getKeyValue("port").getAsBigInt();
@@ -111,7 +155,7 @@ static void ds_constructor_hash(const QoreHashNode* opts, QoreObject* self, Queu
         if (port < 0) {
             xsink->raiseException(DSC_ERR, "port value must be zero (meaning use the default port) or positive "
                 "(value given: %d)", port);
-            return;
+            return nullptr;
         }
         ds->setPendingPort(port);
     }
@@ -121,35 +165,50 @@ static void ds_constructor_hash(const QoreHashNode* opts, QoreObject* self, Queu
         if (!p.isNothing()) {
             if (p.getType() != NT_HASH) {
                 xsink->raiseException(DSC_ERR, "'options' key is not type 'hash' but is type '%s'", p.getTypeName());
-                return;
+                return nullptr;
             }
             const QoreHashNode* opt_hash = p.get<const QoreHashNode>();
             if (ds_set_options(*ds, opt_hash, xsink))
-                return;
+                return nullptr;
         }
     }
 
     if (queue)
         ds->setEventQueue(q.release(), arg.refSelf(), xsink);
 
-    self->setPrivate(CID_DATASOURCE, ds.release());
+    // a value or option set later is the setting code's own
+    if (source) {
+        qore_ds_private::clearChooserSource(**ds);
+    }
+
+    return ds.release();
 }
 
-static void create_datasource_from_conf(const QoreString& conf_arg, QoreObject& self, Queue* queue, QoreValue arg,
+static void ds_constructor_hash(const QoreHashNode* opts, QoreObject* self, Queue* queue, const QoreValue& arg,
         ExceptionSink* xsink) {
+    ManagedDatasource* ds = ds_create_from_hash(opts, queue, arg, xsink);
+    if (ds) {
+        self->setPrivate(CID_DATASOURCE, ds);
+    }
+}
+
+// returns a new datasource from a datasource string, or nullptr with an exception; for the choice of the code of
+// source if given (qore#8320)
+static ManagedDatasource* ds_create_from_conf(const QoreString& conf_arg, Queue* queue, QoreValue arg,
+        ExceptionSink* xsink, const std::shared_ptr<const qore_ds_option_setter>* source = nullptr) {
     ReferenceHolder<Queue> holder(queue, xsink);
 
     // the string is parsed in the default encoding, in which the datasource keeps its connection values
     TempEncodingHelper conf_str;
     if (q_ds_value_to_default(conf_str, &conf_arg, "datasource string", xsink)) {
-        return;
+        return nullptr;
     }
     const QoreString& conf = **conf_str;
 
     // the string would be parsed cut at a NUL character; it is not shown, as it can contain a password
     if (q_check_secret_no_nul(conf.c_str(), conf.size(), "datasource string", "datasource strings",
             "DATASOURCE-PARSE-ERROR", xsink)) {
-        return;
+        return nullptr;
     }
 
     qore_offset_t colon = conf.find(':');
@@ -157,16 +216,24 @@ static void create_datasource_from_conf(const QoreString& conf_arg, QoreObject& 
     if (colon < 0 || (atsign < colon)) {
         // do not report the string here to avoid leaking password info in case present
         xsink->raiseException("DATASOURCE-PARSE-ERROR", "driver is missing from the datasource string");
-        return;
+        return nullptr;
     }
 
     ReferenceHolder<QoreHashNode> h(parseDatasource(conf.c_str(), xsink), xsink);
     if (!h) {
         assert(*xsink);
-        return;
+        return nullptr;
     }
 
-    ds_constructor_hash(*h, &self, holder.release(), arg, xsink);
+    return ds_create_from_hash(*h, holder.release(), arg, xsink, source);
+}
+
+static void create_datasource_from_conf(const QoreString& conf_arg, QoreObject& self, Queue* queue, QoreValue arg,
+        ExceptionSink* xsink) {
+    ManagedDatasource* ds = ds_create_from_conf(conf_arg, queue, arg, xsink);
+    if (ds) {
+        self.setPrivate(CID_DATASOURCE, ds);
+    }
 }
 
 static QoreHashNode* Datasource_serializer(const QoreObject& self, const ManagedDatasource& ds,
@@ -343,6 +410,15 @@ const DBI_CAP_LOCAL_ONLY = DBI_CAP_LOCAL_ONLY;
     @since %Qore 3.0
 */
 const DBI_CAP_SENSITIVE_DBNAME = DBI_CAP_SENSITIVE_DBNAME;
+
+//! DBI capability constant: the driver declares the options that choose the connection target
+/** The setters of the options that such a driver declares as choosing the connection target count as code that chose
+    the connection in the open-time sandbox checks of a datasource; for a driver without this capability, the setter
+    of every option counts (see @ref sandbox_datasource_connect_choosers)
+
+    @since %Qore 3.0
+*/
+const DBI_CAP_DESTINATION_OPTIONS = DBI_CAP_DESTINATION_OPTIONS;
 ///@}
 
 /** @defgroup sql_mutation_effects SQL Mutation Declared Effect Constants
@@ -722,11 +798,15 @@ int rows = db.exec("insert into table (varchar_col, timestamp_col, blob_col, num
       @ref Qore::SQL::DatasourcePool "DatasourcePool" methods return @ref False in the child for a transaction of the
       parent
     - an inherited statement is prepared again with the child's new connection when it is used
+    - the child does not reuse the hashdecls that the parent created for the shapes of the
+      @ref Qore::SQL::Datasource::selectTyped() "typed results" of a connection: the child creates its own for its
+      results; values that the child inherited keep their types
     .
     The memory that the driver uses for an inherited connection and its statements is not freed in the child, since
     the driver could only free it by using the connection; it stays allocated until the child process ends.  This is
-    a fixed amount for each inherited connection and statement: the connections that the child opens itself are freed
-    normally.\n\n
+    a fixed amount for each inherited connection and statement.  The typed result hashdecls that a datasource
+    inherited (also a closed one) are kept allocated as well.  The connections that the child opens itself, and the
+    hashdecls that it creates, are freed normally.\n\n
     The parent's objects are not affected: the parent keeps using its sessions and transactions normally.
 
     @par Thread Resource Handling
@@ -1000,13 +1080,86 @@ Datasource::destructor() {
 Datasource new_ds = ds.copy();
     @endcode
 
-    @note The code that copies the datasource and the creators of the original are the creators of the copy, and the
-    copy keeps the setters of the values and options that it copies: a copy is never judged less restricted than the
-    original or the code that copied it by a driver that judges a connection by the code that chose it (since %Qore
-    3.0; see @ref sandbox_datasource_connect_choosers)
+    @note
+    - The code that copies the datasource and the creators of the original are the creators of the copy, and the
+      copy keeps the setters of the values and options that it copies: a copy is never judged less restricted than the
+      original or the code that copied it by a driver that judges a connection by the code that chose it (since %Qore
+      3.0; see @ref sandbox_datasource_connect_choosers)
+    - the copy keeps the event queue of the original and its argument (see setEventQueue()), so the events of a copy
+      that other code makes reach the queue of the original's owner; a host that lends a datasource with an event
+      queue to other code accepts that, or lends one without an event queue (newDatasource() does not keep it; see
+      @ref sandbox_raw_datasource_host_duties)
 */
 Datasource::copy() {
     self->setPrivate(CID_DATASOURCE, ds->copy());
+}
+
+//! Returns a new datasource with the configuration of this datasource and the code that chose it
+/** The new datasource is a copy (see copy()) without the event queue of this datasource (see setEventQueue()): the
+    new datasource is the calling code's own, whose events do not reach the code that set the queue on this datasource.
+    The calling code is recorded as the code that copied it, which does not choose its target (see
+    @ref sandbox_raw_datasources), and the creators and the setters of the connection values and options are kept.  Library code that needs a connection of its own to the target of a datasource or
+    pool that it was given uses this method or newPool() instead of creating one from getConfigHash(), which would
+    make the calling code the code that chose the target.
+
+    @return a new @ref Qore::SQL::Datasource "Datasource", not connected, with the configuration of this datasource
+
+    @par Example:
+    @code{.py}
+Datasource exec_ds = cast<Datasource>(ds.newDatasource());
+    @endcode
+
+    @since %Qore 3.0
+*/
+AbstractDatasource Datasource::newDatasource() {
+    ManagedDatasource* nds = ds->copy();
+    // the new datasource is the caller's own: the events of its connection do not reach this datasource's queue
+    nds->setEventQueue(nullptr, QoreValue(), xsink);
+    QoreObject* rv = new QoreObject(QC_DATASOURCE, getProgram());
+    rv->setPrivate(CID_DATASOURCE, nds);
+    return rv;
+}
+
+//! Returns a new pool with the configuration of this datasource and the code that chose it
+/** As newDatasource(), but the result is a @ref Qore::SQL::DatasourcePool "DatasourcePool": the calling code is
+    recorded as the code that copied it, and the creators of this datasource and the setters of its connection values
+    and options are kept for every connection of the pool.  The event queue is not kept.
+
+    @param min the minimum number of connections of the pool, which are opened when it is created
+    @param max the maximum number of connections of the pool
+
+    @return a new @ref Qore::SQL::DatasourcePool "DatasourcePool" with the configuration of this datasource
+
+    @throw DATASOURCEPOOL-CONSTRUCTOR-ERROR \a min is not positive or \a max is less than \a min
+
+    @note the limits are the calling code's: code that holds a datasource can open more connections to its target in
+    any case (with copy(), newDatasource() or newPool(), any number of times), so a host that lends one to other code
+    lends that ability too; the limits of the database (connections per user, for example) bound it
+
+    @par Example:
+    @code{.py}
+DatasourcePool pool = cast<DatasourcePool>(ds.newPool(1, 5));
+    @endcode
+
+    @since %Qore 3.0
+*/
+AbstractDatasource Datasource::newPool(softint min = 3, softint max = 10) [flags=NAMED_ARGS] {
+    // the limit of the DatasourcePool constructor and of DatasourcePool::newPool() (DP_LIMIT)
+    if (min <= 0 || max < min || max > 0x7fffffff) {
+        xsink->raiseException("DATASOURCEPOOL-CONSTRUCTOR-ERROR", "invalid pool limits: min must be > 0 and max >= "
+            "min (min: %lld, max: %lld)", min, max);
+        return QoreValue();
+    }
+    qore_ds_private* dspriv = qore_ds_private::get(*ds);
+    SimpleRefHolder<DatasourcePool> pool(new DatasourcePool(xsink, const_cast<DBIDriver*>(ds->getDriver()),
+        dspriv->getCopySnapshot(qore_ds_option_setter::getCopier()), (unsigned)min, (unsigned)max));
+    if (*xsink) {
+        pool->destructor(xsink);
+        return QoreValue();
+    }
+    QoreObject* rv = new QoreObject(QC_DATASOURCEPOOL, getProgram());
+    rv->setPrivate(CID_DATASOURCEPOOL, pool.release());
+    return rv;
 }
 
 
@@ -1753,6 +1906,10 @@ db.setUserName(user);
     %Qore 3.0; see @ref sandbox_datasource_connect_choosers)
 */
 nothing Datasource::setUserName(string username) [flags=NAMED_ARGS] {
+    // the calling code chooses the target with the value (qore#8320)
+    if (ds_check_raw_field("user name", xsink)) {
+        return QoreValue();
+    }
     // the value is kept in the default encoding
     TempEncodingHelper username_str;
     if (q_ds_value_to_default(username_str, username, "user name", xsink)) {
@@ -1788,6 +1945,10 @@ db.setPassword(pass);
     %Qore 3.0; see @ref sandbox_datasource_connect_choosers)
 */
 nothing Datasource::setPassword(string password) [flags=NAMED_ARGS] {
+    // the calling code chooses the target with the value (qore#8320)
+    if (ds_check_raw_field("password", xsink)) {
+        return QoreValue();
+    }
     // the value is kept in the default encoding
     TempEncodingHelper password_str;
     if (q_ds_value_to_default(password_str, password, "password", xsink)) {
@@ -1822,6 +1983,10 @@ db.setDBName(db);
     %Qore 3.0; see @ref sandbox_datasource_connect_choosers)
 */
 nothing Datasource::setDBName(string database) [flags=NAMED_ARGS] {
+    // the calling code chooses the target with the value (qore#8320)
+    if (ds_check_raw_field("database name", xsink)) {
+        return QoreValue();
+    }
     // the value is kept in the default encoding
     TempEncodingHelper database_str;
     if (q_ds_value_to_default(database_str, database, "database name", xsink)) {
@@ -1919,6 +2084,10 @@ db.setHostName(host);
     %Qore 3.0; see @ref sandbox_datasource_connect_choosers)
 */
 nothing Datasource::setHostName(string host) [flags=NAMED_ARGS] {
+    // the calling code chooses the target with the value (qore#8320)
+    if (ds_check_raw_field("host name", xsink)) {
+        return QoreValue();
+    }
     // the value is kept in the default encoding
     TempEncodingHelper host_str;
     if (q_ds_value_to_default(host_str, host, "hostname", xsink)) {
@@ -1948,6 +2117,10 @@ db.setPort(port);
     %Qore 3.0; see @ref sandbox_datasource_connect_choosers)
 */
 nothing Datasource::setPort(softint port = 0) [flags=NAMED_ARGS] {
+    // the calling code chooses the target with the value (qore#8320)
+    if (ds_check_raw_field("port", xsink)) {
+        return QoreValue();
+    }
     ds->setPendingPort((int)port);
 }
 
@@ -2340,6 +2513,10 @@ Datasource::setOption(string option, auto value) [flags=NAMED_ARGS] {
     if (q_check_no_nul(option_v->c_str(), option_v->size(), "option name", "option names", "DBI-OPTION-ERROR", xsink)) {
         return QoreValue();
     }
+    // an option that chooses the target is refused at once to code that may not choose it (qore#8320)
+    if (ds_check_raw_option(*ds, option_v->c_str(), xsink)) {
+        return QoreValue();
+    }
     ds->setOption(option_v->c_str(), value, xsink);
 }
 
@@ -2630,6 +2807,11 @@ bool Datasource::reportMutationStreamEnd(int consumed_bytes, bool ok = True) [fl
 
     A snapshot records only the code that creates it, and keeps the configuration that it was created with: code
     restricted from a functional domain creates only snapshots restricted from it, and a snapshot cannot be serialized.
+    A snapshot that a @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" creates
+    (@ref Qore::SQL::DatasourceCreatorProof::newSnapshot() "DatasourceCreatorProof::newSnapshot()") records the code
+    that created the proof instead, also its raw datasource policy, so that trusted code can give code that only uses
+    a datasource one target of its choice (see @ref sandbox_raw_datasources); the snapshot does not show its
+    configuration.
 
     @since %Qore 3.0
 */
@@ -2646,7 +2828,7 @@ DatasourceCreatorSnapshot snapshot({"type": "pgsql", "user": "user", "pass": "pa
 */
 DatasourceCreatorSnapshot::constructor(hash<auto> config) {
     self->setPrivate(CID_DATASOURCECREATORSNAPSHOT,
-        new DatasourceCreatorSnapshot(QoreValue(config->refSelf()), qore_get_caller_restricted_domains()));
+        new DatasourceCreatorSnapshot(QoreValue(config->refSelf())));
 }
 
 //! Creates a snapshot of the calling code with the configuration of the datasources that it creates
@@ -2655,7 +2837,7 @@ DatasourceCreatorSnapshot::constructor(hash<auto> config) {
 */
 DatasourceCreatorSnapshot::constructor(string config) {
     self->setPrivate(CID_DATASOURCECREATORSNAPSHOT,
-        new DatasourceCreatorSnapshot(QoreValue(config->refSelf()), qore_get_caller_restricted_domains()));
+        new DatasourceCreatorSnapshot(QoreValue(config->refSelf())));
 }
 
 //! Copies the snapshot
@@ -2678,9 +2860,156 @@ DatasourceCreatorSnapshot::copy() {
     @ref Qore::SQL::Datasource "Datasource" constructor
 */
 Datasource DatasourceCreatorSnapshot::newDatasource() {
-    ReferenceHolder<QoreListNode> cargs(new QoreListNode(autoTypeInfo), xsink);
-    cargs->push(s->getConfig().refSelf(), xsink);
-    // the records that the creation makes have the domains of the snapshot
-    QoreDatasourceCallerDomainsHelper domains(s->getDomains());
-    return QC_DATASOURCE->execConstructor(*cargs, xsink);
+    // the records that the creation makes have the domains and the raw datasource policy of the code that created
+    // the snapshot, given to this creation only (qore#8320)
+    QoreValue config = s->getConfig();
+    ManagedDatasource* ds;
+    if (config.getType() == NT_STRING) {
+        // a short string is stored inline in the value, with no string node
+        QoreStringValueHelper str(config);
+        ds = ds_create_from_conf(**str, nullptr, QoreValue(), xsink, &s->getCreator());
+    } else {
+        assert(config.getType() == NT_HASH);
+        ds = ds_create_from_hash(config.get<const QoreHashNode>(), nullptr, QoreValue(), xsink, &s->getCreator());
+    }
+    if (!ds) {
+        return QoreValue();
+    }
+    QoreObject* rv = new QoreObject(QC_DATASOURCE, getProgram());
+    rv->setPrivate(CID_DATASOURCE, ds);
+    return rv;
+}
+
+//! A capability of the code that created it to create datasources and pools for any target (qore#8320)
+/** A datasource or pool that the proof creates is chosen by the code that created the proof: its creator and the
+    setters of its connection values and options have that code's raw datasource policy and functional domains (see
+    @ref sandbox_raw_datasources), while the network and filesystem policy of its destinations stays that of the
+    running code.  So trusted code that creates a datasource from a configuration that it resolved itself (a credential
+    resolver that it registered, for example) while it serves sandboxed code uses a proof that it created beforehand.
+
+    The proof is a capability: whoever holds it can create a datasource or pool for <b>any</b> target under its
+    creator's raw datasource policy.  Trusted code must never lend it to other code, nor pass it a target that the
+    other code chose; a proof that sandboxed code creates captures that code, and its datasources are refused as any
+    other that such code chooses.  Unlike a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot", it
+    is not bound to a configuration.  It cannot be serialized.
+
+    @since %Qore 3.0
+*/
+qclass DatasourceCreatorProof [dom=DATABASE; arg=DatasourceCreatorProof* p; ns=Qore::SQL; flags=final];
+
+//! Creates a proof of the calling code
+/** @par Example:
+    @code{.py}
+# created at startup, by trusted code; kept private
+DatasourceCreatorProof proof();
+    @endcode
+*/
+DatasourceCreatorProof::constructor() {
+    self->setPrivate(CID_DATASOURCECREATORPROOF, new DatasourceCreatorProof);
+}
+
+//! Copies the proof
+/** The copy is a proof of the same code
+*/
+DatasourceCreatorProof::copy() {
+    p->ref();
+    self->setPrivate(CID_DATASOURCECREATORPROOF, p);
+}
+
+//! Returns a new datasource whose connection is chosen by the code that created the proof
+/** @param config the configuration of the datasource, in the form of the
+    @ref Qore::SQL::Datasource::constructor(hash<auto>) "Datasource constructor" that takes a hash, or a datasource
+    string
+
+    @return a new datasource, which is not connected
+
+    @throw DATASOURCE-PARSE-ERROR, DATASOURCE-UNSUPPORTED-DATABASE and the other errors of the
+    @ref Qore::SQL::Datasource "Datasource" constructor
+*/
+Datasource DatasourceCreatorProof::newDatasource(softstring config) {
+    ManagedDatasource* ds = ds_create_from_conf(*config, nullptr, QoreValue(), xsink, &p->getCreator());
+    if (!ds) {
+        return QoreValue();
+    }
+    QoreObject* rv = new QoreObject(QC_DATASOURCE, getProgram());
+    rv->setPrivate(CID_DATASOURCE, ds);
+    return rv;
+}
+
+//! Returns a new datasource whose connection is chosen by the code that created the proof
+/** @param config the configuration of the datasource, in the form of the
+    @ref Qore::SQL::Datasource::constructor(hash<auto>) "Datasource constructor" that takes a hash
+
+    @return a new datasource, which is not connected
+
+    @throw DATASOURCE-CONSTRUCTOR-ERROR, DATASOURCE-UNSUPPORTED-DATABASE and the other errors of the
+    @ref Qore::SQL::Datasource "Datasource" constructor
+*/
+Datasource DatasourceCreatorProof::newDatasource(hash<auto> config) {
+    ManagedDatasource* ds = ds_create_from_hash(config, nullptr, QoreValue(), xsink, &p->getCreator());
+    if (!ds) {
+        return QoreValue();
+    }
+    QoreObject* rv = new QoreObject(QC_DATASOURCE, getProgram());
+    rv->setPrivate(CID_DATASOURCE, ds);
+    return rv;
+}
+
+//! Returns a new pool whose connections are chosen by the code that created the proof
+/** @param config the configuration of the pool, in the form of the
+    @ref Qore::SQL::DatasourcePool::constructor(hash<auto>) "DatasourcePool constructor" that takes a hash
+
+    @return a new @ref Qore::SQL::DatasourcePool "DatasourcePool"
+
+    @throw DATASOURCEPOOL-CONSTRUCTOR-ERROR and the other errors of the
+    @ref Qore::SQL::DatasourcePool "DatasourcePool" constructor
+*/
+AbstractDatasource DatasourceCreatorProof::newPool(hash<auto> config) {
+    DatasourcePool* dsp = dsp_create_from_hash(config, nullptr, QoreValue(), xsink, p->getCreator().get());
+    if (!dsp) {
+        return QoreValue();
+    }
+    QoreObject* rv = new QoreObject(QC_DATASOURCEPOOL, getProgram());
+    rv->setPrivate(CID_DATASOURCEPOOL, dsp);
+    return rv;
+}
+
+//! Returns a snapshot bound to one configuration, whose datasources are chosen by the code that created the proof
+/** Unlike the proof, the snapshot is not a capability for any target: it creates datasources only with the
+    configuration given here (see @ref Qore::SQL::DatasourceCreatorSnapshot::newDatasource()
+    "DatasourceCreatorSnapshot::newDatasource()", which takes none), and it does not show the configuration.  So
+    trusted code that resolves a configuration for other code (a datasource provider module that resolves a name: see
+    @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()") can give that code the snapshot: it can use the
+    resolved target under the raw datasource policy of the code that created the proof, and no other target.
+
+    @param config the configuration of the datasources, in the form of the
+    @ref Qore::SQL::Datasource::constructor(hash<auto>) "Datasource constructor" that takes a hash
+
+    @return a snapshot with the given configuration and the record of the code that created the proof
+
+    @since %Qore 3.0 (qore#8361)
+*/
+DatasourceCreatorSnapshot DatasourceCreatorProof::newSnapshot(hash<auto> config) {
+    QoreObject* rv = new QoreObject(QC_DATASOURCECREATORSNAPSHOT, getProgram());
+    rv->setPrivate(CID_DATASOURCECREATORSNAPSHOT,
+        new DatasourceCreatorSnapshot(QoreValue(config->refSelf()), p->getCreator()));
+    return rv;
+}
+
+//! Returns a snapshot bound to one configuration, whose datasources are chosen by the code that created the proof
+/** As @ref Qore::SQL::DatasourceCreatorProof::newSnapshot(hash<auto>) "newSnapshot(hash<auto>)", with a datasource
+    string
+
+    @param config the configuration of the datasources, as a datasource string, in the form of the
+    @ref Qore::SQL::Datasource::constructor(string) "Datasource constructor" that takes a string
+
+    @return a snapshot with the given configuration and the record of the code that created the proof
+
+    @since %Qore 3.0 (qore#8361)
+*/
+DatasourceCreatorSnapshot DatasourceCreatorProof::newSnapshot(string config) {
+    QoreObject* rv = new QoreObject(QC_DATASOURCECREATORSNAPSHOT, getProgram());
+    rv->setPrivate(CID_DATASOURCECREATORSNAPSHOT,
+        new DatasourceCreatorSnapshot(QoreValue(config->refSelf()), p->getCreator()));
+    return rv;
 }

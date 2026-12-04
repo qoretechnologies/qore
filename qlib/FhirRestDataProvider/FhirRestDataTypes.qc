@@ -30,7 +30,7 @@ public class FhirResourceDataType inherits HashDataType {
         const Fields = {
             "resourceType": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "FHIR resource type, for example `Patient`, `Observation`, or `Bundle`",
                 "example_value": "Patient",
@@ -67,7 +67,7 @@ public class FhirBundleDataType inherits HashDataType {
         const Fields = {
             "resourceType": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "FHIR resource type; should be `Bundle` for search responses",
                 "example_value": "Bundle",
@@ -116,7 +116,7 @@ public class FhirOperationOutcomeDataType inherits HashDataType {
         const Fields = {
             "resourceType": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "FHIR resource type; should be `OperationOutcome`",
                 "example_value": "OperationOutcome",
@@ -146,7 +146,7 @@ public class FhirCapabilityStatementDataType inherits HashDataType {
         const Fields = {
             "resourceType": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "FHIR resource type; should be `CapabilityStatement`",
                 "example_value": "CapabilityStatement",
@@ -218,7 +218,7 @@ public class FhirParametersDataType inherits HashDataType {
         const Fields = {
             "resourceType": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "FHIR resource type",
                 "desc": "FHIR resource type; should be `Parameters`",
                 "example_value": "Parameters",
@@ -248,7 +248,7 @@ public class FhirRestResponseDataType inherits HashDataType {
         const Fields = {
             "status_code": {
                 "type": SoftIntType,
-                "display_name": "Status Code",
+                "display_name": "Status code",
                 "short_desc": "HTTP status code",
                 "desc": "HTTP response status code",
                 "example_value": 200,

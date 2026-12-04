@@ -150,12 +150,7 @@ class ReturnNoValueTest inherits QUnit::Test {
 
     #! the checks compiled into a program, whose calls of code in the program compiled code makes directly
     testCompiledProgram() {
-        string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + DirSep + "qcc") ? libqore_dir + DirSep + "qcc"
-                : dirname(qore_bin) + DirSep + "qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-return-no-value-");
         string exe_path = tmp.path + DirSep + "return-no-value";
         string src_path = get_script_dir() + DirSep + "return-no-value-worker.q";

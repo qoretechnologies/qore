@@ -1033,6 +1033,8 @@ public class TabularProfilerTest inherits QUnit::Test {
     }
 
     dataType() {
+        assertEq("Row count",
+            TabularSheetProfileDataType.getFields(){"row_count"}.getDisplayName());
         hash<TabularWorkbookProfile> profile = TabularProfiler::profile(<TabularWorkbookGrid>{
             "format": "csv",
             "sheets": (<TabularSheetGrid>{

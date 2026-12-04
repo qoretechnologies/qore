@@ -253,7 +253,7 @@ public class AnthropicRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("AnthropicRestClient",
             "AnthropicRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Anthropic REST Connection",
+            "display_name": "Anthropic REST connection",
             "short_desc": "A connection to the Anthropic Claude REST API",
             "desc": "A connection to the Anthropic Claude REST API.\n\n"
                 "Requires an API key (set as `apikey`) from the "

@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
-# test-platform: macos - JIT and AOT code generation of the element releases of functional loops
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -98,7 +97,6 @@ class ElementPhiReleaseOrderTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
         string script;
     }
@@ -106,8 +104,6 @@ class ElementPhiReleaseOrderTest inherits QUnit::Test {
     constructor() : QUnit::Test("element Phi release order", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
         script = get_script_dir() + "/element-phi-release-order.q";
         addTestCase("AST interpreter", \astTest());
@@ -148,6 +144,7 @@ class ElementPhiReleaseOrderTest inherits QUnit::Test {
         (QORE_AOT_EH=1)
     */
     private aotTest(string opt, bool eh = False) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

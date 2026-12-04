@@ -93,7 +93,7 @@ public class ElevenLabsListPronunciationDictionariesRequestType inherits HashDat
     public {
         const Fields = {
             "page_size": {
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Number of dictionaries to return per page",
                 "desc": "The number of pronunciation dictionaries to return per page",
                 "type": AbstractDataProviderTypeMap."*int",

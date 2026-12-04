@@ -45,6 +45,8 @@ class CsvWriteDataTest inherits QUnit::Test {
     }
 
     testRegistration() {
+        assertEq("Date format",
+            (new CsvWriteDataProviderFactory()).getProviderInfo().constructor_options{"date_format"}.display_name);
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(CsvUtil::AppName, "write-data");
         assertEq(DPAT_CREATE, action.action_code);
         assertEq(DPAD_CREATE_OUTPUT, action.output_data_type);

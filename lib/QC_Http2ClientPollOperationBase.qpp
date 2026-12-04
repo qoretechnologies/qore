@@ -47,6 +47,7 @@
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/ql_debug.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -600,10 +601,12 @@ void Http2ClientPollOperationPriv::startSslUpgrade(ExceptionSink* xsink) {
         qore_socket_object_private(sock_obj).setSslTargetHostForAsyncPoll(target_host.c_str());
     }
     sock_obj->ref();
+    ReferenceHolder<QoreSocketObject> sock_ref(sock_obj, xsink);
     // through an HTTPS proxy, the TLS connection to the target server is carried by the TLS connection to the proxy
     SocketPollOperationBase* op = qore_http_client_ssl_upgrade(xsink, sock_obj,
         proxy_ssl ? SslUpgradeMode::Layered : SslUpgradeMode::Normal,
         *client_cert, *client_pk, credential_connection_id);
+    sock_ref.release();
     if (*xsink) {
         op->deref(xsink);
         return;
@@ -614,8 +617,10 @@ void Http2ClientPollOperationPriv::startSslUpgrade(ExceptionSink* xsink) {
 void Http2ClientPollOperationPriv::startProxySslUpgrade(ExceptionSink* xsink) {
     printd(5, "Http2ClientPollOperationPriv::startProxySslUpgrade()\n");
     sock_obj->ref();
+    ReferenceHolder<QoreSocketObject> sock_ref(sock_obj, xsink);
     SocketPollOperationBase* op = new SocketUpgradeClientSslPollOperation(xsink, sock_obj, false,
         SslUpgradeMode::Proxy);
+    sock_ref.release();
     if (*xsink) {
         op->deref(xsink);
         return;
@@ -990,6 +995,10 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     // Just end_stream, no body
                     action->execute(output->hashRefSelf(), xsink);
                 }
+#ifdef DEBUG
+                // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
                 action->complete(xsink);
             } else {
                 // Non-streaming (PromiseAction) or intermediate streaming data:
@@ -3264,7 +3273,7 @@ int Http2ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     ChannelAction's per-action mutex serialises the install with execute(),
     complete() and executeError(), and the install itself drains any items
     already buffered in the channel into the decoder before publishing the
-    frame state.  No caller-side pre-swap residual is needed.
+    frame state, so the caller does not hand that data over itself.
 
     The end of the stream is pushed to @a message_queue once, after the messages received before it: \c NOTHING
     alone for a stream that the server ended with \c END_STREAM (also when it then resets the stream with

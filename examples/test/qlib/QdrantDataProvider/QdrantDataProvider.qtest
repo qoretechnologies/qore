@@ -2510,6 +2510,8 @@ public class QdrantDataProviderTest inherits QUnit::Test {
     }
 
     testActionDataDependentOptions() {
+        assertEq("REST client",
+            QdrantDataProvider::QdrantDataProvider::ConstructorOptions{"restclient"}.display_name);
         list<string> expected_actions = (
             "query-points", "upsert-points", "create-collection",
             "list-collections", "count-points", "health-check",

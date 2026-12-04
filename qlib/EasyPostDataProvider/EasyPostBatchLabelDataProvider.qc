@@ -24,7 +24,7 @@ public class EasyPostBatchLabelRequestDataType inherits HashDataType {
                 "ref_data": "batches",
             },
             "file_format": {
-                "display_name": "File Format",
+                "display_name": "File format",
                 "short_desc": "Combined label file format",
                 "desc": "Output format for the combined label file",
                 "type": SoftStringType,

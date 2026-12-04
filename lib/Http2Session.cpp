@@ -430,12 +430,49 @@ static BinaryNode* http2_socket_exec_recv_some(qore_socket_private* sock, size_t
 }
 
 
+#ifdef DEBUG
+namespace {
+//! The live sessions, for dbg_http2_session_states() (qore#7826), by weak reference: a description takes a reference
+//! to each session outside the lock, so the lock is never held with the lock of a session
+std::mutex dbg_h2_sessions_lock;
+std::unordered_map<const Http2Session*, std::weak_ptr<Http2Session>> dbg_h2_sessions;
+
+//! Registers a session that a factory created
+void dbg_h2_register(const std::shared_ptr<Http2Session>& h2) {
+    std::lock_guard<std::mutex> lck(dbg_h2_sessions_lock);
+    dbg_h2_sessions[h2.get()] = h2;
+}
+}
+
+DLLLOCAL QoreListNode* qore_dbg_http2_session_states() {
+    std::vector<std::shared_ptr<Http2Session>> sessions;
+    {
+        std::lock_guard<std::mutex> lck(dbg_h2_sessions_lock);
+        sessions.reserve(dbg_h2_sessions.size());
+        for (const auto& i : dbg_h2_sessions) {
+            if (std::shared_ptr<Http2Session> h2 = i.second.lock()) {
+                sessions.push_back(std::move(h2));
+            }
+        }
+    }
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), nullptr);
+    for (const std::shared_ptr<Http2Session>& h2 : sessions) {
+        rv->push(new QoreStringNode(h2->describeState()), nullptr);
+    }
+    return rv.release();
+}
+#endif
+
 Http2Session::Http2Session(qore_socket_private* sock, bool is_server, const char* scheme)
     : sock(sock), is_server(is_server), scheme(scheme ? scheme : "https") {
 }
 
 Http2Session::~Http2Session() {
 #ifdef DEBUG
+    {
+        std::lock_guard<std::mutex> lck(dbg_h2_sessions_lock);
+        dbg_h2_sessions.erase(this);
+    }
     // the credit deferred for streams still open when the session ends is settled with them (issue #5820)
     for (auto& i : deferred_stream_credit) {
         qore_dbg_stream_credit_stats.settled.fetch_add(i.second, std::memory_order_relaxed);
@@ -473,6 +510,9 @@ std::shared_ptr<Http2Session> Http2Session::createClient(qore_socket_private* so
     if (h2->init(xsink)) {
         return nullptr;
     }
+#ifdef DEBUG
+    dbg_h2_register(h2);
+#endif
     return h2;
 }
 
@@ -483,6 +523,9 @@ std::shared_ptr<Http2Session> Http2Session::createServer(qore_socket_private* so
     if (h2->init(xsink)) {
         return nullptr;
     }
+#ifdef DEBUG
+    dbg_h2_register(h2);
+#endif
     return h2;
 }
 
@@ -1926,6 +1969,17 @@ int Http2Session::receiveData(int timeout_ms, ExceptionSink* xsink, int* poll_ev
     if (len > 0 && sock) {
         sock->markDataReceived();
     }
+#ifdef DEBUG
+    struct ClientStreamClosedGuard {
+        std::atomic<bool>& flag;
+        ~ClientStreamClosedGuard() {
+            if (flag.exchange(false, std::memory_order_acq_rel)) {
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::ClientStreamClosed);
+            }
+        }
+    };
+    ClientStreamClosedGuard stream_closed_guard{dbg_stream_closed_in_recv};
+#endif
     std::lock_guard<std::recursive_mutex> lg(m);
     ssize_t rv = nghttp2_session_mem_recv(session,
         reinterpret_cast<uint8_t*>(const_cast<void*>(data->getPtr())), len);
@@ -2507,6 +2561,98 @@ void Http2Session::releaseStream(int32_t stream_id) {
     if (stream) {
         stream->released = true;
     }
+}
+
+//! Returns the name of a stream state of nghttp2
+static const char* h2_nghttp2_stream_state_name(nghttp2_stream_proto_state state) {
+    switch (state) {
+        case NGHTTP2_STREAM_STATE_IDLE: return "idle";
+        case NGHTTP2_STREAM_STATE_OPEN: return "open";
+        case NGHTTP2_STREAM_STATE_RESERVED_LOCAL: return "reserved (local)";
+        case NGHTTP2_STREAM_STATE_RESERVED_REMOTE: return "reserved (remote)";
+        case NGHTTP2_STREAM_STATE_HALF_CLOSED_LOCAL: return "half-closed (local)";
+        case NGHTTP2_STREAM_STATE_HALF_CLOSED_REMOTE: return "half-closed (remote)";
+        case NGHTTP2_STREAM_STATE_CLOSED: return "closed";
+    }
+    return "unknown";
+}
+
+//! Returns "yes", "no" or "no stream" for the result of nghttp2_session_get_stream_local_close() and remote_close()
+static const char* h2_close_name(int rc) {
+    return rc > 0 ? "yes" : (rc == 0 ? "no" : "no stream");
+}
+
+// documented in Http2Session.h
+std::string Http2Session::describeStream(int32_t stream_id) const {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    QoreString str;
+    str.sprintf("HTTP/2 stream %d (%s)", (int)stream_id, is_server ? "server" : "client");
+    if (!session) {
+        str.concat(": no session");
+        return str.c_str();
+    }
+    nghttp2_session* s = session;
+    nghttp2_stream* ns = nghttp2_session_find_stream(s, stream_id);
+    str.sprintf(": state %s, END_STREAM sent: %s, END_STREAM received: %s",
+        ns ? h2_nghttp2_stream_state_name(nghttp2_stream_get_state(ns)) : "closed or unknown",
+        h2_close_name(nghttp2_session_get_stream_local_close(s, stream_id)),
+        h2_close_name(nghttp2_session_get_stream_remote_close(s, stream_id)));
+    // the request (client) or response (server) body handed to nghttp2
+    auto bi = pending_body_data.find(stream_id);
+    if (bi != pending_body_data.end()) {
+        str.sprintf("; body handed to nghttp2: %zu of %zu bytes", bi->second.offset, bi->second.data.size());
+    } else if (pending_data_providers.count(stream_id)) {
+        str.concat("; body: a data provider is registered");
+    } else {
+        str.concat("; body: none pending");
+    }
+    auto si = streams.find(stream_id);
+    if (si != streams.end()) {
+        const Http2StreamInfo& info = *si->second;
+        str.sprintf("; %s headers received: %s, status %d, body received: %zu bytes%s, body complete: %s, "
+            "end_stream received: %s, reset: %s (error code %u), RST_STREAM submitted: %s, response submitted: %s, "
+            "dispatched: %s, completed: %s", is_server ? "request" : "response",
+            info.headers_complete ? "yes" : "no", info.status_code, info.body.size(),
+            info.body_too_large ? " (over the limit)" : "", info.body_complete ? "yes" : "no",
+            info.end_stream_received ? "yes" : "no", info.reset ? "yes" : "no", info.error_code,
+            info.rst_submitted ? "yes" : "no", info.response_submitted ? "yes" : "no", info.dispatched ? "yes" : "no",
+            info.marked_complete ? "yes" : "no");
+    } else {
+        str.concat("; no stream record");
+    }
+    str.sprintf("; stream window: local %d, remote %d; connection window: local %d, remote %d; session wants to "
+        "read: %s, write: %s; GOAWAY exchanged: %s",
+        nghttp2_session_get_stream_effective_local_window_size(s, stream_id),
+        nghttp2_session_get_stream_remote_window_size(s, stream_id),
+        nghttp2_session_get_effective_local_window_size(s), nghttp2_session_get_remote_window_size(s),
+        nghttp2_session_want_read(s) ? "yes" : "no", nghttp2_session_want_write(s) ? "yes" : "no",
+        goaway_exchanged.load(std::memory_order_relaxed) ? "yes" : "no");
+    return str.c_str();
+}
+
+// documented in Http2Session.h
+std::string Http2Session::describeState() const {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    std::vector<int32_t> ids;
+    ids.reserve(streams.size());
+    for (const auto& i : streams) {
+        ids.push_back(i.first);
+    }
+    std::sort(ids.begin(), ids.end());
+    std::string rv;
+    {
+        QoreString str;
+        str.sprintf("HTTP/2 session (%s): %zu stream record(s), last stream %d, GOAWAY exchanged: %s, draining: %s",
+            is_server ? "server" : "client", streams.size(), (int)last_stream_id,
+            goaway_exchanged.load(std::memory_order_relaxed) ? "yes" : "no",
+            draining.load(std::memory_order_relaxed) ? "yes" : "no");
+        rv = str.c_str();
+    }
+    for (int32_t id : ids) {
+        rv += "\n  ";
+        rv += describeStream(id);
+    }
+    return rv;
 }
 
 std::unique_ptr<Http2StreamInfo> Http2Session::takeHeadersReadyConnectStreamCopy() {
@@ -3325,6 +3471,9 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
     h2->app_reset_unsent_streams.erase(stream_id);
 #ifdef DEBUG
     h2->dbg_rst_unsent_streams.erase(stream_id);
+    if (!h2->is_server) {
+        h2->dbg_stream_closed_in_recv.store(true, std::memory_order_release);
+    }
 #endif
     // Wake controller-backed waitForStreamDrain() poll operations for this stream.
     h2->notifyStreamDrain();
@@ -4856,7 +5005,10 @@ void Http2Session::endSendRateWaitUnlocked(int32_t stream_id) {
 }
 
 void Http2Session::updateActiveInputStreams() {
-    has_active_input_streams_.store(!stream_input_streams_.empty() || !bound_bodies.empty(), std::memory_order_release);
+    // a pending error that ends the connection keeps the connection's processing of its bodies active, which raises it
+    // (qore#7280)
+    has_active_input_streams_.store(!stream_input_streams_.empty() || !bound_bodies.empty()
+        || !deferred_bound_error.empty(), std::memory_order_release);
 }
 
 void Http2Session::addBoundBody(int32_t stream_id) {
@@ -4942,6 +5094,10 @@ int Http2Session::getInputStreamPollTimeoutMs() const {
         return -1;
     }
     std::lock_guard<std::recursive_mutex> lg(m);
+    // an error that ends the connection is raised by the connection's operation at once (qore#7280)
+    if (!deferred_bound_error.empty()) {
+        return 0;
+    }
     if (!pump_bound_set) {
         return -1;
     }
@@ -4980,7 +5136,14 @@ void Http2Session::endBoundBody(int32_t stream_id, const char* reason, Exception
         if (iit != stream_input_streams_.end()) {
             iit->second.eof = true;
         }
-        if (submitRstStream(stream_id, NGHTTP2_CANCEL, nullptr)) {
+        bool rst_failed;
+#ifdef DEBUG
+        // tests simulate a reset that nghttp2 cannot submit (out of memory)
+        rst_failed = qore_dbg_h2_take_rst_submit_failure() || submitRstStream(stream_id, NGHTTP2_CANCEL, nullptr);
+#else
+        rst_failed = submitRstStream(stream_id, NGHTTP2_CANCEL, nullptr);
+#endif
+        if (rst_failed) {
             // without the reset, the data provider would end the body without its data: the connection is ended
             bound_bodies.erase(stream_id);
             updateActiveInputStreams();
@@ -5017,8 +5180,52 @@ void Http2Session::endBoundBody(int32_t stream_id, const char* reason, Exception
     }
 }
 
+void Http2Session::endRateEndedBodiesWithoutBufferedEnd() {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    if (rate_ended_bodies.empty()) {
+        return;
+    }
+    QoreStringMaker reason("the client took less than the minimum rate of %lld bytes/s",
+        (long long)pump_send_rate.getMinRate());
+    // the bodies left for the connection's operation
+    std::vector<int32_t> left;
+    std::vector<int32_t> ended;
+    ended.swap(rate_ended_bodies);
+    for (int32_t stream_id : ended) {
+        auto i = bound_bodies.find(stream_id);
+        if (i == bound_bodies.end()) {
+            continue;
+        }
+        if (i->second.end_pos_set || i->second.reset_pending) {
+            left.push_back(stream_id);
+            continue;
+        }
+        ExceptionSink end_xsink;
+        endBoundBody(stream_id, reason.c_str(), &end_xsink);
+        if (end_xsink) {
+            // the RST_STREAM could not be submitted: the connection's operation ends the connection
+            QoreStringValueHelper desc(end_xsink.getExceptionDesc());
+            if (deferred_bound_error.empty()) {
+                deferred_bound_error = desc->c_str();
+            }
+            end_xsink.clear();
+        }
+    }
+    rate_ended_bodies.insert(rate_ended_bodies.end(), left.begin(), left.end());
+    // the connection's operation processes its bodies, and so raises a pending error, while this is set
+    updateActiveInputStreams();
+}
+
 void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lg(m);
+    // an error found outside the connection's operation ends the connection now (qore#7280)
+    if (!deferred_bound_error.empty()) {
+        if (!*xsink) {
+            xsink->raiseException("HTTP2-SEND-BOUND-ERROR", "%s", deferred_bound_error.c_str());
+        }
+        deferred_bound_error.clear();
+        updateActiveInputStreams();
+    }
     if (!pump_bound_set && send_rate_waiters.empty() && rate_ended_bodies.empty()) {
         return;
     }

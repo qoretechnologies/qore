@@ -68,7 +68,7 @@ public class Cin7CoreFulfilmentLineDataType inherits HashDataType {
             },
             "ExpiryDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Expiry Date",
+                "display_name": "Expiry date",
                 "short_desc": "Expiration date",
                 "desc": "The product's expiry date",
             },

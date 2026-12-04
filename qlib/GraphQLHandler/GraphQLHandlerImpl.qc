@@ -145,10 +145,15 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
     */
     private:internal hash<auto> getExecutionContext(hash<auto> cx) {
         # the decision kept while the restriction epoch does not change, for the same executor (qore#7303); the
-        # epoch of the hashdecl is an int, never 0, which restricted callers get
+        # epoch of the hashdecl is an int, never 0, which restricted callers get; nested conditions, as each is tested
+        # as a typed comparison without the conversion of an && result to bool (qore#7856)
         *hash<GraphQLExecutorTrustInfo> trust = executor_trust;
-        if (exists trust && trust.executor === executor && trust.epoch == SandboxManager::getRestrictionEpoch()) {
-            return cx;
+        if (exists trust) {
+            if (trust.epoch == SandboxManager::getRestrictionEpoch()) {
+                if (trust.executor === executor) {
+                    return cx;
+                }
+            }
         }
         return executorIsRestricted() ? filterRequestForCode(cx, cx.hdr ?? {}).cx : cx;
     }
@@ -408,22 +413,14 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
 
         # per the GraphQL-over-HTTP convention, GET may only execute query operations (CSRF defense)
         *string require_op = hdr.method == "GET" ? "query" : NOTHING;
-        # the context of the resolvers, decided for the operation (see getExecutionContext()): the decision kept for
-        # the executor at the current restriction epoch is checked here, outside of the try block, where compiled code
-        # compares the values without the generic operator call, so that an operation of a trusted executor makes no
-        # method call for it (qore#7856)
-        *hash<GraphQLExecutorTrustInfo> trust = executor_trust;
-        if (!exists trust || trust.executor !== executor || trust.epoch != SandboxManager::getRestrictionEpoch()) {
-            # an exception becomes an error envelope, as below
-            try {
-                cx = getExecutionContext(cx);
-            } catch (hash<ExceptionInfo> ex) {
-                return {"errors": ({"message": ex.desc},)};
-            }
-        }
+        # the context of the resolvers is decided for the operation by getExecutionContext(), which checks the decision
+        # kept for the executor first; an exception of the check becomes the error envelope as well.  The call in the
+        # try block costs less in compiled code than the same check inline before it, which gives this method a larger
+        # cleanup frame and a write to cx (qore#7856)
         # any unexpected exception becomes an error envelope rather than leaking as an HTTP 500
         try {
-            return executor.executeDocument(doc, req.variables, req.operationName, cx, require_op);
+            return executor.executeDocument(doc, req.variables, req.operationName, getExecutionContext(cx),
+                require_op);
         } catch (hash<ExceptionInfo> ex) {
             return {"errors": ({"message": ex.desc},)};
         }

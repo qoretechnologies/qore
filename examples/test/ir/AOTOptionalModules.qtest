@@ -19,7 +19,6 @@
 class AOTOptionalModulesTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string tmp_dir;
         # the directory of the optional module
@@ -50,8 +49,6 @@ public namespace Uses {
     constructor() : QUnit::Test("AOTOptionalModulesTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("a failed optional module is a build dependency", \depfileTest());
         addTestCase("a qmod is used while the optional module is unavailable", \unavailableTest());
@@ -97,6 +94,7 @@ public namespace Uses {
         string src = tmp_dir + "/Uses.qm";
         write(src, UsesSource);
         string depfile = tmp_dir + "/Uses.d";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -m --depfile=%s -o %s/Uses.qmod %s", env, opt_dir,
             qcc_bin, depfile, artifact_dir, src));
         assertTrue(is_file(artifact_dir + "/Uses.qmod"), "compiled Uses.qmod: " + out);
@@ -111,6 +109,7 @@ public namespace Uses {
 
     # returns the unavailable optional modules recorded in the module metadata of the compiled module
     private list<string> recordedOptionalModules() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s --dump-info %s/Uses.qmod", env, qcc_bin, artifact_dir));
         list<string> lines = out.split("\n");
         foreach string line in (lines) {

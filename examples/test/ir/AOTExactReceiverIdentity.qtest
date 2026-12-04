@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation of hoisted exact-class receiver checks
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -31,7 +30,6 @@ class AOTExactReceiverIdentityTest inherits QUnit::Test {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
         string probe = get_script_dir() + "/AOTExactReceiverIdentity/probe.q";
         string helper_probe = get_script_dir() + "/AOTExactReceiverIdentity/helper.q";
         hash<string, string> ast_out;
@@ -96,6 +94,7 @@ class AOTExactReceiverIdentityTest inherits QUnit::Test {
             foreach bool stripped in ((False, True)) {
                 TmpDir dir("qore-aot-exact-receiver-identity-");
                 string exe = dir.path + "/probe";
+                string qcc_bin = TestInterpreter::require_qcc_compiler();
                 list<string> args = (qcc_bin, level, "-o", exe, script);
                 if (stripped) {
                     push args, "--strip-debug-info";

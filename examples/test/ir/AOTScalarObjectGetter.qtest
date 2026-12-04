@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string root = tmp.path + "/scalar-object-getter";
 string provider_dir = root + "/provider";
@@ -139,6 +135,15 @@ string env = sprintf("LD_LIBRARY_PATH=%s", libqore_dir);
 # the qore run that the executables' output is compared with runs the same way
 string ast = run_executable(sprintf("%s %s --exec-mode=ast %s",
     env, qore_bin, combined_path));
+if (ast != "9223372036854775807:2.5:True:True:True:True:8000\n") {
+    printf("interpreter output mismatch: ast=%y\n", ast);
+    test_exit(2);
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 string provider_compile = backquote(sprintf(
     "%s %s -O3 -c --output-dir=%s %s 2>&1",
     env, qcc_bin, provider_dir, provider_path));
@@ -180,8 +185,7 @@ if (!symbols.regex("qore_rt_load_object_getter_int_aot")
     printf("missing object getter helpers:\n%s", symbols);
     test_exit(2);
 }
-if (ast != aot || ast != aot_no_prehash || ast != aot_no_descriptor
-        || ast != "9223372036854775807:2.5:True:True:True:True:8000\n") {
+if (ast != aot || ast != aot_no_prehash || ast != aot_no_descriptor) {
     printf("execution mismatch:\nAST:\n%sAOT:\n%s"
         + "AOT without prehash:\n%sAOT without descriptor:\n%s",
         ast, aot, aot_no_prehash, aot_no_descriptor);

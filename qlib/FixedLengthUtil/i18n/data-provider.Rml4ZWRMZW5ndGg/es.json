@@ -64,7 +64,7 @@
           "message": "El flujo de entrada para datos de longitud fija; mutuamente excluyente con \"path\""
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formato de fecha"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Si es `true`, se omiten las líneas vacías; si es `false` (el valor predeterminado), una línea vacía se lee como un registro y falla a menos que la especificación tenga un tipo de registro que coincida con ella"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Formato de número"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -220,7 +220,7 @@
           "message": "un flujo de salida para datos de longitud fija; mutuamente excluyente con \"path\""
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formato de fecha"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {

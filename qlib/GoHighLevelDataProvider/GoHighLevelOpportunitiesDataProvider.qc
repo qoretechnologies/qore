@@ -90,7 +90,7 @@ public class GoHighLevelOpportunitiesDataProvider inherits GoHighLevelDataProvid
                 ),
             },
             "assigned_to": <DataProviderOptionInfo>{
-                "display_name": "Assigned To",
+                "display_name": "Assigned to",
                 "short_desc": "Filter by assigned user ID",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by assigned user ID",

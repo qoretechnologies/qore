@@ -232,7 +232,7 @@ public class PdfCoFormFieldValueDataType inherits HashDataType {
         const Fields = {
             "fieldName": {
                 "type": StringType,
-                "display_name": "Field Name",
+                "display_name": "Field name",
                 "short_desc": "The form field name or ID",
                 "desc": "The name or ID of the form field to fill.\n\n"
                     "This corresponds to the `id` assigned when creating the field with the "
@@ -401,7 +401,7 @@ public class PdfCoFormFieldDefinitionDataType inherits HashDataType {
             },
             "text": {
                 "type": StringOrNothingType,
-                "display_name": "Default Value",
+                "display_name": "Default value",
                 "short_desc": "Default text value",
                 "desc": "Default text value for the field",
             },

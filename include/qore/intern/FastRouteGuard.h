@@ -43,9 +43,9 @@ class ExceptionSink;
 #ifndef NDEBUG
 namespace qore_fast_route_guard {
     // depth of the fast route scopes on this thread
-    DLLLOCAL extern thread_local int depth;
+    DLLLOCAL extern thread_local constinit int depth;
     // when set, a violation on this thread is counted here instead of aborting (for the test of the guard)
-    DLLLOCAL extern thread_local int* probe;
+    DLLLOCAL extern thread_local constinit int* probe;
     // reports a violation: counts it if a probe is set, otherwise prints the place and aborts
     DLLLOCAL void violation(const char* where);
 }

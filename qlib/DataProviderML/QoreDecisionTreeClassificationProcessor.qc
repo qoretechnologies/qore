@@ -42,7 +42,7 @@ public class QoreDecisionTreeClassificationProcessor inherits AbstractDataProvid
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Input Fields",
+                "display_name": "Input fields",
                 "short_desc": "Which numeric fields to use for building decision rules",
                 "desc": "The numeric fields the tree uses to learn decision rules. For example, "
                     "to classify loan applications, select `income`, `credit_score`, and "
@@ -54,7 +54,7 @@ public class QoreDecisionTreeClassificationProcessor inherits AbstractDataProvid
                 "input_field_names": True,
             },
             "target_field": <DataProviderOptionInfo>{
-                "display_name": "Category Field",
+                "display_name": "Category field",
                 "short_desc": "Which numeric field contains the category code",
                 "desc": "The field that contains a **numeric** category code for each record. "
                     "For example, `risk_level` with values `0`, `1`, `2` or `approved` "
@@ -66,7 +66,7 @@ public class QoreDecisionTreeClassificationProcessor inherits AbstractDataProvid
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "How many example records to learn from",
                 "desc": "How many labeled records to collect before the tree learns decision "
                     "rules and starts predicting. The tree studies these examples to find the "
@@ -77,7 +77,7 @@ public class QoreDecisionTreeClassificationProcessor inherits AbstractDataProvid
                 "example_value": 100,
             },
             "max_depth": <DataProviderOptionInfo>{
-                "display_name": "Maximum Tree Depth",
+                "display_name": "Maximum tree depth",
                 "short_desc": "How many levels of decision rules to allow",
                 "desc": "The maximum number of levels in the decision tree. Deeper trees can "
                     "capture more complex patterns but may memorize the training data instead "
@@ -88,7 +88,7 @@ public class QoreDecisionTreeClassificationProcessor inherits AbstractDataProvid
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "criterion": <DataProviderOptionInfo>{
-                "display_name": "Split Quality Measure",
+                "display_name": "Split quality measure",
                 "short_desc": "How to evaluate the quality of each split",
                 "desc": "The function used to measure the quality of a split at each node in "
                     "the tree. Both options produce similar results in most cases",
@@ -96,13 +96,13 @@ public class QoreDecisionTreeClassificationProcessor inherits AbstractDataProvid
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "gini",
-                        "display_name": "Gini Impurity (default)",
+                        "display_name": "Gini impurity (default)",
                         "desc": "Measures how often a randomly chosen record would be "
                             "misclassified. Fast and effective for most classification tasks",
                     },
                     <AllowedValueInfo>{
                         "value": "entropy",
-                        "display_name": "Information Gain (Entropy)",
+                        "display_name": "Information gain (entropy)",
                         "desc": "Measures the information gained by each split. May produce "
                             "slightly more balanced trees but is computationally slower",
                     },

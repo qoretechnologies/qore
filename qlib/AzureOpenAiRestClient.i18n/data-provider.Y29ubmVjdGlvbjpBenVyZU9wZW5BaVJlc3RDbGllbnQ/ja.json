@@ -8,7 +8,7 @@
           "message": "モデル推論、ファイル、バッチ、リトリーバル用に Azure OpenAI リソースに接続します。リソース API キーまたは Microsoft Entra ID で認証します。接続のピングにより、コンテンツの生成なしに認証を検証できます。"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Azure OpenAI Connection",
+          "source": "Azure OpenAI connection",
           "message": "Azure OpenAI 接続"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.desc": {

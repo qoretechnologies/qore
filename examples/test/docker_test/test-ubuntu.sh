@@ -73,6 +73,10 @@ if [ -z "${CMAKE_PREFIX_PATH}" ]; then
     fi
 fi
 
+# the compilers of the build job, for qcc's links and the release build (see ci-compiler.sh)
+. "$(dirname "$0")/ci-compiler.sh"
+qore_ci_use_compiler "${QORE_SRC_DIR}/build" || exit 1
+
 cd ${QORE_SRC_DIR}
 
 if ! command -v pkg-config > /dev/null 2>&1 || ! pkg-config --exists krb5 krb5-gssapi libcares; then
@@ -255,6 +259,9 @@ qore_ci_native_module_farm "${QORE_SRC_DIR}/build/qore" "${CI_NATIVE_MODULE_DIR}
 # modules only. run_tests.sh prepends the build qmod and binary-module paths.
 export QORE_MODULE_DIR=${QORE_SRC_DIR}/qlib:${CI_NATIVE_MODULE_DIR}
 export QORE_MODULE_DIR_ONLY=1
+# the tests of the numeric locale (qore#8421) fail instead of skipping when no locale with a decimal comma is
+# installed, so that a pass means that they ran: the Ubuntu qore-test-base image generates de_DE.UTF-8
+QORE_TEST_REQUIRE_NUMERIC_LOCALE=1
 cd ${QORE_SRC_DIR}
 
 # The tests of the binary modules built with Qore are in their source directories (modules/*/test), which
@@ -326,10 +333,38 @@ qore_ci_suite "Qore tests (run_tests.sh)" gosu qore:qore env \
     QORE_PERF_TESTS_ONLY="${QORE_PERF_TESTS_ONLY}" \
     QORE_TEST_EXTRA_DIRS="${QORE_TEST_EXTRA_DIRS}" \
     QORE_TEST_JOBS="${QORE_TEST_JOBS}" \
+    QORE_TEST_REQUIRE_NUMERIC_LOCALE="${QORE_TEST_REQUIRE_NUMERIC_LOCALE}" \
     LIBQORE_BINARY="${LIBQORE_BINARY}" \
     LD_LIBRARY_PATH="${TEST_LD_LIBRARY_PATH}:${LD_LIBRARY_PATH}" \
     QORE_TEST_STACK_CAPTURE_HELPER="${QORE_TEST_STACK_CAPTURE_HELPER}" \
     ./run_tests.sh
+# the tests of the CMake build helpers with the Ninja generator, in the one job that sets QORE_CI_NINJA_CMAKE_HELPERS:
+# the tests use the generator that CMake chooses, the Makefile generator in the other jobs, so the Ninja paths of the
+# helpers are tested only here (qore#8175); a missing ninja fails the suite rather than testing the Makefile
+# generator again
+if [ "${QORE_CI_NINJA_CMAKE_HELPERS:-}" = "1" ]; then
+    # runs the command if ninja is in the PATH, and fails otherwise
+    qore_ci_with_ninja() {
+        if ! command -v ninja >/dev/null 2>&1; then
+            echo "ERROR: ninja is not in the PATH of the test image" >&2
+            return 1
+        fi
+        "$@"
+    }
+    qore_ci_suite "CMake build helper tests with Ninja (run_tests.sh)" qore_ci_with_ninja gosu qore:qore env \
+        CMAKE_GENERATOR=Ninja \
+        QORE_DEBUG_BINARY="${QORE_DEBUG_BINARY}" \
+        QORE_RELEASE_BINARY="${QORE_RELEASE_BINARY}" \
+        QORE_BINARY="${QORE_BINARY}" \
+        QORE_LIBDIR="${QORE_LIBDIR}" \
+        QORE_MODULE_DIR="${QORE_MODULE_DIR}" \
+        QORE_MODULE_DIR_ONLY="${QORE_MODULE_DIR_ONLY}" \
+        QORE_TEST_JOBS="${QORE_TEST_JOBS}" \
+        LIBQORE_BINARY="${LIBQORE_BINARY}" \
+        LD_LIBRARY_PATH="${TEST_LD_LIBRARY_PATH}:${LD_LIBRARY_PATH}" \
+        QORE_TEST_STACK_CAPTURE_HELPER="${QORE_TEST_STACK_CAPTURE_HELPER}" \
+        ./run_tests.sh examples/test/ir/CMakeBuildHelpers*.qtest
+fi
 # no process of the job may outlive it (see ci-job-processes.sh)
 qore_ci_stop_stack_capture
 qore_ci_resource_report "after the tests"

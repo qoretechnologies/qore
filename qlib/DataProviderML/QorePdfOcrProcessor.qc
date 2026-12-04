@@ -55,7 +55,7 @@ public class QorePdfOcrProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "pdf_field": <DataProviderOptionInfo>{
-                "display_name": "PDF Field",
+                "display_name": "PDF field",
                 "short_desc": "Which field contains the PDF binary data",
                 "desc": "The name of the field in each record containing the PDF document "
                     "as binary data. The processor will extract text from all pages, "
@@ -65,7 +65,7 @@ public class QorePdfOcrProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "language": <DataProviderOptionInfo>{
-                "display_name": "OCR Language",
+                "display_name": "OCR language",
                 "short_desc": "Language for OCR on scanned pages",
                 "desc": "Tesseract language code(s) for OCR on scanned pages. Use `+` "
                     "to combine languages (e.g., `eng+fra` for English and French). "
@@ -75,7 +75,7 @@ public class QorePdfOcrProcessor inherits AbstractDataProviderMLProcessor {
                 "default_value": "eng",
             },
             "dpi": <DataProviderOptionInfo>{
-                "display_name": "Scan Resolution (DPI)",
+                "display_name": "Scan resolution (DPI)",
                 "short_desc": "Resolution for rasterizing scanned pages",
                 "desc": "Resolution in dots per inch for rasterizing scanned PDF pages "
                     "before OCR. Higher values improve accuracy but use more memory.\n\n"
@@ -98,14 +98,14 @@ public class QorePdfOcrProcessor inherits AbstractDataProviderMLProcessor {
                     },
                     <AllowedValueInfo>{
                         "value": 600,
-                        "display_name": "High Quality (600 DPI)",
+                        "display_name": "High quality (600 DPI)",
                         "desc": "Best for small text or poor quality scans — slower processing",
                     },
                 ),
                 "allowed_values_creatable": True,
             },
             "scanned_threshold": <DataProviderOptionInfo>{
-                "display_name": "Scanned Page Threshold",
+                "display_name": "Scanned page threshold",
                 "short_desc": "Minimum characters for a page to be considered digital",
                 "desc": "If a PDF page has fewer than this many characters of text, it "
                     "is treated as a scanned page and OCR is applied. Pages with more "

@@ -93,11 +93,11 @@ class QlibModuleDomainsTest inherits QUnit::Test {
         addTestCase("a restricted Program loads the modules that declare their domains", \testLoad());
         addTestCase("a restricted Program cannot call the APIs that declare a domain", \testTaggedApis());
         addTestCase("module state that a subclass must not change is internal", \testInternalState());
-        addTestCase("a sandbox alone does not refuse a database connection string",
+        addTestCase("a sandbox refuses a database connection string unless it allows raw datasources",
             \testRawDatasource());
         addTestCase("the APIs that declare a domain work in an unrestricted Program", \testUnrestricted());
         addTestCase("a QUnit test runs in a restricted Program and never exits the process", \testQUnit());
-        addTestCase("a module that does not declare its domains stays refused", \testUndeclared());
+        addTestCase("a library module that does not declare its domains has its own options", \testUndeclared());
         addTestCase("QoreMLUtils works in a restricted Program", \testMlUtilsRestricted());
 
         set_return_value(main());
@@ -105,14 +105,18 @@ class QlibModuleDomainsTest inherits QUnit::Test {
 
     #! the child script: loads a module in a Program with the given restrictions, then parses and runs code there
     /** args: <restrictions> <sandbox> <module> [code]; prints \c "loaded" or the error, then the output of the code;
-        with \a sandbox \c 1, the Program has a SandboxManager, as a Qorus interface Program has
+        with \a sandbox \c 1, the Program has a SandboxManager, as a Qorus interface Program has; with \c 2, one that
+        allows raw datasources (SandboxManager::setRawDatasourcePolicy(), qore#8320)
     */
     const ChildScript = "%new-style
 %strict-args
 int po = ARGV[0].toInt();
 Program p(po | PO_NEW_STYLE);
 SandboxManager mgr();
-if (ARGV[1] == \"1\") {
+if (ARGV[1] == \"2\") {
+    mgr.setRawDatasourcePolicy(True);
+}
+if (ARGV[1] != \"0\") {
     p.setSandboxManager(mgr);
 }
 splice ARGV, 1, 1;
@@ -128,10 +132,15 @@ printf(\"end\\n\");
 
     #! runs the child script and returns its output (stdout only: loader warnings go to stderr)
     private string run(int po, string mod, *string code, bool sandbox = False, *reference<int> rc) {
+        return runChild(po, mod, code, sandbox ? 1 : 0, \rc);
+    }
+
+    #! runs the child script with the given sandbox argument (see ChildScript) and returns its output
+    private string runChild(int po, string mod, *string code, int sandbox, *reference<int> rc) {
         *string env_dir = ENV.QORE_MODULE_DIR;
         string mod_dir = env_dir ? qlib_dir + ":" + env_dir : qlib_dir;
         string cmd = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b %s %d %d %s %s "
-            "2>/dev/null", libqore_dir, libqore_dir, libqore_dir, mod_dir, qore_bin, script, po, sandbox ? 1 : 0, mod,
+            "2>/dev/null", libqore_dir, libqore_dir, libqore_dir, mod_dir, qore_bin, script, po, sandbox, mod,
             code ? shellQuote(code) : "");
         int status;
         string out = backquote(cmd, \status);
@@ -192,22 +201,25 @@ printf(\"end\\n\");
         assertEq("loaded\nINVALID-FUNCTION-ACCESS\nend\n", out);
     }
 
-    #! a sandbox alone, as a trusted Qorus interface has, does not refuse a connection string: the calling code's
-    #! DATABASE domain decides (qorus#856, qore#6257; code restricted with PO_NO_DATABASE, which cannot load these
-    #! modules first, is refused in sqlutil-caller-database.qtest)
+    #! a sandbox, as a Qorus interface has, refuses a connection string unless it allows raw datasources (qorus#856,
+    #! qore#8320); one that allows them does not refuse it: the calling code's DATABASE domain decides (qore#6257;
+    #! code restricted with PO_NO_DATABASE, which cannot load these modules first, is refused in
+    #! sqlutil-caller-database.qtest)
     testRawDatasource() {
-        # a driver that does not exist: an allowed call fails to load it
         list<list<string>> cases = (
-            ("DbDataProvider", "DbDataProvider::DbDataProviderBase::getDatasource(\"qore6257nodriver:u/p@db\")",
-             "LOAD-MODULE-ERROR"),
-            ("SqlUtil", "SqlUtil::AbstractTable::getTable(\"qore6257nodriver:u/p@db\", \"t\")",
-             "LOAD-MODULE-ERROR"),
-            ("SqlUtil", "SqlUtil::AbstractDatabase::getDatabase(\"qore6257nodriver:u/p@db\")", "LOAD-MODULE-ERROR"),
+            ("DbDataProvider", "DbDataProvider::DbDataProviderBase::getDatasource(\"qore6257nodriver:u/p@db\")"),
+            ("SqlUtil", "SqlUtil::AbstractTable::getTable(\"qore6257nodriver:u/p@db\", \"t\")"),
+            ("SqlUtil", "SqlUtil::AbstractDatabase::getDatabase(\"qore6257nodriver:u/p@db\")"),
         );
         foreach list<string> c in (cases) {
             string code = sprintf("try { %s; printf(\"opened\\n\"); } catch (hash<ExceptionInfo> ex) { "
                 "printf(\"%%s\\n\", ex.err); }", c[1]);
-            assertEq("loaded\n" + c[2] + "\nend\n", run(InterfaceRestrictions, c[0], code, True), c[1]);
+            # the sandbox denies raw datasources by default
+            assertEq("loaded\nDATASOURCE-ACCESS-DENIED\nend\n", runChild(InterfaceRestrictions, c[0], code, 1),
+                "default sandbox: " + c[1]);
+            # a driver that does not exist: an allowed call fails to load it
+            assertEq("loaded\nLOAD-MODULE-ERROR\nend\n", runChild(InterfaceRestrictions, c[0], code, 2),
+                "raw datasources allowed: " + c[1]);
         }
     }
 
@@ -254,12 +266,13 @@ printf(\"end\\n\");
     }
 
     testUndeclared() {
-        # the language server, the debugger modules and the REPL use process and thread control and are not meant for
-        # restricted Programs
+        # the language server, the debugger modules and the REPL use process and thread control without declaring it
+        # (QlibAllModulesLoad checks that they stay undeclared); as library code they are parsed with their own
+        # options, so a restricted Program is not refused them by restrictions that it would otherwise give them when
+        # it loads them first, the same as when another Program loaded them first (qore#6874)
         foreach string mod in ("QLS", "DebugUtil", "QoreRepl", "HttpServer", "UrlDownloader") {
             string out = run(InterfaceRestrictions, mod);
-            assertRegex("PO_NO_PROCESS_CONTROL|PO_NO_THREAD_CONTROL|AOT-MODULE-RESTRICTED", out, mod);
-            assertEq(-1, out.find("loaded\n"), mod);
+            assertNRegex("PO_NO_PROCESS_CONTROL|PO_NO_THREAD_CONTROL|AOT-MODULE-RESTRICTED", out, mod);
         }
     }
 

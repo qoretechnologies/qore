@@ -39,6 +39,7 @@
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/qore_aot_deps.h"
 #include "qore/intern/qore_dl_error.h"
+#include "qore/intern/QoreModuleIsolation.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreNamespaceIntern.h"
@@ -1820,6 +1821,17 @@ bool QoreModuleManager::checkAOTModuleDependencyFiles(ExceptionSink& xsink, cons
             std::string error;
             is_aot = qoreAOTReadModuleInfo(file, info, error) == QoreAOTModuleInfoStatus::FOUND;
         }
+        // a module loaded from its optional-module variant (<module>.without-<name>...qmod) is the module that the
+        // AOT module was compiled against, without the declarations that the missing optional modules give it: an
+        // AOT module that uses one of them fails when it is initialized, and its source is loaded then (qore#7005)
+        if (m && is_aot) {
+            size_t slash = file.rfind('/');
+            size_t without = file.find(".without-", slash == std::string::npos ? 0 : slash);
+            if (without != std::string::npos && file.size() > 5 && !file.compare(file.size() - 5, 5, ".qmod")
+                    && compiled_against.count(file.substr(0, without) + ".qmod")) {
+                continue;
+            }
+        }
         if (!qore_aot_dependency_is_compiled_one(name, file, is_aot, compiled_against, fingerprints, allowed)) {
             // the file is named as the code requesting the load may see it (qore#7507)
             stale_desc = std::string("it was compiled against other files of module '") + name + "' than '"
@@ -2740,6 +2752,11 @@ struct QoreModuleLoadFrame {
     //! the canonical directory of library code of a library module loaded into a container of code that is not
     //! trusted, beneath which the module reads its resources when it is initialized (qore#7518); empty otherwise
     std::string library_root = std::string();
+    //! true if the module is parsed with its own options, not those of the code loading it (qore#6874): library code
+    //! that the module search found in a directory of the process-wide module path, or that code that is not
+    //! restricted loads by a path; a file in such a directory that restricted code names by its path keeps the rule
+    //! of a module that is not library code for its options (it can be any file beneath such a directory)
+    bool own_options = false;
 };
 
 //! the innermost module load in progress in this thread
@@ -2788,6 +2805,11 @@ public:
         }
     }
 
+    //! records whether the module is parsed with its own options (see QoreModuleLoadFrame::own_options)
+    void setOwnOptions(bool own) {
+        frame.own_options = own;
+    }
+
     //! sets the directory of library code beneath which a library module loaded into a container reads its resources
     void setLibraryRoot(const char* dir) {
         if (char* canon = realpath(dir, nullptr)) {
@@ -2810,6 +2832,21 @@ private:
 bool qore_module_load_is_library() {
     const QoreModuleLoadFrame* f = module_load_frame;
     return f && f->trusted && !f->tenant_chosen;
+}
+
+//! returns true if the module that is being loaded on this thread is parsed with its own options (qore#6874)
+/** Library code (qore_module_load_is_library()) that the module search found in a directory of the process-wide
+    module path, or that code that is not restricted loads by a path (see QoreModuleLoadFrame::own_options)
+*/
+bool qore_module_load_has_own_options() {
+    const QoreModuleLoadFrame* f = module_load_frame;
+    return f && f->trusted && !f->tenant_chosen && f->own_options;
+}
+
+//! decides whether a library module is parsed with its own options; called before the module initialization barrier
+//! is set, which hides the code that loads it (see QoreModuleLoadFrame::own_options)
+bool qore_module_load_gets_own_options(bool trusted, const QoreModuleFoundIn* found_in) {
+    return trusted && ((found_in && found_in->process_path) || !qore_caller_is_untrusted_module_loader());
 }
 }
 
@@ -3411,18 +3448,18 @@ void QoreModuleManager::addStandardModulePaths() {
    moduleDirList.addDirList(QoreEnvironmentValue("QORE_MODULE_DIR").c_str());
 
    // append version-specific binary/AOT module directory
-   if (strcmp(MODULE_VER_DIR, USER_MODULE_VER_DIR))
-      moduleDirList.push_back(module_dir_prefix(MODULE_VER_DIR));
+   if (strcmp(qore_module_ver_dir, qore_user_module_ver_dir))
+      moduleDirList.push_back(module_dir_prefix(qore_module_ver_dir));
 
    // append version-specific user module source directory
-   moduleDirList.push_back(module_dir_prefix(USER_MODULE_VER_DIR));
+   moduleDirList.push_back(module_dir_prefix(qore_user_module_ver_dir));
 
    // append qore module directory
-   if (strcmp(MODULE_DIR, USER_MODULE_DIR))
-      moduleDirList.push_back(module_dir_prefix(MODULE_DIR));
+   if (strcmp(qore_module_dir, qore_user_module_dir))
+      moduleDirList.push_back(module_dir_prefix(qore_module_dir));
 
    // append user-module source directory
-   moduleDirList.push_back(module_dir_prefix(USER_MODULE_DIR));
+   moduleDirList.push_back(module_dir_prefix(qore_user_module_dir));
 }
 
 void ModuleManager::addStandardModulePaths() {
@@ -4019,10 +4056,38 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         return nullptr;
     }
 
+    // a module made unavailable in this process (qcc --without-module) fails as a module that is not installed
+    // (qore#7005)
+    if (qore_aot_module_unavailable(name)) {
+        if (not_found) {
+            *not_found = true;
+        }
+        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "module '%s' is unavailable in this "
+            "process (it is left out of the compile with qcc --without-module)", name);
+        return nullptr;
+    }
+
     if (raw_path && !src && pgm && (pgm->getParseOptions() & PO_NO_FILESYSTEM)) {
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot load module '%s' from "
             "path '%s' because PO_NO_FILESYSTEM is set", name, qore_msg_path(raw_path).c_str());
         return nullptr;
+    }
+
+    // During process teardown, refuse reloading a module whose deletion is currently in progress (e.g. a
+    // self-requiring cycle from its own destructor), and allow each already-deleted module name to be reloaded at
+    // most once when it is not currently loaded in map, so multiple late-loaded modules sharing an early-unloaded
+    // provider succeed while ping-pong cycles terminate deterministically (qore#5578).
+    if (teardown_deleting.find(name) != teardown_deleting.end()) {
+        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot load module '%s': the module "
+            "is already being unloaded during process shutdown", name);
+        return nullptr;
+    }
+    if (!findModuleUnlocked(name) && teardown_deleted.find(name) != teardown_deleted.end()) {
+        if (!teardown_reloaded.insert(name).second) {
+            xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot load module '%s': the "
+                "module has already been unloaded during process shutdown", name);
+            return nullptr;
+        }
     }
 
     // check for recursive / concurrent loads
@@ -5097,6 +5162,10 @@ std::string QoreModuleManager::findTrustedModule(const char* name, std::string* 
     return std::string();
 }
 
+//! returns true if the module load about to start in this thread is that of a dependency of a library AOT module before
+//! the module's initialization (see qore_module_load_is_library_aot_dependency(); qore#6874)
+static bool qore_module_next_load_is_library_aot_dependency(const char* feature);
+
 int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path, const char* feature,
         bool trusted, bool& tenant_chosen, QoreSandboxManager*& owner, qore_program_id_t& owner_pgm_id,
         qore_shadow_load_e kind, const QoreModuleFoundIn* found_in) const {
@@ -5104,6 +5173,13 @@ int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path
     owner = nullptr;
     owner_pgm_id = QORE_NO_PROGRAM_ID;
     if (trusted) {
+        return 0;
+    }
+    // a dependency of a library AOT module loaded before the module's initialization is required by the module's
+    // compiled code, from the directories of the module's own path scope, not chosen by the code that loads the
+    // library module: it is not that code's choice, as the module's own source would load it with its own Program
+    // (qore#6874)
+    if (kind == QSL_LOAD && qore_module_next_load_is_library_aot_dependency(feature)) {
         return 0;
     }
     // any manager, also a trusted (governed) one, as for process-wide registrations (qore#7737, qore#7745): a module
@@ -5249,8 +5325,11 @@ void QoreModuleManager::inheritAOTModuleSandbox(QoreProgram& module_pgm, QorePro
     // also the registration of a statically linked module, records it), as for a source module and as addModule()
     // records it on the module; a module initialized outside a load by the module manager (an init function called
     // directly) is judged by the path it was initialized with
+    // a dependency of a library AOT module loaded before that module's initialization is not given the manager of
+    // the code loading the library module either (see loadSeparatedModule(); qore#6874)
     const QoreModuleLoadFrame* f = module_load_frame;
-    const bool trusted = (f && feature && !strcmp(f->feature, feature)) ? f->trusted : isTrustedModulePath(path);
+    const bool trusted = (f && feature && !strcmp(f->feature, feature))
+        ? (f->trusted || qore_module_load_is_own_library_aot_dependency(feature)) : isTrustedModulePath(path);
     inherit_module_sandbox_manager(module_pgm, loader_pgm, trusted);
 }
 
@@ -5278,6 +5357,100 @@ QoreParseOptions qore_get_inherited_module_parse_options(const QoreParseOptions&
     the modules that they load in turn; see QoreModuleDependencyRestrictionHelper
 */
 static thread_local QoreParseOptions qore_module_dependency_restrictions;
+
+//! the load frame of the library AOT module whose dependencies this thread loads before the module's initialization
+/** The Program given for the load of such a dependency (the one loading the module, for the module search path) is not
+    the code that requires the dependency: the library module's code is, which inherits no options from the Program
+    loading it (qore#6874).  A dependency loaded in its scope inherits only the restrictions that the module's code
+    gave it at its directive (qore_module_dependency_restrictions); see qore_module_load_is_library_aot_dependency()
+*/
+static thread_local const QoreModuleLoadFrame* library_aot_dependency_parent = nullptr;
+//! the feature name of the dependency of the library AOT module whose load is in progress (see
+//! library_aot_dependency_parent): only that load is marked, not another load directly beneath the module's frame
+static thread_local std::string library_aot_dependency_feature;
+
+//! returns true if the load in progress in this thread is the load of a dependency of a library AOT module before the
+//! module's initialization: its own load, not a load that it makes (see library_aot_dependency_parent)
+static bool qore_module_load_is_library_aot_dependency() {
+    const QoreModuleLoadFrame* f = module_load_frame;
+    return f && library_aot_dependency_parent && f->prev == library_aot_dependency_parent && f->feature
+        && library_aot_dependency_feature == f->feature;
+}
+
+namespace {
+//! Marks the loads of the dependencies of a library AOT module before its initialization (qore#6874)
+class QoreLibraryAOTDependencyHelper {
+public:
+    //! marks them if the module whose load is the current load frame is library code, or is itself such a dependency
+    //! of a library AOT module: its own dependencies are then required by code that inherits nothing from the Program
+    //! given for their module search path either
+    QoreLibraryAOTDependencyHelper() : old(library_aot_dependency_parent) {
+        if (qore_module_load_has_own_options() || qore_module_load_is_library_aot_dependency()) {
+            library_aot_dependency_parent = module_load_frame;
+        }
+    }
+
+    ~QoreLibraryAOTDependencyHelper() {
+        library_aot_dependency_parent = old;
+    }
+
+    QoreLibraryAOTDependencyHelper(const QoreLibraryAOTDependencyHelper&) = delete;
+    QoreLibraryAOTDependencyHelper& operator=(const QoreLibraryAOTDependencyHelper&) = delete;
+
+private:
+    const QoreModuleLoadFrame* old;
+};
+
+//! Sets the feature name of the dependency of a library AOT module that is loaded in its scope (see
+//! library_aot_dependency_feature)
+class QoreLibraryAOTDependencyFeatureHelper {
+public:
+    QoreLibraryAOTDependencyFeatureHelper(const char* feature) {
+        // the new name is copied before anything is changed: a failed allocation changes nothing
+        std::string new_feature(feature ? feature : "");
+        old.swap(library_aot_dependency_feature);
+        library_aot_dependency_feature.swap(new_feature);
+    }
+
+    ~QoreLibraryAOTDependencyFeatureHelper() {
+        library_aot_dependency_feature.swap(old);
+    }
+
+    QoreLibraryAOTDependencyFeatureHelper(const QoreLibraryAOTDependencyFeatureHelper&) = delete;
+    QoreLibraryAOTDependencyFeatureHelper& operator=(const QoreLibraryAOTDependencyFeatureHelper&) = delete;
+
+private:
+    std::string old;
+};
+
+//! The scope of the load of a library module: the modules that it loads inherit nothing from the code loading it
+/** A library module's own options do not depend on the Program loading it (qore#6874), so neither do those of the
+    modules that its code requires: the restrictions that the code of an AOT module loading it gave it at its directive
+    (qore_module_dependency_restrictions) do not apply to the modules that it loads in turn
+*/
+class QoreLibraryModuleLoadScope {
+public:
+    //! @param library true if the module being loaded is library code (see qore_module_load_is_library())
+    QoreLibraryModuleLoadScope(bool library) : old(qore_module_dependency_restrictions), set(library) {
+        if (set) {
+            qore_module_dependency_restrictions = QoreParseOptions();
+        }
+    }
+
+    ~QoreLibraryModuleLoadScope() {
+        if (set) {
+            qore_module_dependency_restrictions = old;
+        }
+    }
+
+    QoreLibraryModuleLoadScope(const QoreLibraryModuleLoadScope&) = delete;
+    QoreLibraryModuleLoadScope& operator=(const QoreLibraryModuleLoadScope&) = delete;
+
+private:
+    QoreParseOptions old;
+    bool set;
+};
+} // anonymous namespace
 
 //! Adds restrictions that the modules loaded in its scope inherit (see qore_module_dependency_restrictions)
 class QoreModuleDependencyRestrictionHelper {
@@ -5388,17 +5561,41 @@ QoreAOTDependencyReliefHelper::~QoreAOTDependencyReliefHelper() {
 //! Returns the parse options a user module loaded by a Program inherits from it, with a parse option mask applied
 /** PO_ENABLE_DEBUG is inherited only from a Program that may control the process; the mask, which holds only
     restrictions (QoreModuleParseOptionMask::maskable()), strips restrictions from the inherited options and adds
-    restrictions to them, also when there is no loading Program.
+    restrictions to them, also when there is no loading Program.  A library module (qore_module_load_is_library())
+    inherits only PO_ENABLE_DEBUG: its code has its own options, whatever Program loads it first (qore#6874).
 
     @param p the Program loading the module, if any
     @param exclude the options the module does not inherit
     @param mask the module parse option mask
     @param added if not nullptr, receives the restrictions that the mask adds and that are not inherited
+    @param target the Program container that the API provides for the module, if any
+    @param own_frame false if the innermost load frame of the thread is not known to be the module's own load: the
+    module is then not treated as library code, nor as a dependency of a library AOT module (fails closed)
 */
 static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
-        const QoreModuleParseOptionMask& mask, QoreParseOptions* added = nullptr, const QoreProgram* target = nullptr) {
+        const QoreModuleParseOptionMask& mask, QoreParseOptions* added = nullptr, const QoreProgram* target = nullptr,
+        bool own_frame = true) {
+    // a library module is parsed and initialized with its own options, whatever Program loads it, so that it is the
+    // same module for every Program that it is given to, whichever loads it first: the restrictions of the loading
+    // code apply to that code's own calls into the module (the functional domains that the module's code declares are
+    // checked against the calling code: qore#5803, qore#6337), not to the module's code (qore#6874); a module loaded
+    // into a Program container that the API provides for it (\a target) keeps the previous rule: the host chose the
+    // container for the module, whose options are those of the container or of the Program loading it
+    const bool library = own_frame && qore_module_load_has_own_options() && !target;
+    // a dependency of a library AOT module loaded before the module's initialization is required by the module's code,
+    // not by the Program given (the one loading the module): it inherits only what the module's code gave it at its
+    // directive (qore_module_dependency_restrictions), as when the module's source loads it with its own Program
+    const bool own_loader_ignored = library
+        || (own_frame && qore_module_load_is_library_aot_dependency() && !target);
     QoreParseOptions inherited;
-    if (p) {
+    if (p && own_loader_ignored) {
+        // PO_ENABLE_DEBUG, which enables assertions and debug statements and restricts nothing, is still inherited from
+        // a parent that may control the process (there is no \a target here)
+        QoreParseOptions parent_po = p->getParseOptions();
+        if ((parent_po & PO_ENABLE_DEBUG) && !(parent_po & PO_NO_PROCESS_CONTROL)) {
+            inherited |= PO_ENABLE_DEBUG;
+        }
+    } else if (p) {
         // the options that replace the Program's own options of \a target are computed from its own options, not
         // from the scoped options of a parse of it in this thread (issue #6207)
         QoreParseOptions parent_po = p == target
@@ -5417,8 +5614,11 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
             inherited |= PO_ENABLE_DEBUG;
         }
     }
-    // the restrictions of the code of an AOT module whose dependency is being loaded (qore#6406)
-    inherited |= qore_module_dependency_restrictions;
+    // the restrictions of the code of an AOT module whose dependency is being loaded (qore#6406), which a library
+    // module does not inherit either
+    if (!library) {
+        inherited |= qore_module_dependency_restrictions;
+    }
     if (added) {
         *added = mask.add & ~(inherited & ~mask.strip);
     }
@@ -5436,7 +5636,7 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
     found outside the trusted module directories) is the loader's code: its Program takes the functional-domain
     restrictions of the code on the call stack, which no module parse option mask strips, also when it is a container
     Program that other code created; a library module is initialized under a module initialization barrier, where
-    the code that loads it is not looked at, and has the restrictions of its loader with the masks applied
+    the code that loads it is not looked at, and has its own options with the masks applied (qore#6874)
 
     @param trusted true for library code, which takes none
     @param restrictions set to the restrictions
@@ -5508,9 +5708,33 @@ private:
     QoreProgram* pgm;
 };
 
+//! returns true if the innermost module load in this thread is the load of \a feature
+static bool qore_module_load_is_own(const char* feature) {
+    const QoreModuleLoadFrame* f = module_load_frame;
+    return f && feature && f->feature && !strcmp(f->feature, feature);
+}
+
+bool qore_module_load_is_own_library_load(const char* feature) {
+    return qore_module_load_is_own(feature) && qore_module_load_has_own_options();
+}
+
+static bool qore_module_next_load_is_library_aot_dependency(const char* feature) {
+    // the load frame of the dependency is not pushed yet: the innermost one is that of the library AOT module whose
+    // dependencies are being loaded, and the feature is that of the dependency being loaded
+    return feature && library_aot_dependency_parent && module_load_frame == library_aot_dependency_parent
+        && library_aot_dependency_feature == feature;
+}
+
+bool qore_module_load_is_own_library_aot_dependency(const char* feature) {
+    return qore_module_load_is_own(feature) && qore_module_load_is_library_aot_dependency();
+}
+
 QoreParseOptions qore_get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
-        const QoreModuleParseOptionMask& mask) {
-    return get_masked_module_parse_options(p, exclude, mask);
+        const QoreModuleParseOptionMask& mask, const char* feature) {
+    // the module is library code, or a dependency of a library AOT module, only if the innermost load in this thread
+    // is its own: an initialization outside its load (an init function called directly by native code, possibly while
+    // another module is being loaded) inherits the restrictions of the loading Program (qore#6874)
+    return get_masked_module_parse_options(p, exclude, mask, nullptr, nullptr, qore_module_load_is_own(feature));
 }
 
 QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink, ExceptionSink& wsink,
@@ -5573,6 +5797,12 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     }
     // recorded on the module when it is registered
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner, owner_pgm_id);
+    // whether the module is parsed with its own options (qore#6874), decided before the barrier below hides the loader
+    const bool own_options = qore_module_load_gets_own_options(trusted, found_in);
+    load_frame.setOwnOptions(own_options);
+    // the modules that a library module requires inherit nothing from the code loading it (qore#6874); a module loaded
+    // into a Program container keeps the previous rule (see get_masked_module_parse_options())
+    QoreLibraryModuleLoadScope library_scope(own_options && !mpgm);
     // a library module loaded into a container reads its resources beneath its directory
     if (sep_library_file && !trusted) {
         load_frame.setLibraryRoot(trusted_path.c_str());
@@ -5582,7 +5812,24 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     // as checkShadowingLoad() (qore#7737); also code that trusted code loads it for: the restricted target of a
     // parse or module load in another Program (qore#7908)
     const bool untrusted_loader = trusted && qore_caller_or_switch_target_is_untrusted_module_loader();
-    QoreModuleInitSandboxBarrierHelper init_barrier(trusted);
+    // a dependency of a library AOT module loaded before the module's initialization, outside a Program container:
+    // required by the library module's compiled code, not by the code that loads the library module (qore#6874)
+    const bool library_dependency = !trusted && !mpgm && qore_module_load_is_library_aot_dependency();
+    // such a dependency that is not library code (not in the module path) runs, as the library module does, with no
+    // restrictions and no sandbox of the code loading the library module, and is used by every caller: code that is
+    // not trusted cannot have code that it did not choose either run so for it, unless it can load native code, which
+    // no sandbox governs either, as the AOT image of such a dependency, which is refused to it otherwise (see
+    // loadBinaryModuleFromPathIntern()); the library module can be loaded once code that may do so has loaded it
+    // (qore#6874)
+    if (library_dependency && !qore_caller_may_load_native_code()) {
+        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot load module '%s' from "
+            "path '%s', which a library AOT module requires: the module is not library code (it is not in the module "
+            "path), and code that a sandbox governs or whose functional domains are restricted can have such a "
+            "module loaded for a library module only where it can load native code", feature,
+            qore_msg_path(path).c_str());
+        return nullptr;
+    }
+    QoreModuleInitSandboxBarrierHelper init_barrier(trusted, library_dependency);
     if (init_barrier.failed()) {
         xsink.outOfMemory();
         return nullptr;
@@ -5615,10 +5862,14 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
 
     const char* td = p ? qore_program_ops(p).parseGetScriptDir() : nullptr;
 
-    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
+    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860); a
+    // dependency of a library AOT module that is loaded before the module's initialization is required by the
+    // module's compiled code, not by the code that loads the library module, and takes none of them, as its inherited
+    // options do not (see get_masked_module_parse_options(); qore#6874); not one loaded into a Program container
     QoreParseOptions caller_restrictions;
     QoreParseOptions caller_positive;
-    if (q_module_caller_restrictions(trusted, caller_restrictions, caller_positive, xsink)) {
+    if (q_module_caller_restrictions(own_options || library_dependency, caller_restrictions, caller_positive,
+            xsink)) {
         return nullptr;
     }
     parseOptions |= caller_restrictions;
@@ -5661,14 +5912,28 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
             qore_program_private::inheritParseImports(*mpgm, *p, &xsink);
             // library code that code that is not trusted loads takes only the directories that the host added, not
             // those that that code added (qore#7908)
-            qore_program_private::inheritModulePathLists(*mpgm, *p, from_untrusted);
+            if (!library_dependency) {
+                qore_program_private::inheritModulePathLists(*mpgm, *p, from_untrusted);
+            }
+        }
+        if (library_dependency) {
+            // a dependency of a library AOT module, which the library module's code requires, resolves its own
+            // dependencies in the directories that it was found with (those of the library module's path scope, and
+            // those of the Program given for the search, which is none for code that is not trusted): not in the
+            // directories that the code loading the library module added itself, which would bind the library
+            // module, which every caller uses, to modules of that code's choice (qore#6874, qore#7908)
+            qore_program_private::inheritModulePathLists(*mpgm, path_pgm);
         }
     }
     // A source module has its own Program, so inherit the caller's sandbox manager explicitly.  This makes module
     // constant initialization subject to the caller's sandbox even though it does not execute through a normal
     // caller Program frame.  A narrowly-scoped exception in QoreSandboxManager permits read-only access to the
     // module's own resources while its module context is active.
-    inherit_module_sandbox_manager(*mpgm, p, trusted);
+    // nor a dependency of a library AOT module, which the library module's code requires, not the code that loads
+    // the library module: it is shared by every caller of the library module, as the library module is, whose calls
+    // into it are governed by their callers as calls into the library module are; it does not carry the manager of
+    // the code that happened to load the library module first to them (qore#6874)
+    inherit_module_sandbox_manager(*mpgm, p, trusted || library_dependency);
     // inherit execution mode from parent program
     // an explicitly requested mode applies to the module's Program as to a child Program (issue #5687); a module
     // loaded without a requesting Program takes the mode requested for the process
@@ -6234,6 +6499,24 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
         }
         // a request before or after the header of the module parsed (qore#6351)
         pp->addModuleRequest(str.c_str(), mod->getName(), mod->getRegistrationSeq() > reg_seq_before);
+        // a module that a directive of the parse loaded, in parse order: an AOT module or program compiled from the
+        // Program imports it (qore#8195)
+        if (loc) {
+            // a request by a relative path names the file that the module loader resolves against the script dir of
+            // the parse (see loadModuleIntern()), which an executable embeds unless a module dir has it
+            std::string rel_path;
+            const char* spec = str.c_str();
+            if (spec[0] == '.' && (spec[1] == '/' || spec[1] == '.')) {
+                QoreString path(str);
+                q_normalize_path(path, qore_program_ops(pgm).parseGetScriptDir());
+                rel_path = path.c_str();
+            }
+            pp->addParseModuleImport(spec, mod->getName(), std::move(rel_path), reexport);
+        }
+    } else if (loc && !xsink && strcmp(str.c_str(), "qore")
+            && qoreFeatureList.find(str.c_str()) != qoreFeatureList.end()) {
+        // a builtin feature that the Program has (ex: "debug"), which a compiled program requires as well (qore#8195)
+        qore_program_private::get(*pgm)->addParseModuleImport(str.c_str(), str.c_str(), std::string(), reexport);
     }
 
     if (loc && xsink && qore_has_thread_stack_error(xsink)) {
@@ -6948,6 +7231,12 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     }
     // recorded on the module when it is registered
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner, owner_pgm_id);
+    // whether the module is parsed with its own options (qore#6874), decided before the barrier below hides the loader
+    const bool own_options = qore_module_load_gets_own_options(trusted, found_in);
+    load_frame.setOwnOptions(own_options);
+    // the modules that a library module requires inherit nothing from the code loading it (qore#6874); a module loaded
+    // into a Program container keeps the previous rule (see get_masked_module_parse_options())
+    QoreLibraryModuleLoadScope library_scope(own_options && !mpgm);
     // a library module loaded into a container reads its resources beneath its directory of library code
     if (library_file && !trusted) {
         std::string dir(trusted_path);
@@ -6962,7 +7251,24 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     // as checkShadowingLoad() (qore#7737); also code that trusted code loads it for: the restricted target of a
     // parse or module load in another Program (qore#7908)
     const bool untrusted_loader = trusted && qore_caller_or_switch_target_is_untrusted_module_loader();
-    QoreModuleInitSandboxBarrierHelper init_barrier(trusted);
+    // a dependency of a library AOT module loaded before the module's initialization, outside a Program container:
+    // required by the library module's compiled code, not by the code that loads the library module (qore#6874)
+    const bool library_dependency = !trusted && !mpgm && qore_module_load_is_library_aot_dependency();
+    // such a dependency that is not library code (not in the module path) runs, as the library module does, with no
+    // restrictions and no sandbox of the code loading the library module, and is used by every caller: code that is
+    // not trusted cannot have code that it did not choose either run so for it, unless it can load native code, which
+    // no sandbox governs either, as the AOT image of such a dependency, which is refused to it otherwise (see
+    // loadBinaryModuleFromPathIntern()); the library module can be loaded once code that may do so has loaded it
+    // (qore#6874)
+    if (library_dependency && !qore_caller_may_load_native_code()) {
+        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot load module '%s' from "
+            "path '%s', which a library AOT module requires: the module is not library code (it is not in the module "
+            "path), and code that a sandbox governs or whose functional domains are restricted can have such a "
+            "module loaded for a library module only where it can load native code", feature,
+            qore_msg_path(path).c_str());
+        return nullptr;
+    }
+    QoreModuleInitSandboxBarrierHelper init_barrier(trusted, library_dependency);
     if (init_barrier.failed()) {
         xsink.outOfMemory();
         return nullptr;
@@ -6990,10 +7296,12 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
 
     const char* td = p ? qore_program_ops(p).parseGetScriptDir() : nullptr;
 
-    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
+    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860); not a
+    // dependency of a library AOT module loaded before the module's initialization (see above; qore#6874)
     QoreParseOptions caller_restrictions;
     QoreParseOptions caller_positive;
-    if (q_module_caller_restrictions(trusted, caller_restrictions, caller_positive, xsink)) {
+    if (q_module_caller_restrictions(own_options || library_dependency, caller_restrictions, caller_positive,
+            xsink)) {
         return nullptr;
     }
     po |= caller_restrictions;
@@ -7036,11 +7344,25 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
             qore_program_private::inheritParseImports(*mpgm, *p, &xsink);
             // library code that code that is not trusted loads takes only the directories that the host added, not
             // those that that code added (qore#7908)
-            qore_program_private::inheritModulePathLists(*mpgm, *p, from_untrusted);
+            if (!library_dependency) {
+                qore_program_private::inheritModulePathLists(*mpgm, *p, from_untrusted);
+            }
+        }
+        if (library_dependency) {
+            // a dependency of a library AOT module, which the library module's code requires, resolves its own
+            // dependencies in the directories that it was found with (those of the library module's path scope, and
+            // those of the Program given for the search, which is none for code that is not trusted): not in the
+            // directories that the code loading the library module added itself, which would bind the library
+            // module, which every caller uses, to modules of that code's choice (qore#6874, qore#7908)
+            qore_program_private::inheritModulePathLists(*mpgm, path_pgm);
         }
     }
     // See loadSeparatedModule(): source-module constant initialization must inherit the caller's sandbox.
-    inherit_module_sandbox_manager(*mpgm, p, trusted);
+    // nor a dependency of a library AOT module, which the library module's code requires, not the code that loads
+    // the library module: it is shared by every caller of the library module, as the library module is, whose calls
+    // into it are governed by their callers as calls into the library module are; it does not carry the manager of
+    // the code that happened to load the library module first to them (qore#6874)
+    inherit_module_sandbox_manager(*mpgm, p, trusted || library_dependency);
     // inherit execution mode from parent program
     // an explicitly requested mode applies to the module's Program as to a child Program (issue #5687); a module
     // loaded without a requesting Program takes the mode requested for the process
@@ -7246,10 +7568,10 @@ static qore_binary_module_desc_t get_binary_module_desc(void* ptr, const char* f
     return (qore_binary_module_desc_t)dlsym(ptr, sym.c_str());
 }
 
-int QoreModuleManager::loadAOTBinaryModuleDependencies(ExceptionSink& xsink,
+int QoreModuleManager::loadAOTBinaryModuleDependencies(ExceptionSink& xsink, const char* module_path,
         const std::vector<std::string>& dependencies, QoreProgram* path_pgm,
         const std::vector<QoreModuleDependencyRestriction>* restrictions, int64 relief_dom,
-        const std::vector<std::string>* post_header_dependencies, int64 restricted_dom) {
+        const std::vector<std::string>* post_header_dependencies, int64 restricted_dom, std::string* failed_dep) {
     // a record whose requests before the module's header could not be recorded exactly (QMDR_INEXACT) relieves no
     // dependency, neither with the module's declared domains nor with a relief in effect from a module loading it,
     // whatever its other fields say: what the module requests before its header can depend on where it is loaded
@@ -7263,6 +7585,12 @@ int QoreModuleManager::loadAOTBinaryModuleDependencies(ExceptionSink& xsink,
             }
         }
     }
+    // the dependencies of a library module are required by its code, which has its own options, not by the Program
+    // given for their module search path (qore#6874)
+    QoreLibraryAOTDependencyHelper library_dependency_helper;
+    // the directory of the module, for its dependencies required by a relative path, set at the first of them
+    std::string module_dir;
+    bool module_dir_set = false;
     // loads one dependency, with the restrictions that the module's code gives it, if known
     auto load_dep = [&](const std::string& dep, const QoreParseOptions* dep_restrictions) -> int {
         // a dependency that the module's source requires only after its header, which removes the domains that the
@@ -7283,8 +7611,30 @@ int QoreModuleManager::loadAOTBinaryModuleDependencies(ExceptionSink& xsink,
         // itself; the relief applies to the load of the dependency only, which has its feature name: a request by
         // path names the module's file
         QoreString dep_feature(dep.c_str());
+        // the module's source requires a module by a relative path from its own directory (its Program's script
+        // directory): so does its AOT image, not from the directory of the Program loading it, which that Program's
+        // code chooses, also code that is not trusted, whose choice a dependency of a library module is not (qore#6874)
+        QoreString dep_path(dep.c_str());
         if (strchrs(dep.c_str(), "./\\")) {
             get_feature_from_path(dep_feature);
+            if (module_path && !q_absolute_path(dep.c_str())) {
+                if (!module_dir_set) {
+                    // the module's directory: "." for a module path without a directory
+                    const char* sep = q_find_last_path_sep(module_path);
+                    module_dir = !sep ? std::string(".") : (sep == module_path ? std::string(1, QORE_DIR_SEP)
+                        : std::string(module_path, sep - module_path));
+                    module_dir_set = true;
+                }
+                q_normalize_path(dep_path, module_dir.c_str());
+                // a directory that cannot be resolved leaves the path relative, which the load would resolve from the
+                // Program loading the module again (fails closed)
+                if (!q_absolute_path(dep_path.c_str())) {
+                    xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(dep.c_str()), "cannot load module "
+                        "'%s', which AOT module '%s' requires by a relative path: the directory of the module cannot be "
+                        "resolved", dep.c_str(), qore_msg_path(module_path).c_str());
+                    return -1;
+                }
+            }
         }
         QoreAOTDependencyReliefHelper dependency_relief(path_pgm ? path_pgm : getProgram(), dep_feature.c_str(),
             post_header ? relief_dom : 0, restricted_dom);
@@ -7293,16 +7643,25 @@ int QoreModuleManager::loadAOTBinaryModuleDependencies(ExceptionSink& xsink,
         // dependency (qore#6351); the restrictions of its own code after its header are not removed
         QoreModuleDependencyRestrictionHelper restriction_helper(dep_restrictions ? *dep_restrictions
             : QoreParseOptions(), post_header ? (relief_dom & ~restricted_dom) : 0);
+        // only the load of this dependency is marked as a dependency of a library AOT module (qore#6874)
+        QoreLibraryAOTDependencyFeatureHelper library_dependency_feature(dep_feature.c_str());
         // Resolve native symbols before dlopen without importing private
         // dependencies into the host. A source module imports these into its
         // own Program, not the caller; generated AOT init does the same.
         // Importing here can collide with unrelated host declarations even
         // when the dependency is absent from the module's public surface.
         // Preserve the caller's module search path and sandbox context.
-        loadModuleIntern(xsink, xsink, dep.c_str(), nullptr, false,
+        loadModuleIntern(xsink, xsink, dep_path.c_str(), nullptr, false,
             MOD_OP_NONE, nullptr, nullptr, nullptr, QMLO_NONE, QP_WARN_MODULES,
             nullptr, path_pgm);
-        return xsink ? -1 : 0;
+        if (xsink) {
+            // the module that cannot be loaded, for a load of an optional-module variant (qore#7005)
+            if (failed_dep) {
+                *failed_dep = dep_feature.c_str();
+            }
+            return -1;
+        }
+        return 0;
     };
 
     // the modules that the module's directives loaded first, in the order of the directives, each with the options
@@ -7366,6 +7725,12 @@ constexpr unsigned char QORE_MODFILE_ELFCLASS64 = 2;
 constexpr unsigned char QORE_MODFILE_ELFDATA2LSB = 1;
 constexpr unsigned char QORE_MODFILE_ELFDATA2MSB = 2;
 constexpr uint32_t QORE_MODFILE_PT_LOAD = 1;
+constexpr uint32_t QORE_MODFILE_PT_NOTE = 4;
+//! the size of the header of an ELF note (namesz, descsz, type)
+constexpr uint64_t QORE_MODFILE_NOTE_HEADER_SIZE = 12;
+//! the most notes of a note segment that are read for the module flags notes; a module has a few (its build ID, GNU
+//! properties, ABI tags, the module flags)
+constexpr unsigned QORE_MODFILE_MAX_NOTES = 256;
 
 struct QoreModFileElf64Ehdr {
     unsigned char e_ident[QORE_MODFILE_EI_NIDENT];
@@ -7427,6 +7792,67 @@ static_assert(sizeof(QoreModFileElf64Ehdr) == 64 && sizeof(QoreModFileElf64Phdr)
 static_assert(sizeof(QoreModFileElf32Ehdr) == 52 && sizeof(QoreModFileElf32Phdr) == 32, "the ELF32 headers have the sizes of the format");
 }
 
+//! Reads the module flags from the "Qore" notes of a note segment of a module file (qore#8402)
+/** @param fd the module file
+    @param seg_off the offset of the segment in the file
+    @param len the size of the segment; the caller has checked that it is in the file
+    @param seg_align the alignment of the segment
+    @param module_flags the flags of the module flags notes are added to this
+
+    Reads each note header with pread() into objects on the stack, so nothing is allocated, nothing throws, and a
+    segment of any size is read; only the name and the first word of the description of a note of the size of a module
+    flags note are read.  A note that does not fit in the segment, or that cannot be read, ends the scan of the segment;
+    the notes of other owners are skipped, and the scan ends after QORE_MODFILE_MAX_NOTES notes, so that a hostile
+    segment of empty notes cannot make it read the file a few bytes at a time.
+
+    @return true if a module flags note was found
+*/
+static bool qore_read_module_flags_notes(int fd, uint64_t seg_off, uint64_t len, uint64_t seg_align,
+        uint32_t& module_flags) {
+    bool found = false;
+    static constexpr char note_name[] = "Qore";
+    // the name and the description of a note in a segment aligned to 8 bytes start at offsets aligned to 8 bytes,
+    // as for .note.gnu.property, and at offsets aligned to 4 bytes in all other segments (gABI)
+    const uint64_t align = seg_align == 8 ? 8 : 4;
+    auto note_align = [align](uint64_t v) -> uint64_t {
+        return (v + align - 1) & ~(align - 1);
+    };
+    uint64_t pos = 0;
+    for (unsigned n = 0; n < QORE_MODFILE_MAX_NOTES && len - pos >= QORE_MODFILE_NOTE_HEADER_SIZE; ++n) {
+        uint32_t hdr[3];
+        if (pread(fd, hdr, sizeof(hdr), (off_t)(seg_off + pos)) != (ssize_t)sizeof(hdr)) {
+            break;
+        }
+        uint32_t namesz = hdr[0];
+        uint32_t descsz = hdr[1];
+        uint32_t type = hdr[2];
+        uint64_t name_offset = pos + QORE_MODFILE_NOTE_HEADER_SIZE;
+        if ((uint64_t)namesz > len - name_offset) {
+            break;
+        }
+        uint64_t desc_offset = note_align(name_offset + namesz);
+        if (desc_offset > len || (uint64_t)descsz > len - desc_offset) {
+            break;
+        }
+        if (namesz == sizeof(note_name) && type == QORE_MODULE_FLAGS_NOTE_TYPE && descsz >= sizeof(uint32_t)) {
+            char name[sizeof(note_name)];
+            uint32_t flags;
+            if (pread(fd, name, sizeof(name), (off_t)(seg_off + name_offset)) == (ssize_t)sizeof(name)
+                    && !memcmp(name, note_name, sizeof(note_name))
+                    && pread(fd, &flags, sizeof(flags), (off_t)(seg_off + desc_offset)) == (ssize_t)sizeof(flags)) {
+                module_flags |= flags;
+                found = true;
+            }
+        }
+        uint64_t next = note_align(desc_offset + descsz);
+        if (next <= pos || next > len) {
+            break;
+        }
+        pos = next;
+    }
+    return found;
+}
+
 //! Checks the program headers of an ELF file of the native class against the size of the file
 /** \a Ehdr and \a Phdr are the header types of the class of the file.  Reads from \a fd with pread() into objects on
     the stack, so nothing is allocated and nothing throws.
@@ -7434,7 +7860,7 @@ static_assert(sizeof(QoreModFileElf32Ehdr) == 52 && sizeof(QoreModFileElf32Phdr)
     @return 0 if the headers fit in the file, -1 with \a err set if not, and -2 if they cannot be read
 */
 template <typename Ehdr, typename Phdr>
-static int qore_check_elf_headers(int fd, uint64_t size, QoreString& err) {
+static int qore_check_elf_headers(int fd, uint64_t size, QoreString& err, uint32_t& module_flags) {
     Ehdr eh;
     if (size < sizeof(eh)) {
         err.sprintf("the file is shorter (%llu bytes) than its ELF header (%llu bytes)", (unsigned long long)size,
@@ -7445,7 +7871,7 @@ static int qore_check_elf_headers(int fd, uint64_t size, QoreString& err) {
     if (rc != (ssize_t)sizeof(eh)) {
         return -2;
     }
-    // a file that is not of this machine's byte order or with other sizes of the entries is for dlopen() to refuse
+    // a file with other sizes of the entries is for dlopen() to refuse
     if (eh.e_phnum == 0 || eh.e_phentsize != sizeof(Phdr)) {
         return 0;
     }
@@ -7473,6 +7899,18 @@ static int qore_check_elf_headers(int fd, uint64_t size, QoreString& err) {
                 return -1;
             }
         }
+        // the module flags notes (qore#8402): a note segment that cannot be read is no module flags note
+        if (ph.p_type == QORE_MODFILE_PT_NOTE && ph.p_filesz && (uint64_t)ph.p_offset <= size
+                && (uint64_t)ph.p_filesz <= size - (uint64_t)ph.p_offset) {
+            // a linker can merge notes aligned to 4 bytes into a segment aligned to 8 bytes with .note.gnu.property
+            // (gold does): the notes of such a segment are read again aligned to 4 bytes if no module flags note was
+            // found, which reads the 8-byte aligned GNU property notes before them the same way (their name ends at
+            // an offset aligned to 8 bytes and the size of their descriptions is a multiple of 8)
+            if (!qore_read_module_flags_notes(fd, (uint64_t)ph.p_offset, (uint64_t)ph.p_filesz,
+                    (uint64_t)ph.p_align, module_flags) && ph.p_align == 8) {
+                qore_read_module_flags_notes(fd, (uint64_t)ph.p_offset, (uint64_t)ph.p_filesz, 4, module_flags);
+            }
+        }
     }
     return 0;
 }
@@ -7485,16 +7923,19 @@ static int qore_check_elf_headers(int fd, uint64_t size, QoreString& err) {
     regular file (the size and the headers are of the same file), so that the module is refused with an exception, or
     replaced by its source when one can be loaded, as for any other module that cannot be loaded.
 
-    A file that is not an ELF file, or one of another class or byte order, is not checked: dlopen() refuses it.  A
-    file that is changed in place between this check and dlopen() is not protected: that takes write access to the
-    module's directory.
+    A file that is not an ELF file is not checked: dlopen() refuses it.  One of another class or byte order than the
+    process is refused, as not every dynamic loader checks them (musl's does not).  A file that is changed in place
+    between this check and dlopen() is not protected: that takes write access to the module's directory.
+
+    The module flags of the module's "Qore" notes (QORE_MODULE_FLAGS_NOTE_TYPE, qore#8402) are read in the same pass.
 
     @param path the module file about to be opened
     @param err receives a description when the file is damaged
+    @param module_flags the module flags of the file are added to this
 
     @return 0 if the file is intact or cannot be checked, -1 with \a err set if it is damaged
 */
-static int qore_check_module_file_segments(const char* path, QoreString& err) {
+static int qore_check_module_file_segments(const char* path, QoreString& err, uint32_t& module_flags) {
     std::unique_ptr<FILE, int (*)(FILE*)> fp(qore_open_regular_file(path), fclose);
     if (!fp) {
         // not a regular file, or it cannot be opened: for the later steps to report
@@ -7517,16 +7958,20 @@ static int qore_check_module_file_segments(const char* path, QoreString& err) {
 #else
     const unsigned char native_data = QORE_MODFILE_ELFDATA2MSB;
 #endif
-    if (ident[QORE_MODFILE_EI_DATA] != native_data) {
-        return 0;
+    const unsigned char native_class = sizeof(void*) == 8 ? QORE_MODFILE_ELFCLASS64 : QORE_MODFILE_ELFCLASS32;
+    // a file of another class or byte order cannot be loaded in this process: it is refused here, as not every
+    // dynamic loader refuses it (musl's reads the headers of the file as its own class and byte order, and maps it)
+    if (ident[QORE_MODFILE_EI_CLASS] != native_class || ident[QORE_MODFILE_EI_DATA] != native_data) {
+        err.sprintf("the ELF file is of class %u and byte order %u, and this process loads files of class %u and "
+            "byte order %u", (unsigned)ident[QORE_MODFILE_EI_CLASS], (unsigned)ident[QORE_MODFILE_EI_DATA],
+            (unsigned)native_class, (unsigned)native_data);
+        return -1;
     }
     int rc;
-    if (ident[QORE_MODFILE_EI_CLASS] == QORE_MODFILE_ELFCLASS64) {
-        rc = qore_check_elf_headers<QoreModFileElf64Ehdr, QoreModFileElf64Phdr>(fd, size, err);
-    } else if (ident[QORE_MODFILE_EI_CLASS] == QORE_MODFILE_ELFCLASS32) {
-        rc = qore_check_elf_headers<QoreModFileElf32Ehdr, QoreModFileElf32Phdr>(fd, size, err);
+    if (native_class == QORE_MODFILE_ELFCLASS64) {
+        rc = qore_check_elf_headers<QoreModFileElf64Ehdr, QoreModFileElf64Phdr>(fd, size, err, module_flags);
     } else {
-        return 0;
+        rc = qore_check_elf_headers<QoreModFileElf32Ehdr, QoreModFileElf32Phdr>(fd, size, err, module_flags);
     }
     if (rc == -2) {
         // a read of a regular file failed: it cannot be told that the file is intact, so it is not loaded
@@ -7600,10 +8045,100 @@ static int qore_check_module_file_integrity(const char* path, QoreString& err) {
 #endif
 }
 
+std::string QoreModuleManager::optionalModuleVariantPath(const char* path, const std::set<std::string>& missing) {
+    std::string rv(path);
+    if (rv.size() > 5 && !strcasecmp(rv.c_str() + rv.size() - 5, ".qmod")) {
+        rv.resize(rv.size() - 5);
+    }
+    rv += ".without";
+    for (const std::string& name : missing) {
+        rv += '-';
+        rv += name;
+    }
+    rv += ".qmod";
+    return rv;
+}
+
 QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& xsink, const char* path,
         const char* feature, bool reexport, QoreProgram* mpgm, QoreProgram* path_pgm,
         unsigned load_opt, qore_binary_module_desc_t mod_desc, bool source_available, ExceptionSink* wsink,
         int warning_mask, const char* found_path, const QoreModuleFoundIn* found_in) {
+    // the feature is the module's, also for its optional-module variants, whose file names name it with a suffix
+    QoreString feature_str;
+    if (!feature) {
+        feature_str = path;
+        feature = get_feature_from_path(feature_str);
+    }
+    // a reference of the module's Program for a load of a variant of the module; the load below takes the caller's
+    if (mpgm) {
+        mpgm->ref();
+    }
+    ReferenceHolder<QoreProgram> variant_pgm(mpgm, &xsink);
+    std::string failed_dep;
+    QoreAbstractModule* m = loadBinaryModuleFromPathIntern(xsink, path, feature, reexport, mpgm, path_pgm, load_opt,
+        mod_desc, source_available, wsink, warning_mask, found_path, found_in, nullptr, &failed_dep);
+    if (m || found_path) {
+        return m;
+    }
+    // a module that the module's code requires, which its initialization loads, is named by the exception
+    if (failed_dep.empty()) {
+        failed_dep = qore_binary_load_error_missing_module(xsink, feature);
+        if (failed_dep.empty()) {
+            return nullptr;
+        }
+    }
+    // an AOT module that requires a module that cannot be loaded is loaded from its variant compiled without the
+    // module (qcc --without-module), if there is one beside it: the variant was compiled with the module's
+    // %try-module request for the module failed, so it is the module as its source is without the module, and its
+    // source does not have to be parsed (qore#7005); a variant is used only if the modules that it was compiled
+    // without are exactly the ones that cannot be loaded, which the variant's metadata records
+    std::set<std::string> missing;
+    while (missing.insert(failed_dep).second) {
+        std::string variant_path = optionalModuleVariantPath(path, missing);
+        if (!q_path_is_readable(variant_path.c_str())) {
+            break;
+        }
+        ExceptionSink variant_xsink;
+        failed_dep.clear();
+        QoreProgram* vpgm = *variant_pgm;
+        if (vpgm) {
+            vpgm->ref();
+        }
+        // a variant found by the module search is judged where the module was found, by its own file name there
+        QoreModuleFoundIn variant_found_in;
+        if (found_in) {
+            variant_found_in = *found_in;
+            variant_found_in.rel = optionalModuleVariantPath(found_in->rel.c_str(), missing);
+        }
+        QoreAbstractModule* vm = loadBinaryModuleFromPathIntern(variant_xsink, variant_path.c_str(), feature,
+            reexport, vpgm, path_pgm, load_opt, nullptr, source_available, wsink, warning_mask, nullptr,
+            found_in ? &variant_found_in : nullptr, &missing, &failed_dep);
+        if (vm) {
+            printd(1, "QoreModuleManager::loadBinaryModuleFromPath() '%s': loaded the variant '%s'\n", path,
+                variant_path.c_str());
+            xsink.clear();
+            return vm;
+        }
+        // the variant also requires a module that cannot be loaded: the variant without both is tried; any other
+        // error of the variant leaves the error of the module, and the module's source is loaded instead, if any
+        if (failed_dep.empty()) {
+            failed_dep = qore_binary_load_error_missing_module(variant_xsink, feature);
+        }
+        printd(1, "QoreModuleManager::loadBinaryModuleFromPath() '%s': variant '%s' not loaded\n", path,
+            variant_path.c_str());
+        variant_xsink.clear();
+        if (failed_dep.empty()) {
+            break;
+        }
+    }
+    return nullptr;
+}
+
+QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionSink& xsink, const char* path,
+        const char* feature, bool reexport, QoreProgram* mpgm, QoreProgram* path_pgm,
+        unsigned load_opt, qore_binary_module_desc_t mod_desc, bool source_available, ExceptionSink* wsink,
+        int warning_mask, const char* found_path, const QoreModuleFoundIn* found_in,
+        const std::set<std::string>* variant_missing, std::string* failed_dep) {
     ReferenceHolder<QoreProgram> pholder(mpgm, &xsink);
     QoreModuleInfo mod_info;
 
@@ -7662,6 +8197,11 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     }
     // recorded on the module when it is registered; takes over the reference of owner
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner_holder.release(), owner_pgm_id);
+    // whether the module is parsed with its own options (qore#6874), decided before the barrier hides the loader
+    const bool own_options = qore_module_load_gets_own_options(trusted, found_in);
+    load_frame.setOwnOptions(own_options);
+    // the modules that a library module requires inherit nothing from the code loading it (qore#6874)
+    QoreLibraryModuleLoadScope library_scope(own_options);
     // library code loaded by code that is not trusted does not resolve its dependencies through the module paths of
     // that code; checked before the barrier is set
     // as checkShadowingLoad() (qore#7737); also code that trusted code loads it for: the restricted target of a
@@ -7670,7 +8210,8 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
             && qore_caller_or_switch_target_is_untrusted_module_loader()) {
         path_pgm = nullptr;
     }
-    QoreModuleInitSandboxBarrierHelper init_barrier(trusted);
+    QoreModuleInitSandboxBarrierHelper init_barrier(trusted,
+        !trusted && !mpgm && qore_module_load_is_library_aot_dependency());
     if (init_barrier.failed()) {
         xsink.outOfMemory();
         return nullptr;
@@ -7717,13 +8258,15 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     }
     bool have_aot_info = aot_info_status == QoreAOTModuleInfoStatus::FOUND;
 
+    // the module flags of the module's ELF notes (qore#8402)
+    uint32_t module_flags = 0;
 #ifdef __linux__
     // before the module is mapped (or its dependencies are loaded for it): a file that was cut short is refused here,
     // as dlopen() would map pages that are not in it and the process would die with SIGBUS (qore#7804).  The reader
     // of the AOT metadata above, which reads the file and does not map it, names a truncated section more exactly
     {
         QoreString segments_err;
-        if (qore_check_module_file_segments(open_path, segments_err)) {
+        if (qore_check_module_file_segments(open_path, segments_err, module_flags)) {
             xsink.raiseExceptionArg("LOAD-MODULE-ERROR", qore_msg_path_node(path),
                 "cannot load qore module '%s': %s", qore_msg_path(path).c_str(),
                 qore_msg_detail(segments_err.c_str()));
@@ -7743,6 +8286,33 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
             aot_info.builtin_api_identity.c_str(),
             qore_builtin_api_identity);
         return nullptr;
+    }
+
+    // an optional-module variant is used only if it was compiled without exactly the modules that cannot be loaded
+    // (qore#7005): otherwise it is another module than the one that the source is now
+    if (variant_missing) {
+        std::set<std::string> recorded;
+        if (have_aot_info) {
+            for (const std::string& spec : aot_info.unavailable_optional_modules) {
+                recorded.insert(spec.substr(0, spec.find_first_of(" \t<>=!")));
+            }
+        }
+        if (!have_aot_info || recorded != *variant_missing) {
+            auto join = [](const std::set<std::string>& names) -> std::string {
+                std::string rv;
+                for (const std::string& name : names) {
+                    if (!rv.empty()) {
+                        rv += ", ";
+                    }
+                    rv += "'" + name + "'";
+                }
+                return rv.empty() ? std::string("none") : rv;
+            };
+            xsink.raiseExceptionArg("AOT-MODULE-STALE", qore_msg_path_node(path), "AOT module variant '%s' was "
+                "compiled without the optional modules %s, but the modules that cannot be loaded are %s; rebuild the "
+                "AOT module", qore_msg_path(path).c_str(), join(recorded).c_str(), join(*variant_missing).c_str());
+            return nullptr;
+        }
     }
 
     // until the module is mapped, its dependencies are found as its initialization finds them, and as a source
@@ -7804,9 +8374,12 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
         // scope, whose directories, and whether they are the choice of code that is not trusted, the search takes by
         // that Program (qore#7908)
         assert(!path_scope || path_scope->program() == path_pgm);
-        if (loadAOTBinaryModuleDependencies(xsink, aot_info.dependencies, path_pgm,
+        // a module found as a link into another build of its source tree is loaded from this build's module
+        // (qore#7030): its dependencies required by a relative path are found from where it was found, next to its
+        // source, as its source finds them
+        if (loadAOTBinaryModuleDependencies(xsink, found_path ? found_path : path, aot_info.dependencies, path_pgm,
                 &aot_info.dependency_restrictions, trusted ? aot_info.declared_domains : 0,
-                &aot_info.post_header_dependencies, aot_info.restricted_domains)) {
+                &aot_info.post_header_dependencies, aot_info.restricted_domains, failed_dep)) {
             return nullptr;
         }
         // a module of a build tree is out of date when a module it was compiled with is loaded from another module
@@ -7837,6 +8410,24 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     // metadata is mapped lazily so that its descriptor can be read, and an AOT module without it is refused in
     // loadBinaryModuleFromDesc()
     int dlopen_flags = have_aot_info ? QORE_DLOPEN_NOW_FLAGS : QORE_DLOPEN_FLAGS;
+    // a module that declares QORE_MODULE_ISOLATED_DEPENDENCIES is opened with its library dependencies isolated from
+    // those of other modules where that can be done (qore#8402)
+    bool isolated = false;
+    if (module_flags & QORE_MODULE_FLAG_ISOLATED_DEPENDENCIES) {
+        int isolated_flags = dlopen_flags;
+        if (qore_module_isolation_set_flags(isolated_flags)) {
+            // a file that is already mapped (preloaded, or a dependency of another object) is returned as it is, in
+            // the global scope, whatever the flags: it is not isolated then
+            void* mapped = dlopen(open_path, RTLD_LAZY | RTLD_NOLOAD);
+            if (mapped) {
+                dlclose(mapped);
+                printd(1, "loadBinaryModuleFromPath() '%s': not isolated: the file is already mapped\n", open_path);
+            } else {
+                dlopen_flags = isolated_flags;
+                isolated = true;
+            }
+        }
+    }
     void* ptr = dlopen(open_path, dlopen_flags);
     if (!ptr) {
         // on one line: dyld continues its message on indented lines, which made the error, and the
@@ -7850,6 +8441,10 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     }
 
     DLHelper dlh(ptr);
+    if (isolated) {
+        // before its initialization, which can ask with qore_module_dependencies_isolated()
+        qore_module_isolation_register(ptr);
+    }
 
     if (!mod_desc) {
         // check for new-style module declaration; convert hyphens to underscores for valid C identifier
@@ -8050,7 +8645,9 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromDesc(ExceptionSink& x
     if ((!mod_info.dependencies.empty() || (mod_info.is_aot && dep_restrictions && !dep_restrictions->empty()))
             && !dependencies_preloaded) {
         if (mod_info.is_aot) {
-            if (loadAOTBinaryModuleDependencies(xsink, mod_info.dependencies, path_pgm, dep_restrictions)) {
+            // a statically linked module has no file of its own (its path is a label)
+            if (loadAOTBinaryModuleDependencies(xsink, dlh ? path : nullptr, mod_info.dependencies, path_pgm,
+                    dep_restrictions)) {
                 return nullptr;
             }
         } else {
@@ -8410,6 +9007,8 @@ void QoreModuleManager::delUser() {
     // qore_stop_module_uncounted_entries())
     qore_stop_module_uncounted_entries();
     // and no other thread can enter module code from now on; those that are in it are waited for below
+    // (an already-entered foreign thread with module_uncounted set promotes via takeModuleThreadCount() using
+    // allow_closed_promotion = true so fresh callers remain closed even if delUser() returns below)
     qore_close_module_programs();
 
     // a foreign thread runs module code that nothing will end: the modules are left as they are (see
@@ -8749,6 +9348,47 @@ void QoreModuleManager::getTeardownModuleDependencies(QoreTeardownDependencies& 
     }
 }
 
+namespace {
+//! RAII guard marking a module name as currently being deleted (and deleted) during process teardown (qore#5578)
+struct TeardownDeletingScope {
+    QoreThreadLock& lock;
+    strset_t& deleting;
+    strset_t& deleted;
+    std::string name;
+    std::string orig_name;
+
+    TeardownDeletingScope(QoreThreadLock& l, strset_t& ing, strset_t& ed,
+            const char* n, const char* orig = nullptr)
+            : lock(l), deleting(ing), deleted(ed), name(n), orig_name(orig ? orig : "") {
+        AutoLocker al(lock);
+        try {
+            deleted.insert(name);
+            if (!orig_name.empty()) {
+                deleted.insert(orig_name);
+            }
+            deleting.insert(name);
+            if (!orig_name.empty()) {
+                deleting.insert(orig_name);
+            }
+        } catch (...) {
+            deleting.erase(name);
+            if (!orig_name.empty()) {
+                deleting.erase(orig_name);
+            }
+            throw;
+        }
+    }
+
+    ~TeardownDeletingScope() {
+        AutoLocker al(lock);
+        deleting.erase(name);
+        if (!orig_name.empty()) {
+            deleting.erase(orig_name);
+        }
+    }
+};
+}
+
 bool QoreModuleManager::deleteUnrequiredNativeModule() {
     // the modules that the binary modules left and the user modules left require
     strset_t required;
@@ -8776,6 +9416,7 @@ bool QoreModuleManager::deleteUnrequiredNativeModule() {
         if (required.find(i->first) == required.end()) {
             printd(5, "QoreModuleManager::deleteUnrequiredNativeModule() deleting '%s'\n", i->first);
             QoreAbstractModule* m = i->second;
+            TeardownDeletingScope tds(mutex, teardown_deleting, teardown_deleted, m->getName());
             map.erase(i);
             delete m;
             return true;
@@ -8826,6 +9467,7 @@ void QoreModuleManager::deleteUserModule(module_map_t::iterator i) {
     // requires in its place (qore#7310)
     passNativeRequirementsToImporters(m->getName());
     removeUserModuleDependency(m->getName(), orig_name);
+    TeardownDeletingScope tds(mutex, teardown_deleting, teardown_deleted, m->getName(), orig_name);
     map.erase(i);
     delete m;
 }
@@ -8924,26 +9566,47 @@ void QoreModuleManager::cleanup() {
     // a module loaded later from its code cannot have given it.  So a cycle made by a run-time load is broken at the
     // module loaded, and every module required with %requires is still deleted after the modules that require it.
     QoreTeardownDependencies graph;
-    getTeardownModuleDependencies(graph);
     auto& required_mods = graph.required_mods;
     auto& runtime_required_mods = graph.runtime_required_mods;
     auto& native_mods = graph.native_mods;
     // module -> the number of modules left that require it
     std::map<std::string, int> dependents;
-    for (auto& i : required_mods) {
-        dependents.emplace(i.first, 0);
-    }
-    for (auto& i : required_mods) {
-        // a module listed twice is counted once
-        strset_t seen;
-        for (const std::string& dep : i.second) {
-            auto di = dependents.find(dep);
-            if (di != dependents.end() && dep != i.first && seen.insert(dep).second) {
-                ++di->second;
+    // native deps passed on to remaining modules when breaking a cycle, preserved if a late-loaded module triggers
+    // a dependency-graph rebuild during teardown (qore#5578)
+    std::map<std::string, strset_t> propagated_native_deps;
+    auto rebuild_graph = [&]() {
+        graph.required_mods.clear();
+        graph.runtime_required_mods.clear();
+        graph.native_mods.clear();
+        getTeardownModuleDependencies(graph);
+        for (const auto& pi : propagated_native_deps) {
+            auto ri = required_mods.find(pi.first);
+            if (ri == required_mods.end()) {
+                continue;
+            }
+            for (const std::string& dep : pi.second) {
+                if (dep != pi.first && native_mods.find(dep) != native_mods.end()) {
+                    ri->second.push_back(dep);
+                }
             }
         }
-        i.second.assign(seen.begin(), seen.end());
-    }
+        dependents.clear();
+        for (auto& i : required_mods) {
+            dependents.emplace(i.first, 0);
+        }
+        for (auto& i : required_mods) {
+            // a module listed twice is counted once
+            strset_t seen;
+            for (const std::string& dep : i.second) {
+                auto di = dependents.find(dep);
+                if (di != dependents.end() && dep != i.first && seen.insert(dep).second) {
+                    ++di->second;
+                }
+            }
+            i.second.assign(seen.begin(), seen.end());
+        }
+    };
+    rebuild_graph();
     while (!map.empty()) {
         // the native binary modules left and the modules that require one of them, directly or indirectly
         strset_t native_reach = native_mods;
@@ -9077,6 +9740,7 @@ void QoreModuleManager::cleanup() {
                             continue;
                         }
                         ri.second.push_back(dep);
+                        propagated_native_deps[ri.first].insert(dep);
                         ++ci->second;
                     }
                 }
@@ -9087,8 +9751,27 @@ void QoreModuleManager::cleanup() {
             deleteUserModule(i);
         } else {
             QoreAbstractModule* m = i->second;
+            TeardownDeletingScope tds(mutex, teardown_deleting, teardown_deleted, m->getName());
             map.erase(i);
             delete m;
+        }
+        // If a destructor loaded a new module into map during teardown, rebuild the dependency graph so the
+        // late-loaded module is deleted before any provider module it requires (qore#5578).  This detects newly
+        // added modules in map (it does not re-scan for new runtime edges between already-loaded modules);
+        // teardown_deleting and teardown_reloaded bound reloads so shutdown terminates deterministically.
+        // rebuild_graph() reads current QoreModuleManager state (including runtime_importer_map edges updated by
+        // passNativeRequirementsToImporters() during deleteUserModule()), so the rebuilt graph reflects all live
+        // modules and propagated native dependencies.
+        bool late_loaded = false;
+        for (const auto& entry : map) {
+            if (required_mods.find(entry.first) == required_mods.end()) {
+                late_loaded = true;
+                break;
+            }
+        }
+        if (late_loaded) {
+            rebuild_graph();
+            continue;
         }
         // the modules that the modules deleted (with the originals of a reinjected user module) required have one
         // dependent less
@@ -9108,6 +9791,12 @@ void QoreModuleManager::cleanup() {
     }
 
     assert(modset.empty());
+    {
+        AutoLocker al(mutex);
+        teardown_deleting.clear();
+        teardown_deleted.clear();
+        teardown_reloaded.clear();
+    }
 }
 
 void QoreModuleManager::issueParseCmd(const QoreProgramLocation* loc, const char* mname, const QoreString& cmd) {

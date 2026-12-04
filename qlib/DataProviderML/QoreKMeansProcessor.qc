@@ -43,7 +43,7 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Field Names",
+                "display_name": "Field names",
                 "short_desc": "Numeric fields to use for grouping",
                 "desc": "A comma-separated list of numeric field names from the input records "
                     "to use for grouping; for example: \"age,income,spending_score\"; "
@@ -53,7 +53,7 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Window Size",
+                "display_name": "Window size",
                 "short_desc": "Number of records to group together",
                 "desc": "The number of records to collect before assigning them to groups; "
                     "all records in a window are analyzed together; must be at least 2.\n\n"
@@ -64,7 +64,7 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": 100,
             },
             "k": <DataProviderOptionInfo>{
-                "display_name": "Number of Groups",
+                "display_name": "Number of groups",
                 "short_desc": "How many groups to create",
                 "desc": "The number of groups (clusters) to divide the data into; you must "
                     "specify this in advance; must be at least `1` and no more than the "
@@ -77,7 +77,7 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": 3,
             },
             "online": <DataProviderOptionInfo>{
-                "display_name": "Incremental Learning",
+                "display_name": "Incremental learning",
                 "short_desc": "Continuously improve the model with new data",
                 "desc": "When enabled, the first batch of records creates the initial model "
                     "and each subsequent batch refines it, allowing the groups to evolve over "
@@ -86,7 +86,7 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "output_mode": <DataProviderOptionInfo>{
-                "display_name": "Output Mode",
+                "display_name": "Output mode",
                 "short_desc": "How to return clustering results",
                 "desc": "Controls the output representation. `events` preserves the existing "
                     "one-event-per-record structure with nested `record_values` hashes. "
@@ -98,12 +98,12 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
                 "default_value": "events",
                 "example_value": "dataframe",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "events", "display_name": "Event Records"},
-                    <AllowedValueInfo>{"value": "dataframe", "display_name": "DataFrame Columns"},
+                    <AllowedValueInfo>{"value": "events", "display_name": "Event records"},
+                    <AllowedValueInfo>{"value": "dataframe", "display_name": "DataFrame columns"},
                 ),
             },
             "include_input_fields": <DataProviderOptionInfo>{
-                "display_name": "Include Input Fields",
+                "display_name": "Include input fields",
                 "short_desc": "Whether DataFrame output includes original feature columns",
                 "desc": "When `output_mode` is `dataframe`, include the original input fields "
                     "alongside cluster assignment columns. Disable this when downstream "
@@ -114,7 +114,7 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": False,
             },
             "include_centroid_distances": <DataProviderOptionInfo>{
-                "display_name": "Include Centroid Distances",
+                "display_name": "Include centroid distances",
                 "short_desc": "Whether DataFrame output includes every centroid distance",
                 "desc": "When `output_mode` is `dataframe`, include `centroid_distance_<n>` "
                     "columns for each cluster centroid. Disable this when downstream "

@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Hugging Face REST-API.\n\nBenötigt einen API-Schlüssel (als `apikey` festgelegt) aus [Hugging Face Einstellungen](https://huggingface.co/settings/tokens). Die Verbindung verwendet das `huggingface://`-Protokoll und ermöglicht den Zugriff auf die Hub-API für Modelle, Datensätze und Spaces"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Hugging Face REST Connection",
+          "source": "Hugging Face REST connection",
           "message": "Hugging Face REST-Verbindung"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {

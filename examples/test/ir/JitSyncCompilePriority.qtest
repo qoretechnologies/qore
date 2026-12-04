@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - JIT background compile thread and the synchronous compile of top-level code, which share the compile lock
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

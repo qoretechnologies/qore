@@ -68,19 +68,19 @@ public class ShippoShipmentDataType inherits HashDataType {
             },
             "address_from": {
                 "type": new ShippoAddressDataType(),
-                "display_name": "From Address",
+                "display_name": "From address",
                 "short_desc": "Sender address",
                 "desc": "The origin/sender address",
             },
             "address_to": {
                 "type": new ShippoAddressDataType(),
-                "display_name": "To Address",
+                "display_name": "To address",
                 "short_desc": "Recipient address",
                 "desc": "The destination/recipient address",
             },
             "address_return": {
                 "type": new ShippoAddressDataType(),
-                "display_name": "Return Address",
+                "display_name": "Return address",
                 "short_desc": "Return address",
                 "desc": "The return address (if different from `address_from`)",
             },
@@ -98,7 +98,7 @@ public class ShippoShipmentDataType inherits HashDataType {
             },
             "shipment_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shipment Date",
+                "display_name": "Shipment date",
                 "short_desc": "Expected shipment date",
                 "desc": "The date the shipment will be sent (ISO 8601 format)",
             },

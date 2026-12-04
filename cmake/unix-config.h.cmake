@@ -16,6 +16,7 @@
 #cmakedefine HAVE_NETINET_IN_H
 #cmakedefine HAVE_NETINET_TCP_H
 #cmakedefine HAVE_NET_IF_DL_H
+#cmakedefine HAVE_VALGRIND_VALGRIND_H
 #cmakedefine HAVE_POLL_H
 #cmakedefine HAVE_PWD_H
 #cmakedefine HAVE_SPAWN_H
@@ -150,24 +151,6 @@
 #cmakedefine HAVE_GETIFADDRS
 #cmakedefine HAVE_WORKING_FORK
 #cmakedefine HAVE_WORKING_VFORK
-/* OpenSSL */
-#cmakedefine HAVE_OPENSSL_CONST
-#cmakedefine HAVE_OPENSSL_HMAC_RV
-#cmakedefine HAVE_OPENSSL_SHA512
-#cmakedefine HAVE_OPENSSL_SHA
-#cmakedefine HAVE_OPENSSL_MDC2
-#cmakedefine NEED_SSL_CTX_NEW_CONST
-#cmakedefine HAVE_X509_GET_SIGNATURE_NID
-#cmakedefine HAVE_X509_GET0_SIGNATURE_CONST
-#cmakedefine HAVE_X509_GET0_PUBKEY
-#cmakedefine HAVE_OPENSSL_INIT_CRYPTO
-#cmakedefine HAVE_SSL_SET_MAX_PROTO_VERSION
-#cmakedefine HAVE_SSL_SET_HOSTFLAGS
-#cmakedefine HAVE_SSL_SET1_HOST
-#cmakedefine HAVE_EVP_MAC_CTX_NEW
-#cmakedefine HAVE_SSL_READ_EX
-#cmakedefine HAVE_BIO_METH_NEW
-#cmakedefine HAVE_OPENSSL_ENGINE_H
 
 /* mpfr */
 #cmakedefine HAVE_MPFR_BUILDOPT_TLS_P
@@ -237,6 +220,7 @@
 #cmakedefine HAVE_GCC_VISIBILITY
 #cmakedefine HAVE_LIBATOMIC
 #cmakedefine HAVE_LLVM_BUG_22050
+#cmakedefine QORE_LLVM_HAVE_UNCONDBRINST
 #cmakedefine HAVE_LSTAT_EMPTY_STRING_BUG
 #cmakedefine HAVE_NAMESPACES
 #cmakedefine HAVE_PTHREAD

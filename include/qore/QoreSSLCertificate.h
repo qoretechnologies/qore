@@ -33,6 +33,16 @@
 
 #define _QORE_QORESSLCERTIFICATE_H
 
+class QoreString;
+
+class BinaryNode;
+class QoreStringNode;
+class QoreHashNode;
+class DateTimeNode;
+class ExceptionSink;
+
+#include <qore/AbstractPrivateData.h>
+
 #include <qore/QoreSSLBase.h>
 
 #include <openssl/ssl.h>

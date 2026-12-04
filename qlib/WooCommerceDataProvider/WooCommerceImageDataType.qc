@@ -51,7 +51,7 @@ public class WooCommerceImageDataType inherits HashDataType {
                 "example_value": "product-image",
             },
             "alt": {
-                "display_name": "Alt Text",
+                "display_name": "Alt text",
                 "short_desc": "Image alt text",
                 "type": StringOrNothingType,
                 "desc": "The alternative text for the image",

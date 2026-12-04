@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem API REST Tally.so do tworzenia i zarządzania formularzami.\n\nWymaga klucza API (ustawionego jako `apikey`) z ustawień [konta Tally](https://tally.so/settings/api). Połączenie używa schematu adresu `tally://`"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Tally REST Connection",
+          "source": "Tally REST connection",
           "message": "Połączenie REST Tally"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

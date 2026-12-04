@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string code = "%modern
 
@@ -126,6 +122,22 @@ string sub compile(string out, string env) {
     return compile_out;
 }
 
+string expected = "5:23:1:8:99:4\n";
+foreach string mode in (("ast", "ir", "tiered", "jit")) {
+    string actual = ExecModeHarness::run(sprintf(
+        "LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
+        libqore_dir, qore_bin, mode, src));
+    if (actual != expected) {
+        printf("mismatch in %s\nexpected:\n%sactual:\n%s",
+            mode, expected, actual);
+        test_exit(2);
+    }
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 string enabled_compile = compile(exe, "QORE_IR_OPT_STATS=1");
 string disabled_compile = compile(disabled,
     "QORE_IR_OPT_STATS=1 QORE_DISABLE_AOT_FRESH_HASH_KEY_CALL_FOLD=1");
@@ -145,17 +157,6 @@ if (enabled_compile =~ /IR-OPT-AOT-EFFECTS: (missingKey|unassignedElement|dynami
     test_exit(2);
 }
 
-string expected = "5:23:1:8:99:4\n";
-foreach string mode in (("ast", "ir", "tiered", "jit")) {
-    string actual = ExecModeHarness::run(sprintf(
-        "LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
-        libqore_dir, qore_bin, mode, src));
-    if (actual != expected) {
-        printf("mismatch in %s\nexpected:\n%sactual:\n%s",
-            mode, expected, actual);
-        test_exit(2);
-    }
-}
 foreach string path in ((exe, disabled, noescape_disabled)) {
     string actual = run_executable(sprintf("LD_LIBRARY_PATH=%s %s",
         libqore_dir, path));

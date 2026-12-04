@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes, or AOT
-# test-platform: macos - qcc AOT code generation and linking of executables
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -25,7 +24,6 @@ class AOTGenericLocalTypeTest inherits QUnit::Test {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
         string probe = get_script_dir() + "/AOTGenericLocalType/probe.q";
         string debug_probe = get_script_dir() + "/AOTGenericLocalType/probe-debug.q";
         string ref_probe = get_script_dir() + "/AOTGenericLocalType/probe-ref.q";
@@ -81,6 +79,7 @@ class AOTGenericLocalTypeTest inherits QUnit::Test {
         foreach string level in ("-O0", "-O3") {
             TmpDir dir("qore-aot-generic-local-type-");
             string exe = dir.path + "/probe";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             run((qcc_bin, level, "-o", exe, probe));
             assertEq(expected, run((exe, "-b", "--enable-debug")), "qcc " + level);
             # the IR of the closures built when they are first called (qore#5885)
@@ -99,6 +98,7 @@ class AOTGenericLocalTypeTest inherits QUnit::Test {
         foreach string level in ("-O0", "-O3") {
             TmpDir dir("qore-aot-generic-local-type-debug-");
             string exe = dir.path + "/probe-debug";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             run((qcc_bin, level, "-g", "-o", exe, debug_probe));
             assertEq(expected, run((exe, "-b", "--enable-debug")), "qcc " + level + " with a debugger");
         }
@@ -120,6 +120,7 @@ class AOTGenericLocalTypeTest inherits QUnit::Test {
         string provider_qo = dir.path + "/provider.qo";
         string consumer_qo = dir.path + "/consumer.qo";
         string exe = dir.path + "/lazy";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         run((qcc_bin, "-c", "--parse-option=PO_MODERN", "-o", provider_qo, lazy_provider));
         # the provider's code runs here with lazy function IR
         run((qcc_bin, "-c", "-L", dir.path, "--parse-option=PO_MODERN", "-o", consumer_qo, lazy_consumer));
@@ -138,6 +139,7 @@ class AOTGenericLocalTypeTest inherits QUnit::Test {
         foreach string level in ("-O0", "-O3") {
             TmpDir dir("qore-aot-generic-local-type-ref-");
             string exe = dir.path + "/probe-ref";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             run((qcc_bin, level, "-o", exe, ref_probe));
             assertEq(expected, run((exe, "-b", "--enable-debug")), "qcc " + level);
         }

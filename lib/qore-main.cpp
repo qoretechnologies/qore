@@ -46,6 +46,9 @@
 #include "qore/intern/qore_stdio.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#ifndef _Q_WINDOWS
+#include "qore/intern/qore_relocated_dirs.h"
+#endif
 
 #include <atomic>
 #include <cerrno>
@@ -62,13 +65,7 @@
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <openssl/conf.h>
-#ifdef HAVE_OPENSSL_ENGINE_H
-#include <openssl/engine.h>
-#endif
-
-#ifdef OPENSSL_3_PLUS
 #include <openssl/provider.h>
-#endif
 
 #if defined(DARWIN)
 #include <dlfcn.h>
@@ -76,7 +73,10 @@
 #elif defined(__linux__)
 #include <dlfcn.h>
 #include <link.h>
+#elif !defined(_Q_WINDOWS)
+#include <dlfcn.h>
 #endif
+#include <climits>
 
 // initialized flag
 std::atomic<bool> qore_initialized = {false};
@@ -110,31 +110,33 @@ qore_license_t qore_license;
 const QoreStringMaker mpfrInfo("runtime: %s built with: %s (%d.%d.%d)", mpfr_get_version(), MPFR_VERSION_STRING,
     MPFR_VERSION_MAJOR, MPFR_VERSION_MINOR, MPFR_VERSION_PATCHLEVEL);
 
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-// issue #2135: openssl locking functions were deprecated in openssl 1.0.0 and are no longer used in 1.1.0+
-// static locks for openssl
-typedef std::vector<QoreThreadLock*> mutex_vec_t;
-static mutex_vec_t q_openssl_mutex_list;
-
-static unsigned long q_openssl_id_function(void) {
-#ifdef _Q_WINDOWS
-    return GetCurrentThreadId();
-#else
-    return (unsigned long)pthread_self();
-#endif
-}
-
-static void q_openssl_locking_function(int mode, int n, const char* file, int line) {
-    if (mode & CRYPTO_LOCK)
-        q_openssl_mutex_list[n]->lock();
-    else
-        q_openssl_mutex_list[n]->unlock();
-}
-#endif
-
-#ifdef OPENSSL_3_PLUS
 OSSL_PROVIDER* ssl_prov_legacy = nullptr,
     * ssl_prov_default = nullptr;
+
+// the directories of a relocated installation, from the install marker beside the loaded libqore (qore#8434; see
+// qore_relocated_dirs.h and module_relocated_install in the documentation)
+#if !defined(_Q_WINDOWS) && defined(QORE_INSTALL_MARKER_NAME) && defined(QORE_INSTALL_LIBDIR) \
+    && defined(QORE_INSTALL_MODULE_DIR) && defined(QORE_INSTALL_MODULE_VER_DIR) \
+    && defined(QORE_INSTALL_USER_MODULE_DIR) && defined(QORE_INSTALL_USER_MODULE_VER_DIR)
+// an address in libqore's own image: a hidden function, as the address of an exported one (qore_init()) can be the
+// PLT entry of an executable that takes it
+static void qore_relocated_install_anchor() {
+}
+
+static const qore_reloc_detail::RelocatedInstallDirs qore_relocated_install_dirs(
+    QORE_INSTALL_MARKER_NAME,
+    VERSION,
+    QORE_INSTALL_LIBDIR,
+    QORE_INSTALL_MODULE_DIR,
+    QORE_INSTALL_MODULE_VER_DIR,
+    QORE_INSTALL_USER_MODULE_DIR,
+    QORE_INSTALL_USER_MODULE_VER_DIR,
+    qore_module_dir,
+    qore_module_ver_dir,
+    qore_user_module_dir,
+    qore_user_module_ver_dir,
+    qore_install_prefix,
+    reinterpret_cast<const void*>(&qore_relocated_install_anchor));
 #endif
 
 #if defined(DARWIN) || defined(__linux__)
@@ -241,7 +243,6 @@ void qore_init(qore_license_t license, const char* def_charset, bool show_module
 
     // initialize openssl library
     if (!qore_check_option(QLO_DISABLE_OPENSSL_INIT)) {
-#ifdef HAVE_OPENSSL_INIT_CRYPTO
         // Process the OpenSSL configuration file here, on the main thread, before any user code can
         // create a TLS context.
         //
@@ -264,23 +265,16 @@ void qore_init(qore_license_t license, const char* def_charset, bool show_module
         // module's initialization under whatever is using the library.
         // CRYPTO_set_mem_functions() succeeds only as long as OpenSSL has not allocated any memory,
         // which makes it the test for that; with no functions given it changes nothing.
-        bool owns_openssl_config = false;
-#ifdef OPENSSL_3_PLUS
-        owns_openssl_config = CRYPTO_set_mem_functions(nullptr, nullptr, nullptr)
+        bool owns_openssl_config = CRYPTO_set_mem_functions(nullptr, nullptr, nullptr)
             && OPENSSL_init_crypto(OPENSSL_INIT_NO_LOAD_CONFIG, nullptr);
-#endif
         if (!owns_openssl_config) {
             OPENSSL_init_crypto(0, 0);
         }
-#else
-        OPENSSL_config(0);
-#endif
         SSL_load_error_strings();
         OpenSSL_add_all_algorithms();
         SSL_library_init();
         ERR_load_crypto_strings();
 
-#ifdef HAVE_OPENSSL_INIT_CRYPTO
         bool openssl_config_failed;
         if (owns_openssl_config) {
             // the flags OpenSSL uses for its automatic load; "config_diagnostics = 1" in the file
@@ -308,20 +302,8 @@ void qore_init(qore_license_t license, const char* def_charset, bool show_module
             }
             fflush(stderr);
         }
-#endif
-
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-        // create locks
-        for (int i = 0; i < CRYPTO_num_locks(); ++i)
-            q_openssl_mutex_list.push_back(new QoreThreadLock());
-
-        // issue #2135: openssl locking functions were deprecated in openssl 1.0.0 and are no longer used in 1.1.0+
-        CRYPTO_set_id_callback(q_openssl_id_function);
-        CRYPTO_set_locking_callback(q_openssl_locking_function);
-#endif
     }
 
-#ifdef OPENSSL_3_PLUS
     // Load the default and legacy providers.  A provider that cannot be loaded is a condition of the
     // environment, not a programming error (qore#8222): the legacy provider is a module that OpenSSL
     // loads from its modules directory, which an OpenSSL built with "no-legacy" does not have and
@@ -336,7 +318,6 @@ void qore_init(qore_license_t license, const char* def_charset, bool show_module
     ssl_prov_default = OSSL_PROVIDER_load(nullptr, "default");
     ssl_prov_legacy = OSSL_PROVIDER_load(nullptr, "legacy");
     ERR_pop_to_mark();
-#endif
 
     qore_ssl_data_index = SSL_get_ex_new_index(0, (void*)"qore data index", NULL, NULL, NULL);
 
@@ -392,6 +373,10 @@ void qore_init(qore_license_t license, const char* def_charset, bool show_module
 
     // initialize static system namespaces
     staticSystemNamespace = new StaticSystemNamespace;
+
+    // the strings that exception and call-stack hashes share, once the default encoding is set; debug builds check
+    // the builtin hashdecls of these hashes, which exist from here on
+    qore_exception_strings::init();
 
     // set up pseudo-methods
     pseudo_classes_init();
@@ -618,6 +603,8 @@ void qore_cleanup() {
             (unsigned long long)info.min_active_epoch);
     }
 
+    qore_exception_strings::del();
+
     // delete default type values
     delete_qore_types();
     // Qore values released from here on are released after their types (see qore_ns_private::~qore_ns_private())
@@ -647,11 +634,6 @@ void qore_cleanup() {
         // cleanup openssl library
         ERR_free_strings();
 
-        // OpenSSL 1.1+ no longer needs ENGINE_cleanup(); some distributions
-        // retain an empty engine.h without defining OPENSSL_NO_ENGINE.
-#if defined(HAVE_OPENSSL_ENGINE_H) && !defined(OPENSSL_NO_ENGINE) && OPENSSL_VERSION_NUMBER < 0x10100000L
-        ENGINE_cleanup();
-#endif
         EVP_cleanup();
 
         CONF_modules_finish();
@@ -660,21 +642,9 @@ void qore_cleanup() {
 
         CRYPTO_cleanup_all_ex_data();
 
-#ifdef OPENSSL_3_PLUS
         // refs #4910: free cached cipher and digest references
         crypto_cache_cleanup();
-#endif
 
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-        CRYPTO_set_id_callback(0);
-        CRYPTO_set_locking_callback(0);
-
-        // delete openssl locks
-        for (mutex_vec_t::iterator i = q_openssl_mutex_list.begin(), e = q_openssl_mutex_list.end(); i != e; ++i)
-            delete *i;
-#endif
-
-#ifdef OPENSSL_3_PLUS
         // Provider unload is best-effort during process teardown. OpenSSL can reject an unload
         // while references owned by third-party modules are still being released; aborting here
         // turns an otherwise successful debug process into a failure without improving cleanup.
@@ -687,7 +657,6 @@ void qore_cleanup() {
             OSSL_PROVIDER_unload(ssl_prov_default);
             ssl_prov_default = nullptr;
         }
-#endif
     }
 
     printd(5, "qore_cleanup() exiting cleanly\n");

@@ -8,7 +8,7 @@
           "message": "Une connexion à [Black Forest Labs](https://bfl.ai) — la société derrière les modèles de génération d'images et de vidéos FLUX.\n\nExige une clé API envoyée via l'en-tête `x-key`. Obtenez votre clé API sur le [portail BFL](https://api.bfl.ai)."
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Black Forest Labs Connection",
+          "source": "Black Forest Labs connection",
           "message": "Connexion Black Forest Labs"
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

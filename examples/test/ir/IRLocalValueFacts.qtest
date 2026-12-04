@@ -1,0 +1,226 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+
+%exec-class IRLocalValueFactsTest
+
+#! Tests the dataflow of the locals proven assigned with which the IR optimizer refines the facts of the loads of local ints, floats and bools, and its scaling (qore#8353)
+/** qore_ir_refine_local_value_facts() gives a load of an int, float or bool local native facts where the local is
+    proven assigned, and boxed facts (its type or NOTHING) where it may not be.  It kept the locals proven assigned at
+    the start and the end of each block in hash sets, copied and compared element by element for each block and pass,
+    so the time and memory of a function with many locals and blocks grew with their product (it was 82% of a qcc
+    compile of a function of 4096 locals).  The sets are now bitsets.
+
+    The cases check the dataflow through the debug-build hook dbg_ir_local_value_facts(), which lowers a function to
+    IR and returns the result of the dataflow as the optimizer ran it, and its steps (work units: the instructions
+    that it visits and the words of the sets that it processes) for generated functions of increasing size, which
+    must stay within a budget that the hash sets exceeded; skipped without library debugging.
+*/
+class IRLocalValueFactsTest inherits QUnit::Test {
+    private {
+        #! the sizes of the generated functions of the scaling case
+        const ScalingSizes = (256, 1024, 2048);
+    }
+
+    constructor() : QUnit::Test("IRLocalValueFactsTest", "1.0", \ARGV) {
+        addTestCase("straight-line assignment", \straightLineTest());
+        addTestCase("conditional assignment", \conditionalTest());
+        addTestCase("loops", \loopTest());
+        addTestCase("calls", \callTest());
+        addTestCase("types", \typeTest());
+        addTestCase("many locals", \manyLocalsTest());
+        addTestCase("scaling", \scalingTest());
+        set_return_value(main());
+    }
+
+    private skipWithoutDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_ir_local_value_facts() requires a debug build");
+        }
+    }
+
+    #! parses \a src in a new Program and returns the dataflow of its function \c f()
+    private hash<auto> analyze(string src) {
+        # the Program runs in the default execution mode, which does not lower its code when it is parsed; the hook
+        # lowers f() itself (the IR needs %modern)
+        Program p(PO_NEW_STYLE | PO_STRICT_TYPES);
+        p.parse("%modern\n" + src + "\ncode sub get_f() { return \\f(); }\n", "IRLocalValueFacts");
+        code f = p.callFunction("get_f");
+        hash<auto> rv = call_function("dbg_ir_local_value_facts", f);
+        assertTrue(rv.complete, "the dataflow completes");
+        return rv;
+    }
+
+    #! returns the loads of \a rv as strings: the name of the local, with a \c "?" suffix if it is not proven assigned
+    private static list<string> loads(hash<auto> rv) {
+        return map $1.name + ($1.assigned ? "" : "?"), rv.loads;
+    }
+
+    straightLineTest() {
+        skipWithoutDebug();
+        # the parameter is assigned on entry, and each local is assigned before its loads
+        hash<auto> rv = analyze("int sub f(int i) { int a = i + 1; int b = a * 2; return a + b; }");
+        assertEq(("i", "a", "a", "b"), loads(rv));
+        assertEq(3, rv.locals);
+
+        # float and bool locals, with the blocks of a conditional expression
+        rv = analyze("float sub f(float x) { float y = x * 2.0; bool b = y > 1.0; return b ? y : x; }");
+        assertEq(("x", "y", "b", "y", "x"), loads(rv));
+    }
+
+    conditionalTest() {
+        skipWithoutDebug();
+        # assigned on both paths: assigned at the join
+        hash<auto> rv = analyze("int sub f(int i) { int a; if (i > 1) { a = 2; } else { a = i; } return a; }");
+        assertEq("a", loads(rv).last());
+
+        # assigned on one path only: not proven at the join
+        rv = analyze("int sub f(int i) { int a; if (i > 1) { a = 2; } return a; }");
+        assertEq("a?", loads(rv).last());
+
+        # a local assigned before the branches stays assigned when one branch assigns it again and the other assigns
+        # another local
+        rv = analyze("int sub f(int i) { int a = 1; int b; if (i > 1) { a = i; } else { b = 2; } int c = a; "
+            "return c; }");
+        assertEq(("b?", "i", "i", "a", "c"), loads(rv));
+
+        # a local whose type accepts NOTHING, assigned a value that can be NULL, is not proven assigned (qore#7372),
+        # nor is a local assigned from it on one path
+        rv = analyze("int sub f(int i) { *int a = i > 2 ? i : NULL; int b = 1; if (a) { b = a; } return b; }");
+        assertEq(("i", "i", "a?", "a?", "b?"), loads(rv));
+    }
+
+    loopTest() {
+        skipWithoutDebug();
+        # assigned before the loop and in it: assigned in the body and after the loop (the back edge joins)
+        hash<auto> rv = analyze("int sub f(int i) { int a = 0; for (int j = 0; j < i; ++j) { a += j; } return a; }");
+        list<string> l = loads(rv);
+        assertTrue(rv.blocks > 1, "the loop has blocks of its own");
+        assertTrue(l.size() > 0, "the loads of the loop are found");
+        assertEq((), (select l, $1 =~ /\?$/), "every load is proven assigned: " + l.join(", "));
+
+        # declared in the loop body: its scope ends at the end of the body (UninstantiateLocal), so the back edge
+        # joins without it, and its load after the assignment in the body is still proven
+        rv = analyze("int sub f(int i) { int a = i; while (i-- > 0) { int t = a; a = t + 1; } return a; }");
+        assertEq(("i", "i", "a", "t", "a"), loads(rv));
+
+        # assigned in a loop body that may not run, read after the loop
+        rv = analyze("int sub f(int i) { int a; while (i-- > 0) { a = i; } return a; }");
+        assertEq("a?", loads(rv).last());
+    }
+
+    callTest() {
+        skipWithoutDebug();
+        # a call that takes a reference can change any local: a load after it is not proven assigned
+        hash<auto> rv = analyze("sub g(reference<int> r) { r = 1; }\n"
+            "int sub f(int i) { int a = i; int b = i; g(\\b); return a; }");
+        assertEq(("i", "i", "a?"), loads(rv));
+
+        # a call that takes a reference through a method, a static method or a closure
+        rv = analyze("class C { m(reference<int> r) { r = 1; } }\n"
+            "int sub f(int i) { C c(); int a = i; int b = i; c.m(\\b); return a; }");
+        assertEq("a?", loads(rv).last(), "a method call with a reference: " + loads(rv).join(", "));
+        rv = analyze("class C { static m(reference<int> r) { r = 1; } }\n"
+            "int sub f(int i) { int a = i; int b = i; C::m(\\b); return a; }");
+        assertEq(("i", "i", "a?"), loads(rv), "a static method call with a reference");
+        rv = analyze("int sub f(int i) { code c = sub (reference<int> r) { r = 1; }; int a = i; int b = i; c(\\b); "
+            "return a; }");
+        assertEq(("i", "i", "a?"), loads(rv), "a closure call with a reference");
+
+        # a call through a call reference (not a direct call) with a reference argument: the reference can be
+        # written through by code that the analysis does not see
+        rv = analyze("sub g(reference<int> r) { r = 1; }\n"
+            "int sub f(int i) { code c = \\g(); int a = i; int b = i; call_function(c, \\b); return a; }");
+        assertEq(("i", "i", "a?"), loads(rv), "a call through a call reference with a reference argument");
+
+        # a direct call of a function that takes a reference parameter, made without an argument: the analysis decides
+        # by the signature of the callee, and no instruction of the call creates a reference
+        rv = analyze("sub g(*reference<int> r) { if (r.typeCode() == NT_INT) { r = 1; } }\n"
+            "int sub f(int i) { int a = i; g(); return a; }");
+        assertEq(("i", "a?"), loads(rv), "a direct call of a function with a reference parameter");
+
+        # a direct call without references keeps what is known; the value that it returns is not proven, nor is the
+        # local assigned from it
+        rv = analyze("int sub g(int x) { return x + 1; }\n"
+            "int sub f(int i) { int a = i; int b = g(i); int c = a + i; return c + b; }");
+        assertEq(("i", "i", "a", "i", "c", "b?"), loads(rv));
+    }
+
+    typeTest() {
+        skipWithoutDebug();
+        # a string local is not covered by the dataflow, and an int local assigned from a method call's value is not
+        # proven assigned
+        hash<auto> rv = analyze("int sub f(int i) { string s = 'x'; int a = i + s.size(); return a; }");
+        assertEq(("i", "a?"), loads(rv));
+        assertEq(2, rv.locals);
+    }
+
+    #! more locals than the bits of one word of a set, with locals that are not proven assigned in different words
+    manyLocalsTest() {
+        skipWithoutDebug();
+        string src = "int sub f(int i) {\n    int a;\n    if (i > 1) { a = i; }\n";
+        for (int k = 0; k < 150; ++k) {
+            if (k == 3 || k == 70 || k == 149) {
+                # assigned from a, which is not proven assigned after the conditional
+                src += sprintf("    int v%d = a;\n", k);
+            } else {
+                src += sprintf("    int v%d = i %% 7;\n", k);
+            }
+        }
+        src += "    int s = 0;\n";
+        for (int k = 0; k < 150; ++k) {
+            # a load of the local (s += v<k> alone is fused to an update of s that loads neither)
+            src += sprintf("    s += v%d * 2;\n", k);
+        }
+        src += "    return s;\n}\n";
+        hash<auto> rv = analyze(src);
+        assertTrue(rv.locals > 128, sprintf("the sets have more than two words: %d locals", rv.locals));
+        list<string> unproven = map $1.name, rv.loads, !$1.assigned && $1.name =~ /^v/;
+        assertEq(("v3", "v70", "v149"), unproven);
+        assertEq(150, (select rv.loads, $1.name =~ /^v/).size(), "every local is loaded once: " + loads(rv).join(", "));
+        # s is proven assigned until the value of v3, which is not, is added to it
+        list<bool> s_loads = map $1.assigned, rv.loads, $1.name == "s";
+        assertEq(151, s_loads.size(), "a load of s for each update and one for the return");
+        assertEq((True, True, True, True), s_loads[0..3]);
+        assertEq((), (select s_loads[4..], $1), "s is not proven assigned after v3 is added to it");
+    }
+
+    #! the dataflow of a function of \a n locals, each assigned with a conditional expression (three blocks each) and
+    #! then read once
+    private hash<auto> generated(int n) {
+        string src = "int sub f(int i) {\n";
+        for (int k = 0; k < n; ++k) {
+            src += sprintf("    int v%d = i > %d ? i : 1;\n", k, k);
+        }
+        src += "    int s = 0;\n";
+        for (int k = 0; k < n; ++k) {
+            src += sprintf("    s += v%d;\n", k);
+        }
+        src += "    return s;\n}\n";
+        return analyze(src);
+    }
+
+    scalingTest() {
+        skipWithoutDebug();
+        foreach int n in (ScalingSizes) {
+            hash<auto> rv = generated(n);
+            assertTrue(rv.locals > n, sprintf("n=%d: the locals are covered: %d", n, rv.locals));
+            assertEq((), (select rv.loads, !$1.assigned), sprintf("n=%d: every load is proven assigned", n));
+            # the steps of the dataflow: the instructions that it visits (a few times each) and the words of the
+            # sets of each block (a few sets per block and pass); the hash sets, counted element by element (each
+            # local of each set copied, compared or intersected), took 872485 steps at n=256 (budget 139488),
+            # 13713445 at n=1024 (budget 1147296) and 54689829 at n=2048 (budget 3867296); the bitsets take 56657,
+            # 582845 and 2115917
+            int budget = 16 * (rv.instructions + rv.blocks * (rv.locals / 64 + 1));
+            assertTrue(rv.work_units <= budget, sprintf("n=%d: blocks=%d instructions=%d locals=%d: work %d <= "
+                "budget %d", n, rv.blocks, rv.instructions, rv.locals, rv.work_units, budget));
+        }
+    }
+}

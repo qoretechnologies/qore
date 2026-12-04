@@ -233,6 +233,10 @@ public:
         return poll_op_priv;
     }
 
+    //! Returns a description of the state of a stream of the connection, for the error of a request whose wait
+    //! timed out (qore#7826); empty before the connection's poll operation exists
+    DLLLOCAL std::string describeStream(int64_t stream_id) const;
+
     //! Pushes the configured idle timeout down to the H2 poll op priv,
     //! enabling its applyIdleTimeout proactive close path when no streams
     //! are active.  No-op if @ref buildAndSubmit hasn't completed yet.
@@ -353,5 +357,17 @@ private:
     //! Wake the async I/O controller so pending HTTP/2 writes are driven on the I/O thread.
     DLLLOCAL void wakeController() const;
 };
+
+//! Returns a description of the state of the HTTP/2 stream of a request whose wait timed out (qore#7826)
+/** Empty for a connection that is not an HTTP/2 connection
+*/
+DLLLOCAL std::string qore_http2_describe_request_stream(HttpClientConnectionBase* conn, int64_t stream_id);
+
+//! Appends the state of the HTTP/2 stream of a request to the error in \a xsink if its wait timed out (qore#7826)
+/** Called with the FUTURE-TIMEOUT of the request's wait, before it is renamed; does nothing for another error or
+    for a connection that is not an HTTP/2 connection, and costs nothing on the success path
+*/
+DLLLOCAL void qore_http2_append_request_stream_state(ExceptionSink* xsink, HttpClientConnectionBase* conn,
+        int64_t stream_id) noexcept;
 
 #endif // _QORE_INTERN_QOREHTTP2CLIENTCONNECTION_H

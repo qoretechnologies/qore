@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT execution and qcc AOT executable linking of the module-owned timer checks
 
 %modern
 
@@ -16,16 +15,16 @@
 #! WebSocketHandler arms its own timers for a sandboxed Program restricted from thread control that loads it first
 /** WebSocketHandler arms the heartbeat and idle timers of its HTTP/2 and HTTP/3 streams with the AsyncIoController
     builtins for each frame, which are tagged \c THREAD_CONTROL (#6836), so it declares \c THREAD_CONTROL in its
-    module header: a Program restricted with \c PO_NO_THREAD_CONTROL, as a Qorus service is, can load it, and when a
-    sandboxed one loads it first, so that the module's Program has the restrictions of that Program, the builtins'
-    \c MODULE_OWNED check lets the module's own code run as timers, while the caller's own code is refused.
+    module header; a Program restricted with \c PO_NO_THREAD_CONTROL, as a Qorus service is, loads it, and when a
+    sandboxed one loads it first, the builtins' \c MODULE_OWNED check lets the module's own code run as timers, while
+    the caller's own code is refused.
 
     The service starts an HTTP/2 WebSocket stream of a handler with an idle timeout, which the handler's own idle timer
     ends; a module that arms its timers in the same way and declares the same domain is checked as well, with a
-    closure of the service, which is refused, and a module that does not declare the domain, whose own timer is
-    refused.  Each check runs in a child process of its own (a module is loaded once in a process, with the
-    restrictions of the Program that loads it first), in every execution mode and in a qcc-compiled executable; the
-    code of the service is in WebSocketHandlerRestrictedTimersService.q.
+    closure of the service, which is refused, and a module that does not declare the domain, whose own timer runs as
+    well, as a library module is parsed with its own options whatever Program loads it first (qore#6874).  Each check
+    runs in a child process of its own (a module is loaded once in a process), in every execution mode and in a
+    qcc-compiled executable; the code of the service is in WebSocketHandlerRestrictedTimersService.q.
 */
 class WebSocketHandlerRestrictedTimersTest inherits QUnit::Test {
     public {
@@ -56,14 +55,13 @@ try {
 declared own timer fired: True
 declared own timer canceled: True
 declared caller closure: INVALID-FUNCTION-ACCESS
-undeclared own timer: INVALID-FUNCTION-ACCESS
+undeclared own timer: True
 ";
     }
 
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string mod_dir;
 
         #! the code of the service
@@ -73,7 +71,6 @@ undeclared own timer: INVALID-FUNCTION-ACCESS
     constructor() : QUnit::Test("WebSocketHandlerRestrictedTimers", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         # the module path, where a module's domain declaration applies: the qlib modules and the fixtures
         string script_dir = realpath(get_script_dir());
         service = script_dir + DirSep + "WebSocketHandlerRestrictedTimersService.q";
@@ -104,6 +101,7 @@ undeclared own timer: INVALID-FUNCTION-ACCESS
 
         # a qcc-compiled executable
         string exe = tmp.path + DirSep + "child";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s %s -O0 -o %s %s 2>&1", env, qcc_bin, exe, child));
         assertTrue(is_file(exe), sprintf("qcc compiled the executable: %s", out));
         assertEq(Expected, backquote(sprintf("%s %s %s 2>/dev/null", env, exe, service)), "qcc");

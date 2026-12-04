@@ -20,7 +20,6 @@
 # fixpoint settles.
 class AOTInitFixpointTransientExceptionTest inherits QUnit::Test {
     private {
-        string qcc_bin;
         string qore_bin;
         string libqore_dir;
     }
@@ -28,8 +27,6 @@ class AOTInitFixpointTransientExceptionTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTInitFixpointTransientExceptionTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("script qo init retries transient non-pending static-var errors",
             \testScriptQoInitRetriesTransientStaticVarError());
@@ -119,6 +116,7 @@ main();
         string interpreted = runProgram(sprintf("%s %s", qore_bin, src), "source script");
         assertEq("dep\n", interpreted, "source script result: " + interpreted);
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s %s -c --output-dir=%s %s", env, qcc_bin, qo_dir, src));
         assertTrue(compile_out.find("script-context .qo") != -1,
             "qcc emitted script .qo: " + compile_out);

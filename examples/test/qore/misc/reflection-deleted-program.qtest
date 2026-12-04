@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT code generation and a qcc executable compiled and linked from the driver
 
 %modern
 %no-child-restrictions
@@ -63,15 +62,12 @@ class ReflectionDeletedProgramTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string driver;
     }
 
     constructor() : QUnit::Test("ReflectionDeletedProgramTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         driver = get_script_dir() + DirSep + "reflection-deleted-program.q";
         foreach string mode in (ExecModeHarness::ExecModes) {
             addTestCase(sprintf("member initializers of a deleted Program in %s mode", mode), getModeTest(mode));
@@ -95,6 +91,7 @@ class ReflectionDeletedProgramTest inherits QUnit::Test {
     runAot() {
         TmpDir tmp("qore-reflection-deleted-program-");
         string exe = tmp.path + DirSep + "reflection-deleted-program";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -o %s %s 2>&1", libqore_dir,
             libqore_dir, qcc_bin, exe, driver));
         assertTrue(is_file(exe), "compiled the executable: " + out);

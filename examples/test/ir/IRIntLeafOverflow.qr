@@ -1,0 +1,252 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# the fixture of IRIntLeafOverflow.qtest: calls the functions and closures that the IR interpreter evaluates as native
+# leaves with arguments whose results overflow, and prints the result of each case
+
+%no-child-restrictions
+
+const MaxInt = 9223372036854775807;
+const MinInt = -9223372036854775807 - 1;
+
+#! how many times each case is made: the first call decides whether the callee is a native leaf, every call runs it
+const Calls = 4;
+
+# composed integer programs (the IntProgram leaf): int parameters, locals and return value, a body of more than one
+# block (each function has a branch)
+int sub leafAdd(int a, int b) {
+    if (a < 0) {
+        return a - b;
+    }
+    return a + b;
+}
+
+int sub leafMul(int a, int b) {
+    if (a == 0) {
+        return 0;
+    }
+    return a * b;
+}
+
+int sub leafNeg(int a) {
+    if (a == 0) {
+        return 0;
+    }
+    return 0 - a;
+}
+
+int sub leafInc(int a) {
+    int x = a;
+    if (x != 0) {
+        ++x;
+    }
+    return x;
+}
+
+int sub leafDec(int a) {
+    int x = a;
+    if (x != 0) {
+        --x;
+    }
+    return x;
+}
+
+int sub leafMulAssign(int a, int b) {
+    int x = a;
+    if (b != 0) {
+        x *= b;
+    }
+    return x;
+}
+
+int sub leafChain(int a, int b) {
+    int t = a * b + a;
+    if (t > 0) {
+        return t - b;
+    }
+    return t + b;
+}
+
+# single operations on int parameters (the IntBinary leaf)
+int sub binAdd(int a, int b) {
+    return a + b;
+}
+
+int sub binSub(int a, int b) {
+    return a - b;
+}
+
+int sub binMul(int a, int b) {
+    return a * b;
+}
+
+int sub binMulConst(int a) {
+    return a * 3;
+}
+
+int sub binAddConst(int a) {
+    return a + 1;
+}
+
+# single operations on untyped parameters (the DynamicBinary leaf)
+auto sub dynAdd(auto a, auto b) {
+    return a + b;
+}
+
+auto sub dynSub(auto a, auto b) {
+    return a - b;
+}
+
+auto sub dynMul(auto a, auto b) {
+    return a * b;
+}
+
+# closures that compute with a captured int (the ClosureIntBinary leaf) or increment it (the closure increment leaf);
+# native code runs them as native leaves when it calls them through a variable
+our *code closureAdd;
+our *code closureSub;
+our *code closureMul;
+our *code closureInc;
+our *code closureGet;
+our *code closureSet;
+
+sub makeClosures() {
+    int c = 0;
+    closureAdd = int sub (int a) { return c + a; };
+    closureSub = int sub (int a) { return c - a; };
+    closureMul = int sub (int a) { return c * a; };
+    closureInc = sub () { ++c; };
+    closureGet = int sub () { return c; };
+    closureSet = sub (int v) { c = v; };
+}
+
+int sub callClosureAdd(int a) {
+    return closureAdd(a);
+}
+
+int sub callClosureSub(int a) {
+    return closureSub(a);
+}
+
+int sub callClosureMul(int a) {
+    return closureMul(a);
+}
+
+sub callClosureInc() {
+    closureInc();
+}
+
+#! prints the result of a case, or a mismatch if a call gave another result than the first
+sub report(string name, list<auto> results) {
+    foreach auto result in (results) {
+        if (result !== results[0]) {
+            printf("%s: MISMATCH %y\n", name, results);
+            return;
+        }
+    }
+    printf("%s: %d\n", name, results[0]);
+}
+
+# every function is called directly with arguments that the parser cannot fold
+sub run(int big, int small) {
+    list<auto> l;
+
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += leafAdd(big, 1); }
+    report("leafAdd(MaxInt, 1)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += leafAdd(big, big); }
+    report("leafAdd(MaxInt, MaxInt)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += leafAdd(small, 1); }
+    report("leafAdd(MinInt, 1)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += leafMul(big, 2); }
+    report("leafMul(MaxInt, 2)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += leafMul(small, -1); }
+    report("leafMul(MinInt, -1)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += leafMul(3037000500, 3037000500); }
+    report("leafMul(3037000500, 3037000500)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += leafNeg(small); }
+    report("leafNeg(MinInt)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += leafInc(big); }
+    report("leafInc(MaxInt)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += leafDec(small); }
+    report("leafDec(MinInt)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += leafMulAssign(big, 2); }
+    report("leafMulAssign(MaxInt, 2)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += leafChain(big, big); }
+    report("leafChain(MaxInt, MaxInt)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += leafChain(3, 4); }
+    report("leafChain(3, 4)", l);
+
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += binAdd(big, 1); }
+    report("binAdd(MaxInt, 1)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += binSub(small, 1); }
+    report("binSub(MinInt, 1)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += binSub(0, small); }
+    report("binSub(0, MinInt)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += binMul(big, 2); }
+    report("binMul(MaxInt, 2)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += binMulConst(big); }
+    report("binMulConst(MaxInt)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += binAddConst(big); }
+    report("binAddConst(MaxInt)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += binAdd(2, 3); }
+    report("binAdd(2, 3)", l);
+
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += dynAdd(big, 1); }
+    report("dynAdd(MaxInt, 1)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += dynSub(small, 1); }
+    report("dynSub(MinInt, 1)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += dynMul(small, -1); }
+    report("dynMul(MinInt, -1)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += dynMul(2, -3); }
+    report("dynMul(2, -3)", l);
+
+    makeClosures();
+    closureSet(big);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += callClosureAdd(1); }
+    report("closureAdd(MaxInt, 1)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += callClosureSub(-1); }
+    report("closureSub(MaxInt, -1)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += callClosureMul(2); }
+    report("closureMul(MaxInt, 2)", l);
+    closureSet(small);
+    l = ();
+    for (int i = 0; i < Calls; ++i) { l += callClosureSub(1); }
+    report("closureSub(MinInt, 1)", l);
+    l = ();
+    for (int i = 0; i < Calls; ++i) {
+        closureSet(big);
+        callClosureInc();
+        l += closureGet();
+    }
+    report("closureInc(MaxInt)", l);
+}
+
+run(MaxInt, MinInt);

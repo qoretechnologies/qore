@@ -167,12 +167,15 @@ Program p(opts);
     for example, a module that calls back its caller from a thread of its own (a poller calling the methods of a
     subclass, a server handler, a WebSocket event callback, a logger appender) runs a closure or a method of the
     restricted %Program in another thread.  A Program with
-    @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" can therefore cause concurrent execution of its code.  A user
-    module that the restricted %Program loads first inherits its restrictions and so cannot use
-    @ref background "background" (see @ref module_parse_option_masks), unless it declares the \c THREAD_CONTROL domain
-    in its module header and is library code (see the \c domains key in @ref user_module_declarations); module threads
-    come from modules that the host loaded already, from modules loaded with a parse option mask, which the host gives
-    the %Program as capabilities, and from library modules that declare the domain.
+    @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" can therefore cause concurrent execution of its code.  A
+    library module (a module of the process-wide module path) is parsed with its own options whichever %Program loads
+    it first, so it can use @ref background "background" also when the restricted %Program loads it first; a user
+    module that is not library code and that the restricted %Program loads first inherits its restrictions and so
+    cannot use it (see @ref module_parse_option_masks); module threads come from library modules, from modules that
+    the host loaded already and from modules loaded with a parse option mask, which the host gives the %Program as
+    capabilities.  As library code runs with its own options for every %Program, also one that restricted code loads
+    it into, the directories of the process-wide module path must be writable only by those who may run unrestricted
+    code; a %Program that may load no library module at all needs @ref Qore::PO_NO_MODULES "PO_NO_MODULES".
 
     What the %Program's restrictions do guarantee when module code is involved:
     - code that the %Program authors is never run in another thread by the builtins that run code in other threads,
@@ -312,6 +315,11 @@ while (True) {
 
     A @ref Qore::CallContext "CallContext" cannot be created otherwise, changed, copied or serialized.  A context that
     waits in a queue does not hold up the cleanup of the modules at the end of the process.
+
+    Binary modules capture and apply the same context from C++ with \c QoreCallContext and \c QoreCallContextHelper
+    (see @ref interruptible_io_call_context), with the same rules, except that a trusted worker thread of a binary
+    module (which has no %Program of its own) enters the %Program that the context was captured in instead of being
+    refused.
 
     @section sandbox_manager SandboxManager Class
 
@@ -888,12 +896,20 @@ authenticate();
     - the <b>setter</b> of each connection value: the user name, the password, the database name, the host name and
       the port; the last setter of a value replaces the previous one.  The encoding is not one of them, as it chooses
       neither the destination nor the credentials
-    - the setters of the options that the driver names as choosing the destination (see
-      @ref sandbox_datasource_options)
+    - the setters of the options that choose the destination (a data source name, a connection string or URL, a
+      server, a file): a driver that declares @ref Qore::SQL::DBI_CAP_DESTINATION_OPTIONS "DBI_CAP_DESTINATION_OPTIONS"
+      names them, and for a driver that does not (one built for an older %Qore library, or not updated yet), the
+      setter of every option counts (see @ref sandbox_datasource_options; qore#8343).  So until a driver declares its destination options, sandboxed code
+      that sets any option of a datasource that trusted code lent it (a time zone or a number format, for example)
+      becomes code that chose the connection: the next open of that datasource, also by trusted code, is judged by the
+      sandboxed code's network and filesystem policy
 
     The setters of the connection values that a connect uses are those of the values that the connection is opened
     with: a value that is set on an open connection judges the next open (\c open(), \c reset(), a reopen after a lost
-    connection), not a driver's own reconnect with the values in use.  A connection is restricted if any of the code
+    connection), not a driver's own reconnect with the values in use.  The setters of the options are read from the
+    options that the datasource stores when the connection is made, also for a driver's own reconnect, as the stored
+    options are what every connection is given; an option that is being given to the driver of an open connection
+    counts as set by the code that is setting it.  A connection is restricted if any of the code
     that chose it may not use uncontrolled APIs (see @ref sandbox_uncontrolled_api); for code that a sandbox governs,
     that is read from the sandbox when the connection is made, so a host that changes
     @ref Qore::SandboxManager::setUncontrolledApiPolicy() "SandboxManager::setUncontrolledApiPolicy()" later is
@@ -939,6 +955,80 @@ authenticate();
     \c Datasource::addOptionChooser() in the C++ API (\c _QORE_HAS_DATASOURCE_CONNECT_CHOOSERS), and the domains with
     \c QoreDatasourceConnectChoosers::getCallerDomainRestrictions() (\c _QORE_HAS_DATASOURCE_CHOOSER_CALLER_DOMAINS).
 
+    @subsection sandbox_raw_datasources Raw Datasources: Who May Choose a Connection Target
+
+    Code that a sandbox governs may always use the datasources and pools that trusted code created and lent it.  Whether
+    it may also choose a connection target itself is the sandbox's <b>raw datasource policy</b>
+    (@ref Qore::SandboxManager::setRawDatasourcePolicy() "SandboxManager::setRawDatasourcePolicy()", qore#8320), which
+    denies by default.  Code chooses the target of a datasource when it creates one (with a constructor, a connection
+    string, an option hash or by deserialization), when it sets a connection value (the user name, the password, the
+    database name, the host name or the port) and when it sets an option that chooses the destination (see
+    @ref sandbox_datasource_connect_choosers).  Code that copies a datasource does not choose its target: a copy
+    repeats the target of its original, chosen by the original's choosers, so sandboxed code may copy a datasource
+    that it was lent, and a target that sandboxed code chose stays its own after any copy.
+
+    Before a connection is opened, and before its destinations are checked, the code that chose its target is checked:
+    if any of the creators, the setters of the connection values in use or the setters of the destination options may
+    not choose a target, the open raises \c DATASOURCE-ACCESS-DENIED, which names the chooser (never the target or the
+    credentials).  So a datasource or pool that sandboxed code created, or whose target it changed, is refused also when
+    trusted code opens it, and every connection that such a pool grows is refused.  The policy is read from the sandbox
+    at each open, so a host that changes it later is honored in both directions.  Code may choose a target if no
+    sandbox governs it, or every sandbox that governs it allows raw datasources, and it is not restricted from the
+    database domain (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE", also for the code that library code acts for); a
+    sandbox that allows uncontrolled APIs (see @ref sandbox_uncontrolled_api) allows raw datasources too, as
+    uncontrolled APIs reach any database.
+
+    The value setters and the option setters of code that may not choose a target are refused at once with
+    \c DATASOURCE-ACCESS-DENIED, so that the error does not wait for the next connection: an option is refused only
+    if the check at the open would count it, that is if the driver declares it as a destination option, or the driver
+    declares none (@ref Qore::SQL::DBI_CAP_DESTINATION_OPTIONS "DBI_CAP_DESTINATION_OPTIONS").  Library code can ask
+    @ref Qore::SandboxManager::isRawDatasourceCreationAllowed() "SandboxManager::isRawDatasourceCreationAllowed()"
+    before it creates a datasource from a target that its caller gave, for an early, clear error.
+
+    A datasource that a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" creates is chosen by the
+    code that created the snapshot: its records have that code's raw datasource policy (and its functional domains),
+    while the network and filesystem policy of the destinations stays that of the running code.  A value or option
+    that the running code sets on the datasource afterwards is its own.
+
+    @anchor sandbox_raw_datasource_host_duties
+    The duties of a host that lends datasources to sandboxed code:
+    - a @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" is a capability: whoever holds it creates
+      datasources and pools for any target as the code that created the proof.  The host creates it during its own
+      initialization, keeps it where sandboxed code cannot reach it (a \c private:internal member, a module-private
+      variable), never lends it, and never passes it a target that sandboxed code chose; a
+      @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" that the host created is bound to its
+      configuration and can be lent
+    - host code that creates a datasource while it serves sandboxed code (a callback that the sandboxed code calls, an
+      object or a cache that is filled on its first use) runs governed by the sandbox, so the datasource is recorded
+      as the sandbox's choice: it is refused at every open, also later for trusted code that uses the same cached
+      object.  Such code creates its datasources before any sandboxed code runs, or from a snapshot or a proof that
+      it created then, or creates them as trusted code: inside
+      @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()" or in a function made
+      with @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()", which
+      deliberately lend the host's trust, so the host must not pass them a target that the sandboxed code chose
+    - the policy is read at each open: a connection that is open when the host denies raw datasources later stays
+      open, as do the open connections of a pool; a host that revokes a sandbox's access closes or destroys the
+      datasources and pools that its code created
+    - the copies that code makes of a lent datasource or pool with \c copy() keep its event queue (and the warning
+      callback of a pool), so their events reach the host's queue with the host's argument; \c newDatasource() and
+      \c newPool() keep neither.  A host that does not want that lends datasources and pools without them
+    - code that holds a datasource or pool can open more connections to its target (with \c copy(),
+      \c newDatasource() or \c newPool(), any number of times, with limits of its choice); lending one lends that
+      ability, which the limits of the database bound (its connections per user, for example), not the sandbox
+
+    A datasource name that a datasource provider module resolves for sandboxed code (a module of
+    \c QORE_DATASOURCE_PROVIDERS that resolves names for the calling code) gives a datasource string, and a
+    datasource that the sandboxed code creates from the string is its own choice: it is refused when it opens if the
+    sandbox does not allow raw datasources.  @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" also
+    gives a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" bound to the resolved string, made
+    with a @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" of the host
+    (@ref Qore::SQL::DatasourceCreatorProof::newSnapshot() "DatasourceCreatorProof::newSnapshot()"), whose datasources
+    are the host's choice; a data provider looked up by the name creates its datasource with it.  The snapshot is given
+    only for a module that the host configured by its module name when the process started, that is library code, and
+    that declares that its targets are the host's choice, and not for code restricted from the \c DATABASE domain
+    (see the DatasourceProvider module); otherwise a host that wants such code to use its datasources lends it a
+    datasource or pool.
+
     @subsection sandbox_module_state Module State
 
     The public variables of a module and the static members of its classes are shared by every Program that imports
@@ -962,6 +1052,20 @@ authenticate();
     \c private:internal as well, so that a subclass cannot read them from an object that it is given.  A class that
     sandboxed code declares with the name and the declarations of a trusted class is another class, with no private
     access to the objects of the trusted class (see @ref private_access_class_identity).
+
+    @anchor sandbox_privileged_class_members
+    A class that holds privileges, such as a connection with its credentials, an HTTP server with its listeners, a REST
+    client or a database table, can be inherited by sandboxed code, whose subclass can call every method and use every
+    member of the class that is not \c private:internal.  The helpers of such a class and the state that only the
+    class uses are therefore \c private:internal (ex: the listener, routing and stop state of
+    @ref HttpServer::HttpServer "HttpServer"); the members and methods that remain visible to subclasses
+    (\c private, which is \c private:hierarchy) are the ones meant for them, such as the hooks of
+    @ref ConnectionProvider::AbstractConnection "AbstractConnection" that a connection class implements and the checks
+    of a lent connection's target that it calls.  A test of the standard modules
+    (\c examples/test/qlib/PrivilegedClassMembers/privileged-class-members.qtest) lists those of
+    @ref ConnectionProvider::AbstractConnection "AbstractConnection", @ref HttpServer::HttpServer "HttpServer",
+    @ref RestClient::RestClient "RestClient" and @ref SqlUtil::AbstractTable "AbstractTable", and fails for any other,
+    so that a member added later is declared \c private:internal or listed as meant for subclasses.
 
     The same applies to the code of a module that changes such state for its caller: a registry, lookup, resolver,
     serializer, codec, schema or type cache of a standard module, which every caller uses, refuses registrations,
@@ -1238,6 +1342,20 @@ authenticate();
     \c SANDBOX-OBJECT-ACCESS-ERROR from a method of the class, a static method, a closure, a call reference and the
     reflection API, in every execution mode.  A binary module applies the same owner check to its own state with
     \c qore_caller_owns_object() and \c qore_check_caller_owns_object() (\c QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK).
+
+    @anchor sandbox_file_redirect
+    @ref Qore::File::redirect() "File::redirect()" makes a file refer to the descriptor of another, and the file
+    keeps its own provenance, not that of the other file: code that redirects a file that it created to a file that
+    another owner lends it would get a file of its own on the lent file's descriptor, and redirecting a lent file
+    changes the descriptor of an object of another owner.  Code that is sandboxed at the enforcement level of tenant
+    isolation, or that acts for such code, therefore redirects only between files that its sandbox created, in either
+    direction; a file that the host or another tenant created is refused with \c SANDBOX-OBJECT-ACCESS-ERROR and left
+    unchanged, also when it is redirected onto itself
+    (<a href="https://github.com/qoretechnologies/qore/issues/8356">issue 8356</a>).  Code that no sandbox governs,
+    and code that only sandboxes at the enforcement level of code safety govern, redirect any file.
+    The standard I/O objects (@ref Qore::stdin "stdin", @ref Qore::stdout "stdout" and @ref Qore::stderr "stderr"),
+    which no sandbox creates, are not subject to this rule: the standard-stream guard decides which code may redirect
+    to or from them (see @ref sandbox_manager_classes).
 
     @anchor sandbox_lent_object_private_access
     The same rules apply, without a sandbox, to the code of a class that code restricted from a functional domain that a
@@ -1565,6 +1683,18 @@ authenticate();
     breakpoint or debugger bound to it (which unassigns or detaches it), is not refused.  The %Program of a module from a trusted module directory, a %Program of the host and one of a sandbox
     without a domain are not another domain's.
 
+    An object of a class of another domain's %Program that such a build is given is refused in the same way when a
+    method of its class would run: a method called directly or by name (including a method with the name of a
+    pseudo-method, a static method called through the object and a builtin method that the class inherits), a call
+    of the name of a member that the class declares (which calls the member if it holds code), and \c methodGate()
+    raise \c SANDBOX-ISOLATION-ERROR, on every call.  The pseudo-methods of @ref Qore::zzz8objectzzz9 "<object>" and
+    of @ref Qore::zzz8valuezzz9 "<value>" called on such an object are not refused, whether the call is resolved
+    when the code is parsed or by name at run time (through a receiver typed \c object or \c auto, or
+    @ref Qore::call_object_method() "call_object_method()"): they are builtin code of no %Program that runs in the
+    context of the calling code, changes nothing and reads only what the operators on the object read (its class, its
+    public members, whether a method exists), as the operators do, which are not refused either.  A call reference that @ref Qore::zzz8objectzzz9::getCallReference()
+    "<object>::getCallReference()" returns for a method of the class is refused when it is called.
+
     A build that trusted code calls may run the code of any domain: the host can orchestrate across tenants.  A host
     that sets no domains is not affected.
 
@@ -1583,6 +1713,47 @@ authenticate();
 
     @note Isolation domains decide which code runs where; they do not by themselves keep a tenant from obtaining
     another tenant's objects through state that the process shares (see @ref sandbox_module_state)
+
+    The runtime APIs that report on or act on the threads of the process give sandboxed code only the threads of its
+    own tenant: its isolation domain, or, for a sandbox without one, the sandbox itself (see
+    @ref sandbox_runtime_introspection).
+
+    @subsection sandbox_runtime_introspection Threads and Asynchronous I/O of Other Code
+
+    The threads of the process and the work of the process-wide
+    @ref Qore::AsyncIoController "AsyncIoController" belong to every caller; code with a restricted view of the
+    process sees and acts on only its own.  Such code is code that a sandbox governs (restricting or governed, with or
+    without an @ref sandbox_isolation_domains "isolation domain"), code that acts for it, code of a %Program restricted
+    without a sandbox, and library code that acts for code restricted with
+    @ref Qore::PO_NO_THREAD_INFO "PO_NO_THREAD_INFO".  It sees:
+    - its own thread;
+    - the threads that code of its own tenant started (with the \c background operator,
+      @ref Qore::call_async() "call_async()" and the other functions that start a thread for their caller), from the
+      time their TID is returned; a thread that serves every caller, such as a worker of a
+      @ref Qore::Thread::ThreadPool "ThreadPool" or of the async I/O controller, belongs to no tenant;
+    - a thread that runs code of its own %Program at the time (a thread of the host that calls into the tenant's code,
+      for example), whose call stack it gets with the frames of that code only, without those of the code that
+      called it or that it calls.
+
+    A tenant is identified by the isolation domain of its sandboxes, or by the sandbox itself if it has none, so the
+    Programs of a domain, and the Programs that share a sandbox without a domain, see each other's threads; a request
+    to cancel a thread is honored only in the code of the requesting %Program (see
+    @ref Qore::cancel_thread() "cancel_thread()").
+
+    A thread that it does not see does not exist for it:
+    @ref Qore::thread_list() "thread_list()", @ref Qore::num_threads() "num_threads()" and
+    @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" leave it out,
+    @ref Qore::get_thread_name() "get_thread_name()" returns @ref nothing "NOTHING" for its TID,
+    @ref Qore::thread_join() "thread_join()" returns @ref True "True" at once, and
+    @ref Qore::cancel_thread() "cancel_thread()" returns @ref False "False" and delivers no request.
+
+    Of the async I/O controller it gets only the settings
+    (@ref Qore::AsyncIoController::getInfo() "AsyncIoController::getInfo()"; \c getCacheSize() raises
+    \c PERMISSION-DENIED), both of which require the \c THREAD_INFO functional domain as well, and
+    \c flushCallbacks(), \c flushCallbacksByOwner() and \c waitForProcessing() wait only for the callbacks and
+    submissions of its own application; it cancels and flushes only the operations and timers of its own application
+    (see
+    @ref sandbox_process_wide_registries).  Trusted code sees and acts on everything.
 
     @subsection sandbox_caller_domains Operations That Module Code Performs for Its Caller
 
@@ -1858,6 +2029,22 @@ authenticate();
     another server, a \c token or \c password constructor option that is not the connection's, or a \c username
     constructor option other than the connection's (if it has one), raises \c DATA-PROVIDER-ERROR, so that code that is given the connection cannot send its OAuth token to a server of its
     own (<a href="https://github.com/qoretechnologies/qore/issues/7886">issue 7886</a>).
+
+    Connection options that name classes or code that a foreign runtime loads (Java classes, a classpath, a JDBC URL
+    with driver properties) are the choice of the code that created the connection: a connection records whether
+    that code may load classes (it is not restricted from the \c UNCONTROLLED_API functional domain, and no sandbox
+    that does not trust it with uncontrolled APIs governs it), and a module that refuses such options to code
+    restricted from uncontrolled APIs accepts them from it only with the values that such a creator gave
+    (@ref ConnectionProvider::AbstractConnection::isCreatorClassOption() "AbstractConnection::isCreatorClassOption()"
+    and @ref ConnectionProvider::AbstractConnection::isCreatorClassUrl() "AbstractConnection::isCreatorClassUrl()").
+    Restricted code can therefore use the classes of a connection that the host created and lent to it, but a value
+    that it changed, a connection that it created, copied and changed or deserialized, and a connection of a class
+    that it declared are judged as its own choice; it cannot take the snapshot of the members of a connection that
+    the host created and lent to it again either (a connection that library code creates in a method of a lent object
+    while it serves the restricted code is that code's own, as its restrictions are recorded for it).  The code that creates or deserializes a connection is its creator, also the host's code that restricted
+    code calls: the host does not deserialize connections from data that restricted code could have produced or
+    changed, nor create them from options that such code chose
+    (<a href="https://github.com/qoretechnologies/qore/issues/5742">issue 5742</a>).
 
     A sandbox's file-system and network policy also applies to the connections that are lent to the code that it
     governs, including the paths and locations that the lending host configured them with (there is no exemption for
@@ -2786,6 +2973,48 @@ sm.addFilesystemDeniedPath("/data/uploads/secrets");
     |@ref Qore::QSEC_CREATE "QSEC_CREATE"|16|Create new files
     |@ref Qore::QSEC_ALL "QSEC_ALL"|31|All access modes combined
 
+    @ref Qore::SandboxManager::isFilesystemAccessAllowed() "SandboxManager::isFilesystemAccessAllowed()" tells code
+    whether the policy in force for it allows an access to a path, without making it; module code uses it to choose
+    how to do an operation for its caller (see @ref sandbox_unnamed_files).
+
+    @subsection sandbox_unnamed_files Creating Files in a Directory Without Delete Access
+
+    A file that must appear at its path only complete, and that must never replace a file there, is usually written to
+    a temporary file in the same directory and renamed to its path.  Renaming removes the temporary name, which needs
+    delete access in the directory (\c QSEC_DELETE), and a temporary file that cannot be renamed cannot be removed
+    either.  In a directory where the policy allows creating and writing files but not deleting them (a drop
+    directory: \c QSEC_WRITE \c | \c QSEC_CREATE, with or without \c QSEC_READ), a file is therefore created
+    unnamed with @ref Qore::File::openUnnamed() "File::openUnnamed()", written, and given its name with
+    @ref Qore::File::linkUnnamed() "File::linkUnnamed()": no name has to be removed, a target that exists, also one
+    created concurrently, is never replaced (\c PATH-EXISTS-ERROR), and the unnamed file disappears when it is closed
+    if it cannot be linked, so nothing is left behind.
+
+    The policy governs both steps: creating the unnamed file needs create and write access to the directory, and the
+    link is a creation of its path, which needs create and write access to the path (and read access for a file opened
+    for reading and writing, which stays readable through the object at the path).  Code that a policy governs can link
+    only an unnamed file that was created under a policy, in a directory where its own policy allows creating and
+    writing files (\c FILESYSTEM-ACCESS-DENIED otherwise), and the same applies to changing the mode or the owner of an
+    unnamed file with @ref Qore::File::chmod() "File::chmod()" or @ref Qore::File::chown() "File::chown()", which it
+    keeps when it gets its name.  The rule compares directories,
+    not creators: code that may create files in the directory where an unnamed file was created, and that is lent the
+    file, can link it and then read it at its path where its policy allows reading, also when it was opened for writing
+    only and another sandbox wrote it; code that lends an unnamed file whose data must stay unreadable to the borrower
+    must therefore not lend it to code that may create files in that directory.  The policy of the code that created a
+    lent @ref Qore::File "File" object does not narrow this: a copy that the borrower makes with
+    @ref Qore::File::redirect() "File::redirect()" is its own object, checked only with the policy of the code that
+    uses it.  Under a policy,
+    @ref Qore::File::chmod() "File::chmod()" and @ref Qore::File::chown() "File::chown()" check both the name of a file
+    and the file that it is open on, which the name may no longer reach, and refuse a file without a name that the
+    policy can check, such as a standard stream that another file was redirected to.
+
+    @ref FsUtil::create_file_no_replace() "FsUtil::create_file_no_replace()" and the exclusive \c create action of
+    the @ref filedataproviderintro "FileDataProvider" module work this way in a directory where the policy in force for
+    their caller allows creating but not deleting or not reading files, and so do the copies of
+    @ref FsUtil::copy_file() "FsUtil::copy_file()" and @ref FsUtil::copy_path() "FsUtil::copy_path()" without
+    overwrite where the policy allows reading the target (a copy examines its target first).  Unnamed files are
+    supported only on Linux, on file systems that support \c O_TMPFILE (such as ext4, XFS, Btrfs and tmpfs); elsewhere
+    these functions raise \c UNNAMED-FILE-UNSUPPORTED in such a directory before anything is written.
+
     @subsection sandbox_fs_policy Default Policy
 
     By default, unlisted paths are denied. You can change this behavior:
@@ -3326,7 +3555,8 @@ try {
 
     @note
     - Native code that does not reach a check point, such as a long regular expression match, a sort of a very
-      large list, or a blocking call into a library that is not interruptible, is stopped when it returns, as with
+      large list, a password hash derivation (see @ref password_hash_limits), or a blocking call into a library that
+      is not interruptible, is stopped when it returns, as with
       @ref Qore::SandboxManager::requestInterrupt() "requestInterrupt()".  A database query that a driver can cancel
       when the sandbox is interrupted is not cancelled by a timeout; the timeout is raised when the query returns.
     - @ref Qore::defer_thread_cancel() "defer_thread_cancel()" in trusted code defers a timeout like any other
@@ -3384,7 +3614,9 @@ sm.setCPUTimeLimit(1000);  # 1 second of CPU time per call
     - <b>Nested sandboxes.</b>  The memory is charged to the sandbox of the call that created it and to every
       enclosing sandbox call with a memory limit, so an inner sandbox cannot use more memory than its caller has.
     - <b>What is not counted.</b>  Memory allocated inside third-party libraries, by modules that do not use
-      \c q_sb_malloc(), or by the interpreter itself (code, caches, stacks).
+      \c q_sb_malloc(), or by the interpreter itself (code, caches, stacks).  The working memory of the scrypt and
+      Argon2 password hashes and KDFs, which OpenSSL allocates, is an exception: it is charged while the derivation
+      runs, and a derivation whose memory does not fit is refused (see @ref password_hash_limits).
 
     When the memory in use exceeds the limit, the thread that exceeded it raises a \c SANDBOX-MEMORY-LIMIT exception
     (with <tt>arg = {"memory_limit": </tt><em>bytes</em><tt>}</tt>) at its next

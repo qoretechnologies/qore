@@ -68,19 +68,19 @@ public class SystemeIoContactDataType inherits HashDataType {
             },
             "firstName": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Contact's first name",
                 "desc": "The first name of the contact",
             },
             "lastName": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Contact's last name",
                 "desc": "The last name of the contact",
             },
             "phoneNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "Phone number",
                 "desc": "The phone number of the contact",
             },
@@ -98,19 +98,19 @@ public class SystemeIoContactDataType inherits HashDataType {
             },
             "fields": {
                 "type": new ListDataType("Fields", new SystemeIoContactFieldValueDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "List of custom field values, each with `slug` and `value` properties",
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time when the contact was created",
             },
             "updatedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "The date and time when the contact was last updated",
             },
@@ -137,7 +137,7 @@ public class SystemeIoCreateContactRequestDataType inherits HashDataType {
             },
             "firstName": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Contact's first name",
                 "desc": "The first name of the contact",
                 "attr": {"preselected": True},
@@ -145,7 +145,7 @@ public class SystemeIoCreateContactRequestDataType inherits HashDataType {
             },
             "lastName": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Contact's last name",
                 "desc": "The last name of the contact",
                 "attr": {"preselected": True},
@@ -153,7 +153,7 @@ public class SystemeIoCreateContactRequestDataType inherits HashDataType {
             },
             "phoneNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "Phone number",
                 "desc": "The phone number of the contact",
                 "example_value": "+1-555-0100",
@@ -167,7 +167,7 @@ public class SystemeIoCreateContactRequestDataType inherits HashDataType {
             },
             "fields": {
                 "type": new ListDataType("Fields", new SystemeIoContactFieldValueDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "List of custom field values to set on the contact. Each entry should be "
                     "a hash with `slug` and `value` properties.\n\n"

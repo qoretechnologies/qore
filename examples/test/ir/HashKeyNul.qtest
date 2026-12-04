@@ -22,7 +22,6 @@ class HashKeyNulTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string fixture = get_script_dir() + "/HashKeyNulScenario.qr";
         string parse_fixture = get_script_dir() + "/HashKeyNulParseScenario.qr";
         string expected;
@@ -44,7 +43,6 @@ class HashKeyNulTest inherits QUnit::Test {
             }
         }
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? libqore_dir + "/qcc";
 
         # the key as it is shown: control characters as \xHH, quotes and backslashes escaped
         string ab = sprintf(ErrorDesc, 'a\x00b', 1);
@@ -118,12 +116,10 @@ class HashKeyNulTest inherits QUnit::Test {
     }
 
     checkAot() {
-        if (!is_file(qcc_bin)) {
-            testSkip(sprintf("no qcc binary at %y", qcc_bin));
-        }
         TmpDir dir("qore-hash-key-nul-");
         string exe = dir.path + "/hash-key-nul";
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string output = backquote(sprintf("LD_LIBRARY_PATH=%s %s -o %s %s 2>&1", quote(libqore_dir), quote(qcc_bin),
             quote(exe), quote(fixture)), \rc);
         assertEq(0, rc, output);

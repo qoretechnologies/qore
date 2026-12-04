@@ -206,7 +206,7 @@ public class MistralRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("MistralRestClient",
             "MistralRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Mistral AI REST Connection",
+            "display_name": "Mistral AI REST connection",
             "short_desc": "A connection to the Mistral AI REST API",
             "desc": "A connection to the [Mistral AI](https://mistral.ai) REST API for chat "
                 "(Mistral Large/Small/Nemo), embeddings (mistral-embed), and document OCR "
@@ -234,8 +234,8 @@ public class MistralRestConnection inherits RestClient::RestConnection {
                     "type": "string",
                     "default_value": MistralRestClientBase::DefaultApiVersion,
                     "allowed_values": (
-                        <AllowedValueInfo>{"value": "v1", "display_name": "V1"},
-                        <AllowedValueInfo>{"value": "v2", "display_name": "V2"},
+                        <AllowedValueInfo>{"value": "v1", "display_name": "v1"},
+                        <AllowedValueInfo>{"value": "v2", "display_name": "v2"},
                     ),
                 },
                 "chat-model": <ConnectionOptionInfo>{

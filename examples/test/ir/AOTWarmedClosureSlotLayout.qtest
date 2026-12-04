@@ -43,11 +43,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 # the closure's locals a and b are declared between and after its hash parameters, so a lowering that numbers
 # locals in order of appearance and one that reserves the parameters first give them different slot ids
@@ -107,6 +103,10 @@ foreach string mode in (("ast", "ir", "tiered", "jit")) {
 
 # 2. the AOT executable must produce the same result when the closure was warmed during the compile (the
 #    regression) and when it was not
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 foreach string warm in (("QORE_IR_THRESHOLD=1 ", "")) {
     string label = warm ? "warmed" : "cold";
     string exe_path = sprintf("%s/warmed-closure-slots-%s", tmp.path, label);

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - TLS header reads that find the peer's data and its reset (POLLIN with POLLHUP/POLLERR)
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

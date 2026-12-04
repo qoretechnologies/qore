@@ -92,7 +92,7 @@ public class KeapCreateOpportunityRequestDataType inherits HashDataType {
             },
             "next_action_time": {
                 "type": DateOrNothingType,
-                "display_name": "Next Action Time",
+                "display_name": "Next action time",
                 "short_desc": "When to take the next action",
                 "desc": "The date/time when the next action should be taken",
             },

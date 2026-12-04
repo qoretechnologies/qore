@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket connections over HTTP/1.1, HTTP/2 and HTTP/3 over TLS with permessage-deflate
 
 /*  WebSocketDataFrameRsv.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 

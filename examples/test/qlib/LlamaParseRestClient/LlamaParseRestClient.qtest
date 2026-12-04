@@ -99,7 +99,7 @@ public class LlamaParseRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("llamaparse");
-        assertEq("LlamaParse Connection", info.display_name);
+        assertEq("LlamaParse connection", info.display_name);
         assertTrue(info.schemes.llamaparse);
         assertEq("apikey", info.required_options);
     }

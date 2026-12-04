@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run qcc, which runs in a child process of its own
-# test-platform: macos - AOT code generation and linking, and the reader of the AOT image
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -24,7 +23,6 @@
 class AOTDumpInfoPendingConstantsTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
     }
@@ -32,8 +30,6 @@ class AOTDumpInfoPendingConstantsTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTDumpInfoPendingConstantsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         string module_dir = libqore_dir + "/modules/reflection";
         if (ENV.QORE_MODULE_DIR) {
             module_dir += ":" + ENV.QORE_MODULE_DIR;
@@ -58,6 +54,7 @@ class AOTDumpInfoPendingConstantsTest inherits QUnit::Test {
         string src = tmp.path + "/" + name + ".qc";
         string out = tmp.path + "/" + name + ".qo";
         write(src, "%new-style\n" + body);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf("%s %s -c --parse-option=PO_MODERN -o %s %s 2>&1", env, qcc_bin, out,
             src));
         if (!is_file(out)) {
@@ -107,6 +104,7 @@ class AOTDumpInfoPendingConstantsTest inherits QUnit::Test {
     }
 
     testUnresolvedStaticInitializer() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (system(sprintf("%s %s --version >/dev/null 2>&1", env, qcc_bin))) {
             testSkip("qcc is not available: " + qcc_bin);
         }

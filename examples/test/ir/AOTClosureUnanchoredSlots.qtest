@@ -91,15 +91,12 @@ printf(\"%s\\n\", t.getClosure({\"c\": 3}, False)({\"c\": True}));
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTClosureUnanchoredSlotsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("AOT closure slots in an executable match AST", \testExecutable());
         addTestCase("AOT closure slots in a module match AST", \testModule());
@@ -161,6 +158,7 @@ printf(\"%s\\n\", t.getClosure({\"c\": 3}, False)({\"c\": True}));
 
             foreach string level in (("-O0", "-O3")) {
                 string exe = tmp.path + "/prog" + $# + level;
+                string qcc_bin = TestInterpreter::require_qcc_compiler();
                 string compile_out = run(env() + quote(qcc_bin) + " " + level + " -o " + quote(exe) + " "
                     + quote(src), \status);
                 assertEq(0, status, compile_out);
@@ -188,6 +186,7 @@ printf(\"%s\\n\", t.getClosure({\"c\": 3}, False)({\"c\": True}));
             string mod_dir = tmp.path + "/qmod" + level;
             mkdir(mod_dir);
             string qmod = mod_dir + "/" + ModuleName + ".qmod";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile_out = run(env(src_dir) + quote(qcc_bin) + " " + level + " --module -o " + quote(qmod)
                 + " " + quote(src_dir + "/" + ModuleName + ".qm"), \status);
             assertEq(0, status, compile_out);

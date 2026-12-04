@@ -71,14 +71,12 @@ class ModuleInitFramesTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string fixtures = normalize_dir(get_script_dir() + "/module-init-frames");
     }
 
     constructor() : QUnit::Test("module initialization frames", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         addTestCase("the frames of a module's initialization name its Program", \testSource());
         addTestCase("the frames of an AOT module's initialization name its Program", \testAot());
         addTestCase("the frames of a module's init closure name its Program", \testInitClosure());
@@ -120,6 +118,7 @@ class ModuleInitFramesTest inherits QUnit::Test {
         }
         foreach string name in (("InitFramesProbe", "InitFramesB", "InitFramesA")) {
             string qmod = tmp.path + DirSep + name + ".qmod";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("%s %s --module -o %s %s 2>&1", env, qcc_bin, qmod,
                 tmp.path + DirSep + name + ".qm"));
             if (!is_file(qmod)) {

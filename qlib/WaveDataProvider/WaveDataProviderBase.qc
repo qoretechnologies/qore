@@ -50,7 +50,7 @@ public class WaveDataProviderBase inherits DataProvider::AbstractDataProvider {
                 "sensitive": True,
             },
             "oauth2_client_id": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client ID",
+                "display_name": "OAuth2 client ID",
                 "short_desc": "The OAuth2 client ID",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The OAuth2 client ID for authentication",

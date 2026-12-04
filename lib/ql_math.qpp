@@ -483,7 +483,7 @@ int i = abs(-20); # returns 20
     @note equivalent to <int>::abs()
  */
 int abs(int value) [flags=TOTAL,HOST_PORTABLE,NAMED_ARGS] {
-    return value < 0 ? -value : value;
+    return qore_int_abs(value);
 }
 
 //! Returns the absolute value of the argument passed

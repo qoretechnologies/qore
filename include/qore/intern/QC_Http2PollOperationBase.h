@@ -107,6 +107,15 @@ public:
     //! Drives the state machine: delegates to inner ops, transitions on completion
     DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override;
 
+    //! Forwards the timeout renewal of the response that the operation sends (qore#7280)
+    /** A streamed response renews the operation's timeout with its progress while the connection's bounds are set
+        (SocketHttp2SendStreamingResponsePollOperation::renewsTimeout())
+    */
+    DLLLOCAL bool renewsTimeout() override {
+        AutoLocker al(op_lock);
+        return h2_state == H2ServerState::SENDING && current_op && current_op->renewsTimeout();
+    }
+
     //! Aborts the operation: aborts inner op, transitions to CLOSED
     DLLLOCAL void abort(ExceptionSink* xsink) override;
 

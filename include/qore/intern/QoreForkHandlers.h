@@ -157,6 +157,11 @@ enum QoreForkLockRank : int {
     //! the registry of the keyed hash sites of debug builds (qore#7750): taken when a container with a keyed hash is
     //! constructed, also with the locks above held; its holder only records the site
     QFLR_KEYED_HASH_SITES = 1610,
+    //! the table of the sites of the smart locks that are held exclusively, of debug builds (qore#8166): taken at each
+    //! exclusive grab and release of a smart lock, also with the locks above held; its holder only records or removes
+    //! a site.  Not acquired before fork() (QFLM_RESET), as it is taken with the smart lock's own lock held: the child
+    //! keeps the table if the lock is free, else creates the lock again and abandons the table
+    QFLR_SMART_LOCK_SITES = 1620,
     //! the debug output lock (printd())
     QFLR_DEBUG_OUTPUT = 1900,
     //! the allocation tracking locks (only with ENABLE_ALLOC_TRACKING), which malloc() and free() take
@@ -309,6 +314,12 @@ private:
 /** The hook is called with the handler's name and the registry lock held; see the fork unit tests in ql_debug.cpp
 */
 DLLLOCAL extern std::atomic<void (*)(const char* name)> qore_fork_prepare_hook;
+
+//! a test hook called when a fork prepare handler tries to lock a std::mutex and finds it contended
+/** The hook runs in the forking thread with the registry lock and all fork locks taken so far held, so it must not
+    take any fork-registered lock; see the fork unit tests in ql_debug.cpp
+*/
+DLLLOCAL extern std::atomic<void (*)(const std::mutex* m) noexcept> qore_fork_contended_hook;
 
 //! returns the registered handler with the given name, or nullptr; for tests
 DLLLOCAL QoreForkHandler* qore_fork_find_handler(const char* name);

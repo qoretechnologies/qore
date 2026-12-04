@@ -61,7 +61,7 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
         #! Constructor options
         const ConstructorOptions = {
             "path": <DataProviderOptionInfo>{
-                "display_name": "File Path",
+                "display_name": "File path",
                 "short_desc": "The path to the JSON file to read",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The filesystem path or location URL of the JSON file to read; mutually exclusive "

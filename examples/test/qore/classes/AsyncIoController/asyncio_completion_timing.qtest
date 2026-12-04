@@ -1,0 +1,174 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncIoCompletionTimingTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! A poll operation that watches a notifier for readability and reaches its goal when it is signaled
+/** As AsyncSocketIo::NotifierPollOperation, which this test does not need the module for
+*/
+class WatchOperation inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier notifier;
+        bool started = False;
+        bool signaled = False;
+    }
+
+    constructor(EventNotifier notifier) {
+        self.notifier = notifier;
+    }
+
+    string getGoal() {
+        return "signaled";
+    }
+
+    string getState() {
+        return signaled ? "signaled" : (started ? "waiting" : "pending");
+    }
+
+    bool goalReached() {
+        return signaled;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        if (signaled) {
+            return NOTHING;
+        }
+        if (!started) {
+            started = True;
+            return <SocketPollInfo>{
+                "events": SOCK_POLLIN,
+                "socket": notifier,
+            };
+        }
+        signaled = True;
+        return NOTHING;
+    }
+}
+
+#! The controller records the timing of an operation's completion (qore#7694)
+/** For the operation with an owner the async I/O controller records the deadline that it armed for the operation's
+    timeout and the time at which it pushed the operation's completion to the result Queue, on the monotonic clock of
+    clock_get_monotonic_us(), and dbg_get_async_io_completion_timing() returns them (debug builds).  A waiter that
+    returns long after its operation's timeout compares its own return time with them to tell a completion that the
+    controller enqueued late from a waiter that was resumed late.  Every check is on the order of the times, which
+    holds however loaded the machine is: no check depends on how long anything took.
+*/
+class AsyncIoCompletionTimingTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AsyncIoCompletionTimingTest", "1.0", \ARGV) {
+        addTestCase("a timed out operation: armed deadline, then the push of the completion", \testTimeout());
+        addTestCase("a signaled operation: the completion is pushed before the armed deadline", \testSignaled());
+        addTestCase("an operation with a timeout that is never reached has the deadline armed after the submission",
+            \testDeadlineAfterSubmission());
+        addTestCase("a new operation of an owner replaces the timing of the earlier one", \testOwnerReused());
+        addTestCase("an owner that never submitted an operation has no timing", \testUnknownOwner());
+        addTestCase("an operation without a timeout arms no deadline", \testNoTimeout());
+        set_return_value(main());
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the controller records the timing in debug builds only");
+        }
+    }
+
+    #! submits a watch of a notifier with the given owner and timeout, and returns the completion Queue
+    private Queue submitWatch(EventNotifier n, string owner, timeout to) {
+        return AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": n,
+            "spop": new WatchOperation(n),
+            "owner": owner,
+            "to": to,
+        });
+    }
+
+    #! returns the timing that the controller recorded for an owner
+    private *hash<auto> timing(string owner) {
+        return call_function("dbg_get_async_io_completion_timing", owner);
+    }
+
+    testTimeout() {
+        checkDebug();
+        EventNotifier n();
+        int submit_us = clock_get_monotonic_us();
+        Queue q = submitWatch(n, "completion-timing-timeout", 100ms);
+        hash<auto> r = q.get(HangGuard);
+        int return_us = clock_get_monotonic_us();
+        assertFalse(r.spop.goalReached(), "the notifier was never signaled: the operation timed out");
+        *hash<auto> t = timing("completion-timing-timeout");
+        assertTrue(exists t, "the controller has timing for the owner");
+        # the deadline is armed when the controller takes the operation up: not before the submission plus the timeout
+        assertTrue(t.armed_deadline_us >= submit_us + 100000, "the armed deadline is not before the timeout");
+        # the completion of a timeout is pushed at or after the deadline, and before the waiter returns
+        assertTrue(t.enqueued_us >= t.armed_deadline_us, "the completion is pushed at or after the armed deadline");
+        assertTrue(t.enqueued_us <= return_us, "the completion is pushed before the waiter returns");
+    }
+
+    testSignaled() {
+        checkDebug();
+        EventNotifier n();
+        Queue q = submitWatch(n, "completion-timing-signaled", 60s);
+        n.notify();
+        hash<auto> r = q.get(HangGuard);
+        int return_us = clock_get_monotonic_us();
+        assertTrue(r.spop.goalReached(), "the operation reached its goal");
+        *hash<auto> t = timing("completion-timing-signaled");
+        assertTrue(exists t, "the controller has timing for the owner");
+        assertTrue(t.armed_deadline_us > 0, "a deadline was armed");
+        assertTrue(t.enqueued_us > 0, "the completion was pushed");
+        # the timeout is a minute: the completion of a signaled operation is long before its deadline
+        assertTrue(t.enqueued_us < t.armed_deadline_us, "the completion is pushed before the armed deadline");
+        assertTrue(t.enqueued_us <= return_us, "the completion is pushed before the waiter returns");
+    }
+
+    testDeadlineAfterSubmission() {
+        checkDebug();
+        EventNotifier n();
+        int submit_us = clock_get_monotonic_us();
+        Queue q = submitWatch(n, "completion-timing-submission", 60s);
+        n.notify();
+        q.get(HangGuard);
+        *hash<auto> t = timing("completion-timing-submission");
+        assertTrue(exists t, "the controller has timing for the owner");
+        assertTrue(t.armed_deadline_us >= submit_us + 60000000, "the deadline is the submission plus the timeout");
+    }
+
+    testOwnerReused() {
+        checkDebug();
+        EventNotifier n();
+        Queue q = submitWatch(n, "completion-timing-reused", 100ms);
+        q.get(HangGuard);
+        *hash<auto> first = timing("completion-timing-reused");
+        assertTrue(exists first, "the controller has timing for the owner");
+        EventNotifier n2();
+        Queue q2 = submitWatch(n2, "completion-timing-reused", 100ms);
+        q2.get(HangGuard);
+        *hash<auto> second = timing("completion-timing-reused");
+        assertTrue(exists second, "the controller has timing for the owner");
+        assertTrue(second.armed_deadline_us > first.armed_deadline_us, "the second operation's deadline is later");
+        assertTrue(second.enqueued_us >= second.armed_deadline_us, "and its completion is pushed after it");
+    }
+
+    testUnknownOwner() {
+        checkDebug();
+        assertEq(NOTHING, timing("completion-timing-never-submitted"), "no timing for an unknown owner");
+    }
+
+    testNoTimeout() {
+        checkDebug();
+        EventNotifier n();
+        Queue q = submitWatch(n, "completion-timing-no-timeout", -1s);
+        n.notify();
+        q.get(HangGuard);
+        # no deadline is armed for an operation without a timeout, so the controller records nothing for it
+        assertEq(NOTHING, timing("completion-timing-no-timeout"), "no timing for an operation without a timeout");
+    }
+}

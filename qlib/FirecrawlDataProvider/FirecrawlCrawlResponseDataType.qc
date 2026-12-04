@@ -61,7 +61,7 @@ public class FirecrawlCrawlResponseDataType inherits HashDataType {
                 "type": SoftIntOrNothingType,
             },
             "expiresAt": {
-                "display_name": "Expires At",
+                "display_name": "Expires at",
                 "short_desc": "Result expiration time",
                 "desc": "ISO 8601 timestamp when the crawl results will expire",
                 "type": SoftDateOrNothingType,

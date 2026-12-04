@@ -88,7 +88,7 @@
           "message": "Cesta v súborovom systéme k súboru YAML obsahujúcemu jeden alebo viac dokumentov. Dokumenty sú oddelené značkami `---`."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Cesta v súborovom systéme, do ktorej sa má zapísať stream dokumentov YAML. Dokumenty sú oddelené značkami `---`."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.short_desc": {

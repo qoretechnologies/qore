@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - QUIC/HTTP/3 connections over loopback UDP and the server's HTTP/3 SETTINGS
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

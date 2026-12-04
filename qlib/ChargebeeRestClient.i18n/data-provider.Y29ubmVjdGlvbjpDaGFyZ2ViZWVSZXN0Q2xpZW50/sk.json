@@ -8,7 +8,7 @@
           "message": "Pripojenie k REST API Chargebee pre správu predplátaní a príjmy.\n\nChargebee je platforma na správu predplátaní a príjmov, ktorá pomáha podnikom riadiť ich opakujúce sa príjmy. Táto integrácia umožňuje spravovať predplatné, zákazníkov, faktúry, kupóny a prijímať oznámenia o udalostiach.\n\n**Obmedzenia rýchlosti:**\n- Približne 150 požiadaviek za minútu pre testovacie stránky\n- Závislé od plánu pre živé stránky\n- HTTP 429 s hlavičkou Retry-After, ak sú prekročené"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Pripojenie k Chargebee REST"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

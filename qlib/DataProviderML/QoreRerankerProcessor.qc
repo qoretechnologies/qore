@@ -56,7 +56,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "query_field": <DataProviderOptionInfo>{
-                "display_name": "Query Field",
+                "display_name": "Query field",
                 "short_desc": "Field containing the search query",
                 "desc": "The name of the field in each record containing the search query "
                     "to rank against. All records in a batch should have the same query.",
@@ -65,7 +65,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "passage_field": <DataProviderOptionInfo>{
-                "display_name": "Passage Field",
+                "display_name": "Passage field",
                 "short_desc": "Field containing the text to rank",
                 "desc": "The name of the field in each record containing the text passage "
                     "to score against the query.",
@@ -83,7 +83,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
                 "default_value": 5,
             },
             "reranker_mode": <DataProviderOptionInfo>{
-                "display_name": "Reranker Mode",
+                "display_name": "Reranker mode",
                 "short_desc": "How to connect to the reranker",
                 "desc": "The reranker backend mode:\n"
                     "- `http` — Call an HTTP reranker endpoint\n"
@@ -92,12 +92,12 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "http",
-                        "display_name": "HTTP Endpoint",
+                        "display_name": "HTTP endpoint",
                         "desc": "Call an HTTP reranker API endpoint",
                     },
                     <AllowedValueInfo>{
                         "value": "onnx",
-                        "display_name": "Local ONNX Model",
+                        "display_name": "Local ONNX model",
                         "desc": "Run a local ONNX cross-encoder model",
                     },
                 ),
@@ -110,7 +110,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
                 "required": False,
             },
             "reranker_api_key": <DataProviderOptionInfo>{
-                "display_name": "Reranker API Key",
+                "display_name": "Reranker API key",
                 "short_desc": "API key for reranker authentication",
                 "desc": "Optional API key for authenticating with the reranker endpoint.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -118,7 +118,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
                 "sensitive": True,
             },
             "reranker_model_path": <DataProviderOptionInfo>{
-                "display_name": "ONNX Model Path",
+                "display_name": "ONNX model path",
                 "short_desc": "Path to the ONNX cross-encoder model",
                 "desc": "Filesystem path to the ONNX cross-encoder model file. "
                     "Required for `onnx` mode.",
@@ -126,7 +126,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
                 "required": False,
             },
             "tokenizer_config_path": <DataProviderOptionInfo>{
-                "display_name": "Tokenizer Config Location",
+                "display_name": "Tokenizer config location",
                 "short_desc": "Location of a tokenizer.json file for ONNX mode",
                 "desc": "Location of a HuggingFace `tokenizer.json` file, read with "
                     "`FileLocationHandler::getTextFileFromLocation()` (a bare path or any "
@@ -138,7 +138,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
                 "required": False,
             },
             "onnx_session_config": <DataProviderOptionInfo>{
-                "display_name": "ONNX Session Config",
+                "display_name": "ONNX session config",
                 "short_desc": "Provider and threading config for ONNX Runtime",
                 "desc": "Optional `ML::OnnxSessionConfig` hash passed to the local ONNX "
                     "cross-encoder model. Use this to select execution providers, disable "
@@ -150,35 +150,35 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": {"providers": ()},
             },
             "registry_model_name": <DataProviderOptionInfo>{
-                "display_name": "Registry Model Name",
+                "display_name": "Registry model name",
                 "short_desc": "Registry package containing reranker artifacts",
                 "desc": "QoreModelRegistry model/package name containing an ONNX cross-encoder "
                     "model and a `tokenizer.json` artifact.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "registry_model_version": <DataProviderOptionInfo>{
-                "display_name": "Registry Model Version",
+                "display_name": "Registry model version",
                 "short_desc": "Registry model version or latest",
                 "desc": "Optional registry model version ID. Omit or use `latest` to load "
                     "the most recent package version.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "registry_model_artifact_name": <DataProviderOptionInfo>{
-                "display_name": "Registry ONNX Artifact",
+                "display_name": "Registry ONNX artifact",
                 "short_desc": "Named ONNX artifact in the package",
                 "desc": "Optional named ONNX artifact. Defaults to the package execution "
                     "entry artifact.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "registry_tokenizer_artifact_name": <DataProviderOptionInfo>{
-                "display_name": "Registry Tokenizer Artifact",
+                "display_name": "Registry tokenizer artifact",
                 "short_desc": "Named tokenizer.json artifact in the package",
                 "desc": "Optional tokenizer artifact name. Defaults to the package manifest's "
                     "`tokenizer.json` artifact.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "max_length": <DataProviderOptionInfo>{
-                "display_name": "Max Sequence Length",
+                "display_name": "Max sequence length",
                 "short_desc": "Maximum tokens for query+passage pairs",
                 "desc": "Maximum sequence length for query+passage tokenization. "
                     "Longer pairs are truncated. Default is 512.",
@@ -187,7 +187,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
                 "default_value": 512,
             },
             "output_names": <DataProviderOptionInfo>{
-                "display_name": "Output Tensor Names",
+                "display_name": "Output tensor names",
                 "short_desc": "Only materialize selected ONNX outputs",
                 "desc": "Optional output tensor names to request from ONNX Runtime before "
                     "score extraction. Use this for multi-output reranker models when "

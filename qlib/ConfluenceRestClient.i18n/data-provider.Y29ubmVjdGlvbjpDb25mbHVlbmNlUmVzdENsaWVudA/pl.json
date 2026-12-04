@@ -8,7 +8,7 @@
           "message": "Połączenie z witryną [Confluence Cloud](https://www.atlassian.com/software/confluence) do stron, wpisów bloga, przestrzeni i zadań.\n\n**Witryna to połączenie.** Przy przepływie kodu autoryzacji OAuth2 witryna uzupełnia się automatycznie – `cloud_id` jest odczytywane z poświadczeń po ich wydaniu – a przy tokenie API jest `site` (np. `example.atlassian.net`). Docelowy adres URL jest wyprowadzany z tego, co jest ustawione, a przechowywany adres, który się różni, jest ignorowany zamiast decydować, do której witryny się dociera.\n\n**Uwierzytelnianie** to jedno z:\n- **token API** w `password` z adresem e-mail konta w `username`, wysyłany jako uwierzytelnianie podstawowe – tworzony na **id.atlassian.com > Bezpieczeństwo > Tokeny API**; lub\n- **przepływ kodu autoryzacji OAuth2** z `oauth2_client_id` i `oauth2_client_secret` z aplikacji utworzonej w konsoli deweloperskiej Atlassian.\n\nTo połączenie kieruje się do Confluence **Cloud**; Confluence Data Center ma inny interfejs API.\n\nConfluence to znak towarowy firmy Atlassian Pty Ltd."
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Confluence REST Connection",
+          "source": "Confluence REST connection",
           "message": "Połączenie REST Confluence"
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.option.Y2xvdWRfaWQ.desc": {

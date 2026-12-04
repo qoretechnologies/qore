@@ -219,13 +219,13 @@ public class GmailAttachmentEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "content_type": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "MIME Content-Type for the attachment, if present",
                 "desc": "MIME `Content-Type` for the attachment, if present",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "filename": {
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "The file name for the attachment, if present",
                 "desc": "The file name for the attachment, if present in the `Content-Disposition` header",
                 "type": AbstractDataProviderTypeMap."*string",

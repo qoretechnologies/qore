@@ -53,13 +53,13 @@ public class SquarespaceTransactionsDataProvider inherits SquarespaceDataProvide
                 "desc": "Get specific transaction(s) by ID",
             },
             "modified_after": <DataProviderOptionInfo>{
-                "display_name": "Modified After",
+                "display_name": "Modified after",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter transactions modified after this datetime",
             },
             "modified_before": <DataProviderOptionInfo>{
-                "display_name": "Modified Before",
+                "display_name": "Modified before",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter transactions modified before this datetime",

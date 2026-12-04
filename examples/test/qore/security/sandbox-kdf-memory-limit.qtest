@@ -1,0 +1,108 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxKdfMemoryLimitTest
+
+#! the working memory of the scrypt and Argon2id key derivations is charged to the sandbox memory limit (qore#8191)
+/** OpenSSL allocates the memory of these derivations itself; it is charged to the memory limit of the sandboxed
+    calling code while a derivation runs: a derivation whose memory does not fit the limit is refused with
+    \c SANDBOX-MEMORY-LIMIT before it starts, and one that fits gives the memory back when it ends, so that derivations
+    that each fit can run one after another.  Code without a memory limit is not affected.
+*/
+class SandboxKdfMemoryLimitTest inherits QUnit::Test {
+    public {
+        #! the memory limit of the sandbox
+        const Limit = 4 * 1024 * 1024;
+
+        #! the calls of the sandboxed code; each returns "ok" or the error code of its exception
+        const Source = "%new-style
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub scrypt_kdf(int log_n) {
+    return run(sub () { scrypt(\"pw\", binary(\"0123456789abcdef\"), 1 << log_n, 8, 1, 32); });
+}
+string sub argon2id_kdf(int kib) {
+    return run(sub () { argon2id(\"pw\", binary(\"0123456789abcdef\"), 1, kib, 1, 32); });
+}
+string sub hash_and_verify(string alg, hash<auto> opts) {
+    return run(sub () {
+        string h = password_hash(\"pw\", alg == \"scrypt\" ? PasswordHashAlgorithm::Scrypt
+            : PasswordHashAlgorithm::Argon2id, cast<hash<PasswordHashOptions>>(opts));
+        if (!password_verify(\"pw\", h)) {
+            throw \"VERIFY-ERROR\";
+        }
+    });
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxKdfMemoryLimitTest", "1.0", \ARGV) {
+        addTestCase("a derivation whose memory exceeds the limit is refused", \overLimitTest());
+        addTestCase("derivations that fit the limit give their memory back", \withinLimitTest());
+        addTestCase("password hashes are charged as the KDFs are", \passwordHashTest());
+        addTestCase("code without a memory limit is not affected", \unlimitedTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program in a sandbox with the given memory limit (0: none)
+    private static Program getProgram(int limit) {
+        Program p(PO_NEW_STYLE);
+        if (limit) {
+            SandboxManager sm();
+            sm.setMemoryLimit(limit);
+            p.setSandboxManager(sm);
+        }
+        p.parse(Source, "kdf");
+        return p;
+    }
+
+    overLimitTest() {
+        Program p = getProgram(Limit);
+        # scrypt N = 2^14, r = 8: about 16 MiB
+        assertEq("SANDBOX-MEMORY-LIMIT", p.callFunction("scrypt_kdf", 14), "scrypt");
+        # Argon2id: 8 MiB
+        assertEq("SANDBOX-MEMORY-LIMIT", p.callFunction("argon2id_kdf", 8192), "argon2id");
+    }
+
+    withinLimitTest() {
+        Program p = getProgram(Limit);
+        # about 1 MiB each: if a derivation kept its charge, the fourth would not fit
+        for (int i = 0; i < 10; ++i) {
+            assertEq("ok", p.callFunction("scrypt_kdf", 10), "scrypt " + i);
+            assertEq("ok", p.callFunction("argon2id_kdf", 1024), "argon2id " + i);
+        }
+    }
+
+    passwordHashTest() {
+        Program p = getProgram(Limit);
+        assertEq("SANDBOX-MEMORY-LIMIT", p.callFunction("hash_and_verify", "scrypt",
+            {"log_n": 14, "block_size": 8, "parallelism": 1}), "scrypt hash over the limit");
+        assertEq("SANDBOX-MEMORY-LIMIT", p.callFunction("hash_and_verify", "argon2id",
+            {"iterations": 1, "memory_kib": 8192, "parallelism": 1}), "argon2id hash over the limit");
+        for (int i = 0; i < 5; ++i) {
+            assertEq("ok", p.callFunction("hash_and_verify", "scrypt",
+                {"log_n": 10, "block_size": 8, "parallelism": 1}), "scrypt hash " + i);
+            assertEq("ok", p.callFunction("hash_and_verify", "argon2id",
+                {"iterations": 1, "memory_kib": 1024, "parallelism": 1}), "argon2id hash " + i);
+        }
+    }
+
+    unlimitedTest() {
+        Program p = getProgram(0);
+        assertEq("ok", p.callFunction("scrypt_kdf", 14), "scrypt");
+        assertEq("ok", p.callFunction("argon2id_kdf", 8192), "argon2id");
+    }
+}

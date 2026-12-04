@@ -8,7 +8,7 @@
           "message": "Anthropic Claude REST API에 대한 연결입니다.\n\nAPI 키(`apikey`)가 필요하며, [Anthropic 콘솔](https://console.anthropic.com/)에서 설정해야 합니다. 연결은 `anthropic://` URL 스키마를 사용하며, 모든 API 요청에 대해 필요한 `anthropic-version` 헤더를 자동으로 설정합니다."
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Anthropic REST Connection",
+          "source": "Anthropic REST connection",
           "message": "Anthropic REST 연결"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

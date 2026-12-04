@@ -66,7 +66,7 @@ public class XeroWatchDataProviderBase inherits DataProvider::AbstractTimestampW
         #! Constructor options shared by every Xero event provider
         const WatchConstructorOptions = {
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to poll, in seconds",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "How often to poll Xero, in seconds (minimum " + XeroMinPollInterval + ").\n\n"

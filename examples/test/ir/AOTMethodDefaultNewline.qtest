@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
-# test-platform: macos - AOT code generation and linking, and the reader of the AOT image
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -26,7 +25,6 @@
 class AOTMethodDefaultNewlineTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
 
         #! the classes and calls of both cases; each call prints its result on a line
@@ -63,8 +61,6 @@ class AOTMethodDefaultNewlineTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTMethodDefaultNewlineTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("a compiled program calls methods whose default strings have newlines", \programTest());
         addTestCase("an AOT module's methods whose default strings have newlines are called", \moduleTest());
@@ -123,6 +119,7 @@ class AOTMethodDefaultNewlineTest inherits QUnit::Test {
 
     programTest() {
         # only a missing qcc skips the case; a failure of a qcc that runs fails it
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (system(sprintf("LD_LIBRARY_PATH=%s %s --version >/dev/null 2>&1", libqore_dir, qcc_bin))) {
             testSkip("qcc is not available: " + qcc_bin);
         }

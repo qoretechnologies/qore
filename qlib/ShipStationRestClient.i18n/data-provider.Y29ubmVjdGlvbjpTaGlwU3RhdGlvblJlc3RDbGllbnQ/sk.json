@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API ShipStation pre správu doručovania a plnenia objednávok.\n\nShipStation je webový softvér na správu doručovania, ktorý zjednodušuje plnenie objednávok pre e-commerce podniky. Táto integrácia umožňuje spravovať objednávky, doručovanie, dopravcov, produkty, obchody a sklady.\n\n**Dôležité:** Táto integrácia používa **V1 API** ShipStation a vyžaduje prihlasovacie údaje V1 API (dvojica API kľúča + tajný kľúč). Kľúče V2 API ShipStation nie sú kompatibilné."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ShipStation REST Connection",
+          "source": "ShipStation REST connection",
           "message": "Spojenie ShipStation REST"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

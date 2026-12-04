@@ -1,0 +1,16 @@
+T on T: method call: native BASE-CLASS-IS-PRIVATE | reflected METHOD-ERROR
+T on T: method callArgs: native BASE-CLASS-IS-PRIVATE | reflected METHOD-ERROR
+T on T: method variant call: native BASE-CLASS-IS-PRIVATE | reflected METHOD-ERROR
+T on T: member read: native PRIVATE-MEMBER | reflected MEMBER-ERROR
+T on T: member write: native PRIVATE-MEMBER | reflected MEMBER-ERROR
+T on D: method call: native BASE-CLASS-IS-PRIVATE | reflected METHOD-ERROR
+T on D: method callArgs: native BASE-CLASS-IS-PRIVATE | reflected METHOD-ERROR
+T on D: method variant call: native BASE-CLASS-IS-PRIVATE | reflected METHOD-ERROR
+T on D: member read: native PRIVATE-MEMBER | reflected MEMBER-ERROR
+T on D: member write: native PRIVATE-MEMBER | reflected MEMBER-ERROR
+U on U: method call: native "xm" | reflected "xm"
+U on U: method callArgs: native "xm" | reflected "xm"
+U on U: method variant call: native "xm" | reflected "xm"
+U on U: member read: native "xpub" | reflected "xpub"
+U on U: member write: native "written" | reflected "written"
+host: the member of the D object after T's refused writes: "xpub"

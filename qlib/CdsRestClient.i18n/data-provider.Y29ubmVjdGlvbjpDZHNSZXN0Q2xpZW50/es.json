@@ -88,7 +88,7 @@
           "message": "Una conexión a un servidor REST de Microsoft Dynamics 365 Business Central para el acceso a datos de ERP"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.QnVzaW5lc3NDZW50cmFsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Microsoft Business Central REST Server",
+          "source": "Microsoft Business Central REST server",
           "message": "Servidor REST de Microsoft Business Central"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.QnVzaW5lc3NDZW50cmFsUmVzdENvbm5lY3Rpb24.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Una conexión con un servidor REST de Microsoft Dynamics 365 Business Central"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.RHluYW1pY3NSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Microsoft Dynamics REST Server",
+          "source": "Microsoft Dynamics REST server",
           "message": "Servidor REST de Microsoft Dynamics"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.RHluYW1pY3NSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmR5bmFtaWNz.desc": {

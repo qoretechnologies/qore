@@ -74,7 +74,7 @@ public class ZohoInvoiceProjectsDataProvider inherits ZohoInvoiceDataProviderBas
                 "desc": "Filter projects by customer ID",
             },
             "project_name": <DataProviderOptionInfo>{
-                "display_name": "Project Name",
+                "display_name": "Project name",
                 "short_desc": "Search by name",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Search projects by project name (partial match)",
@@ -86,7 +86,7 @@ public class ZohoInvoiceProjectsDataProvider inherits ZohoInvoiceDataProviderBas
                 "desc": "Page number for pagination",
             },
             "per_page": <DataProviderOptionInfo>{
-                "display_name": "Per Page",
+                "display_name": "Per page",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Number of results per page (max 200)",

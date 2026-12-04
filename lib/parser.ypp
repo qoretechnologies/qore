@@ -1138,6 +1138,7 @@ static int check_method(const QoreProgramLocation* loc, const char* name, BCALis
 #define OFM_FINAL      (1 << 6)
 #define OFM_ABSTRACT   (1 << 7)
 #define OFM_CONST      (1 << 8)
+#define OFM_OVERRIDE   (1 << 9)
 
 static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* loc, const char* name, int mod, int n_sig_first_line, int n_sig_last_line, QoreValue params, BCAList* bcal, RetTypeInfo* returnTypeInfo, StatementBlock *b) {
     //printd(5, "new_method_variant() '%s' b: %p\n", name, b);
@@ -1168,6 +1169,12 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
         parseException(*loc, "CONST-METHOD-ERROR", "static method '%s()' cannot be declared const", name);
     }
 
+    bool is_override = (mod & OFM_OVERRIDE) != 0;
+    if (is_override && (mod & OFM_STATIC)) {
+        parse_error(*loc, "static method '%s()' cannot be declared @override", name);
+        is_override = false;
+    }
+
     if (!strcmp(name, "constructor")) {
         if (const_method)
             parseException(*loc, "CONST-METHOD-ERROR", "%s() methods cannot be declared const", name);
@@ -1177,6 +1184,8 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
             parse_error(*loc, "%s() methods cannot be declared final; declare the class final instead", name);
         if (mod & OFM_ABSTRACT)
             parse_error(*loc, "%s() methods cannot be declared abstract", name);
+        if (is_override)
+            parse_error(*loc, "%s() methods cannot be declared @override", name);
         if (returnTypeInfo) {
             parse_error(*loc, "return type information cannot be defined for %s() methods", name);
             delete returnTypeInfo;
@@ -1206,6 +1215,8 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
             parse_error(*loc, "%s() methods cannot be declared final; declare the class final instead", name);
         if (mod & OFM_ABSTRACT)
             parse_error(*loc, "%s() methods cannot be declared abstract", name);
+        if (is_override)
+            parse_error(*loc, "%s() methods cannot be declared @override", name);
         if (returnTypeInfo) {
             parse_error(*loc, "return type information cannot be defined for %s() methods", name);
             delete returnTypeInfo;
@@ -1224,6 +1235,9 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
         if (mod & OFM_ABSTRACT) {
             parse_error(*loc, "%s() methods cannot be declared abstract", name);
         }
+        if (is_override) {
+            parse_error(*loc, "%s() methods cannot be declared @override", name);
+        }
         return qore_make_user_variant<UserCopyVariant>(params, access, b, n_sig_first_line, n_sig_last_line, params, returnTypeInfo, mod & OFM_SYNCED);
     }
 
@@ -1234,13 +1248,25 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
         if (mod & OFM_FINAL) {
             parse_error(*loc, "%s() methods cannot be declared final; they are not inherited anyway", name);
         }
+        if (is_override) {
+            parse_error(*loc, "%s() methods cannot be declared @override; they are not inherited anyway", name);
+            is_override = false;
+        }
     }
 
     if (mod & OFM_FINAL && mod & OFM_ABSTRACT)
         parse_error(*loc, "method '%s()' is declared both final and abstract", name);
+    if (is_override && (mod & OFM_INTERNAL)) {
+        parse_error(*loc, "private:internal method '%s()' cannot be declared @override", name);
+        is_override = false;
+    }
+    if (is_override && (mod & OFM_ABSTRACT)) {
+        parse_error(*loc, "method '%s()' cannot be declared both @override and abstract", name);
+        is_override = false;
+    }
 
     return qore_make_user_variant<UserMethodVariant>(params, access, mod & OFM_FINAL, b, n_sig_first_line, n_sig_last_line, params,
-        returnTypeInfo, mod & OFM_SYNCED, flags, mod & OFM_ABSTRACT, const_method);
+        returnTypeInfo, mod & OFM_SYNCED, flags, mod & OFM_ABSTRACT, const_method, is_override);
 }
 
 // keys of a function or method attribute list
@@ -2321,6 +2347,8 @@ static void check_funcmod(const QoreProgramLocation* loc, int mod) {
         parse_error(*loc, "illegal 'final' modifier in function declaration");
     if (mod & OFM_ABSTRACT)
         parse_error(*loc, "illegal 'abstract' modifier in function declaration");
+    if (mod & OFM_OVERRIDE)
+        parse_error(*loc, "illegal '@override' modifier in function declaration");
 }
 
 static constexpr int CCA_LEGACY_RAW_ACCEPTS = 1 << 0;
@@ -2370,6 +2398,8 @@ static void check_classmod(const QoreProgramLocation* loc, int mod, QoreClass& q
       qore_class_private::setFinal(qc);
    if (mod & OFM_ABSTRACT)
       parse_error(*loc, "illegal 'abstract' modifier in class declaration");
+   if (mod & OFM_OVERRIDE)
+      parse_error(*loc, "illegal '@override' modifier in class declaration");
 }
 
 static void check_hashdeclmod(const QoreProgramLocation* loc, int mod, typed_hash_decl_private& hashdecl) {
@@ -2387,6 +2417,8 @@ static void check_hashdeclmod(const QoreProgramLocation* loc, int mod, typed_has
       parse_error(*loc, "illegal 'final' modifier in hashdecl");
    if (mod & OFM_ABSTRACT)
       parse_error(*loc, "illegal 'abstract' modifier in hashdecl");
+   if (mod & OFM_OVERRIDE)
+      parse_error(*loc, "illegal '@override' modifier in hashdecl");
 }
 
 static void check_enummod(const QoreProgramLocation* loc, int mod, qore_enum_decl_private& enumdecl) {
@@ -2411,6 +2443,9 @@ static void check_enummod(const QoreProgramLocation* loc, int mod, qore_enum_dec
     if (mod & OFM_ABSTRACT) {
         parse_error(*loc, "illegal 'abstract' modifier in enum declaration");
     }
+    if (mod & OFM_OVERRIDE) {
+        parse_error(*loc, "illegal '@override' modifier in enum declaration");
+    }
 }
 
 static void check_nsmod(const QoreProgramLocation* loc, int mod, qore_ns_private& ns) {
@@ -2428,6 +2463,8 @@ static void check_nsmod(const QoreProgramLocation* loc, int mod, qore_ns_private
       parse_error(*loc, "illegal 'final' modifier in namespace declaration");
    if (mod & OFM_ABSTRACT)
       parse_error(*loc, "illegal 'abstract' modifier in namespace declaration");
+   if (mod & OFM_OVERRIDE)
+      parse_error(*loc, "illegal '@override' modifier in namespace declaration");
 }
 
 bool node_has_effect(const AbstractQoreNode* n) {
@@ -2997,6 +3034,7 @@ DLLLOCAL void yyerror(YYLTYPE* loc, yyscan_t scanner, const char* str) {
 %token TOK_MODULE "module"
 %token TOK_FINAL "final"
 %token TOK_ABSTRACT "abstract"
+%token TOK_OVERRIDE "@override"
 %token TOK_HASHDECL "hashdecl"
 %token TOK_TRANSIENT "transient"
 %token TOK_TYPEDEF "typedef"
@@ -5516,6 +5554,7 @@ method_modifier:
     | TOK_PUBLIC { $$ = OFM_PUBLIC; }
     | TOK_FINAL { $$ = OFM_FINAL; }
     | TOK_ABSTRACT { $$ = OFM_ABSTRACT; }
+    | TOK_OVERRIDE { $$ = OFM_OVERRIDE; }
     ;
 
 return_value:
@@ -6522,11 +6561,12 @@ exp_c:
         check_funcmod(loc, $1);
         int ar = get_pop_argv_ref();
         int64 flags = ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS;
-        if ($1 & OFM_DEPRECATED)
+        if ($1 & OFM_DEPRECATED) {
             flags |= QCF_DEPRECATED;
+        }
         $7->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @4.first_line, @4.last_line, $4, $6, $1 | OFM_SYNCED, flags)));
+        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @4.first_line, @4.last_line, $4, $6, $1 & OFM_SYNCED, flags)));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | method_modifiers uncqtypedef TOK_SUB '(' myexp ')' block {
@@ -6538,11 +6578,12 @@ exp_c:
 
         int ar = get_pop_argv_ref();
         int64 flags = ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS;
-        if ($1 & OFM_DEPRECATED)
+        if ($1 & OFM_DEPRECATED) {
             flags |= QCF_DEPRECATED;
+        }
         $7->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @5.first_line, @5.last_line, $5, rt, $1 | OFM_SYNCED, flags)));
+        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @5.first_line, @5.last_line, $5, rt, $1 & OFM_SYNCED, flags)));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | IMPLICIT_ARG_REF {

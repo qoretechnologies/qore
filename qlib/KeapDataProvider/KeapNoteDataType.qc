@@ -71,13 +71,13 @@ public class KeapNoteDataType inherits HashDataType {
             },
             "date_created": {
                 "type": DateOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "When the note was created",
                 "desc": "The timestamp when the note was created",
             },
             "last_updated": {
                 "type": DateOrNothingType,
-                "display_name": "Last Updated",
+                "display_name": "Last updated",
                 "short_desc": "When the note was last updated",
                 "desc": "The timestamp when the note was last updated",
             },

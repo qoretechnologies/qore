@@ -1,0 +1,73 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in children with explicit modes and qcc
+# test-platform: macos - JIT and AOT (qcc) code generation and linking of method calls and call references by name
+
+# a method name inherited from a private base class and from a public one: a call of it from outside the class, also by
+# name (call_static_method(), call_object_method()) and through a static or method call reference, calls the public
+# base's method in every execution mode, with and without --enable-debug, and compiled with qcc (qore#6611, qore#6612);
+# a static method of a privately inherited class only, called by name, raises BASE-CLASS-IS-PRIVATE (qore#6608)
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%exec-class PrivateBaseByNameTest
+
+class PrivateBaseByNameTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        string worker = get_script_dir() + "/worker.q";
+        string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/worker.expected");
+    }
+
+    constructor() : QUnit::Test("PrivateBaseByName", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("a method of a private and a public base: " + mode, sub () { checkMode(execution_mode); });
+        }
+        addTestCase("a method of a private and a public base: qcc -O0", sub () { checkAot(0); });
+        addTestCase("a method of a private and a public base: qcc -O3", sub () { checkAot(3); });
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string checked(string command) {
+        hash<ExecModeHarness::ModeRunResult> result = ExecModeHarness::run_command(command, False);
+        assertEq(0, result.rc, command + "\n" + result.out);
+        if (result.mode) {
+            ExecModeHarness::check_native(result);
+        }
+        return result.out;
+    }
+
+    private checkMode(string mode) {
+        foreach bool debug in (False, True) {
+            string options = debug ? " -b --enable-debug " : " -b ";
+            assertEq(expected, checked(prefix + quote(qore_bin) + options + "--exec-mode=" + mode + " "
+                + quote(worker)), sprintf("%s debug=%y", mode, debug));
+        }
+    }
+
+    private checkAot(int opt) {
+        TmpDir tmp("private-base-by-name-");
+        string exe = tmp.path + "/worker";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        checked(prefix + quote(qcc_bin) + sprintf(" -O%d -o ", opt) + quote(exe) + " " + quote(worker));
+        assertTrue(is_file(exe), "qcc produced the executable");
+        foreach bool debug in (False, True) {
+            assertEq(expected, checked(prefix + quote(exe) + (debug ? " -b --enable-debug" : " -b")),
+                sprintf("qcc -O%d debug=%y", opt, debug));
+        }
+    }
+}

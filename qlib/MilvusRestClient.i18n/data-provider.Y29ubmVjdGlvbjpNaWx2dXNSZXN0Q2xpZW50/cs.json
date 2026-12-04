@@ -8,7 +8,7 @@
           "message": "Připojení k databázi vektorů [Milvus](https://milvus.io) nebo [Zilliz Cloud](https://zilliz.com) (spravované Milvus) prostřednictvím REST v2 rozhraní.\n\nAutentizace: Bearer token (Milvus / Zilliz token).\n\nPřipojení používá schéma `milvus://` pro běžný HTTP a `milvuss://` pro servery za TLS."
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Milvus Vector DB Connection",
+          "source": "Milvus vector DB connection",
           "message": "Připojení k databázi vektorů Milvus"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

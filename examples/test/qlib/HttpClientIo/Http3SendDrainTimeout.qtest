@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/3 (QUIC) client streaming requests and their flow control
 
 /*  Http3SendDrainTimeout.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -35,6 +34,12 @@
     wait (by the reads of the acknowledged byte count, with no clock involved): the send goes on into a second
     period and raises only after it, at least twice the timeout after it started; without the fix it raised at the
     end of the first period.
+
+    The close of the connection, which closes no stream and leaves the stream's data record over its limit, ends the
+    wait for the buffer at once; the native HTTP/3 client then found the buffer full again with no end (qore#8432).
+    The send of this client checks the connection's session before each send and reports the closed connection; the
+    connection is closed as by its idle timer while the send waits (a debug hold point in
+    Socket::waitForQuicClientStreamDrain()), so that it stays so.
 */
 
 %modern
@@ -73,6 +78,8 @@ class Http3SendDrainTimeoutTest inherits QUnit::Test {
         addTestCase("HTTP/3: a send that waits for a full send buffer that the peer is draining is not cut off by "
             "the request timeout", \testDrainProgress());
         addTestCase("HTTP/3: the acknowledged byte count of a client stream", \testAckedBytes());
+        addTestCase("HTTP/3: a send that waits for a full send buffer ends when the connection closes",
+            \testDrainClosedSession());
         set_return_value(main());
     }
 
@@ -177,5 +184,55 @@ class Http3SendDrainTimeoutTest inherits QUnit::Test {
         int elapsed_ms = (clock_get_monotonic_us() - start) / 1000;
         assertTrue(elapsed_ms >= PeriodMs * 3 / 2, sprintf("the send was not cut off at the end of the first period "
             "(raised after %d ms)", elapsed_ms));
+    }
+
+    testDrainClosedSession() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        # the connection is closed as by its idle timer, which closes no stream: the stream's data record stays
+        call_function("dbg_quic_hold_client_settings", True);
+        on_exit call_function("dbg_quic_hold_client_settings", False);
+        hash<auto> ctx = startRequest(HangGuard);
+        on_exit endRequest(ctx);
+        HttpClientStreamHandle stream = ctx.stream;
+        call_function("dbg_quic_hold_stream_data", cast<Http3ClientConnection>(stream.getConnection()).getSessionId(),
+            stream.getStreamId());
+        on_exit call_function("dbg_quic_release_stream_data");
+        # the first chunk is staged; the second one finds the staged data over its limit and waits for it to drain
+        stream.sendData(binary(strmul("a", Size)));
+
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "quic-client-drain-wait", reached, release);
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            if (release.getCount() > 0) {
+                release.dec();
+            }
+        }
+        Queue result();
+        int tid = background sub () {
+            try {
+                stream.sendData(binary(strmul("b", Size)));
+                result.push("sent");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex);
+            }
+        }();
+        # a send that does not end is cancelled, so that the test ends
+        on_exit if (!result.size()) {
+            cancel_thread(tid);
+        }
+        assertEq(0, reached.waitForZero(HangGuard), "the send waits for the buffer to drain");
+        assertEq(1, call_function("dbg_quic_idle_close_held_client_sessions"), "the client's session closed");
+        release.dec();
+
+        # the close ends the wait, and the send reports the closed connection instead of finding the buffer full
+        # again
+        auto ex = result.get(HangGuard);
+        assertEq(NT_HASH, ex.typeCode(), sprintf("the send ended with an error: %y", ex));
+        assertEq("HTTP3-CONNECTION-CLOSED", ex.err, sprintf("the send reports the closed connection (%s: %s)", ex.err,
+            ex.desc));
     }
 }

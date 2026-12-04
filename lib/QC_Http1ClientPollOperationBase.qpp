@@ -402,7 +402,11 @@ void Http1ClientPollOperationPriv::startProxySslUpgrade(ExceptionSink* xsink) {
     printd(5, "Http1ClientPollOperationPriv::startProxySslUpgrade()\n");
     releaseCurrentOp(xsink);
     sock_obj->ref();
-    setCurrentOp(new SocketUpgradeClientSslPollOperation(xsink, sock_obj, false, SslUpgradeMode::Proxy));
+    ReferenceHolder<QoreSocketObject> sock_ref(sock_obj, xsink);
+    SocketPollOperationBase* op = new SocketUpgradeClientSslPollOperation(xsink, sock_obj, false,
+        SslUpgradeMode::Proxy);
+    sock_ref.release();
+    setCurrentOp(op);
     if (*xsink) {
         releaseCurrentOp(xsink);
         return;
@@ -648,10 +652,13 @@ void Http1ClientPollOperationPriv::startSslUpgrade(ExceptionSink* xsink) {
         qore_socket_object_private(sock_obj).setSslTargetHostForAsyncPoll(target_host.c_str());
     }
     sock_obj->ref();
+    ReferenceHolder<QoreSocketObject> sock_ref(sock_obj, xsink);
     // through an HTTPS proxy, the TLS connection to the target server is carried by the TLS connection to the proxy
-    setCurrentOp(qore_http_client_ssl_upgrade(xsink, sock_obj,
+    SocketPollOperationBase* op = qore_http_client_ssl_upgrade(xsink, sock_obj,
         proxy_ssl && proxy_tunnel ? SslUpgradeMode::Layered : SslUpgradeMode::Normal,
-        *client_cert, *client_pk, credential_connection_id));
+        *client_cert, *client_pk, credential_connection_id);
+    sock_ref.release();
+    setCurrentOp(op);
     if (*xsink) {
         releaseCurrentOp(xsink);
         return;
@@ -3257,6 +3264,10 @@ void Http1ClientPollOperationPriv::dispatchStreamingSwitchEnd(ExceptionSink* xsi
     end_resp->setKeyValue("end_stream", true, xsink);
     end_resp->setKeyValue("stream_id", (int64_t)stream_id, xsink);
     action->execute(end_resp.release(), xsink);
+#ifdef DEBUG
+    // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
     // no more is delivered on the stream: an error of the connection that follows, such as when the caller closes
     // it, is not reported to the reader of the response, which has ended
     action->complete(xsink);
@@ -3362,6 +3373,10 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* 
             end_resp->setKeyValue("trailers", end_trailers.release(), xsink);
         }
         action->execute(end_resp.release(), xsink);
+#ifdef DEBUG
+        // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
         action->complete(xsink);
         action->deref(xsink);
         if (!keep_completed_channel) {

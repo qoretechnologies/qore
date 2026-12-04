@@ -132,12 +132,6 @@ public:
         }
     }
 
-    DLLLOCAL ClosureVarValue* instantiate(const char* id, const QoreTypeInfo* typeInfo, QoreValue& nval,
-            bool assign, uint64_t order, bool read_only = false) {
-        ClosureVarValue* cvar = new ClosureVarValue(id, typeInfo, nval, assign, read_only);
-        return instantiateNew(cvar, order);
-    }
-
     //! Publishes newly created storage; an existing capture uses instantiate() without acquiring a frame reference.
     DLLLOCAL ClosureVarValue* instantiateNew(ClosureVarValue* cvar, uint64_t order) {
         // no other thread can see the variable yet
@@ -304,6 +298,12 @@ public:
         assert(frame_count >= 0);
         --frame_count;
         //printd(5, "ThreadClosureVariableStack::popFrameBoundary(): fc:%d\n", frame_count);
+        if (__builtin_expect(curr->pos > 0 && !curr->var[curr->pos - 1].cvv, 1)) {
+            assert(!curr->var[curr->pos - 1].decl_order);
+            assert(!curr->var[curr->pos - 1].owner);
+            --curr->pos;
+            return;
+        }
         while (curr->prev || curr->pos) {
             uninstantiateIntern();
             ClosureStackEntry& entry = curr->var[curr->pos];
@@ -313,6 +313,19 @@ public:
             releaseEntry(entry, nullptr);
         }
         assert(false);
+    }
+
+    //! Returns the number of variables on the stack (frame boundaries are not counted)
+    DLLLOCAL size_t getVarCount() const {
+        size_t count = 0;
+        for (const Block* b = curr; b; b = b->prev) {
+            for (int p = 0; p < b->pos; ++p) {
+                if (!b->var[p].isFrameBoundary()) {
+                    ++count;
+                }
+            }
+        }
+        return count;
     }
 
     DLLLOCAL int getFrame(int frame, Block*& w, int& p);

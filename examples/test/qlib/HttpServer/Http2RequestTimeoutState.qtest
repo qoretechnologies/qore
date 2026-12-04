@@ -1,0 +1,211 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 connections over TLS, flow control and the request timeout of the client
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The error of an HTTP/2 request whose wait times out describes the state of its stream (qore#7826): whether each
+    side ended it, the request body handed to nghttp2, the response received, a reset, and the flow-control windows;
+    with a debug build, dbg_http2_session_states() describes the server's sessions and streams, which a test prints
+    when an HTTP/2 request fails
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ../../TestCertificates.qm
+
+%exec-class Http2RequestTimeoutStateTest
+
+#! answers a request with its body once the test releases it
+class HoldHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue release();
+        #! the events of the current test case: an entered handler pushes {"entered": True}
+        *Queue events;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (events) {
+            events.push({"entered": True});
+        }
+        release.get();
+        return makeResponse(200, sprintf("held %d bytes", body.size()), {"Content-Type": MimeTypeText});
+    }
+}
+
+class Http2RequestTimeoutStateTest inherits QUnit::Test {
+    private {
+        const CertPem = TestCertificates::CertPem;
+        const KeyPem = TestCertificates::KeyPem;
+
+        #! the timeout of the requests that time out
+        const ShortTimeout = 1s;
+
+        #! the timeout of the request whose server stream is described while it is held: long enough for the server
+        #! to dispatch the request before the client resets its stream, also on a loaded host
+        const HeldTimeout = 5s;
+
+        HttpServer server;
+        string tls_url;
+        int plain_port;
+        HoldHandler hold();
+        bool http2;
+    }
+
+    constructor() : Test("Http2RequestTimeoutStateTest", "1.0") {
+        addTestCase("the timeout of a request whose response is held", \heldResponseTest());
+        addTestCase("the timeout of an HTTP/1.1 request has no HTTP/2 state", \http1Test());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("h2-timeout-state",
+            LoggerLevel::getLevelError())});
+        server.setHandler("hold", "/hold", NOTHING, hold);
+        tls_url = "https://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+        }).port;
+        plain_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+
+        HTTPClient c({"url": tls_url, "ssl_verify_cert": False, "http_version": "2", "timeout": 10s});
+        on_exit c.disconnect();
+        try {
+            c.connect();
+            http2 = c.getHttpVersion() == "HTTP/2";
+        } catch () {
+        }
+    }
+
+    globalTearDown() {
+        # every held handler returns, so that the server stops
+        for (int i = 0; i < 4; ++i) {
+            hold.release.push(True);
+        }
+        delete server;
+    }
+
+    #! sends an HTTP/2 POST with the given body on a new connection, expecting it to time out; returns its error
+    /** @throw TEST-ERROR the request did not fail
+    */
+    private hash<ExceptionInfo> timeOut(string path, binary body, timeout request_timeout) {
+        HTTPClient c({"url": tls_url, "ssl_verify_cert": False, "http_version": "2", "timeout": request_timeout});
+        on_exit c.disconnect();
+        try {
+            c.send(body, "POST", path, {"Content-Type": MimeTypeOctetStream});
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", sprintf("%s: the request did not time out", path);
+    }
+
+    #! returns the descriptions of the live HTTP/2 server sessions (debug builds), or NOTHING
+    private static *list<string> serverStates() {
+%ifdef QoreDebug
+        return select dbg_http2_session_states(), $1 =~ /^HTTP\/2 session \(server\)/;
+%else
+        return NOTHING;
+%endif
+    }
+
+    heldResponseTest() {
+        if (!http2) {
+            testSkip("HTTP/2 cannot be negotiated");
+        }
+        # the request times out in a thread of its own, so that the server's stream is described while it is held;
+        # the handler and the thread push their events to one queue, so that a request that ends before its handler
+        # is entered fails the test instead of hanging it
+        Queue events();
+        hold.events = events;
+        on_exit hold.events = NOTHING;
+        background sub () {
+            try {
+                events.push({"result": timeOut("/hold", binary(strmul("x", 100)), HeldTimeout)});
+            } catch (hash<ExceptionInfo> ex) {
+                events.push({"result": ex});
+            }
+        }();
+        # the handler is released only if it was entered: a release left in the queue would end a later case's
+        # handler at once
+        bool entered;
+        on_exit if (entered) {
+            hold.release.push(True);
+        }
+        hash<auto> event = events.get();
+        entered = exists event.entered;
+        if (event.result) {
+            assertTrue(False, sprintf("the request ended before its handler was entered: %s: %s", event.result.err,
+                event.result.desc));
+            return;
+        }
+        # the server's stream while its handler holds the response: the request is complete and dispatched, and no
+        # response was submitted
+        *list<string> states = serverStates();
+        event = events.get();
+        hash<ExceptionInfo> ex = event.result;
+        assertEq("SOCKET-TIMEOUT", ex.err);
+        # the client sent its whole request and received nothing
+        assertRegex("HTTP/2 stream [0-9]+ \\(client\\): state ", ex.desc);
+        assertRegex("END_STREAM sent: yes, END_STREAM received: no", ex.desc);
+        assertRegex("; body: none pending", ex.desc);
+        assertRegex("; response headers received: no, status 0, body received: 0 bytes", ex.desc);
+        assertRegex("reset: no \\(error code 0\\)", ex.desc);
+        assertRegex("; stream window: local [0-9]+, remote [0-9]+; connection window: local [0-9]+, remote [0-9]+",
+            ex.desc);
+        if (!exists states) {
+            return;
+        }
+        string state = foldl $1 + "\n" + $2, states;
+        assertRegex("HTTP/2 stream [0-9]+ \\(server\\): state half-closed \\(remote\\), END_STREAM sent: no, "
+            "END_STREAM received: yes", state);
+        assertRegex("request headers received: yes, status 0, body received: [0-9]+ bytes, body complete: yes", state);
+        assertRegex("reset: no \\(error code 0\\)", state);
+        assertRegex("response submitted: no, dispatched: yes", state);
+    }
+
+    http1Test() {
+        Queue events();
+        hold.events = events;
+        on_exit hold.events = NOTHING;
+        HTTPClient c({"url": "http://127.0.0.1:" + plain_port, "http_version": "1.1", "timeout": ShortTimeout});
+        on_exit c.disconnect();
+        on_exit hold.release.push(True);
+        try {
+            c.send(binary(strmul("x", 10)), "POST", "/hold", {"Content-Type": MimeTypeOctetStream});
+            assertTrue(False, "the request times out");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-TIMEOUT", ex.err);
+            assertNRegex("HTTP/2 stream", ex.desc);
+        }
+    }
+}

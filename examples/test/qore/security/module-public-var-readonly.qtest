@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - global and static variable writes in JIT and qcc-compiled native code, sandbox governance
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -31,7 +30,6 @@
 class ModulePublicVarReadOnlyTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string fixture_dir;
     }
@@ -63,8 +61,6 @@ class ModulePublicVarReadOnlyTest inherits QUnit::Test {
     constructor() : QUnit::Test("restricted code cannot change a trusted module's state", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         fixture_dir = get_script_dir() + "module-public-var-readonly";
 
         addTestCase("restricted code cannot change a module's state in any execution mode", \sourceTest());
@@ -175,8 +171,8 @@ class ModulePublicVarReadOnlyTest inherits QUnit::Test {
                 "reflection-" + ctx + ".global-get": "1",
                 # through an object that the module created, which binds the class to the module's Program; a Program
                 # with PO_NO_PROCESS_CONTROL has fewer privileges than the Program of a module that the host loaded,
-                # so reflection refuses it access to that Program (see "first-module" for a module that it loaded
-                # first)
+                # so reflection refuses it access to that Program, also for a module that it loaded first
+                # ("first-module", qore#6874)
                 "reflection-" + ctx + ".obj-static-set": ctx == "sandbox" ? ModVarForms::ErrCode : ReflAccessErr,
                 "reflection-" + ctx + ".obj-global-set": ctx == "sandbox" ? ModVarForms::ErrCode : ReflAccessErr,
                 # a variable that the module does not export is not found by a sandboxed caller, which could not
@@ -190,9 +186,11 @@ class ModulePublicVarReadOnlyTest inherits QUnit::Test {
             # a binary module's static member, which the binary module holds, is not a Qore module's state
             "binary-static": "ok",
             "binary-static-state": "5",
-            # the module's Program has PO_NO_PROCESS_CONTROL from the Program that loaded it first
-            "first-module.static-set": ModVarForms::ErrCode,
-            "first-module.global-set": ModVarForms::ErrCode,
+            # a library module has its own options, also when a Program with PO_NO_PROCESS_CONTROL loads it first
+            # (qore#6874): that Program has fewer privileges than the module's Program, so reflection refuses it
+            # access to it, as for a module that the host loaded ("reflection-no-pc.obj-*")
+            "first-module.static-set": ReflAccessErr,
+            "first-module.global-set": ReflAccessErr,
             "first-module.state": "0:1",
             # the errors name what is written and the module, and say what to do instead
             "message": "ok",
@@ -237,6 +235,7 @@ class ModulePublicVarReadOnlyTest inherits QUnit::Test {
 
     private hash<auto> compile(string dir, string src, string target, bool module) {
         int status;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s "
             "%s-o %s %s 2>&1", libqore_dir, libqore_dir, libqore_dir, getModuleDir(dir), qcc_bin,
             module ? "--module --strip-source " : "", dir + DirSep + target, dir + DirSep + src), \status);

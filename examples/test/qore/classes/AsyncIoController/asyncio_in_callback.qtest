@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - async I/O callback workers, the threads that they run callbacks in and the flush of their callbacks
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  Tests AsyncIoController::inCallback(): it is True in a callback of the async I/O controller, which a flush of the
+    callbacks made by another thread waits for, and False elsewhere (qore#8109).  Code that would wait for work that
+    flushes the callbacks (the stop of an HTTP server that another thread is stopping) must not wait in a callback.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncIoInCallbackTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! Records the result of inCallback() in its destructor
+class InCallbackObject {
+    private {
+        Queue result;
+    }
+
+    constructor(Queue result) {
+        self.result = result;
+    }
+
+    destructor() {
+        result.push(AsyncIoController::inCallback());
+    }
+}
+
+class AsyncIoInCallbackTest inherits QUnit::Test {
+    constructor() : Test("AsyncIoInCallbackTest", "1.0") {
+        addTestCase("not in a callback in the main thread", \mainThreadTest());
+        addTestCase("in a timer callback", \timerCallbackTest());
+        addTestCase("in a destructor that a callback runs", \callbackDestructorTest());
+        addTestCase("not in a thread that a callback starts", \callbackThreadTest());
+        addTestCase("not in a background thread", \backgroundThreadTest());
+        addTestCase("not in a task submitted with submitTask(), which no flush waits for", \submitTaskTest());
+        addTestCase("in a callback after another one has ended", \afterCallbackTest());
+        addTestCase("a flush made by another thread waits for a callback for which it is True",
+            \flushWaitsForCallbackTest());
+        set_return_value(main());
+    }
+
+    mainThreadTest() {
+        assertFalse(AsyncIoController::inCallback(), "the main thread runs no callback");
+    }
+
+    timerCallbackTest() {
+        Queue result();
+        AsyncIoController::addTimerDelay(0s, sub () {
+            result.push(AsyncIoController::inCallback());
+        });
+        assertTrue(result.get(HangTimeout), "a timer callback is a callback");
+    }
+
+    callbackDestructorTest() {
+        Queue result();
+        {
+            *InCallbackObject obj = new InCallbackObject(result);
+            # the callback holds the last reference to the object when it ends
+            AsyncIoController::addTimerDelay(0s, sub () {
+                InCallbackObject o = obj;
+                remove obj;
+            });
+        }
+        assertTrue(result.get(HangTimeout), "a destructor that a callback runs runs in the callback");
+    }
+
+    callbackThreadTest() {
+        Queue result();
+        AsyncIoController::addTimerDelay(0s, sub () {
+            background sub () {
+                result.push(AsyncIoController::inCallback());
+            }();
+        });
+        assertFalse(result.get(HangTimeout), "a thread that a callback starts runs no callback");
+    }
+
+    backgroundThreadTest() {
+        Queue result();
+        background sub () {
+            result.push(AsyncIoController::inCallback());
+        }();
+        assertFalse(result.get(HangTimeout), "a background thread runs no callback");
+    }
+
+    submitTaskTest() {
+        Queue result();
+        AsyncIoController::submitTask(sub () {
+            result.push(AsyncIoController::inCallback());
+        });
+        assertFalse(result.get(HangTimeout), "a task submitted with submitTask() is not a callback");
+    }
+
+    #! a callback that runs after another one has ended, maybe on the same worker, is a callback too
+    afterCallbackTest() {
+        Queue result();
+        AsyncIoController::addTimerDelay(0s, sub () {
+            result.push(AsyncIoController::inCallback());
+        });
+        assertTrue(result.get(HangTimeout), "the first callback is a callback");
+        # the first callback has ended its body; the flush waits until it has ended on its worker
+        AsyncIoController::flushCallbacks();
+        assertFalse(AsyncIoController::inCallback(), "the main thread still runs no callback");
+        AsyncIoController::addTimerDelay(0s, sub () {
+            result.push(AsyncIoController::inCallback());
+        });
+        assertTrue(result.get(HangTimeout), "the second callback is a callback");
+    }
+
+    flushWaitsForCallbackTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbg_async_io_wait_flush_blocked()");
+        }
+        Queue entered();
+        Queue release();
+        Queue flushed();
+        on_exit release.push(True);
+        AsyncIoController::addTimerDelay(0s, sub () {
+            entered.push(AsyncIoController::inCallback());
+            release.get(HangTimeout);
+        });
+        assertTrue(entered.get(HangTimeout), "the held callback is a callback");
+        background sub () {
+            AsyncIoController::flushCallbacks();
+            flushed.push(True);
+        }();
+        # called by name: the function exists only in a debug build of the library
+        assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout.durationMilliseconds()),
+            "the flush in the other thread waits for the callback");
+        assertEq(0, flushed.size(), "the flush has not returned while the callback runs");
+        release.push(True);
+        assertTrue(flushed.get(HangTimeout), "the flush returns when the callback has returned");
+    }
+}

@@ -124,17 +124,11 @@ for (int i = 0; i < 40; ++i) {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : Test("JitCompileThreadClassContext", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         addTestCase("the return analysis of IR in a thread without thread data uses the function's class context",
             \hookTest());
         addTestCase("the script of the issue is a parse error in every mode and for qcc (qore#5749)", \issueTest());
@@ -175,6 +169,7 @@ for (int i = 0; i < 40; ++i) {
         }
         string exe = tmp.path + DirSep + "issue";
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile = backquote(sprintf("LD_LIBRARY_PATH=%s %s -O3 -o %s %s 2>&1", libqore_dir, qcc_bin, exe,
             path), \rc);
         assertNeq(0, rc, sprintf("qcc exit status: %s", compile));

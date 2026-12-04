@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - AOT code generation and linking of qcc executables
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
@@ -31,7 +30,6 @@ class ParamWriteFoldReleaseTest inherits QUnit::Test {
     private {
         string qore = TestInterpreter::qore_interpreter();
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore);
-        string qcc = ENV.QCC ?? (is_file(libdir + "/qcc") ? libdir + "/qcc" : dirname(qore) + "/qcc");
         string script = get_script_dir() + "/ParamWriteFoldRelease.qr";
         string env;
         *string expected;
@@ -159,6 +157,7 @@ class ParamWriteFoldReleaseTest inherits QUnit::Test {
         foreach string level in (("-O0", "-O3")) {
             foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
                 string exe = tmp.path + DirSep + "fixture" + level;
+                string qcc = TestInterpreter::require_qcc_compiler();
                 string out = backquote(sprintf("%s%s%s %s -o %s %s 2>&1", env, prefix, qcc, level, exe, script));
                 assertTrue(is_file(exe), "compiled the executable: " + out);
                 list<string> diff = differences(exp, ExecModeHarness::run_any(env + exe));

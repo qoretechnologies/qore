@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in children that set their own execution modes and in qcc executables
-# test-platform: macos - the weak references of foreach loops in JIT code and the native code of qcc executables
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -37,7 +36,6 @@ class RefForeachWeakElementTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         #! the library path of the qcc compiles and of the executables
         string lib_env;
     }
@@ -45,7 +43,6 @@ class RefForeachWeakElementTest inherits QUnit::Test {
     constructor() : QUnit::Test("RefForeachWeakElementTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         addTestCase("a foreach over a list by reference keeps its weak elements weak", \loopTest());
         set_return_value(main());
@@ -75,6 +72,7 @@ class RefForeachWeakElementTest inherits QUnit::Test {
         foreach string opt in (OptLevels) {
             string exe = join_paths(dir.path, "loops" + opt);
             int rc;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string output = backquote(sprintf("%s %s %s -o %s %s 2>&1", lib_env, qcc_bin, opt, exe, src), \rc);
             assertEq(0, rc, sprintf("qcc %s: exit status (output: %s)", opt, output.substr(-2000)));
             # -b must be the first argument of a compiled program

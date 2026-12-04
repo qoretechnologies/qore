@@ -431,6 +431,7 @@ foreach string line in (QoreRepl::formatThreadNotices(events, "summary")) {
         "final": True,
         "synchronized": True,
         "deprecated": True,
+        "@override": True,
         "module": True,
         # Type declarations (used in typed function/variable declarations)
         "int": True,
@@ -870,7 +871,7 @@ if (!exists result) {
         @param reason explanation delivered to workers @return number of requests delivered
         @note Completion is separate: use getProgram().waitForThreads() from a worker and deliver an idle event.
     */
-    int cancelThreads(string reason = "REPL requested thread termination") {
+    int cancelThreads(string reason = "REPL requested thread termination") [dom=THREAD_CONTROL,EMBEDDED_LOGIC] {
         return pgm.cancelThreads(reason);
     }
 
@@ -1179,8 +1180,14 @@ if (!exists result) {
                 if (!args.size()) {
                     return {"error": <ExceptionInfo>{"err": "REPL-ERROR", "desc": "/cd requires a directory"}};
                 }
-                # Join args to support paths with spaces
-                return changeDirectory(args.join(" "));
+                # Join args to support paths with spaces; a caller restricted from the domains of the working
+                # directory is refused when changeDirectory() is entered, before the directory is changed, and gets
+                # the error as the other commands do
+                try {
+                    return changeDirectory(args.join(" "));
+                } catch (hash<ExceptionInfo> ex) {
+                    return {"error": ex};
+                }
 
             default:
                 return {"error": <ExceptionInfo>{"err": "REPL-ERROR", "desc": sprintf("Unknown command: %s (try /help)", command)}};
@@ -1778,7 +1785,7 @@ if (!exists result) {
         # Known modifiers that should NOT be colorized as types
         hash<string, bool> modifiers = {
             "private": True, "public": True, "abstract": True, "static": True,
-            "final": True, "synchronized": True, "deprecated": True,
+            "final": True, "synchronized": True, "deprecated": True, "@override": True,
         };
         for (int i = 0; i < words.size() - 1; i++) {
             string word = words[i];
@@ -1938,9 +1945,14 @@ if (!exists result) {
     }
 
     #! Changes the current working directory
-    private *hash<auto> changeDirectory(string dir) {
+    /** The working directory is shared by the process: the functional domains are checked against the code that
+        calls the REPL before the directory is changed (qore#8205)
+    */
+    private:internal *hash<auto> changeDirectory(string dir) [dom=FILESYSTEM,PROCESS_CONTROL] {
         try {
-            chdir(dir);
+            if (chdir(dir)) {
+                throw "REPL-ERROR", sprintf("Cannot change directory to %y: %s", dir, strerror());
+            }
             # the current working directory is external information (qore#7586)
             if (isExternalInfoRestricted()) {
                 return {"value": "Changed directory"};
@@ -1964,7 +1976,7 @@ if (!exists result) {
         - Reverse history search (Ctrl+R)
         - Tab completion for REPL commands
     */
-    run(*hash<auto> options) {
+    run(*hash<auto> options) [dom=TERMINAL_IO] {
         # Print banner unless disabled
         if (!options.no_banner) {
             printOutput(sprintf("%s %s %s\n%s %s %s %s %s\n",

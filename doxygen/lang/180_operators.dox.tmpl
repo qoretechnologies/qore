@@ -160,9 +160,19 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
 
     These results are floats or numbers; when such a value is converted to an integer (ex: with int() or the integer
     variants of round(), ceil() and floor()), infinity and a value out of the range of an integer give the largest or
-    the smallest integer and NaN gives \c 0, as described in @ref float_to_int_conversion.  The integer division of
-    the smallest integer by \c -1 is not undefined: integer arithmetic wraps, so it gives the smallest integer (see
-    @ref division_operator "/").
+    the smallest integer and NaN gives \c 0, as described in @ref float_to_int_conversion.
+
+    @anchor integer_overflow
+    Integer arithmetic is not undefined either: it wraps (64-bit two's complement) in every execution mode, so a
+    result that does not fit in an integer is that result modulo 2<sup>64</sup>, with no exception: <tt>MAXINT + 1</tt>
+    is \c MININT, <tt>MAXINT * 2</tt> is \c -2, and the negation (also with abs() and <int>::abs()) and the integer
+    division by \c -1 of the smallest integer (\c MININT) are the smallest integer (see @ref division_operator "/").
+    A shift (@ref shift_left_operator "<<", @ref shift_right_operator ">>", @ref shift_left_equals_operator "<<=",
+    @ref shift_right_equals_operator ">>=") uses the low six bits of its count, which is the count modulo 64, also
+    for a negative count: <tt>1 << 64</tt> is \c 1, <tt>1 << 65</tt> is \c 2 and <tt>1 << -1</tt> is \c MININT; a
+    right shift keeps the sign (<tt>-1 >> 100</tt> is \c -1).  A @ref range_operator "range" (<tt>..</tt>),
+    range() and xrange() can start, end or step at any integer: <tt>(MAXINT - 1)..MAXINT</tt> is
+    <tt>(MAXINT - 1, MAXINT)</tt>.
 
     @section op_details Operator Details
 
@@ -1654,7 +1664,7 @@ h = add(<Child>{}, <Other>{});
 
     <b>Arguments Processed by >></b>
     |!Argument|!Processing
-    |@ref int_type "int"|Gives the result of shifting \a expression1 right by \a expression2 bits. Arguments are converted to integers if necesssary.
+    |@ref int_type "int"|Gives the result of shifting \a expression1 right by \a expression2 bits, keeping its sign; the count is \a expression2 modulo 64 (its low six bits, see @ref integer_overflow). Arguments are converted to integers if necessary.
 
     This operator does not throw any exceptions.
 
@@ -1675,7 +1685,7 @@ h = add(<Child>{}, <Other>{});
 
     <b>Arguments Processed by <<</b>
     |!Argument|!Processing
-    |@ref int_type "int"|Gives the result of shifting \a expression1 left by \a expression2 bits. Arguments are converted to integers if necessary.
+    |@ref int_type "int"|Gives the result of shifting \a expression1 left by \a expression2 bits; the count is \a expression2 modulo 64 (its low six bits, see @ref integer_overflow). Arguments are converted to integers if necessary.
 
     This operator does not throw any exceptions.
 
@@ -3032,7 +3042,7 @@ if (x || y)
 
     <b>Arguments Processed by \<\<=</b>
     |!Argument|!Processing
-    |All|Values are converted to integers if necessary. The \a expression will be evaluated and this value will determine how many bits the \a lvalue will be shifted left. The result will be saved to the \a lvalue.
+    |All|Values are converted to integers if necessary. The \a expression will be evaluated and this value modulo 64 (its low six bits, see @ref integer_overflow) will determine how many bits the \a lvalue will be shifted left. The result will be saved to the \a lvalue.
 
     <hr>
     @subsection shift_right_equals_operator Shift Right Equals Operator (\>\>=)
@@ -3051,7 +3061,7 @@ if (x || y)
 
     <b>Arguments Processed by >>=</b>
     |!Argument|!Processing
-    |All|Values are converted to integers if necessary. The \a expression will be evaluated and this value will determine how many bits the \a lvalue will be shifted right. The result will be saved to the \a lvalue.
+    |All|Values are converted to integers if necessary. The \a expression will be evaluated and this value modulo 64 (its low six bits, see @ref integer_overflow) will determine how many bits the \a lvalue will be shifted right. The result will be saved to the \a lvalue.
 
     <hr>
     @subsection range_operator Range Operator (..)

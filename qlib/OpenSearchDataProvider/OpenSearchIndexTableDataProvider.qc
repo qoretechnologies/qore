@@ -146,7 +146,7 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
                         "current version of the document for the request to succeed",
                 },
                 "version_type": <DataProviderOptionInfo>{
-                    "display_name": "Version Type",
+                    "display_name": "Version type",
                     "short_desc": "Specific version type",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Specific version type: `external`, `external_gte`",

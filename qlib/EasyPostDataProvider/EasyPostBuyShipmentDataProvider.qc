@@ -52,13 +52,13 @@ public class EasyPostBuyShipmentRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "carbon_offset": {
-                "display_name": "Carbon Offset",
+                "display_name": "Carbon offset",
                 "short_desc": "Apply carbon offset",
                 "desc": "Set to `True` to apply EasyPost's carbon offset surcharge",
                 "type": SoftBoolOrNothingType,
             },
             "end_shipper_id": {
-                "display_name": "End Shipper ID",
+                "display_name": "End shipper ID",
                 "short_desc": "End shipper ID (es_xxx)",
                 "desc": "End shipper ID for the purchase",
                 "type": SoftStringOrNothingType,

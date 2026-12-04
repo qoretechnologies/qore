@@ -354,8 +354,12 @@ int ExceptionSink::renamePrependLastException(const char* err, const char* desc_
     return 0;
 }
 
+// the raise functions below take ownership of the values that they are given: each value is held until the exception
+// that takes it is allocated, and the constructor of the exception releases every value given to it if it fails, so
+// that no value is leaked if memory cannot be allocated (qore#8452)
+
 AbstractQoreNode* ExceptionSink::raiseException(const char *err, const char *fmt, ...) {
-    QoreStringNode* desc = new QoreStringNode;
+    QoreStringNodeHolder desc(new QoreStringNode);
 
     va_list args;
 
@@ -368,129 +372,22 @@ AbstractQoreNode* ExceptionSink::raiseException(const char *err, const char *fmt
         }
     }
     printd(5, "ExceptionSink::raiseException(%s, %s)\n", err, desc->getBuffer());
-    priv->insert(new QoreException(err, desc));
+    priv->insert(new QoreException(err, desc.release()));
     return nullptr;
 }
 
-AbstractQoreNode* ExceptionSink::raiseErrnoException(const char *err, int en, QoreStringNode* desc) {
+AbstractQoreNode* ExceptionSink::raiseErrnoException(const char *err, int en, QoreStringNode* n_desc) {
+    QoreStringNodeHolder desc(n_desc);
     // append strerror(en) to description
     desc->concat(": ");
-    q_strerror(*desc, en);
+    q_strerror(**desc, en);
 
     printd(5, "ExceptionSink::raiseException(%s, %s)\n", err, desc->getBuffer());
-    priv->insert(new QoreException(err, desc, en));
+    priv->insert(new QoreException(err, desc.release(), en));
     return nullptr;
 }
 
 AbstractQoreNode* ExceptionSink::raiseErrnoException(const char *err, int en, const char *fmt, ...) {
-    QoreStringNode* desc = new QoreStringNode;
-
-    va_list args;
-
-    while (true) {
-        va_start(args, fmt);
-        int rc = desc->vsprintf(fmt, args);
-        va_end(args);
-        if (!rc) {
-            break;
-        }
-    }
-
-    return raiseErrnoException(err, en, desc);
-}
-
-// returns nullptr, takes ownership of the "desc" argument
-AbstractQoreNode* ExceptionSink::raiseException(const char *err, QoreStringNode* desc) {
-    printd(5, "ExceptionSink::raiseException(%s, %s)\n", err, desc->getBuffer());
-    priv->insert(new QoreException(err, desc));
-    return nullptr;
-}
-
-// returns nullptr, takes ownership of the "desc" argument
-AbstractQoreNode* ExceptionSink::raiseException(QoreStringNode *err, QoreStringNode *desc) {
-    printd(5, "ExceptionSink::raiseException(%s, %s)\n", err->c_str(), desc->c_str());
-    priv->insert(new QoreException(err, desc));
-    return nullptr;
-}
-
-// returns nullptr, takes ownership of the "desc" argument
-AbstractQoreNode* ExceptionSink::raiseException(QoreStringNode *err, QoreStringNode *desc, QoreValue arg) {
-    printd(5, "ExceptionSink::raiseException(%s, %s)\n", err->c_str(), desc->c_str());
-    priv->insert(new QoreException(err, desc, arg));
-    return nullptr;
-}
-
-AbstractQoreNode* ExceptionSink::raiseExceptionArg(const char* err, QoreValue arg, QoreStringNode *desc) {
-    printd(5, "ExceptionSink::raiseExceptionArg(%s, %s)\n", err, desc->getBuffer());
-    QoreException* exc = new QoreException(err, desc);
-    exc->arg = arg;
-    priv->insert(exc);
-    return nullptr;
-}
-
-AbstractQoreNode* ExceptionSink::raiseExceptionArg(const char* err, QoreValue arg, QoreStringNode *desc,
-        const QoreCallStack& stack) {
-    printd(5, "ExceptionSink::raiseExceptionArg(%s, %s, %p)\n", err, desc->getBuffer(), &stack);
-    QoreException* exc = new QoreException(err, desc);
-    exc->arg = arg;
-    priv->insert(exc);
-    priv->addStackInfo(stack);
-    return nullptr;
-}
-
-AbstractQoreNode* ExceptionSink::raiseExceptionArg(const QoreProgramLocation& loc, const char* err, QoreValue arg,
-        QoreStringNode *desc) {
-    printd(5, "ExceptionSink::raiseExceptionArg(loc, %s, %s)\n", err, desc->getBuffer());
-    priv->insert(new QoreException(loc, err, desc, arg));
-    return nullptr;
-}
-
-AbstractQoreNode* ExceptionSink::raiseExceptionArg(const QoreProgramLocation& loc, const char* err, QoreValue arg,
-        QoreStringNode *desc, const QoreCallStack& stack) {
-    printd(5, "ExceptionSink::raiseExceptionArg(loc, %s, %s, %p)\n", err, desc->getBuffer(), &stack);
-    priv->insert(new QoreException(loc, err, desc, arg));
-    priv->addStackInfo(stack);
-    return nullptr;
-}
-
-AbstractQoreNode* ExceptionSink::raiseExceptionArg(const char* err, QoreValue arg, const char* fmt, ...) {
-    QoreStringNode *desc = new QoreStringNode;
-
-    va_list args;
-
-    while (true) {
-        va_start(args, fmt);
-        int rc = desc->vsprintf(fmt, args);
-        va_end(args);
-        if (!rc) {
-            break;
-        }
-    }
-    printd(5, "ExceptionSink::raiseExceptionArg(%s, %s)\n", err, desc->getBuffer());
-    QoreException* exc = new QoreException(err, desc);
-    exc->arg = arg;
-    priv->insert(exc);
-    return nullptr;
-}
-
-void qore_exception_sink_ops::raiseExceptionImpl(ExceptionSink* b, QoreException* e) {
-    b->priv->insert(e);
-}
-
-void qore_exception_sink_ops::raiseExceptionImpl(ExceptionSink* b, const QoreListNode* n) {
-    b->priv->insert(new QoreException(n));
-}
-
-void ExceptionSink::raiseException(const QoreProgramLocation& loc, const char* err, QoreValue arg, QoreValue desc) {
-    QoreStringValueHelper desc_str(desc);
-    printd(5, "ExceptionSink::raiseExceptionArg(%s, %s)\n", err,
-        desc.getType() == NT_STRING ? desc_str->c_str() : desc.getTypeName());
-    priv->insert(new QoreException(loc, err, desc, arg));
-}
-
-void ExceptionSink::raiseException(const QoreProgramLocation &loc, const char *err, QoreValue arg,
-        const char *fmt, ...) {
-
     QoreStringNodeHolder desc(new QoreStringNode);
 
     va_list args;
@@ -504,7 +401,131 @@ void ExceptionSink::raiseException(const QoreProgramLocation &loc, const char *e
         }
     }
 
-    raiseException(loc, err, arg, desc.release());
+    return raiseErrnoException(err, en, desc.release());
+}
+
+// returns nullptr, takes ownership of the "desc" argument
+AbstractQoreNode* ExceptionSink::raiseException(const char *err, QoreStringNode* n_desc) {
+    QoreStringNodeHolder desc(n_desc);
+    printd(5, "ExceptionSink::raiseException(%s, %s)\n", err, desc->getBuffer());
+    priv->insert(new QoreException(err, desc.release()));
+    return nullptr;
+}
+
+// returns nullptr, takes ownership of the "err" and "desc" arguments
+AbstractQoreNode* ExceptionSink::raiseException(QoreStringNode *n_err, QoreStringNode *n_desc) {
+    QoreStringNodeHolder err(n_err);
+    QoreStringNodeHolder desc(n_desc);
+    printd(5, "ExceptionSink::raiseException(%s, %s)\n", err->c_str(), desc->c_str());
+    priv->insert(new QoreException(err.release(), desc.release()));
+    return nullptr;
+}
+
+// returns nullptr, takes ownership of the "err", "desc" and "arg" arguments
+AbstractQoreNode* ExceptionSink::raiseException(QoreStringNode *n_err, QoreStringNode *n_desc, QoreValue n_arg) {
+    QoreStringNodeHolder err(n_err);
+    QoreStringNodeHolder desc(n_desc);
+    QoreExceptionValueHolder arg(n_arg);
+    printd(5, "ExceptionSink::raiseException(%s, %s)\n", err->c_str(), desc->c_str());
+    priv->insert(new QoreException(err.release(), desc.release(), arg.release()));
+    return nullptr;
+}
+
+AbstractQoreNode* ExceptionSink::raiseExceptionArg(const char* err, QoreValue n_arg, QoreStringNode *n_desc) {
+    QoreExceptionValueHolder arg(n_arg);
+    QoreStringNodeHolder desc(n_desc);
+    printd(5, "ExceptionSink::raiseExceptionArg(%s, %s)\n", err, desc->getBuffer());
+    priv->insert(new QoreException(err, desc.release(), arg.release()));
+    return nullptr;
+}
+
+AbstractQoreNode* ExceptionSink::raiseExceptionArg(const char* err, QoreValue n_arg, QoreStringNode *n_desc,
+        const QoreCallStack& stack) {
+    QoreExceptionValueHolder arg(n_arg);
+    QoreStringNodeHolder desc(n_desc);
+    printd(5, "ExceptionSink::raiseExceptionArg(%s, %s, %p)\n", err, desc->getBuffer(), &stack);
+    priv->insert(new QoreException(err, desc.release(), arg.release()));
+    priv->addStackInfo(stack);
+    return nullptr;
+}
+
+AbstractQoreNode* ExceptionSink::raiseExceptionArg(const QoreProgramLocation& loc, const char* err, QoreValue n_arg,
+        QoreStringNode *n_desc) {
+    QoreExceptionValueHolder arg(n_arg);
+    QoreStringNodeHolder desc(n_desc);
+    printd(5, "ExceptionSink::raiseExceptionArg(loc, %s, %s)\n", err, desc->getBuffer());
+    priv->insert(new QoreException(loc, err, desc.release(), arg.release()));
+    return nullptr;
+}
+
+AbstractQoreNode* ExceptionSink::raiseExceptionArg(const QoreProgramLocation& loc, const char* err, QoreValue n_arg,
+        QoreStringNode *n_desc, const QoreCallStack& stack) {
+    QoreExceptionValueHolder arg(n_arg);
+    QoreStringNodeHolder desc(n_desc);
+    printd(5, "ExceptionSink::raiseExceptionArg(loc, %s, %s, %p)\n", err, desc->getBuffer(), &stack);
+    priv->insert(new QoreException(loc, err, desc.release(), arg.release()));
+    priv->addStackInfo(stack);
+    return nullptr;
+}
+
+AbstractQoreNode* ExceptionSink::raiseExceptionArg(const char* err, QoreValue n_arg, const char* fmt, ...) {
+    QoreExceptionValueHolder arg(n_arg);
+    QoreStringNodeHolder desc(new QoreStringNode);
+
+    va_list args;
+
+    while (true) {
+        va_start(args, fmt);
+        int rc = desc->vsprintf(fmt, args);
+        va_end(args);
+        if (!rc) {
+            break;
+        }
+    }
+    printd(5, "ExceptionSink::raiseExceptionArg(%s, %s)\n", err, desc->getBuffer());
+    priv->insert(new QoreException(err, desc.release(), arg.release()));
+    return nullptr;
+}
+
+void qore_exception_sink_ops::raiseExceptionImpl(ExceptionSink* b, QoreException* e) {
+    b->priv->insert(e);
+}
+
+void qore_exception_sink_ops::raiseExceptionImpl(ExceptionSink* b, const QoreListNode* n) {
+    b->priv->insert(new QoreException(n));
+}
+
+void ExceptionSink::raiseException(const QoreProgramLocation& loc, const char* err, QoreValue n_arg,
+        QoreValue n_desc) {
+    QoreExceptionValueHolder arg(n_arg);
+    QoreExceptionValueHolder desc(n_desc);
+#ifdef DEBUG
+    {
+        QoreStringValueHelper desc_str(n_desc);
+        printd(5, "ExceptionSink::raiseExceptionArg(%s, %s)\n", err,
+            n_desc.getType() == NT_STRING ? desc_str->c_str() : n_desc.getTypeName());
+    }
+#endif
+    priv->insert(new QoreException(loc, err, desc.release(), arg.release()));
+}
+
+void ExceptionSink::raiseException(const QoreProgramLocation &loc, const char *err, QoreValue n_arg,
+        const char *fmt, ...) {
+    QoreExceptionValueHolder arg(n_arg);
+    QoreStringNodeHolder desc(new QoreStringNode);
+
+    va_list args;
+
+    while (true) {
+        va_start(args, fmt);
+        int rc = desc->vsprintf(fmt, args);
+        va_end(args);
+        if (!rc) {
+            break;
+        }
+    }
+
+    raiseException(loc, err, arg.release(), desc.release());
 }
 
 void ExceptionSink::assimilate(ExceptionSink* xs) {
@@ -1342,7 +1363,8 @@ const AbstractStatement* QoreExternalStackLocation::getStatement() const {
 class qore_external_runtime_stack_location_helper_priv : public QoreProgramStackLocationHelper {
 public:
     DLLLOCAL qore_external_runtime_stack_location_helper_priv(QoreExternalStackLocation& stack_loc)
-            : QoreProgramStackLocationHelper(&stack_loc, stack_loc.priv->stmt, stack_loc.priv->pgm) {
+            : QoreProgramStackLocationHelper(&stack_loc, stack_loc.priv->stmt, stack_loc.priv->pgm,
+                ExternalLocation()) {
     }
 
     DLLLOCAL qore_external_runtime_stack_location_helper_priv(

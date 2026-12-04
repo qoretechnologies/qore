@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur [Paddle](https://www.paddle.com) REST-API für Abrechnung, Abonnements und Zahlungen.\n\nPaddle ist ein **Merchant of Record**: Es verkauft Ihre Software im Namen Ihres Unternehmens, wodurch es Zahlungsabwicklung, Umsatzsteuer und Rechnungsstellung übernimmt und den Überschuss auszahlt. Eine Integration arbeitet mit Katalogprodukten und Preisen, Kunden, Transaktionen, Abonnements und Berichten.\n\n**Authentifizierung** ist ein API-Schlüssel, der als Bearer-Token gesendet wird; es gibt keinen OAuth2-Flow. Ein Schlüssel wird im Paddle-Dashboard unter **Paddle > Entwickler-Tools > Authentifizierung** erstellt und erhält eine explizite Berechtigungsmenge, sodass er genau auf das beschränkt werden kann, was die Integration benötigt.\n\n**Sandbox- und Produktionsumgebung sind getrennte Umgebungen** mit getrennten Daten und getrennten Schlüsseln. Setzen Sie `instance_type` entsprechend dem Schlüssel.\n\nPaddle ist ein Warenzeichen von Paddle.com Market Ltd."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Paddle REST Connection",
+          "source": "Paddle REST connection",
           "message": "Paddle REST-Verbindung"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.allowed_values.c3RyaW5nOmFwaQ.desc": {

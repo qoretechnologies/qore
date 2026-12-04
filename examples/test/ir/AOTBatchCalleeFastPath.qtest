@@ -31,11 +31,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string sub scriptCode() {
     return "%modern
@@ -809,9 +805,9 @@ script.write(scriptCode());
 script.close();
 
 string ast = runScript(script_path);
-string aot = runAot(script_path, True);
+*string aot = qcc_bin ? runAot(script_path, True) : NOTHING;
 if (ast != "83:ctx-ok:25:9:10:10:21:15:90:2:5:12:7:5:9:1:5:60:13:4:9:55:9:5:5:11:5:12:3:5:5:1:6:4.5:1125899906842627:12:10:60:13:120:9:116:102\n"
-        || aot != ast) {
+        || (qcc_bin && aot != ast)) {
     printf("unexpected output\nAST:\n%sAOT:\n%s", ast, aot);
     test_exit(2);
 }
@@ -823,9 +819,9 @@ unassigned_script.write(unassignedScriptCode());
 unassigned_script.close();
 
 string ast_unassigned = runScript(unassigned_path);
-string aot_unassigned = runAot(unassigned_path);
+*string aot_unassigned = qcc_bin ? runAot(unassigned_path) : NOTHING;
 if (!(ast_unassigned =~ /RUNTIME-OVERLOAD-ERROR/)
-        || !(aot_unassigned =~ /RUNTIME-(OVERLOAD|TYPE)-ERROR/)) {
+        || (qcc_bin && !(aot_unassigned =~ /RUNTIME-(OVERLOAD|TYPE)-ERROR/))) {
     printf("expected rejection for unassigned lvalue\nAST:\n%sAOT:\n%s",
         ast_unassigned, aot_unassigned);
     test_exit(2);
@@ -838,9 +834,9 @@ assigned_nothing_script.write(assignedNothingScriptCode());
 assigned_nothing_script.close();
 
 string ast_assigned_nothing = runScript(assigned_nothing_path);
-string aot_assigned_nothing = runAot(assigned_nothing_path);
+*string aot_assigned_nothing = qcc_bin ? runAot(assigned_nothing_path) : NOTHING;
 if (!(ast_assigned_nothing =~ /RUNTIME-OVERLOAD-ERROR/)
-        || !(aot_assigned_nothing =~ /RUNTIME-(OVERLOAD|TYPE)-ERROR/)) {
+        || (qcc_bin && !(aot_assigned_nothing =~ /RUNTIME-(OVERLOAD|TYPE)-ERROR/))) {
     printf("expected rejection for assigned NOTHING lvalue\nAST:\n%sAOT:\n%s",
         ast_assigned_nothing, aot_assigned_nothing);
     test_exit(2);
@@ -853,9 +849,9 @@ self_rec_unassigned_script.write(selfRecursiveUnassignedScriptCode());
 self_rec_unassigned_script.close();
 
 string ast_self_rec_unassigned = runScript(self_rec_unassigned_path);
-string aot_self_rec_unassigned = runAot(self_rec_unassigned_path);
+*string aot_self_rec_unassigned = qcc_bin ? runAot(self_rec_unassigned_path) : NOTHING;
 if (!(ast_self_rec_unassigned =~ /RUNTIME-OVERLOAD-ERROR/)
-        || !(aot_self_rec_unassigned =~ /RUNTIME-(OVERLOAD|TYPE)-ERROR/)) {
+        || (qcc_bin && !(aot_self_rec_unassigned =~ /RUNTIME-(OVERLOAD|TYPE)-ERROR/))) {
     printf("expected rejection for self-recursive unassigned lvalue\nAST:\n%sAOT:\n%s",
         ast_self_rec_unassigned, aot_self_rec_unassigned);
     test_exit(2);
@@ -868,9 +864,9 @@ self_method_unassigned_script.write(selfMethodUnassignedScriptCode());
 self_method_unassigned_script.close();
 
 string ast_self_method_unassigned = runScript(self_method_unassigned_path);
-string aot_self_method_unassigned = runAot(self_method_unassigned_path);
+*string aot_self_method_unassigned = qcc_bin ? runAot(self_method_unassigned_path) : NOTHING;
 if (!(ast_self_method_unassigned =~ /RUNTIME-OVERLOAD-ERROR/)
-        || !(aot_self_method_unassigned =~ /RUNTIME-(OVERLOAD|TYPE)-ERROR/)) {
+        || (qcc_bin && !(aot_self_method_unassigned =~ /RUNTIME-(OVERLOAD|TYPE)-ERROR/))) {
     printf("expected rejection for self-method unassigned lvalue\nAST:\n%sAOT:\n%s",
         ast_self_method_unassigned, aot_self_method_unassigned);
     test_exit(2);
@@ -883,8 +879,8 @@ closure_unassigned_script.write(closureUnassignedScriptCode());
 closure_unassigned_script.close();
 
 string ast_closure_unassigned = runScript(closure_unassigned_path);
-string aot_closure_unassigned = runAot(closure_unassigned_path);
-if (ast_closure_unassigned != "1\n" || aot_closure_unassigned != ast_closure_unassigned) {
+*string aot_closure_unassigned = qcc_bin ? runAot(closure_unassigned_path) : NOTHING;
+if (ast_closure_unassigned != "1\n" || (qcc_bin && aot_closure_unassigned != ast_closure_unassigned)) {
     printf("unexpected result for closure unassigned lvalue\nAST:\n%sAOT:\n%s",
         ast_closure_unassigned, aot_closure_unassigned);
     test_exit(2);
@@ -897,14 +893,18 @@ map_store_unassigned_script.write(mapStoreUnassignedScriptCode());
 map_store_unassigned_script.close();
 
 string ast_map_store_unassigned = runScript(map_store_unassigned_path);
-string aot_map_store_unassigned = runAot(map_store_unassigned_path);
+*string aot_map_store_unassigned = qcc_bin ? runAot(map_store_unassigned_path) : NOTHING;
 if (!(ast_map_store_unassigned =~ /RUNTIME-TYPE-ERROR/)
-        || !(aot_map_store_unassigned =~ /RUNTIME-TYPE-ERROR/)) {
+        || (qcc_bin && !(aot_map_store_unassigned =~ /RUNTIME-TYPE-ERROR/))) {
     printf("expected rejection for unassigned typed map result\nAST:\n%sAOT:\n%s",
         ast_map_store_unassigned, aot_map_store_unassigned);
     test_exit(2);
 }
 
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 string cross_leaf_path = tmp.path + "/cross-file-leaf.qr";
 string cross_main_path = tmp.path + "/cross-file-main.qr";
 string cross_exe_path = tmp.path + "/cross-file";

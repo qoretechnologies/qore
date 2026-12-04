@@ -39,7 +39,7 @@ public class ShipStationUpdateStoreRequestDataType inherits HashDataType {
             },
             "storeName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Store Name",
+                "display_name": "Store name",
                 "short_desc": "Display name for the store",
                 "desc": "The display name for the store",
             },
@@ -51,7 +51,7 @@ public class ShipStationUpdateStoreRequestDataType inherits HashDataType {
             },
             "companyName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Company name",
                 "desc": "The company name for the store",
             },
@@ -69,7 +69,7 @@ public class ShipStationUpdateStoreRequestDataType inherits HashDataType {
             },
             "statusMappings": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Status Mappings",
+                "display_name": "Status mappings",
                 "short_desc": "Order status mappings",
                 "desc": "Array of status mappings for syncing order statuses",
             },

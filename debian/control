@@ -121,7 +121,7 @@ Architecture: any
 Depends: libqore20 (= ${binary:Version}),
          qore (= ${binary:Version}),
          g++,
-         libssl-dev,
+         libssl-dev (>= 3.5),
          ${qore:LLVM-Depends},
          ${shlibs:Depends},
          ${misc:Depends}

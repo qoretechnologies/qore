@@ -78,19 +78,19 @@ public class ZohoInvoiceEstimatesDataProvider inherits ZohoInvoiceDataProviderBa
                 "desc": "Filter estimates by customer ID",
             },
             "date_start": <DataProviderOptionInfo>{
-                "display_name": "Date Start",
+                "display_name": "Date start",
                 "short_desc": "Filter by start date",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter estimates on or after this date (`YYYY-MM-DD`)",
             },
             "date_end": <DataProviderOptionInfo>{
-                "display_name": "Date End",
+                "display_name": "Date end",
                 "short_desc": "Filter by end date",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter estimates on or before this date (`YYYY-MM-DD`)",
             },
             "estimate_number": <DataProviderOptionInfo>{
-                "display_name": "Estimate Number",
+                "display_name": "Estimate number",
                 "short_desc": "Search by estimate number",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Search estimates by estimate number",
@@ -102,7 +102,7 @@ public class ZohoInvoiceEstimatesDataProvider inherits ZohoInvoiceDataProviderBa
                 "desc": "Page number for pagination",
             },
             "per_page": <DataProviderOptionInfo>{
-                "display_name": "Per Page",
+                "display_name": "Per page",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Number of results per page (max 200)",

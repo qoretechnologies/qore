@@ -16,8 +16,6 @@ class LexicalCompatibilityNativeTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QORE_QCC_EXECUTABLE ?? ENV.QCC ?? ENV.QORE_QCC
-            ?? (libqore_dir + DirSep + "qcc");
     }
 
     constructor() : QUnit::Test("LexicalCompatibilityNative", "1.0", \ARGV) {
@@ -48,10 +46,6 @@ class LexicalCompatibilityNativeTest inherits QUnit::Test {
     }
 
     probe(string name) {
-        if (!is_file(qcc_bin)) {
-            testSkip("qcc is unavailable");
-            return;
-        }
         if (!trim(backquote("command -v cmake 2>/dev/null || true"))) {
             testSkip("cmake is unavailable");
             return;
@@ -83,6 +77,7 @@ class LexicalCompatibilityNativeTest inherits QUnit::Test {
                 + " " + shellQuote(source), name + " " + mode, True);
         }
         string executable = tmp.path + "/probe";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         checkCommand(env + shellQuote(qcc_bin) + " -O2 -o " + shellQuote(executable) + " " + shellQuote(source),
             name + " qcc");
         checkCommand(env + shellQuote(executable) + " -b --enable-debug", name + " AOT", True);

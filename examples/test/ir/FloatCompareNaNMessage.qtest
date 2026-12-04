@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
-# test-platform: macos - JIT and AOT code generation of the spaceship comparison of floats and linking of qcc executables
 # Copyright 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
@@ -54,7 +53,6 @@ for (int pass = 0; pass < 2; ++pass) {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
         TmpDir dir("qore-float-compare-nan-");
         *string fixture;
         *string expected;
@@ -136,6 +134,7 @@ for (int pass = 0; pass < 2; ++pass) {
         string ast = getExpected();
         string executable = dir.path + "/nan";
         foreach string level in (("-O0", "-O3")) {
+            string qcc = TestInterpreter::require_qcc_compiler();
             hash<ExecModeHarness::ModeRunResult> r = runResult((qcc, level, "-o", executable, getFixture()));
             assertEq(0, r.rc, r.out);
             assertEq(ast, runFixture((executable,)), level);

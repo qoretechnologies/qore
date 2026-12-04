@@ -27,7 +27,6 @@
 # one to check that every case still returns its string and releases its temporaries.
 class AOTExitCleanupScalingTest inherits QUnit::Test {
     private {
-        string qcc_bin;
         string qore_bin;
         string libqore_dir;
     }
@@ -35,8 +34,6 @@ class AOTExitCleanupScalingTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTExitCleanupScalingTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("a switch with returning cases compiles to code linear in its size", \testScaling());
 
@@ -92,6 +89,7 @@ class AOTExitCleanupScalingTest inherits QUnit::Test {
         string out_dir = join_paths(dir, sprintf("obj%d", sections * nkeys));
         mkdir(out_dir);
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O1 -c --output-dir=%s %s 2>&1",
             q(libqore_dir), q(libqore_dir), q(qcc_bin), q(out_dir), q(src)), \rc);
         assertEq(0, rc, sprintf("compiling %d cases: %s", sections * nkeys, out));

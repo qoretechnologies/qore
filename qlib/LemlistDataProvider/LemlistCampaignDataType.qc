@@ -79,13 +79,13 @@ public class LemlistCampaignDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Campaign creation timestamp",
                 "desc": "ISO 8601 timestamp when the campaign was created",
             },
             "updatedAt": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Campaign last update timestamp",
                 "desc": "ISO 8601 timestamp when the campaign was last updated",
             },

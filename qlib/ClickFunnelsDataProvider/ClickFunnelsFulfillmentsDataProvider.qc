@@ -110,10 +110,10 @@ public class ClickFunnelsCreateFulfillmentRequestDataType inherits HashDataType 
                     "`invoices_line_item_id` and `quantity`",
                 "required": True,
             },
-            "tracking_code": { "type": StringOrNothingType, "display_name": "Tracking Code", "short_desc": "The tracking code", "desc": "The shipment tracking code" },
+            "tracking_code": { "type": StringOrNothingType, "display_name": "Tracking code", "short_desc": "The tracking code", "desc": "The shipment tracking code" },
             "tracking_url": { "type": StringOrNothingType, "display_name": "Tracking URL", "short_desc": "The tracking URL", "desc": "The shipment tracking URL" },
             "shipping_provider": { "type": StringOrNothingType, "display_name": "Shipping Provider", "short_desc": "The shipping provider", "desc": "The shipping provider for this fulfillment" },
-            "notify_customer": { "type": SoftBoolOrNothingType, "display_name": "Notify Customer", "short_desc": "Send email notification", "desc": "Whether to send an email notification to the customer about the fulfillment" },
+            "notify_customer": { "type": SoftBoolOrNothingType, "display_name": "Notify customer", "short_desc": "Send email notification", "desc": "Whether to send an email notification to the customer about the fulfillment" },
             "ignore_out_of_stock": { "type": SoftBoolOrNothingType, "display_name": "Ignore Out of Stock", "short_desc": "Override inventory checks", "desc": "Whether to ignore out-of-stock inventory checks when creating the fulfillment" },
         };
     }
@@ -144,10 +144,10 @@ public class ClickFunnelsUpdateFulfillmentRequestDataType inherits HashDataType 
     public {
         const Fields = ClickFunnelsDataProviderBase::WorkspaceIdField + {
             "fulfillment_id": { "type": StringType, "display_name": "Fulfillment ID", "short_desc": "The fulfillment to update", "desc": "The unique identifier of the fulfillment to update", "required": True, "ref_data": "fulfillments" },
-            "tracking_code": { "type": StringOrNothingType, "display_name": "Tracking Code", "short_desc": "The tracking code", "desc": "The new tracking code" },
+            "tracking_code": { "type": StringOrNothingType, "display_name": "Tracking code", "short_desc": "The tracking code", "desc": "The new tracking code" },
             "tracking_url": { "type": StringOrNothingType, "display_name": "Tracking URL", "short_desc": "The tracking URL", "desc": "The new tracking URL" },
             "shipping_provider": { "type": StringOrNothingType, "display_name": "Shipping Provider", "short_desc": "The shipping provider", "desc": "The new shipping provider" },
-            "notify_customer": { "type": SoftBoolOrNothingType, "display_name": "Notify Customer", "short_desc": "Send email notification", "desc": "Whether to send an email notification to the customer about the fulfillment update" },
+            "notify_customer": { "type": SoftBoolOrNothingType, "display_name": "Notify customer", "short_desc": "Send email notification", "desc": "Whether to send an email notification to the customer about the fulfillment update" },
         };
     }
     constructor() { addQoreFields(Fields); }

@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run qcc, the executables that it links and qore in child processes started
 # without an execution mode
-# test-platform: macos - qcc .qmod compilation, linking and dylib loading of the compiled modules
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -38,7 +37,6 @@
 class AOTClassInjectionTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
 
@@ -155,8 +153,6 @@ as base: stand
     constructor() : QUnit::Test("AOTClassInjectionTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("a module parsed from source", \sourceTest());
@@ -263,6 +259,7 @@ as base: stand
         list<string> srcs = (writeFile(tmp.path, "a.qr", ScriptSourceA), writeFile(tmp.path, "b.qr", ScriptSourceB));
         string obj_dir = tmp.path + DirSep + "obj";
         mkdir(obj_dir);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_AOT_TEST_INJECTED_CLASS=X=Y %s -O0 -c --output-dir=%s %s 2>&1", env,
             qcc_bin, obj_dir, (foldl $1 + " " + $2, srcs)));
         assertEq(2, glob(obj_dir + DirSep + "*.qo").size(), "qcc: " + out);
@@ -284,6 +281,7 @@ as base: stand
         list<string> srcs = (writeFile(tmp.path, "a.qr", ScriptSourceA), writeFile(tmp.path, "b.qr", ScriptSourceB));
         string obj_dir = tmp.path + DirSep + "obj";
         mkdir(obj_dir);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_AOT_TEST_INJECTED_CLASS=X=Y %s -O0 -c --output-dir=%s %s 2>&1", env,
             qcc_bin, obj_dir, (foldl $1 + " " + $2, srcs)));
         list<string> objs = glob(obj_dir + DirSep + "*.qo");
@@ -320,7 +318,7 @@ as base: stand
             *string unresolved_typedef) {
         string exe = dir + DirSep + name;
         string out = backquote(sprintf("%s %s %s -O0 -o %s %s 2>&1", env, hookEnv(injections, unresolved_typedef),
-            qcc_bin, exe, (foldl $1 + " " + $2, srcs)));
+            TestInterpreter::require_qcc_compiler(), exe, (foldl $1 + " " + $2, srcs)));
         assertTrue(is_file(exe), "qcc: " + out);
         return exe;
     }
@@ -395,7 +393,7 @@ as base: stand
         mkdir(art_dir);
         string qmod = art_dir + DirSep + "InjectProbe.qmod";
         string out = backquote(sprintf("%s %s %s -O0 -m -o %s %s 2>&1", env, hookEnv(injections, unresolved_typedef),
-            qcc_bin, qmod, src_dir + DirSep + "InjectProbe.qm"));
+            TestInterpreter::require_qcc_compiler(), qmod, src_dir + DirSep + "InjectProbe.qm"));
         assertTrue(is_file(qmod), "qcc: " + out);
         return art_dir;
     }

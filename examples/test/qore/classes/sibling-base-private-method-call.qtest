@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation and linking of method calls resolved at run time
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -75,10 +74,7 @@ class SiblingBasePrivateMethodCallTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-sibling-base-private-method-call-");
         foreach string name in (Programs) {
             foreach string opt in (("0", "3")) {

@@ -11,7 +11,6 @@ class AOTSmokeBase inherits QUnit::Test {
         int part;
 
         string qore_bin;
-        string qcc_bin;
         string timeout_cmd;
         string libqore_dir;
     }
@@ -23,13 +22,6 @@ class AOTSmokeBase inherits QUnit::Test {
         # Determine the directory containing libqore (for compile/link)
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
 
-        qcc_bin = ENV.QORE_QCC_EXECUTABLE ?? libqore_dir + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = dirname(qore_bin) + "/qcc";
-        }
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
             "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
         trim timeout_cmd;
@@ -464,11 +456,13 @@ class AOTSmokeBase inherits QUnit::Test {
 
     private string dumpQccInfo(string path, bool symbols) {
         string opts = symbols ? "--dump-info --dump-symbols" : "--dump-info";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return backquote(sprintf("LD_LIBRARY_PATH=%s %s %s %s 2>&1",
             libqore_dir, qcc_bin, opts, path));
     }
 
     private string dumpQccSections(string path) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return backquote(sprintf("LD_LIBRARY_PATH=%s %s --dump-info --dump-sections %s 2>&1",
             libqore_dir, qcc_bin, path));
     }
@@ -3547,6 +3541,13 @@ printf(\"after=%d\\n\", destroyed);
         string code = "%modern
 
 our int destroyed = 0;
+# the thread resources of a background thread are released after the thread has released its call, its arguments and
+# its object, so the counter reaches zero after every reference that the thread held has been released
+our Counter exited(1);
+
+sub signal_at_thread_exit() {
+    set_thread_resource(sub (auto arg) { exited.dec(); }, NOTHING);
+}
 
 class Helper {
     start(Counter sync) {
@@ -3554,6 +3555,7 @@ class Helper {
     }
 
     private worker(Counter sync) {
+        signal_at_thread_exit();
         sync.dec();
     }
 
@@ -3570,7 +3572,7 @@ sub launch() {
 }
 
 launch();
-usleep(100ms);
+exited.waitForZero();
 printf(\"destroyed=%d\\n\", destroyed);
 ";
         hash<auto> result = compileCheckAndRun(code);
@@ -3613,6 +3615,13 @@ b.g();
         string code = "%modern
 
 our int destroyed = 0;
+# the thread resources of a background thread are released after the thread has released its call, its arguments and
+# its object, so the counter reaches zero after every reference that the thread held has been released
+our Counter exited(1);
+
+sub signal_at_thread_exit() {
+    set_thread_resource(sub (auto arg) { exited.dec(); }, NOTHING);
+}
 
 class Helper {
     start(Counter sync) {
@@ -3620,6 +3629,7 @@ class Helper {
     }
 
     private worker(Counter sync, Helper h) {
+        signal_at_thread_exit();
         sync.dec();
     }
 
@@ -3636,7 +3646,7 @@ sub launch() {
 }
 
 launch();
-usleep(100ms);
+exited.waitForZero();
 printf(\"destroyed=%d\\n\", destroyed);
 ";
         hash<auto> result = compileCheckAndRun(code);
@@ -3650,6 +3660,13 @@ printf(\"destroyed=%d\\n\", destroyed);
         string code = "%modern
 
 our int destroyed = 0;
+# the thread resources of a background thread are released after the thread has released its call, its arguments and
+# its object, so the counter reaches zero after every reference that the thread held has been released
+our Counter exited(1);
+
+sub signal_at_thread_exit() {
+    set_thread_resource(sub (auto arg) { exited.dec(); }, NOTHING);
+}
 
 class Guard {
     destructor() {
@@ -3665,6 +3682,7 @@ class Dispatcher {
     }
 
     private worker(Counter sync, *list<auto> args) {
+        signal_at_thread_exit();
         sync.dec();
     }
 }
@@ -3692,7 +3710,7 @@ sub launch() {
 }
 
 launch();
-usleep(100ms);
+exited.waitForZero();
 printf(\"after=%d\\n\", destroyed);
 ";
         hash<auto> result = compileCheckAndRun(code);
@@ -3706,6 +3724,13 @@ printf(\"after=%d\\n\", destroyed);
         string code = "%modern
 
 our int destroyed = 0;
+# the thread resources of a background thread are released after the thread has released its call, its arguments and
+# its object, so the counter reaches zero after every reference that the thread held has been released
+our Counter exited(1);
+
+sub signal_at_thread_exit() {
+    set_thread_resource(sub (auto arg) { exited.dec(); }, NOTHING);
+}
 
 class Guard {
     destructor() {
@@ -3724,6 +3749,7 @@ class Dispatcher {
     }
 
     private worker(Counter sync, code call, *list<auto> args) {
+        signal_at_thread_exit();
         on_exit sync.dec();
         call_function_args(call, args);
     }
@@ -3752,7 +3778,7 @@ sub launch() {
 }
 
 launch();
-usleep(100ms);
+exited.waitForZero();
 printf(\"after=%d\\n\", destroyed);
 ";
         hash<auto> result = compileCheckAndRun(code);
@@ -3767,6 +3793,13 @@ printf(\"after=%d\\n\", destroyed);
         string code = "%modern
 
 our int destroyed = 0;
+# the thread resources of a background thread are released after the thread has released its call, its arguments and
+# its object, so the counter reaches zero after every reference that the thread held has been released
+our Counter exited(1);
+
+sub signal_at_thread_exit() {
+    set_thread_resource(sub (auto arg) { exited.dec(); }, NOTHING);
+}
 
 sub use(Helper helper) {
 }
@@ -3779,6 +3812,7 @@ class Helper {
     }
 
     private worker(Counter sync, code call, *list<auto> args) {
+        signal_at_thread_exit();
         on_exit sync.dec();
         call_function_args(call, args);
     }
@@ -3809,7 +3843,7 @@ sub launch() {
 }
 
 launch();
-usleep(100ms);
+exited.waitForZero();
 printf(\"after=%d\\n\", destroyed);
 ";
         hash<auto> result = compileCheckAndRun(code);
@@ -4272,6 +4306,7 @@ sub enable_debug_other() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O0 -c --parse-option=PO_ENABLE_DEBUG --output-dir=%s %s %s "
             "2>&1; echo EXIT=$?", libqore_dir, libqore_dir, qcc_bin, qo_dir, src_path, src2_path));
@@ -4338,6 +4373,7 @@ sub main() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O0 --strip-source -c --parse-option=PO_ALLOW_DEBUGGER --output-dir=%s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, qo_dir, src_path));
@@ -5660,11 +5696,13 @@ public namespace BuiltinFeatureDepTest {
         hash<auto> result = compileModuleFile(qm_path, qmod_path);
         assertTrue(result.compiled, "builtin-feature-deps: module compiled: " + result.compile_out);
 
-        string dump_out = dumpQccInfo(qmod_path, False);
-        assertTrue(dump_out.regex("dependencies:\\s+\\(none\\)"),
-            "implicit Qore builtin features are not serialized as module dependencies: " + dump_out);
-        assertTrue(dump_out.regex("imports:\\s+\\(none\\)"),
-            "implicit Qore builtin features are not serialized as module imports: " + dump_out);
+        if (TestInterpreter::qcc_compiler()) {
+            string dump_out = dumpQccInfo(qmod_path, False);
+            assertTrue(dump_out.regex("dependencies:\\s+\\(none\\)"),
+                "implicit Qore builtin features are not serialized as module dependencies: " + dump_out);
+            assertTrue(dump_out.regex("imports:\\s+\\(none\\)"),
+                "implicit Qore builtin features are not serialized as module imports: " + dump_out);
+        }
 
         string script_path = tmp_dir + "/run.qr";
         {
@@ -5712,11 +5750,13 @@ public namespace ExplicitDebugFeatureDepTest {
             assertTrue(debug_result.compiled,
                 "explicit-debug-feature-deps: module compiled: " + debug_result.compile_out);
 
-            string debug_dump_out = dumpQccInfo(debug_qmod_path, False);
-            assertTrue(debug_dump_out.regex("dependencies:\\s+debug"),
-                "explicit %requires debug is serialized as a dependency: " + debug_dump_out);
-            assertTrue(debug_dump_out.regex("imports:\\s+debug"),
-                "explicit %requires debug is serialized as a module import: " + debug_dump_out);
+            if (TestInterpreter::qcc_compiler()) {
+                string debug_dump_out = dumpQccInfo(debug_qmod_path, False);
+                assertTrue(debug_dump_out.regex("dependencies:\\s+debug"),
+                    "explicit %requires debug is serialized as a dependency: " + debug_dump_out);
+                assertTrue(debug_dump_out.regex("imports:\\s+debug"),
+                    "explicit %requires debug is serialized as a module import: " + debug_dump_out);
+            }
         }
     }
 
@@ -6153,15 +6193,17 @@ public namespace ModB {
         };
         assertTrue(rb.compiled, "ModB compiled: " + rb.compile_out);
 
-        # Symbols must be distinct (prefixed and namespace-qualified).
-        string dump_a = dumpQccInfo(tmp_dir + "/ModA.qmod", True);
-        string dump_b = dumpQccInfo(tmp_dir + "/ModB.qmod", True);
-        assertTrue(dump_a.regex("function[[:space:]]+ModA::shared_fn\\(string\\)[^\\n]*"
-                "native=_qaot_ModA_ModA__shared_fn_string__h[0-9a-f]+"),
-            "qcc dump-symbols reports ModA shared_fn Qore symbol with native body: " + dump_a);
-        assertTrue(dump_b.regex("function[[:space:]]+ModB::shared_fn\\(string\\)[^\\n]*"
-                "native=_qaot_ModB_ModB__shared_fn_string__h[0-9a-f]+"),
-            "qcc dump-symbols reports ModB shared_fn Qore symbol with native body: " + dump_b);
+        if (TestInterpreter::qcc_compiler()) {
+            # Symbols must be distinct (prefixed and namespace-qualified).
+            string dump_a = dumpQccInfo(tmp_dir + "/ModA.qmod", True);
+            string dump_b = dumpQccInfo(tmp_dir + "/ModB.qmod", True);
+            assertTrue(dump_a.regex("function[[:space:]]+ModA::shared_fn\\(string\\)[^\\n]*"
+                    "native=_qaot_ModA_ModA__shared_fn_string__h[0-9a-f]+"),
+                "qcc dump-symbols reports ModA shared_fn Qore symbol with native body: " + dump_a);
+            assertTrue(dump_b.regex("function[[:space:]]+ModB::shared_fn\\(string\\)[^\\n]*"
+                    "native=_qaot_ModB_ModB__shared_fn_string__h[0-9a-f]+"),
+                "qcc dump-symbols reports ModB shared_fn Qore symbol with native body: " + dump_b);
+        }
 
         # Run a script that loads both modules and calls each — a correct
         # dispatch yields ModA direct="A:x" and ModB wrapper="A:y:B".
@@ -6236,6 +6278,7 @@ sub main() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_main = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --stub=%s -o %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, stub_path, main_qo, main_path));
@@ -6308,6 +6351,7 @@ sub main() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --define=QorusServer -o %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, qo_path, src_path));
@@ -6357,6 +6401,7 @@ sub main() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --output-dir=%s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, qo_dir, src_path));
@@ -6502,6 +6547,7 @@ public int sub ok() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string missing_out = backquote(sprintf(
             "QORE_LIBDIR=%s QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s -m %s -o %s 2>&1; echo EXIT=$?",
             libqore_dir, prependModulePath(qlib_dir), libqore_dir, qcc_bin, missing_dir, missing_qmod));
@@ -6692,9 +6738,11 @@ public namespace AOTVariantParseOptionsMod {
         hash<auto> result = compileModuleFile(qm_path, qmod_path, ("--strip-source",));
         assertTrue(result.compiled, "variant parse options module compiled: " + result.compile_out);
 
-        string dump_out = dumpQccInfo(qmod_path, False);
-        assertTrue(dump_out.regex("variant-parse-options"),
-            "qcc dump reports variant parse option metadata: " + dump_out);
+        if (TestInterpreter::qcc_compiler()) {
+            string dump_out = dumpQccInfo(qmod_path, False);
+            assertTrue(dump_out.regex("variant-parse-options"),
+                "qcc dump reports variant parse option metadata: " + dump_out);
+        }
 
         string script_code = sprintf("%%modern
 %%requires AOTVariantParseOptionsMod
@@ -9836,10 +9884,12 @@ printf(\"%d %d\\n\", h.x, h.y);
             libqore_dir, qore_bin, paths.src, paths.out);
         backquote(compile_cmd);
 
-        string info = dumpQccInfo(paths.out, False);
-        assertTrue(info =~ /build info:/, "the binary has build info: " + info);
-        assertFalse(info =~ /source-size:/, "AOT build info records no source size: " + info);
-        assertFalse(info =~ /source-mtime-ns:/, "AOT build info records no source mtime: " + info);
+        if (TestInterpreter::qcc_compiler()) {
+            string info = dumpQccInfo(paths.out, False);
+            assertTrue(info =~ /build info:/, "the binary has build info: " + info);
+            assertFalse(info =~ /source-size:/, "AOT build info records no source size: " + info);
+            assertFalse(info =~ /source-mtime-ns:/, "AOT build info records no source mtime: " + info);
+        }
 
         string run_cmd = sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, paths.out);
         checkExecutable(run_cmd, "hello\n", "The binary runs");
@@ -9905,6 +9955,7 @@ public int sub value() {
                 string out_dir = tmp_dir + "/out-" + stamp;
                 mkdir(out_dir);
                 string qmod = out_dir + "/" + mod.name + ".qmod";
+                string qcc_bin = TestInterpreter::require_qcc_compiler();
                 string out = backquote(sprintf(
                     "QORE_LIBDIR=%s LD_LIBRARY_PATH=%s %s -m %s -o %s 2>&1; echo EXIT=$?",
                     libqore_dir, libqore_dir, qcc_bin, mod.src, qmod));
@@ -10230,6 +10281,7 @@ exit(0);
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -o %s %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, app_path, lib_path, main_path));
@@ -10282,6 +10334,7 @@ printf(\"%d\\n\", FastEntryProbe::add(20, 22));
             backquote(sprintf("rm -f %s %s", tmp.src, tmp.out));
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_DISABLE_AOT_CROSS_OBJECT_LEAF_INLINE=1 QORE_DUMP_LLVM_IR=1 "
                 + "%s -o %s %s 2>&1; echo EXIT=$?",
@@ -10366,6 +10419,7 @@ sub main() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --output-dir=%s %s %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, qo_dir, common_path, job_path, main_path));
@@ -10488,6 +10542,7 @@ sub main() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --output-dir=%s %s %s %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, qo_dir, common_path, user_path,
@@ -10553,6 +10608,7 @@ int sub large() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --output-dir=%s %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, qo_dir, small_path, large_path));
@@ -10693,14 +10749,16 @@ printf(\"%d\\n\", probe(3));
             libqore_dir, qore_bin, paths.out, paths.src));
         assertTrue(compile_out.regex("EXIT=0"), "slot expression probe compiles: " + compile_out);
 
-        string dump_out = dumpQccSections(paths.out);
-        assertTrue(dump_out.regex("expr-slots=[1-9]"), "probe generated slot expressions: " + dump_out);
-        assertTrue(dump_out.regex("malformed=0"),
-            "qcc dump parses the slot expression payloads: " + dump_out);
-        foreach string kind in ("PLUS_EQ", "MINUS_EQ", "MULTIPLY_EQ", "DIVIDE_EQ", "MODULO_EQ", "AND_EQ", "OR_EQ",
-                "XOR_EQ", "SHL_EQ", "SHR_EQ", "LOG_AEQ", "LOG_ANE", "STREAMING", "ITERATE") {
-            assertTrue(dump_out.regex("\\b" + kind + "\\s+\\([0-9]+\\): [1-9]"),
-                "qcc dump reports the " + kind + " expression kind: " + dump_out);
+        if (TestInterpreter::qcc_compiler()) {
+            string dump_out = dumpQccSections(paths.out);
+            assertTrue(dump_out.regex("expr-slots=[1-9]"), "probe generated slot expressions: " + dump_out);
+            assertTrue(dump_out.regex("malformed=0"),
+                "qcc dump parses the slot expression payloads: " + dump_out);
+            foreach string kind in ("PLUS_EQ", "MINUS_EQ", "MULTIPLY_EQ", "DIVIDE_EQ", "MODULO_EQ", "AND_EQ", "OR_EQ",
+                    "XOR_EQ", "SHL_EQ", "SHR_EQ", "LOG_AEQ", "LOG_ANE", "STREAMING", "ITERATE") {
+                assertTrue(dump_out.regex("\\b" + kind + "\\s+\\([0-9]+\\): [1-9]"),
+                    "qcc dump reports the " + kind + " expression kind: " + dump_out);
+            }
         }
 
         # the compiled program gives the result of the interpreted one
@@ -10724,6 +10782,7 @@ printf(\"ok\\n\");
             unlink(obj);
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s -c -o %s %s 2>&1; echo EXIT=$?",
             libqore_dir, qcc_bin, obj, paths.src));
         assertTrue(compile_out.regex("EXIT=0"), "section probe compiles: " + compile_out);
@@ -11470,6 +11529,7 @@ printf(\"%s %s %s %s %s\\n\", L[0].format(\"IF\"), L[1].format(\"IF\"), H.w.form
             unlink(paths.out);
         }
         foreach int opt in ((0, 3)) {
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1; "
                 "echo EXIT=$?", libqore_dir, libqore_dir, qcc_bin, opt, paths.out, paths.src));
             assertRegex("EXIT=0\n$", compile_out, "qcc -O" + opt);
@@ -11488,10 +11548,13 @@ printf(\"%s %s %s %s %s\\n\", L[0].format(\"IF\"), L[1].format(\"IF\"), H.w.form
         }
     }
 
-    #! a module compiled with qcc whose zone is a zoneinfo file path (qore#7496)
-    /** Its date literals keep the zone's DST offsets in every execution mode of the program that loads it; a
-        restricted Program cannot load it (restricted code loads time zone regions only) and gets an error, not
-        dates in UTC.
+    #! a module compiled with qcc whose zone is a zoneinfo file path (qore#7496, qore#6874)
+    /** Its date literals keep the zone's DST offsets in every execution mode of the program that loads it.  Found by
+        the module search in the module path, it is library code, parsed with its own options (qore#6874): a
+        restricted Program loads it with its zone, unless a sandbox without a time zone path budget governs the
+        Program, as a sandbox also governs the module's code.  Outside the module path, or named by its path by code
+        that a sandbox governs, it takes the restrictions of the Program that loads it: such a Program cannot load it
+        (restricted code loads time zone regions only) and gets an error, not dates in UTC.
     */
     testPathDateLiteralZoneModule() {
         TmpDir tmp("aot_tzmod_");
@@ -11525,61 +11588,97 @@ public namespace TzPathMod {
             "TzPathMod::summer());\n");
         f.close();
         # a restricted Program loads the module; with PRELOAD set, the host has loaded the module's zone before; with
-        # NLC set, the Program has PO_NO_LOCALE_CONTROL, so it ignores the module's %set-time-zone directive, and only
-        # the module's date literals name the zone
+        # NLC set, the Program has PO_NO_LOCALE_CONTROL, so a module that takes its restrictions ignores its
+        # %set-time-zone directive, and only the module's date literals name the zone; with MODPATH set, the Program
+        # names the module by its path, and as a Program with PO_NO_FILESYSTEM cannot, PO_NO_NETWORK restricts it
         f.open2(dir + "/restricted.q", O_WRONLY | O_CREAT | O_TRUNC);
         f.write("%modern\n%no-child-restrictions\n"
             "if (ENV.PRELOAD) {\n    TimeZone tz(ENV.PRELOAD);\n}\n"
-            "Program p((ENV.SB ? 0 : PO_NO_FILESYSTEM) | (ENV.NLC ? PO_NO_LOCALE_CONTROL : 0));\n"
+            "Program p((ENV.SB ? 0 : (ENV.MODPATH ? PO_NO_NETWORK : PO_NO_FILESYSTEM))"
+            " | (ENV.NLC ? PO_NO_LOCALE_CONTROL : 0));\n"
             # with SB set, a sandbox that allows reading the directory governs the Program, with a time zone path budget
             # if BUDGET is set (qore#7566)
             "if (ENV.SB) {\n    SandboxManager sm();\n    sm.setFilesystemDefaultPolicy(False);\n"
             "    sm.addFilesystemAllowedPath(ENV.SB, QSEC_READ);\n"
             "    if (ENV.BUDGET) {\n        sm.setTimeZonePathLimits(10, 50000000);\n    }\n"
             "    p.setSandboxManager(sm);\n}\ntry {\n"
-            "    p.parse(\"%requires TzPathMod\\nstring sub t() { return TzPathMod::Winter.format(\\\"IF\\\") + \\\" \\\" "
-            "+ TzPathMod::summer(); }\", \"r\");\n"
+            "    p.parse(\"%requires \" + (ENV.MODPATH ?? \"TzPathMod\") + \"\\nstring sub t() { return "
+            "TzPathMod::Winter.format(\\\"IF\\\") + \\\" \\\" + TzPathMod::summer(); }\", \"r\");\n"
             "    printf(\"%s\\n\", p.callFunction(\"t\"));\n"
             "} catch (hash<ExceptionInfo> ex) {\n    printf(\"%s: %s\\n\", ex.err, ex.desc);\n}\n");
         f.close();
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf("cd %s && LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O3 -o TzPathMod.qmod "
             "TzPathMod.qm 2>&1; echo EXIT=$?", dir, libqore_dir, libqore_dir, qcc_bin));
         assertRegex("EXIT=0\n$", compile_out, "qcc module");
         # the source is removed so that only the compiled module can be loaded
         unlink(dir + "/TzPathMod.qm");
+        # the module directory is in the module path: the module is library code
         string env = sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s", libqore_dir, prependModulePath(dir));
+        # the module directory is not in the module path: the module is not library code
+        string outside_env = sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s", libqore_dir, ENV.QORE_MODULE_DIR ?? "");
+        string mod = dir + "/TzPathMod.qmod";
         string expected = "2038-01-15T12:00:00+02:00 2038-07-15T12:00:00+03:00\n";
         foreach string mode in (("ast", "ir", "jit", "tiered")) {
             assertEq(expected, backquote(sprintf("%s %s -b --exec-mode=%s %s/plain.q 2>&1", env, qore_bin, mode,
                 dir)), mode);
         }
-        # each case: the variables of the run, and the error expected: the directive's or the date literal's
-        list<list<string>> cases = (
-            ("", "the %set-time-zone directive cannot name a zoneinfo file path in a restricted Program"),
-            ("PRELOAD=" + path, "the %set-time-zone directive cannot name a zoneinfo file path in a restricted Program"),
-            ("NLC=1", "the time zone of a date literal is the zoneinfo file path '" + path + "', which cannot be "
-                "loaded in a restricted Program"),
-            # the zone is loaded already, but the restricted Program cannot use it, as in a fresh process
-            ("NLC=1 PRELOAD=" + path, "the time zone of a date literal is the zoneinfo file path '" + path + "', which "
-                "cannot be loaded in a restricted Program"),
-            # a sandbox without a time zone path budget (qore#7566)
-            ("SB=" + dir, "the %set-time-zone directive cannot name a zoneinfo file path in a restricted Program"),
-            # with a budget, a Program that ignores the module's directive still cannot use the path of its literals,
-            # which is not its own zone
-            ("SB=" + dir + " BUDGET=1 NLC=1", "the time zone of a date literal is the zoneinfo file path '" + path
-                + "', which cannot be loaded in a restricted Program"),
+
+        # the library module, found by the module search, is parsed with its own options: a restricted Program loads
+        # it with its zone, whether or not it ignores the directive itself and whether or not the zone is loaded
+        # already; a sandbox with a time zone path budget that allows the directory lets the module's directive load
+        # the zone (qore#7566)
+        list<string> library_cases = (
+            "",
+            "PRELOAD=" + path,
+            "NLC=1",
+            "NLC=1 PRELOAD=" + path,
+            "SB=" + dir + " BUDGET=1",
+            "SB=" + dir + " BUDGET=1 NLC=1",
         );
-        # a sandbox with a time zone path budget that allows the directory: the module's directive loads the zone,
-        # and its compiled date literals are in it (qore#7566)
-        assertEq(expected, backquote(sprintf("%s SB=%s BUDGET=1 %s -b %s/restricted.q 2>&1", env, dir, qore_bin,
-            dir)), "a sandbox with a time zone path budget");
+        foreach string c in (library_cases) {
+            assertEq(expected, backquote(sprintf("%s %s %s -b %s/restricted.q 2>&1", env, c, qore_bin, dir)),
+                "library module, restricted Program [" + c + "]");
+        }
+
+        # each case: the environment of the run, the variables of the run, and the error expected: the directive's or
+        # the date literal's
+        list<list<string>> cases = (
+            # a sandbox without a time zone path budget governs the library module's code as it governs the Program
+            (env, "SB=" + dir, "the %set-time-zone directive cannot name a zoneinfo file path in a restricted Program"),
+            # the module outside the module path, which the module search does not find, named by its path: the
+            # module takes the restrictions of the Program that loads it
+            (outside_env, "MODPATH=" + mod, "the %set-time-zone directive cannot name a zoneinfo file path in a "
+                "restricted Program"),
+            (outside_env, "PRELOAD=" + path + " MODPATH=" + mod, "the %set-time-zone directive cannot name a zoneinfo "
+                "file path in a restricted Program"),
+            (outside_env, "NLC=1 MODPATH=" + mod, "the time zone of a date literal is the zoneinfo file path '" + path
+                + "', which cannot be loaded in a restricted Program"),
+            # the zone is loaded already, but the restricted Program cannot use it, as in a fresh process
+            (outside_env, "NLC=1 PRELOAD=" + path + " MODPATH=" + mod, "the time zone of a date literal is the "
+                "zoneinfo file path '" + path + "', which cannot be loaded in a restricted Program"),
+            # (code that a sandbox governs loads native code only from the module path, so a sandbox has no case here)
+        );
         foreach list<string> c in (cases) {
-            string out = backquote(sprintf("%s %s %s -b %s/restricted.q 2>&1", env, c[0], qore_bin, dir));
-            string name = "restricted Program [" + c[0] + "]";
+            string out = backquote(sprintf("%s %s %s -b %s/restricted.q 2>&1", c[0], c[1], qore_bin, dir));
+            string name = "restricted Program [" + c[1] + "]" + (c[0] == env ? "" : " outside the module path");
             assertRegex("^MODULE-LOAD-ERROR: ", out, name);
-            assertTrue(out.find(c[1]) >= 0, name + ": " + out);
+            assertTrue(out.find(c[2]) >= 0, name + ": " + out);
             # no date at all, in the zone's offsets or in UTC
+            assertNRegex("[0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[-+][0-9]{2}:[0-9]{2})", out, name);
+        }
+
+        # code that a sandbox governs names the module in the module path by its path: the load would register the
+        # module under the name of the module in the module path for every later user, so it is refused before the
+        # module is loaded at all (qore#7908), and the module's zone path is never reached
+        {
+            string c = "SB=" + dir + " BUDGET=1 NLC=1 MODPATH=" + mod;
+            string out = backquote(sprintf("%s %s %s -b %s/restricted.q 2>&1", env, c, qore_bin, dir));
+            string name = "restricted Program [" + c + "]";
+            assertRegex("^LOAD-MODULE-ERROR: ", out, name);
+            assertTrue(out.find("cannot load module 'TzPathMod' from path") >= 0, name + ": " + out);
+            assertTrue(out.find("under the name of module") >= 0, name + ": " + out);
             assertNRegex("[0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[-+][0-9]{2}:[0-9]{2})", out, name);
         }
     }
@@ -11759,9 +11858,12 @@ class Holder {
         Program p = new Program(PO_NEW_STYLE);
         p.setThreadInit(sub () {Target::check(self);});
         p.parse(\"%modern
+# the thread initialization code runs in the new thread before its code
+Counter started(1);
 background sub () {
+    started.dec();
 }();
-sleep(100ms);
+started.waitForZero();
 \", \"child\");
         p.run();
     }

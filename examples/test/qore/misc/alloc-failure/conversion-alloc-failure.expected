@@ -2,6 +2,7 @@ assignment: every allocation fails cleanly
 cast: every allocation fails cleanly
 parameter: every allocation fails cleanly
 list parameter: every allocation fails cleanly
+list cast: every allocation fails cleanly
 nested list parameter: every allocation fails cleanly
 member: every allocation fails cleanly
 return value: every allocation fails cleanly

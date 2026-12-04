@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
-# test-platform: macos - JIT and AOT code generation of the calls of the member enumerations of objects
 
 %modern
 %no-child-restrictions
@@ -55,10 +54,7 @@ class ObjectMemberEnumerationTest inherits QUnit::Test {
 
     #! compiles the fixture with qcc and compares the output of the program
     private checkQcc(int opt) {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         string program = dir + "/object-member-enumeration";

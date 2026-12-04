@@ -38,14 +38,14 @@ public class FreshBooksClientDataType inherits HashDataType {
             },
             "fname": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The client first name",
                 "desc": "The first name of the client",
                 "example_value": "John",
             },
             "lname": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The client last name",
                 "desc": "The last name of the client",
                 "example_value": "Doe",
@@ -84,13 +84,13 @@ public class FreshBooksClientDataType inherits HashDataType {
             },
             "vat_name": {
                 "type": StringOrNothingType,
-                "display_name": "VAT Name",
+                "display_name": "VAT name",
                 "short_desc": "The VAT name",
                 "desc": "The VAT name for the client",
             },
             "vat_number": {
                 "type": StringOrNothingType,
-                "display_name": "VAT Number",
+                "display_name": "VAT number",
                 "short_desc": "The VAT number",
                 "desc": "The VAT number for the client",
             },
@@ -151,7 +151,7 @@ public class FreshBooksClientCreateDataType inherits HashDataType {
         const Fields = FreshBooksDataProviderBase::AccountIdField + {
             "fname": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The client first name",
                 "desc": "The first name of the client (at least one of fname, lname, or organization is "
                     "required)",
@@ -159,7 +159,7 @@ public class FreshBooksClientCreateDataType inherits HashDataType {
             },
             "lname": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The client last name",
                 "desc": "The last name of the client (at least one of fname, lname, or organization is "
                     "required)",
@@ -200,13 +200,13 @@ public class FreshBooksClientCreateDataType inherits HashDataType {
             },
             "vat_name": {
                 "type": StringOrNothingType,
-                "display_name": "VAT Name",
+                "display_name": "VAT name",
                 "short_desc": "The VAT name",
                 "desc": "The VAT name for the client",
             },
             "vat_number": {
                 "type": StringOrNothingType,
-                "display_name": "VAT Number",
+                "display_name": "VAT number",
                 "short_desc": "The VAT number",
                 "desc": "The VAT number for the client",
             },
@@ -274,14 +274,14 @@ public class FreshBooksClientUpdateDataType inherits HashDataType {
             },
             "fname": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The client first name",
                 "desc": "The new first name of the client",
                 "example_value": "John",
             },
             "lname": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The client last name",
                 "desc": "The new last name of the client",
                 "example_value": "Doe",
@@ -320,13 +320,13 @@ public class FreshBooksClientUpdateDataType inherits HashDataType {
             },
             "vat_name": {
                 "type": StringOrNothingType,
-                "display_name": "VAT Name",
+                "display_name": "VAT name",
                 "short_desc": "The VAT name",
                 "desc": "The new VAT name for the client",
             },
             "vat_number": {
                 "type": StringOrNothingType,
-                "display_name": "VAT Number",
+                "display_name": "VAT number",
                 "short_desc": "The VAT number",
                 "desc": "The new VAT number for the client",
             },

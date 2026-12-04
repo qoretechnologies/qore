@@ -222,7 +222,9 @@ struct qore_encoding_private {
         know the whole name, so that it is the same encoding on every platform.
 
         @param code the name of the encoding
-        @param knows returns true if iconv can convert text to and from the encoding with the given name
+        @param knows returns true if iconv knows the encoding with the given name: if it can convert text from it,
+        and to it unless it cannot encode it at all (an encoding that iconv can only decode, as musl's EUC-KR, GBK,
+        GB2312, GB18030 and Big5; qore#6812)
 
         @return the name without the flags if iconv does not know \a code and knows the name without the flags;
         otherwise an empty string: the name is given to iconv as it is

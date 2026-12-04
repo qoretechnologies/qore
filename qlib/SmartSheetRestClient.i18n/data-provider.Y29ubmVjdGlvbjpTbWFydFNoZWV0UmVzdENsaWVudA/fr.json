@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST de Smartsheet pour la gestion de feuilles de calcul et de tâches, y compris les feuilles, lignes, colonnes, espaces de travail, dossiers, rapports, utilisateurs et groupes"
         },
         "connection.U21hcnRTaGVldFJlc3RDbGllbnQ.scheme.U21hcnRTaGVldFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Smartsheet REST Connection",
+          "source": "Smartsheet REST connection",
           "message": "Connexion REST Smartsheet"
         },
         "connection.U21hcnRTaGVldFJlc3RDbGllbnQ.scheme.U21hcnRTaGVldFJlc3RDb25uZWN0aW9u.option.ZG9tYWlu.allowed_values.c3RyaW5nOi5hdQ.desc": {

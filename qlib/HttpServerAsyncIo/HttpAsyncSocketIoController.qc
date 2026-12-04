@@ -156,6 +156,31 @@ public class HttpAsyncSocketIoController {
         #! dbgSetRunningDispatchEndHook()): not readable by subclasses
         static *code<nothing(HttpAsyncSocketIoController, string)> dbg_running_dispatch_end_hook;
 
+        #! the test hook that a stop calls at its phases (see dbgSetStopPhaseHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string)> dbg_stop_phase_hook;
+
+        #! if True, a stop does not start the thread that stops the handler pool, as if no thread could be started
+        #! (see dbgSetFailPoolStopThread()): not readable by subclasses
+        static bool dbg_fail_pool_stop_thread = False;
+
+        #! the test hook that the submission of a connection operation calls after its stopping check, before the
+        #! operation is submitted (see dbgSetConnectionSubmitHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string)> dbg_connection_submit_hook;
+
+        #! the test hook that a stop calls when it waits for the submissions of connection operations that passed
+        #! their stopping check (see dbgSetStopSubmitWaitHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController)> dbg_stop_submit_wait_hook;
+
+        #! the test hook that a submission of a connection operation calls when it is refused after its count was
+        #! released (see dbgSetSubmissionRefusedHook()): not readable by subclasses
+        static *code<nothing(string, bool)> dbg_submission_refused_hook;
+
+        #! The submissions of connection operations that passed their stopping check and have not been made yet
+        /** A stop waits for them after it sets its flag, before it cancels the connections' operations, so that an
+            operation is either refused by the check or submitted before the cancellation (qore#8097)
+        */
+        Counter submitting();
+
         #! Thread pool configuration for recreation after stop(); internal, as it selects functionality such as the
         #! reverse lookup of peers (qore#7056)
         hash<auto> pool_opts;
@@ -171,6 +196,35 @@ public class HttpAsyncSocketIoController {
 
     private {
         #! Lock for atomic operations — RWLock allows concurrent read-only access
+        /** @anchor httpasyncio_lock_pin
+            Every method that locks this lock, or the controller's other locks (\c recent_closes_lock,
+            \c accept_submit_m, \c persistent_queue_mutex), pins it in a local first:
+            @code
+            RWLock m_pin = m;
+            @endcode
+
+            The controller's methods run in the threads of its I/O callbacks, timers and handler pool, and the
+            controller can be deleted (explicitly with @c delete, or by its owner dropping the last reference) while
+            one of them is inside it.  %Qore frees an object's members only @b after its destructor returns: a thread
+            that waits for the lock while the destructor's stop() holds it gets it when the stop releases it, and the
+            member cleanup that follows deleted the lock while that thread held it, which raised \c "LOCK-ERROR: TID N
+            deleted RWLock object while TID M was holding the lock" in the thread that deleted the controller
+            (qore#8166).  The lock guards (@ref Qore::Thread::AutoWriteLock "AutoWriteLock" and the others) reference
+            only the lock's private data, not the lock object.
+
+            With the pin, the member cleanup leaves the lock object to the method, which deletes it when it returns,
+            after the lock was released; a member access that the method makes after the cleanup raises
+            \c OBJECT-ALREADY-DELETED, and its lock guard releases the lock while it unwinds.  A lock that is taken
+            with @ref Qore::Thread::AutoLock "AutoLock" (not @c lock() and an @c on_exit @c unlock()) is released also
+            when the member that names it is gone.  This is the idiom of \c PollingConnectionMonitor (in the
+            ConnectionProvider module); no blocking wait in the destructor replaces it, as the destructor can run in a
+            thread of the controller's own callbacks.
+
+            The pin relies on a local variable keeping its value until the end of its scope, also when it is not read
+            again, in every execution mode; \c HttpServerControllerLockLifetime.qtest checks it.  A pin is taken where
+            the lock is taken: a method that locks only in a branch or in a closure pins there, so that the paths that
+            do not lock pay nothing.
+        */
         RWLock m();
 
         #! Logger
@@ -216,6 +270,38 @@ public class HttpAsyncSocketIoController {
         #! The number of stops of the controller after it was stopped (see stop(), qore#8088)
         int repeated_stops = 0;
 
+        #! True while a stop of the running controller runs; a stop that starts then joins it (see joinStop(),
+        #! qore#8109)
+        bool stop_running = False;
+
+        #! Signaled, with \c m held, when the stop that runs ends (see stop_running)
+        Condition stop_cond();
+
+        #! The number of tasks of the handler pool that wait for the stop that runs (see beginTaskStopWait())
+        int stop_task_waiters = 0;
+
+        #! The wait of the stop that runs for the handler pool, which a task that waits for the stop releases (see
+        #! waitPoolStop())
+        *Priv::HttpPoolStopWait pool_stop_wait;
+
+        #! The TID of the thread that runs the destructor, if it runs (see joinStop())
+        *int destructor_tid;
+
+        #! The TID of the thread that runs the stop of the running controller while \c stop_running is set (see
+        #! joinStop())
+        *int stop_tid;
+
+        #! The number of starts of the controller; a stop that joins a stop in progress stops the controller again if
+        #! it was started after the stop in progress started (see joinStop())
+        int start_gen = 0;
+
+        #! The number of starts of the controller when the stop that runs (\c stop_running) started (see joinStop())
+        int stop_gen = 0;
+
+        #! True while the stop that runs stops the handler pool in its own thread, as no thread could be started for
+        #! it: a task of the pool that would wait for the stop cannot (see waitPoolStop())
+        bool pool_wait_direct = False;
+
         #! True while the server or a listener drains: from startDrain() or startListenerDrain() until the
         #! controller stops
         /** Every write of a connection's entry tests only this flag (see withDrainToken()), so that a server that
@@ -234,7 +320,7 @@ public class HttpAsyncSocketIoController {
         /** Kept out of the listeners' registrations and the connections' entries, which are copied on every request: a
             connection's listener is found by its \c listener member on the paths of a drain (see
             stateOfListenerUnlocked()), and the dispatch Counter of a request by its listener
-            (@ref HttpServer::HttpListenerInterface::dispatch_counter "HttpListenerInterface::dispatch_counter")
+            (@ref HttpServer::HttpListenerInterface::getDispatchCounter() "HttpListenerInterface::getDispatchCounter()")
         */
         hash<string, HttpListenerDrainState> listener_states = {};
 
@@ -347,6 +433,23 @@ public class HttpAsyncSocketIoController {
         const SessionTokenPrefix = "st1-";
     }
 
+    private:internal {
+        #! beginTaskStopWait(): the caller is not a task of the handler pool
+        const TaskNone = 0;
+        #! beginTaskStopWait(): the caller is a task of the handler pool that waits for the stop
+        const TaskWaits = 1;
+        #! beginTaskStopWait(): the caller is a task of the handler pool, which the stop that runs waits for in its own
+        #! thread (see waitPoolStop())
+        const TaskCannotWait = 2;
+
+        #! stopIntern(): the stop stopped the running controller
+        const StopRan = 0;
+        #! stopIntern(): the controller was stopped already
+        const StopRepeated = 1;
+        #! stopIntern(): the stop joined a stop of the running controller in another thread
+        const StopJoined = 2;
+    }
+
     #! Creates the HTTP controller with an explicit I/O controller
     /** @param controller the shared async I/O controller to delegate polling to
         @param logger optional logger interface for debugging
@@ -371,6 +474,11 @@ public class HttpAsyncSocketIoController {
     constructor(AsyncSocketIoController controller, *LoggerInterface logger,
             hash<auto> opts = {}) {
         @assert(controller, "controller cannot be null");
+        # the creator of the controller gets its internal calls; they are not kept in the options (qore#7011)
+        *code internal_calls_receiver = remove opts.internal_calls_receiver;
+        if (internal_calls_receiver) {
+            internal_calls_receiver(getDispatchLoanCalls());
+        }
         self.controller = controller;
         self.logger = logger;
         self.pool_opts = opts;
@@ -548,10 +656,170 @@ public class HttpAsyncSocketIoController {
         }
         dbg_running_dispatch_end_hook = hook;
     }
+
+    #! Sets the test hook that a stop of a controller calls at its phases (debug builds of the library only)
+    /** For tests (qore#8109): the hook runs in the thread of the stop, with no lock held (except at
+        \c "join-woken"), at these phases:
+        - \c "last-flush": the stop of the running controller is about to make its last flush of the callbacks of the
+          async I/O controller (qore#8182)
+        - \c "ended": the stop of the running controller has made its last flush of the callbacks of the async I/O
+          controller, before it ends
+        - \c "join-wait": a stop that joins the stop that runs starts to wait for it to end
+        - \c "join-woken": the wait of that stop has ended, with the controller's lock held for writing; the
+          controller can be deleted once the lock is released by the stop that ran (qore#8166)
+        - \c "pool-thread": a stop of the running controller that does not run in a task of its handler pool is about
+          to start the thread that stops the pool
+        - \c "pool-thread-tried": that thread was started, or could not be
+        - \c "pool-stop-direct": no thread could be started, and the stop stops the pool in its own thread
+
+        It is process-wide (it is called by every controller in the process), so only trusted code with process
+        control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the controller and the phase, or @ref nothing to remove it; an exception
+        that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetStopPhaseHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the stop phase hook of HTTP I/O controllers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the stop phase hook of HTTP I/O controllers from a context with "
+                "restricted process control";
+        }
+        dbg_stop_phase_hook = hook;
+    }
+
+    #! Makes the stops of controllers fail to start the thread that stops the handler pool (debug builds of the library
+    #! only)
+    /** For tests (qore#8109): the start fails as when no thread can be started (a thread limit).  It is process-wide
+        (it applies to the stops of every controller in the process), so only trusted code with process control can
+        set it, and the method exists only in a debug build of the library
+
+        @param fail @ref True to make the starts fail, @ref False to start the thread again
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetFailPoolStopThread(bool fail) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("make the stops of HTTP I/O controllers fail to start a thread");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot make the stops of HTTP I/O controllers fail to start a thread from a "
+                "context with restricted process control";
+        }
+        dbg_fail_pool_stop_thread = fail;
+    }
+
+    #! Sets the test hook that the submission of a connection operation calls after its stopping check, before the
+    #! operation is submitted (debug builds of the library only)
+    /** For tests: the hook runs in the submitting thread, so that a test can have a stop run while a submission that
+        passed its check is pending (qore#8097).  It is process-wide (it is called by every controller in the
+        process), so only trusted code with process control can set it, and the method exists only in a debug build of
+        the library
+
+        @param hook the hook, called with the controller and the unique hash of the connection, or @ref nothing to
+        remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetConnectionSubmitHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
+            [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the connection submission hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the connection submission hook of HTTP servers from a context "
+                "with restricted process control";
+        }
+        dbg_connection_submit_hook = hook;
+    }
+
+    #! Sets the test hook that a stop calls when it waits for the pending submissions of connection operations
+    #! (debug builds of the library only)
+    /** For tests: the hook runs in the stopping thread after the stop set its flag, before it waits for the
+        submissions that passed their stopping check (qore#8097); it is not called when there is none.  It is
+        process-wide (it is called by every controller in the process), so only trusted code with process control can
+        set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the controller, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetStopSubmitWaitHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the stop submission wait hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the stop submission wait hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_stop_submit_wait_hook = hook;
+    }
+
+    #! Sets the test hook that a submission of a connection operation calls when it is refused after its count was
+    #! released (debug builds of the library only)
+    /** For tests: the hook runs in the submitting thread when the submission, whose count a stop in code that it
+        called released, finds its controller stopped, started again after a stop, or deleted, and refuses the
+        operation (qore#8097).  It is process-wide (it is called by every controller in the process), so only trusted
+        code with process control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the unique hash of the connection and @ref True if the controller was
+        deleted, or @ref nothing to remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetSubmissionRefusedHook(*code<nothing(string, bool)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the submission refusal hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the submission refusal hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_submission_refused_hook = hook;
+    }
     #! @endcond
 %endif
 
+    #! Calls the test hook of the phases of a stop (see dbgSetStopPhaseHook()); an exception that it raises is ignored
+    private:internal callStopPhaseHook(string phase) {
+        *code<nothing(HttpAsyncSocketIoController, string)> hook = dbg_stop_phase_hook;
+        if (hook) {
+            try {
+                hook(self, phase);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+
+    #! @cond nodoc
+    #! Calls code that stops an HTTP server with the counts of the calling thread's submissions of connection
+    #! operations released while it runs (qore#8097)
+    /** For HttpServer: the stop of a server flushes the callbacks of the async I/O controller and waits for its
+        listeners before it stops its controller; in code that a submission of a connection operation calls (of any
+        controller), the thread's submissions are released while the stop runs, as for a stop of a controller made
+        there (see stop()), so that a stop of a controller that waits for those submissions, for example in a callback
+        that the server's flush waits for, does not wait for this thread while this thread waits for it.  Outside a
+        submission, the code is just called
+
+        @param stop the code that runs the stop
+    */
+    static callWithThreadSubmissionsReleased(code<nothing()> stop) {
+        *hash<HttpReleasedSubmissionsInfo> held = releaseThreadSubmissions();
+        on_exit if (held) {
+            restoreThreadSubmissions(held);
+        }
+        stop();
+    }
+    #! @endcond
+
     #! Destructor stops the controller
+    /** A stop of the controller in progress in another thread is waited for, also in a callback of the async I/O
+        controller, where the flushes of the stop in progress do not wait for the callback meanwhile (see stop())
+    */
     destructor() {
         # test hook (a debug build of the library only, qore#6967)
         if (Option::HAVE_LIBRARY_DEBUGGING && dbg_destructor_hook) {
@@ -560,11 +828,15 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
             }
         }
+        # the stop that the destructor runs never returns before a stop in progress has ended (see joinStop())
+        destructor_tid = gettid();
         stop();
     }
 
     #! Starts the I/O controller
     start() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         {
             AutoWriteLock al(m);
             # a restarted controller counts its drains from zero: a stop leaves no dispatch or connection of the
@@ -574,6 +846,8 @@ public class HttpAsyncSocketIoController {
                 dispatch_count = new Counter();
             }
             has_been_stopped = False;
+            # a stop that waits for a stop in progress stops the controller again (see joinStop(), qore#8109)
+            ++start_gen;
             # Recreate handler pool if it was stopped (stop() doesn't recreate to avoid
             # leaving worker threads running that would block process exit)
             if (pool_stopped) {
@@ -613,10 +887,26 @@ public class HttpAsyncSocketIoController {
         Safe to call multiple times.
     */
     signalPersistentQueuesToClose() {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         foreach string key in (keys persistent_queues) {
             persistent_queues{key}.queue.push({"type": "close"});
+        }
+    }
+
+    #! Logs the error of a step of a stop with logShutdownException() of the controller; raises no exception
+    /** For the stop paths, which raise no exception: the controller can be deleted by another thread while a stop runs,
+        and a method call on a deleted object raises (a deleted controller is no value for its class type: the error
+        is not logged then)
+    */
+    private:internal static logShutdownExceptionOf(*HttpAsyncSocketIoController ctrl, string action,
+            hash<ExceptionInfo> ex) {
+        if (ctrl) {
+            try {
+                ctrl.logShutdownException(action, ex);
+            } catch () {
+            }
         }
     }
 
@@ -674,6 +964,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     startDrain() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         list<string> accept_owners = ();
         list<Socket> accept_socks = ();
         list<Socket> h3_socks = ();
@@ -836,19 +1128,12 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     bool waitDrain(timeout timeout_ms) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (!server_draining) {
             return False;
         }
-        # the HTTP/1.1 requests in handlers are counted by their listeners (qore#7692)
-        list<Counter> dispatches = (dispatch_count,);
-        {
-            AutoReadLock al(m);
-            foreach HttpListenerDrainState lds in (listener_states.iterator()) {
-                if (lds.dispatch_count !== dispatch_count) {
-                    push dispatches, lds.dispatch_count;
-                }
-            }
-        }
+        list<Counter> dispatches = getDispatchCounters();
         # a drain that waits in the thread of an HTTP/1.1 request that the controller dispatched (the stop of a server
         # that the request stops or releases) does not wait for that request, which ends only when this wait has
         # returned: its dispatch ends here (qore#6508)
@@ -857,6 +1142,22 @@ public class HttpAsyncSocketIoController {
         # dispatch ends, which gives it one
         return waitCounters(dispatches + (drain_conns,),
             timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : 0);
+    }
+
+    #! Returns the Counters of the HTTP/1.1 dispatches of this controller: its own and those of its listeners
+    /** The HTTP/1.1 requests in handlers are counted by their listeners (qore#7692)
+    */
+    private list<Counter> getDispatchCounters() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        list<Counter> dispatches = (dispatch_count,);
+        AutoReadLock al(m);
+        foreach HttpListenerDrainState lds in (listener_states.iterator()) {
+            if (lds.dispatch_count !== dispatch_count) {
+                push dispatches, lds.dispatch_count;
+            }
+        }
+        return dispatches;
     }
 
     #! Ends the count of the HTTP/1.1 dispatch that the current thread runs if one of the given Counters counts it
@@ -910,6 +1211,8 @@ public class HttpAsyncSocketIoController {
         submitted again
     */
     private bool endH3Drain(string owner) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (!draining && !h3_stop_tokens) {
             return False;
         }
@@ -1014,6 +1317,8 @@ public class HttpAsyncSocketIoController {
     #! Returns @ref True if a connection of the given listener drains; only called while #draining is set, without the
     #! lock (see drainsConnUnlocked())
     private bool drainsConn(*HttpServer::HttpListenerInterface listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (server_draining) {
             return True;
         }
@@ -1086,6 +1391,8 @@ public class HttpAsyncSocketIoController {
     */
     private endDispatch(string uh, Counter dispatch_counter) {
         if (draining) {
+            # pinned where it is taken: see @ref httpasyncio_lock_pin
+            RWLock m_pin = m;
             AutoWriteLock al(m);
             *hash<HttpActiveConnectionInfo> ci = connections{uh};
             if (ci && !ci.drain_token && drainsConnUnlocked(stateOfEntryUnlocked(uh, ci))) {
@@ -1100,30 +1407,113 @@ public class HttpAsyncSocketIoController {
         handler) is answered, and its connection is closed after the response.  A stop of a stopped controller, as by
         its destructor, cancels the operations that such a result left (the lingering close of its connection) and
         closes their connections; nothing is registered after it until the controller is started again (qore#8088)
+
+        A stop that starts while another thread stops the controller joins that stop (qore#8109): it returns when that
+        stop has ended, except in a callback of the async I/O controller, which that stop waits for, where it returns
+        at once (it frees nothing); in a task of the handler pool, the task no longer counts as an active task of the
+        pool, so that the stop does not wait for it.  The destructor of the controller returns only when a stop in
+        progress has ended, so that the controller's members are not freed under that stop, also in a callback: it
+        waits outside the flushes of the callbacks made by the thread of that stop
+        (@ref Qore::AsyncIoController::waitOutsideCallback(), qore#8182), which do not wait for the callback; the
+        flushes of other threads still wait for it.  So a controller must not be deleted (or released for the last
+        time) in a callback that a task of its handler pool waits for while another thread stops it: the stop waits for
+        the task, which waits for the callback.  A stop that waited for a stop in progress stops the controller again
+        if it was started after the stop in progress started (in another thread, before this stop or while it waited).
+
+        Every stop, also one that joins a stop in progress, waits for the submissions of connection operations that
+        passed their stopping check before it, so that none is made after the stop cancelled the connections'
+        operations or into a deleted controller (qore#8097); a stop made in code that a submission calls (of any
+        controller) releases the counts of the thread's submissions while it runs, so that no two stops, and no stop
+        and a wait for it, wait for each other; such a submission checks its controller again when it resumes, and is
+        refused if the controller was stopped, started again after a stop, or deleted meanwhile.
+
+        The stop runs with thread cancellation deferred, so it also completes in a cancelled thread; the cancellation
+        is raised at the next cancellation point after it.  The stop therefore cannot be cancelled for its whole
+        duration: a request handler that does not return keeps it, and the thread that runs it, waiting
     */
     stop() {
+        # the stop runs with thread cancellation deferred, so that it completes in a cancelled thread: each lock and
+        # wait of the stop is a cancellation point, which raised the cancellation again there and skipped the rest of
+        # the stop, leaving the controller partly stopped; the cancellation is raised at the first cancellation point
+        # after the stop (qore#8109).  The destructor of the controller runs with the cancellation deferred already.
+        # The deferral is refused only for code that is not the module's own, which this closure is; if it is
+        # refused nevertheless, the stop runs without it
+        bool ran;
+        try {
+            defer_thread_cancel(sub () {
+                ran = True;
+                stopDeferred();
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            if (ran) {
+                rethrow;
+            }
+            stopDeferred();
+        }
+    }
+
+    #! Stops the controller (see stop()); raises no exception
+    private:internal stopDeferred() {
+        # pinned for the method (see @ref httpasyncio_lock_pin) in the first try block, as the stop raises no exception
+        *RWLock m_pin;
+        # a stop that a submission of a connection operation runs in its thread (from code that the submission calls)
+        # releases the counts of the thread's submissions while it runs: a stop waits for the counted submissions (see
+        # waitConnectionSubmissions()), and this thread, which runs a stop, does not make its submissions until the
+        # stop has returned, so no stop waits for it, and no two stops wait for each other (qore#8097); this includes
+        # a stop that joins a stop in progress (joinStop(), qore#8109), whose wait the stop in progress would
+        # otherwise wait for
+        *hash<HttpReleasedSubmissionsInfo> held = releaseThreadSubmissions();
+        on_exit if (held) {
+            restoreThreadSubmissions(held);
+        }
         # the number of stops of the stopped controller before this stop (see below)
         int repeated_before;
         try {
-            AutoReadLock al(m);
+            m_pin = m;
+            AutoReadLock al(m_pin);
             repeated_before = repeated_stops;
         } catch (hash<ExceptionInfo> ex) {
-            logShutdownException("reading the stop count", ex);
+            HttpAsyncSocketIoController::logShutdownExceptionOf(self, "reading the stop count", ex);
         }
-        # True if the controller was stopped already
-        bool stopped_already;
+        # how the stop ran: it stopped the running controller, joined a stop in progress, or found the controller
+        # stopped already
+        int how = StopJoined;
+        # True if this stop claimed the stop of the running controller (stop_running)
+        bool claimed;
         try {
-            stopped_already = stopIntern();
+            how = stopIntern(\claimed);
         } catch (hash<ExceptionInfo> ex) {
-            logShutdownException("stopping controller", ex);
+            # a stop that did not claim the stop has nothing to end
+            how = claimed ? StopRan : StopJoined;
+            HttpAsyncSocketIoController::logShutdownExceptionOf(self, "stopping controller", ex);
+        }
+        # a stop that joined the stop in progress leaves the end of the stop to it
+        if (how == StopJoined) {
+            return;
+        }
+        # logged before the stops that joined this one are woken below: one of them can delete the controller
+        @debug {
+            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+                try {
+                    log(LoggerLevel::INFO, "HttpAsyncSocketIoController stopped");
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
         }
         # Reset stopping flag so that the result of a request handled after the stop can still be answered (its
         # connection is closed after the response, see closesAfterResult()); a stop of a stopped controller keeps it
         # set until start(), as nothing would cancel what is registered after it, also when it ran in another thread
         # while this stop ended (qore#8088)
         try {
-            AutoWriteLock al(m);
-            if (!stopped_already && repeated_stops == repeated_before) {
+            AutoWriteLock al(m_pin);
+            # the stops that joined this one end with it (qore#8109); first, so that it is done also when a step below
+            # fails
+            if (how == StopRan) {
+                stop_running = False;
+                remove stop_tid;
+                stop_cond.broadcast();
+            }
+            if (how == StopRan && repeated_stops == repeated_before) {
                 stopping = False;
             }
             draining = False;
@@ -1132,17 +1522,238 @@ public class HttpAsyncSocketIoController {
             h3_stop_tokens = 0;
             h3_drain_tokens = {};
         } catch (hash<ExceptionInfo> ex) {
-            logShutdownException("resetting shutdown flag", ex);
-        }
-        @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
-                log(LoggerLevel::INFO, "HttpAsyncSocketIoController stopped");
-            }
+            HttpAsyncSocketIoController::logShutdownExceptionOf(self, "resetting shutdown flag", ex);
         }
     }
 
-    #! Stops the controller; returns @ref True if it was stopped already (see stop())
-    private:internal bool stopIntern() {
+    #! Waits for the stop of the running controller that runs in another thread (see stopIntern(), qore#8109)
+    /** The stop that runs waits for the tasks of the handler pool and for the callbacks of the async I/O controller
+        (it flushes them):
+        - in a callback, this stop returns at once, and the stop that runs ends when the callback has returned; except
+          in the destructor, which must not free the controller while the stop that runs uses it: it waits outside
+          the flushes of the callbacks made by the thread of the stop that runs
+          (@ref Qore::AsyncIoController::waitOutsideCallback(), qore#8182), which do not wait for the callback, which
+          resumes when that stop has ended
+        - in a task of the handler pool, the task no longer counts as an active task of the pool, and the stop that
+          runs does not wait for the task's worker (see beginTaskStopWait()); this stop returns when the stop that
+          runs has ended
+        - in another thread, this stop returns when the stop that runs has ended
+        - in the thread of the stop that runs (a destructor or a log appender that the stop runs stops the controller
+          again), this stop returns at once, as a stop of a stopped controller
+
+        A task of the pool cannot wait while the stop that runs stops the pool in its own thread (no thread could be
+        started for it, see waitPoolStop()): it returns at once then, except in the destructor, which waits (the two
+        wait for each other, as before qore#8109)
+
+        Raises no exception that it does not catch: the stop runs with thread cancellation deferred.  If the wait
+        raises an exception (it takes a lock and waits on a Condition with the cancellation deferred, so it does not in
+        practice), the stop is waited for once more without waitOutsideCallback(), so that the destructor does not
+        return before the stop has ended
+
+        @return @ref True if this stop waited for the stop that runs, and the controller was started after that stop
+        started (before this stop started, or while it waited): the caller stops it again
+    */
+    private:internal bool joinStop() {
+        # pinned for the method, with the Condition of the wait: see @ref httpasyncio_lock_pin; the wait below wakes
+        # when the stop that runs has ended, and the destructor can return (and the members be freed) while this
+        # thread takes the lock again, so the lock and the Condition are used through the pins after the wake.  The
+        # callers (stopIntern(), stopDeferred()) pin the lock too, so this pin of the lock repeats theirs and keeps the
+        # method correct on its own; the pin of the Condition is what keeps the Condition alive while its wait takes
+        # the lock again
+        RWLock m_pin = m;
+        Condition cond_pin = stop_cond;
+        # the number of starts when the stop that runs started
+        int gen;
+        # the thread of the stop that runs, whose flushes of the callbacks do not wait for a destructor in a callback
+        int flusher_tid;
+        {
+            AutoReadLock al(m);
+            if (!stop_running) {
+                return False;
+            }
+            gen = stop_gen;
+            flusher_tid = stop_tid;
+            # the stop that runs stops the controller again in its own thread: it would wait for itself
+            if (flusher_tid == gettid()) {
+                return False;
+            }
+        }
+        bool in_callback;
+        try {
+            in_callback = AsyncIoController::inCallback();
+        } catch (hash<ExceptionInfo> ex) {
+            HttpAsyncSocketIoController::logShutdownExceptionOf(self, "checking for a callback", ex);
+        }
+        # a stop in a callback returns at once (it frees nothing), and the stop that runs ends when the callback has
+        # returned; the destructor waits (see below)
+        if (in_callback && destructor_tid != gettid()) {
+            return False;
+        }
+        int task = beginTaskStopWait(False);
+        # the wait of the task normally ends in the wait below, with its lock held, so that nothing takes the lock
+        # after the wait (the controller can be deleted then); only a wait that did not reach that point ends here
+        on_exit if (task == TaskWaits) {
+            endTaskStopWait();
+        }
+        if (task == TaskCannotWait && destructor_tid != gettid()) {
+            return False;
+        }
+        # test hook (a debug build of the library only)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
+            callStopPhaseHook("join-wait");
+        }
+        code<bool()> wait = bool sub () {
+            AutoWriteLock al(m_pin);
+            while (stop_running) {
+                cond_pin.wait(m_pin);
+            }
+            # test hook (a debug build of the library only): the wait has ended, with the lock held (qore#8166)
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
+                callStopPhaseHook("join-woken");
+            }
+            # the wait of the task ends here, once (the code can run twice, see below)
+            if (task == TaskWaits) {
+                --stop_task_waiters;
+                task = TaskNone;
+            }
+            return start_gen != gen;
+        };
+        # in a callback of the async I/O controller (the destructor), the flushes of the stop that runs do not wait for
+        # this callback while it waits, as they would wait for this wait (qore#8182); elsewhere the code is just called
+        try {
+            return AsyncIoController::waitOutsideCallback(flusher_tid, wait);
+        } catch (hash<ExceptionInfo> ex) {
+            HttpAsyncSocketIoController::logShutdownExceptionOf(self, "waiting for the stop in progress", ex);
+        }
+        # the destructor must not return before the stop has ended: it is waited for here, also if the wait above
+        # started and failed
+        try {
+            return wait();
+        } catch (hash<ExceptionInfo> ex) {
+            HttpAsyncSocketIoController::logShutdownExceptionOf(self, "waiting for the stop in progress again", ex);
+        }
+        return False;
+    }
+
+    #! Ends the counts of the work that the calling task of the handler pool runs, for a wait for a stop of the
+    #! controller in another thread; returns @ref TaskWaits if the caller is such a task, which calls
+    #! endTaskStopWait() when its wait has ended (qore#8109)
+    /** The task no longer counts as an active task of the pool, as when it stops the controller itself, and is
+        registered as a task that waits for a stop: the stop that runs, or that starts while the task waits, does not
+        wait for the task's worker (see waitPoolStop()).  Raises no exception that it does not catch
+
+        @param end_dispatch if @ref True, the HTTP/1.1 dispatch of this controller that the task runs, if any, ends too,
+        as for a drain in the thread of the dispatch (see waitDrain()): for a wait for the stop of a server, which
+        waits for the dispatches of its listeners
+
+        @return @ref TaskNone if the caller is not a task of the handler pool, @ref TaskWaits if it is and is
+        registered, @ref TaskCannotWait if it is and the stop that runs stops the pool in its own thread (see
+        waitPoolStop()), which waits for the task; the task is not registered and its counts are kept then
+    */
+    private:internal int beginTaskStopWait(bool end_dispatch) {
+        Priv::HttpHandlerPool pool = handler_pool;
+        if (Priv::running_handler_pool !== pool) {
+            return TaskNone;
+        }
+        # registered first, with the decision of waitPoolStop() under the same lock
+        {
+            # pinned where it is taken (only in a task of the handler pool): see @ref httpasyncio_lock_pin
+            RWLock m_pin = m;
+            AutoWriteLock al(m);
+            if (pool_wait_direct) {
+                return TaskCannotWait;
+            }
+            ++stop_task_waiters;
+            if (pool_stop_wait) {
+                pool_stop_wait.release();
+            }
+        }
+        # the count is not given back when the wait ends: the task resumes after the stop, as after a stop that runs
+        # in a task (see stopIntern())
+        if (*Counter count = Priv::handler_task_count) {
+            Priv::handler_task_count = NOTHING;
+            count.dec();
+        }
+        # only a dispatch of this controller: the thread's dispatch can be one of another server's request that deletes
+        # this server
+        if (end_dispatch) {
+            endOwnDispatch(getDispatchCounters());
+        }
+        return TaskWaits;
+    }
+
+    #! Ends a wait registered with beginTaskStopWait(); raises no exception that it does not catch
+    private:internal endTaskStopWait() {
+        # the controller can have been deleted (the wait of a stop that ended with an error): the pin, the lock and the
+        # count are in the try block
+        try {
+            # pinned for the method: see @ref httpasyncio_lock_pin
+            RWLock m_pin = m;
+            AutoWriteLock al(m_pin);
+            --stop_task_waiters;
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    #! @cond nodoc
+    #! Calls code that waits for a stop of the server of this controller that runs in another thread (qore#8109)
+    /** For a server whose destructor waits for its stop in progress: in a task of the handler pool, the stop would
+        wait for the task, whose wait would not end.  The task no longer counts as an active task of the pool, nor its
+        HTTP/1.1 dispatch, and the stop of the controller does not wait for the task's worker (see
+        beginTaskStopWait()).  In a callback of the async I/O controller (an inline request), the stop would wait for
+        the callback in its flushes of the callbacks, and for the request's HTTP/1.1 dispatch: the dispatch no longer
+        counts, and the code waits outside the flushes of the callbacks
+        (@ref Qore::AsyncIoController::waitOutsideCallback(), qore#8182).  In another thread, the code is just called.
+        In code that a submission of a connection operation calls (of this or another controller), the counts of the
+        thread's submissions are released while the code waits, as for a stop made there (see stop(), qore#8097): the
+        stop of the server stops this controller, whose stop waits for the counted submissions.
+
+        @param wait the code that waits for the stop
+        @param flusher_tid the thread of the stop of the server, whose flushes of the callbacks do not wait for the
+        calling callback while it waits; if not set, the code is just called
+    */
+    waitForStopInProgress(code<nothing()> wait, *int flusher_tid) {
+        # the stop of the server waits for the submissions of this controller that passed their check: those of this
+        # thread are released while it waits for the stop (qore#8097)
+        *hash<HttpReleasedSubmissionsInfo> held = releaseThreadSubmissions();
+        on_exit if (held) {
+            restoreThreadSubmissions(held);
+        }
+        # a task that the stop of the pool in the stop's own thread waits for (no thread could be started for it, see
+        # waitPoolStop()) waits as well: the destructor must not return before the stop has ended
+        int task = beginTaskStopWait(True);
+        on_exit if (task == TaskWaits) {
+            endTaskStopWait();
+        }
+        # the dispatch of an inline request (or of the preparation of a request) of this controller that the calling
+        # callback runs ends here, as in a task (qore#8182); the request resumes after the stop, which no longer waits
+        # for it.  Only a dispatch of this controller: the thread's dispatch can be one of another server's request
+        # that deletes this server
+        if (task == TaskNone) {
+            endOwnDispatch(getDispatchCounters());
+        }
+        if (!flusher_tid) {
+            wait();
+            return;
+        }
+        try {
+            AsyncIoController::waitOutsideCallback(flusher_tid, wait);
+            return;
+        } catch (hash<ExceptionInfo> ex) {
+            HttpAsyncSocketIoController::logShutdownExceptionOf(self,
+                "waiting for the stop of the server in progress", ex);
+        }
+        # the destructor of the server must not return before the stop has ended: it is waited for here, also if the
+        # wait above started and failed
+        wait();
+    }
+    #! @endcond
+
+    #! Stops the controller; returns how (see stopDeferred()): @ref StopRan if it stopped the running controller,
+    #! @ref StopRepeated if the controller was stopped already, @ref StopJoined if it joined a stop in progress
+    private:internal int stopIntern(reference<bool> claimed) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # Set stopping flag first — prevents handler tasks from submitting new operations
         # Copy keys under lock, then cancel without holding the lock
         # to avoid deadlock with controller callbacks that also acquire m
@@ -1171,6 +1782,8 @@ public class HttpAsyncSocketIoController {
         *hash<string, hash<HttpActiveConnectionInfo>> left_connections;
         # True if the controller was stopped already
         bool repeated;
+        # True if a stop of the running controller runs in another thread
+        bool join;
         {
             AutoWriteLock al(m);
             # Guard against multiple stop() calls (e.g., explicit stop + destructor)
@@ -1188,7 +1801,17 @@ public class HttpAsyncSocketIoController {
                     left_connections = connections;
                     connections = {};
                 }
+            } else if (stop_running) {
+                # two stops of the running controller at the same time waited for each other: one in a callback of the
+                # async I/O controller waited for the tasks of the handler pool, and one in a task of the pool for the
+                # callbacks; this stop joins the stop that runs (qore#8109)
+                join = True;
             } else {
+                # cleared at the end of the stop (see stopDeferred())
+                stop_running = True;
+                stop_tid = gettid();
+                stop_gen = start_gen;
+                claimed = True;
                 stopping = True;
                 has_been_stopped = True;
                 listener_keys = keys listeners;
@@ -1246,11 +1869,33 @@ public class HttpAsyncSocketIoController {
         }
         # cancelled outside the lock, before the repeated stop returns
         cancelAcceptTimers(accept_timer_ids);
+        # the submissions that passed their stopping check before the flag was set are made before the operations are
+        # cancelled below, so that none is submitted after the cancellation (qore#8097)
+        waitConnectionSubmissions();
         if (repeated) {
             if (left_connections) {
                 cancelLeftConnections(left_connections);
             }
-            return True;
+            # the first stop can still run, after its stop of the handler pool: a stop of the stopped controller
+            # returns when it has ended, so that the destructor does not free the controller under it (qore#8109); if
+            # the controller was started again after the first stop started, it is stopped again
+            if (joinStop()) {
+                # stopped as a running controller: this stop no longer counts as a stop of the stopped controller,
+                # which would keep the stopping flag set after the stop (see stopDeferred())
+                {
+                    AutoWriteLock al(m);
+                    --repeated_stops;
+                }
+                return stopIntern(\claimed);
+            }
+            return StopRepeated;
+        }
+        if (join) {
+            # the controller is stopped again if it was started after the stop in progress started (qore#8109)
+            if (joinStop()) {
+                return stopIntern(\claimed);
+            }
+            return StopJoined;
         }
         # released outside the lock: their destructors decrement the Counters of the drains
         h3_listener_tokens = ();
@@ -1259,7 +1904,8 @@ public class HttpAsyncSocketIoController {
             try {
                 controller.cancelTimer(timer_id);
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("cancelling delayed response timer " + timer_id.toString(), ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self,
+                    "cancelling delayed response timer " + timer_id.toString(), ex);
             }
         }
         # Tell each HTTP/2 client that the connection is closing before it is aborted: the GOAWAY frame gives the last
@@ -1276,7 +1922,7 @@ public class HttpAsyncSocketIoController {
                             log(LoggerLevel::DEBUG, "Async HTTP shutdown: no HTTP/2 GOAWAY sent on a closed "
                                 "connection: %s: %s", ex.err, ex.desc);
                         } else {
-                            logShutdownException("sending HTTP/2 GOAWAY", ex);
+                            HttpAsyncSocketIoController::logShutdownExceptionOf(self, "sending HTTP/2 GOAWAY", ex);
                         }
                     }
                 }
@@ -1292,7 +1938,7 @@ public class HttpAsyncSocketIoController {
                 try {
                     sop.abort();
                 } catch (hash<ExceptionInfo> ex) {
-                    logShutdownException("aborting stream operation", ex);
+                    HttpAsyncSocketIoController::logShutdownExceptionOf(self, "aborting stream operation", ex);
                 }
             }
         }
@@ -1300,13 +1946,13 @@ public class HttpAsyncSocketIoController {
         try {
             signalPersistentQueuesToClose();
         } catch (hash<ExceptionInfo> ex) {
-            logShutdownException("signalling persistent queues", ex);
+            HttpAsyncSocketIoController::logShutdownExceptionOf(self, "signalling persistent queues", ex);
         }
         foreach string lhash in (listener_keys) {
             try {
                 controller.cancelByOwner(lhash);
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("cancelling listener owner " + lhash, ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self, "cancelling listener owner " + lhash, ex);
             }
         }
         # Cancel connection operations by their owner key (= connection unique hash).
@@ -1318,7 +1964,7 @@ public class HttpAsyncSocketIoController {
             try {
                 controller.cancelByOwner(uh);
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("cancelling connection owner " + uh, ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self, "cancelling connection owner " + uh, ex);
             }
         }
         # Also cancel and close by socket for non-QUIC connections
@@ -1330,7 +1976,8 @@ public class HttpAsyncSocketIoController {
             try {
                 controller.cancelAndClose(sock);
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("cancelling and closing connection socket " + sock.uniqueHash(), ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self,
+                    "cancelling and closing connection socket " + sock.uniqueHash(), ex);
             }
         }
         # Wait for all pending onComplete/abort callbacks to be processed before
@@ -1341,7 +1988,7 @@ public class HttpAsyncSocketIoController {
         try {
             controller.flushCallbacks();
         } catch (hash<ExceptionInfo> ex) {
-            logShutdownException("flushing cancellation callbacks", ex);
+            HttpAsyncSocketIoController::logShutdownExceptionOf(self, "flushing cancellation callbacks", ex);
         }
 
         # the SSE streams of the stopped connections have ended: their close callbacks run on the handler pool, which
@@ -1379,17 +2026,21 @@ public class HttpAsyncSocketIoController {
                 # and run when a worker can be started, also after this controller was deleted, and a task that does
                 # not run (the pool is deleted and cancels it, or the task's runner cannot call a deleted controller)
                 # ends its dispatch without its request (see dispatchTaskRunner(), qore#7784)
-                logShutdownException("stopping handler pool", ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self, "stopping handler pool", ex);
             }
             # Only started handlers count. A queued callback can require this very worker to return first.
             peers.waitForZero();
             pool_stopped = True;  # Mark for recreation in start()
         } else {
             try {
-                pool.stopWait();
-                pool_stopped = True;  # Mark for recreation in start()
+                # Mark for recreation in start(); also when the stop of the pool in its own thread failed (it is
+                # logged there), as the pool may not be used again; not when the pool could not be stopped at all
+                # (see waitPoolStop()): it is kept, and used again by start()
+                if (waitPoolStop(pool)) {
+                    pool_stopped = True;
+                }
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("stopping handler pool", ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self, "stopping handler pool", ex);
             }
             # stopWait() runs every queued task (when no worker can be started, it waits and retries rather than
             # cancel a task), and every task ends its dispatch, on each of its exits, also when its body does not run
@@ -1411,7 +2062,7 @@ public class HttpAsyncSocketIoController {
             try {
                 detached_connections = NOTHING;
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("destroying detached connections", ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self, "destroying detached connections", ex);
             }
         }
         # the UDP sockets of the HTTP/3 listeners, closed below once no operation uses them
@@ -1425,7 +2076,7 @@ public class HttpAsyncSocketIoController {
             try {
                 detached_listeners = NOTHING;
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("destroying detached listeners", ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self, "destroying detached listeners", ex);
             }
         }
         # Second pass: cancel any operations that handler tasks managed to submit
@@ -1454,7 +2105,7 @@ public class HttpAsyncSocketIoController {
             try {
                 controller.cancelByOwner(uh);
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("cancelling late connection owner " + uh, ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self, "cancelling late connection owner " + uh, ex);
             }
         }
         # an accept or read operation of a listener that a callback resubmitted after checking the stopping flag
@@ -1463,27 +2114,33 @@ public class HttpAsyncSocketIoController {
             try {
                 controller.cancelByOwner(lhash);
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("cancelling late listener owner " + lhash, ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self,
+                    "cancelling late listener owner " + lhash, ex);
             }
         }
         foreach Socket sock in (conn_sockets) {
             try {
                 controller.cancelAndClose(sock);
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("cancelling and closing late connection socket " + sock.uniqueHash(), ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self,
+                    "cancelling and closing late connection socket " + sock.uniqueHash(), ex);
             }
+        }
+        # test hook (a debug build of the library only): the last flush of the callbacks is about to be made
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
+            callStopPhaseHook("last-flush");
         }
         try {
             controller.flushCallbacks();
         } catch (hash<ExceptionInfo> ex) {
-            logShutdownException("flushing late cancellation callbacks", ex);
+            HttpAsyncSocketIoController::logShutdownExceptionOf(self, "flushing late cancellation callbacks", ex);
         }
         endSseStreams(race_connections);
         if (race_connections) {
             try {
                 race_connections = NOTHING;
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("destroying late connections", ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self, "destroying late connections", ex);
             }
         }
         # the UDP socket of an HTTP/3 listener is closed here, as removeListener() does, now that no operation uses it
@@ -1495,10 +2152,114 @@ public class HttpAsyncSocketIoController {
             try {
                 sock.close();
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("closing an HTTP/3 listener socket", ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self, "closing an HTTP/3 listener socket", ex);
             }
         }
-        return False;
+        # test hook (a debug build of the library only): the last flush of the callbacks has been made
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
+            callStopPhaseHook("ended");
+        }
+        return StopRan;
+    }
+
+    #! Stops the handler pool in a stop that does not run in a task of the pool, and waits for it (qore#8109)
+    /** The pool is stopped with ThreadPool::stopWait(), which runs every queued task, in a thread of its own, which
+        this stop waits for: a task of the pool that waits for this stop (it joins it, or the destructor of the
+        server waits for it; see beginTaskStopWait()) ends only when this stop has ended, so it releases this wait,
+        and this stop then waits only for the other tasks that run, as a stop in a task of the pool does.
+
+        If no thread can be started (a thread limit), the pool is stopped in this thread, which waits for all of its
+        tasks: a task that would wait for this stop from then on returns at once (see joinStop()).  If a task waits
+        for this stop already, the pool cannot be stopped, as its stop would wait for that task: it is not stopped,
+        and this stop waits only for the other tasks that run
+
+        @param pool the handler pool
+
+        @return @ref True if the pool is stopped (or stopping in its own thread), @ref False if it could not be
+        stopped (no thread could be started for its stop, and a task waits for this stop)
+
+        @throw THREADPOOL-ERROR the pool cannot be stopped
+    */
+    private:internal bool waitPoolStop(Priv::HttpHandlerPool pool) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        Priv::HttpPoolStopWait w();
+        {
+            AutoWriteLock al(m);
+            pool_stop_wait = w;
+            if (stop_task_waiters) {
+                w.release();
+            }
+        }
+        on_exit {
+            AutoWriteLock al(m);
+            remove pool_stop_wait;
+        }
+        # True if no thread could be started for the stop of the pool
+        bool no_thread;
+        # test hook (a debug build of the library only)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
+            callStopPhaseHook("pool-thread");
+        }
+        try {
+            # work of the module cleanup that stops the pool hands itself over to the thread that stops it (qore#7339);
+            # the call is created by a static method, as this stop can run in the destructor, where a closure created
+            # here would refer to the object being destroyed, which background refuses
+            code<nothing()> stop_pool = AsyncIoController::wrapModuleCleanupWork(
+                HttpAsyncSocketIoController::getPoolStopWait(pool, w, logger));
+            # test hook (a debug build of the library only): no thread can be started
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_fail_pool_stop_thread) {
+                throw "THREAD-CREATION-FAILURE", "the thread that stops the handler pool is not started (test)";
+            }
+            background stop_pool();
+        } catch (hash<ExceptionInfo> ex) {
+            no_thread = True;
+            HttpAsyncSocketIoController::logShutdownExceptionOf(self,
+                "starting the thread that stops the handler pool", ex);
+        }
+        # test hook (a debug build of the library only)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
+            callStopPhaseHook("pool-thread-tried");
+        }
+        if (no_thread) {
+            # decided under the lock with which a task registers its wait (see beginTaskStopWait()): a task that
+            # registered first released the wait; one that comes later finds the pool stopped in this thread, which
+            # waits for it, and does not wait for this stop
+            bool released;
+            {
+                AutoWriteLock al(m);
+                remove pool_stop_wait;
+                released = w.released();
+                if (!released) {
+                    pool_wait_direct = True;
+                }
+            }
+            if (!released) {
+                on_exit {
+                    AutoWriteLock al(m);
+                    pool_wait_direct = False;
+                }
+                # test hook (a debug build of the library only)
+                if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
+                    callStopPhaseHook("pool-stop-direct");
+                }
+                pool.stopWait();
+                return True;
+            }
+            # a task waits for this stop: the pool's stop would wait for it; the pool is kept
+            try {
+                log(LoggerLevel::WARN, "Async HTTP shutdown: the handler pool is not stopped: no thread can be "
+                    "started for its stop, and a task of the pool waits for this stop");
+            } catch () {
+            }
+            pool.active.waitForZero();
+            return False;
+        }
+        # released by a task that waits for this stop: the other tasks that run are waited for
+        if (w.wait()) {
+            pool.active.waitForZero();
+        }
+        return True;
     }
 
     #! Cancels and closes the connections of a stopped controller (see stopIntern(), qore#8088)
@@ -1511,7 +2272,8 @@ public class HttpAsyncSocketIoController {
             try {
                 controller.cancelByOwner(i.key);
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("cancelling left connection owner " + i.key, ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self,
+                    "cancelling left connection owner " + i.key, ex);
             }
             hash<HttpActiveConnectionInfo> cinfo = cast<hash<HttpActiveConnectionInfo>>(i.value);
             # not the shared UDP socket of an HTTP/3 listener
@@ -1519,7 +2281,8 @@ public class HttpAsyncSocketIoController {
                 try {
                     controller.cancelAndClose(cinfo.sock);
                 } catch (hash<ExceptionInfo> ex) {
-                    logShutdownException("cancelling and closing left connection socket " + i.key, ex);
+                    HttpAsyncSocketIoController::logShutdownExceptionOf(self,
+                        "cancelling and closing left connection socket " + i.key, ex);
                 }
             }
         }
@@ -1527,7 +2290,7 @@ public class HttpAsyncSocketIoController {
         try {
             controller.flushCallbacks();
         } catch (hash<ExceptionInfo> ex) {
-            logShutdownException("flushing left cancellation callbacks", ex);
+            HttpAsyncSocketIoController::logShutdownExceptionOf(self, "flushing left cancellation callbacks", ex);
         }
         endSseStreams(conns);
     }
@@ -1540,7 +2303,7 @@ public class HttpAsyncSocketIoController {
                 notifyH2StreamsEnded(cinfo.stream_op);
                 endConnectionSseStream(i.key, cinfo);
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("ending SSE stream " + i.key, ex);
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self, "ending SSE stream " + i.key, ex);
             }
         }
     }
@@ -1626,6 +2389,22 @@ public class HttpAsyncSocketIoController {
         };
     }
 
+    #! Returns a call that stops a handler pool and ends the given wait for it; static, so that it does not refer to
+    #! an object (see waitPoolStop())
+    private:internal static code<nothing()> getPoolStopWait(Priv::HttpHandlerPool pool, Priv::HttpPoolStopWait w,
+            *LoggerInterface stop_logger) {
+        return sub () {
+            on_exit w.setDone();
+            try {
+                pool.stopWait();
+            } catch (hash<ExceptionInfo> ex) {
+                if (stop_logger) {
+                    stop_logger.error("Async HTTP shutdown stopping handler pool failed: %s: %s", ex.err, ex.desc);
+                }
+            }
+        };
+    }
+
     #! Returns a call that stops a handler pool; static, so that it does not refer to an object
     private:internal static code<nothing()> getPoolStop(Priv::HttpHandlerPool pool, *LoggerInterface stop_logger) {
         return sub () {
@@ -1672,6 +2451,22 @@ public class HttpAsyncSocketIoController {
         Exceptions raised by \a body are not caught here; callers may add their
         own try/catch inside \a body for dispatch-specific error handling.
 
+        A task that runs after the controller was deleted (its pool outlived it: the controller was stopped in a task
+        of its own pool, and the thread that stops the pool could not be started) does not run \a body: the body is
+        released in the worker, inside its active count, without being called (qore#8088).  A task that the pool
+        cancels (the pool is deleted, or stopped with @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()",
+        which the controller does not do: it stops its pool with
+        @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()", which runs the queued tasks) does not run
+        \a body either.  Code that must run once is submitted with submitToHandlerPoolOrGiveBack() instead, whose
+        code runs in both cases; the controller's own HTTP/2 and HTTP/3 requests then cancel their preparation and
+        release their stream without running their handler, and the drainer of a WebSocket connection drops the
+        connection's received frames and finishes the connection's operation if it has ended (qore#7011).
+
+        The controller and the WebSocket operations submit their own work of these kinds with this method too: the
+        kind is given to the first submission made in the calling thread during the call.  So an override of this
+        method calls the base method once for the code that it is given (it can wrap it), before it submits anything
+        else; other work that it submits first would take the kind, and the code would run as ordinary work.
+
         The controller submits the requests that it dispatches to the handler pool itself: an HTTP/1.1 request with
         a private submission of its own, which ends the request's dispatch if its target's saveDispatchContext()
         raises an exception (qore#7769), so a subclass that overrides this method does not see those requests; the
@@ -1699,8 +2494,30 @@ public class HttpAsyncSocketIoController {
         # from a shared queue could run with the wrong context (qore#7494); the body is handed over to it, so that the
         # worker drops its last reference inside its active count, not this thread when the worker ended first
         # (qore#7792); if the submission fails, the handoff releases it here without running it
-        Priv::HttpHandlerHandoff handoff(target, remove body);
-        submitHandlerTask(pool, handlerTaskRunner(pool, handoff));
+        # the kind of the work (qore#7011): set by submitTaskOfKind() in this thread for code that must run once or
+        # for a request of the controller, and taken by the first handoff made here; ordinary work otherwise
+        Priv::HttpHandlerHandoff handoff(target, remove body, False,
+            (remove Priv::submitting_task_kind) ?? Priv::HttpHandlerTaskKind::Ordinary);
+        # the handoff is the task's cancel data, with which the pool's task cancel callback ends the work item of a task
+        # that the pool cancels (qore#7011)
+        submitHandlerTask(pool, handlerTaskRunner(pool, handoff), handoff);
+    }
+
+    #! Submits code of the given kind with submitToHandlerPool() (and so with an override of it), qore#7011
+    /** The kind decides what a task does when it cannot run normally (its controller was deleted, or the pool
+        canceled it, or the target's saveDispatchContext() raised an exception): see Priv::HttpHandlerTaskKind.  It
+        is passed to the handoff of the submission in a thread-local variable, which the first handoff made in this
+        thread takes, and which is cleared when this call returns.
+
+        @param kind the kind of the work: never Priv::HttpHandlerTaskKind::Ordinary, which plain submitToHandlerPool()
+        calls give
+        @param target the async target whose dispatch hooks should wrap the call
+        @param body the code; handed over (<tt>remove</tt>) by the caller
+
+        @throw any exception raised by submitToHandlerPool()
+    */
+    private:internal submitTaskOfKind(Priv::HttpHandlerTaskKind kind, HttpAsyncTarget target, code<nothing()> body) {
+        Priv::HttpHandlerHandoff::submitOfKind(self, kind, target, remove body);
     }
 
     #! Submits code to the handler pool with submitToHandlerPool() and hands it over; gives it back if it fails
@@ -1716,6 +2533,14 @@ public class HttpAsyncSocketIoController {
         The caller passes the code with <tt>remove</tt> (ex: <tt>submitToHandlerPoolOrGiveBack(target, remove c,
         \\unsubmitted)</tt>), so that it keeps no reference of its own.  The code is submitted with
         submitToHandlerPool(), and so with an override of it, as a closure of this module that runs it.
+
+        The code is code that must run once (the result of a response's transmission, the end of a stream, the end of
+        a WebSocket connection, which releases its handler thread: not the connection's
+        @ref HttpServerAsyncIo::HttpAsyncTarget::onWebSocketClose() "onWebSocketClose()" callback, which is ordinary
+        work): unlike the code of submitToHandlerPool(), it also runs when its task cannot call
+        the controller, which was deleted, and when the pool cancels its task, without the controller (qore#7011), and
+        when the target's saveDispatchContext() raises an exception, without the dispatch context (the exception is
+        raised then when the code has run).
 
         @param target the async target whose dispatch hooks should wrap the call
         @param body the user-code closure to run on a handler-pool thread
@@ -1736,7 +2561,8 @@ public class HttpAsyncSocketIoController {
             # the code is checked here, as the closure submitted for it is code of this module (qore#7056)
             check_thread_callable(body, "HttpAsyncSocketIoController::submitToHandlerPoolOrGiveBack()");
             item = new Priv::HttpHandlerWorkItem(remove body);
-            submitToHandlerPool(target, Priv::HttpHandlerWorkItem::getRunner(item));
+            # code that must run once (qore#7011)
+            submitTaskOfKind(Priv::HttpHandlerTaskKind::Terminal, target, Priv::HttpHandlerWorkItem::getRunner(item));
         } catch () {
             # the code that no task took is given back; one that a task took runs there
             unsubmitted = exists body ? remove body : (item ? item.take() : NOTHING);
@@ -1759,7 +2585,7 @@ public class HttpAsyncSocketIoController {
         body = AsyncIoController::wrapModuleCleanupWork(body);
         Priv::HttpHandlerPool pool = handler_pool;
         # the body is handed over, as in submitToHandlerPool() (qore#7792)
-        Priv::HttpHandlerHandoff handoff(target, remove body);
+        Priv::HttpHandlerHandoff handoff(target, remove body, True);
         # the handoff is the task's cancel data, with which the pool's task cancel callback ends the dispatch of a task
         # that the pool cancels (qore#7784)
         submitHandlerTask(pool, dispatchTaskRunner(pool, handoff), handoff);
@@ -1803,26 +2629,208 @@ public class HttpAsyncSocketIoController {
         return pool ? pool.detachCurrentThread() : False;
     }
 
+    #! Returns the calls that lend the HTTP/1.1 dispatch of a thread to another thread (qore#7011)
+    /** They are given only to the creator of a controller (the \c internal_calls_receiver option of the constructor,
+        which the HTTP server gives), never to code that has a controller or a server: a loan that is not given back
+        would leave a dispatch counted, so that a drain of the controller waits for it.  The calls are bound to this
+        controller: each refuses (raising \c HTTP-DISPATCH-LOAN-ERROR and changing nothing) to lend a dispatch that this
+        controller does not count, or to act on a loan that another controller made, so that the calls of a controller
+        that any code can create never touch the counts of another controller.  See lendDispatch()
+    */
+    private:internal hash<auto> getDispatchLoanCalls() {
+        return {
+            "lend": \self.lendDispatch(),
+            "borrow": \self.borrowDispatch(),
+            "end_borrow": \self.endBorrowedDispatch(),
+            "give_back": \self.returnDispatch(),
+        };
+    }
+
+    #! Returns @ref True "True" if the given Counter counts the HTTP/1.1 dispatches of this controller (qore#7011)
+    private:internal bool countsDispatches(Counter c) {
+        if (c === dispatch_count) {
+            return True;
+        }
+        AutoReadLock al(m);
+        foreach HttpListenerDrainState lds in (listener_states.iterator()) {
+            if (lds.dispatch_count === c) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns the given loan if this controller made it (qore#7011)
+    /** @throw HTTP-DISPATCH-LOAN-ERROR the object is not a loan of this controller
+    */
+    private:internal Priv::HttpDispatchLoan ownLoan(object loan) {
+        if (!(loan instanceof Priv::HttpDispatchLoan) || cast<Priv::HttpDispatchLoan>(loan).owner !== self) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the loan was not made by this controller";
+        }
+        return cast<Priv::HttpDispatchLoan>(loan);
+    }
+
+    #! Lends the HTTP/1.1 dispatch that the calling thread runs to another thread that runs its work (qore#7011)
+    /** For a thread that waits while another thread runs a request for it (the thread of a persistent HTTP/1.x session
+        whose connection has a request for another handler): the dispatch that the calling thread runs, which a drain
+        in the other thread then ends as its own (see waitDrain(), waitListenerDrain()), the calling thread's share of
+        the active tasks of the handler pool, which it does not hold while it only waits, so that a stop of the pool in
+        the other thread does not wait for it, and the pool that the calling thread works for, whose worker the other
+        thread is for the loan.  The other thread takes the loan with borrowDispatch() and gives it back with
+        endBorrowedDispatch(); the calling thread then takes back what is left of it with returnDispatch(), on every
+        path
+
+        @return the loan
+
+        @throw HTTP-DISPATCH-LOAN-ERROR the calling thread runs no dispatch of this controller, or its share of the
+        active tasks of a handler pool is not that of its pool; nothing is changed
+    */
+    private:internal object lendDispatch() {
+        *Counter dispatch = Priv::running_dispatch;
+        if (!dispatch || !countsDispatches(dispatch)) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the calling thread runs no HTTP/1.1 dispatch of this controller";
+        }
+        *Counter pool_count = Priv::handler_task_count;
+        *ThreadPool pool = Priv::running_handler_pool;
+        if (pool_count && (!(pool instanceof Priv::HttpHandlerPool)
+                || cast<Priv::HttpHandlerPool>(pool).active !== pool_count)) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the share of the calling thread is not that of its handler pool";
+        }
+        Priv::HttpDispatchLoan loan();
+        loan.owner = self;
+        loan.dispatch = dispatch;
+        Priv::running_dispatch = NOTHING;
+        # the pool is recorded in every loan, so that the loan is given back to the pool that it came from
+        loan.pool = pool;
+        if (pool_count) {
+            Priv::handler_task_count = NOTHING;
+            loan.pool_count = pool_count;
+            pool_count.dec();
+        }
+        return loan;
+    }
+
+    #! Takes a loan of lendDispatch() in the thread that runs the work of the lending thread (qore#7011)
+    /** The dispatch of the loan is the one that this thread runs until endBorrowedDispatch(), and this thread runs it
+        as a worker of the lending thread's handler pool: a stop of the controller in this thread stops the pool in a
+        thread of its own and waits for the pool's other workers, as in a worker of the pool (the lending thread gave
+        up its share)
+
+        @throw HTTP-DISPATCH-LOAN-ERROR the loan was not made by this controller, or is taken already; nothing is
+        changed
+    */
+    private:internal borrowDispatch(object loan) {
+        Priv::HttpDispatchLoan l = ownLoan(loan);
+        if (l.borrowed) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the loan is taken already";
+        }
+        l.borrowed = True;
+        l.borrower_dispatch = Priv::running_dispatch;
+        Priv::running_dispatch = l.dispatch;
+        l.borrower_pool = Priv::running_handler_pool;
+        if (l.pool) {
+            Priv::running_handler_pool = l.pool;
+        }
+    }
+
+    #! Gives back a loan of lendDispatch() in the thread that took it with borrowDispatch() (qore#7011)
+    /** A dispatch that a drain in this thread ended is not given back
+
+        @throw HTTP-DISPATCH-LOAN-ERROR the loan was not made by this controller, or is not taken; nothing is changed
+    */
+    private:internal endBorrowedDispatch(object loan) {
+        Priv::HttpDispatchLoan l = ownLoan(loan);
+        if (!l.borrowed) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the loan is not taken";
+        }
+        l.borrowed = False;
+        if (Priv::running_dispatch !== l.dispatch) {
+            remove l.dispatch;
+        }
+        Priv::running_dispatch = remove l.borrower_dispatch;
+        Priv::running_handler_pool = remove l.borrower_pool;
+    }
+
+    #! Takes back a loan of lendDispatch() in the thread that lent it (qore#7011)
+    /** The calling thread runs the dispatch of the loan again (unless a drain in the borrowing thread ended it), works
+        for its pool again, and has its share of the active tasks of the handler pool again; a loan is given back once
+
+        @throw HTTP-DISPATCH-LOAN-ERROR the loan was not made by this controller, is still taken, or was given back
+        already; nothing is changed
+    */
+    private:internal returnDispatch(object loan) {
+        Priv::HttpDispatchLoan l = ownLoan(loan);
+        if (l.borrowed || l.returned) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", l.borrowed
+                ? "the loan is still taken"
+                : "the loan was given back already";
+        }
+        l.returned = True;
+        Priv::running_dispatch = remove l.dispatch;
+        Priv::running_handler_pool = remove l.pool;
+        *Counter pool_count = remove l.pool_count;
+        if (pool_count) {
+            pool_count.inc();
+            Priv::handler_task_count = pool_count;
+        }
+    }
+
     #! Binds the worker to this generation of the pool and to the handoff of its own submission (qore#7494). The
     #! submitted closure captures the handoff, not the request and body: the worker takes them out of it, so that they
     #! are released when the worker's task ends, not with the closure.
-    /** A run that cannot call the controller, which was deleted (the pool outlived it, qore#7784), takes no work item:
-        the item (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is released with
-        nothing done, as the pool's task cancel callback releases it (see Priv::HttpHandlerPool::cancelTask()), and the
-        \c OBJECT-ALREADY-DELETED of the call is not raised again: it was an unhandled exception of the pool's thread
-        (see dispatchTaskRunner(), qore#8088).  The exception of a run that took the work item is raised again
+    /** A run that raises an exception before it took the work item (it could not call the controller, which was
+        deleted: the pool outlived it) ends the work item without the controller
+        (Priv::HttpHandlerHandoff::runAborted(), qore#7011), as its kind says: ordinary work is dropped (qore#8088),
+        code that must run once runs, and the body of an HTTP/2 or HTTP/3 request cancels the request's preparation
+        and releases its stream without running its handler.  The \c OBJECT-ALREADY-DELETED exception of such a run
+        is not raised as an unhandled exception of the pool's thread; any other exception, and one raised after the
+        run took the work item, is raised again.
     */
     private code<nothing()> handlerTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
         return sub () {
             try {
                 runHandlerPoolTask(pool, handoff);
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "OBJECT-ALREADY-DELETED" && handoff.take()) {
+                if (handoff.runAborted(pool) && ex.err == "OBJECT-ALREADY-DELETED") {
+                    # the controller was deleted before the run could take the work item, which ran without it
                     return;
                 }
                 rethrow;
             }
         };
+    }
+
+    #! Ends an HTTP/2 or HTTP/3 request whose task cannot run it (qore#7011)
+    /** Called by the body of the request's task when it runs only to end the request (Priv::aborting_task): its
+        controller was deleted before the task could call it, the pool canceled the task (see
+        Priv::HttpHandlerHandoff::runAborted()), or the target's dispatch context could not be saved (see
+        Priv::HttpHandlerHandoff::runWithoutContext(), also with a controller).  The request's handler does not run;
+        the target's preparation of the request is canceled, and the connection of an HTTP/2 request is closed, with
+        its other streams: no controller serves it any more, or, for a failed save, the connection's requests run with
+        a context that the target cannot give, as an HTTP/1.1 connection is closed when its dispatch context cannot be
+        saved (qore#7769).  That of an HTTP/3 request is the listener's socket, which all its sessions share, and stays
+        open.  The body's cleanup block releases the request's stream.  Static: it refers to no controller.
+
+        @param target the request's target
+        @param info the information that the target was given in its preparation of the request
+        @param sock the connection of an HTTP/2 request
+
+        @throw any exception of the target's
+        @ref HttpServerAsyncIo::HttpAsyncTarget::cancelPreparedHttpRequest() "cancelPreparedHttpRequest()"; the
+        connection is closed then too
+    */
+    private:internal static abortMultiplexedRequest(HttpAsyncTarget target, hash<HttpConnectionInfo> info,
+            *Socket sock) {
+        on_exit {
+            if (sock) {
+                try {
+                    sock.close();
+                } catch () {
+                    # closed already
+                }
+            }
+        }
+        target.cancelPreparedHttpRequest(info);
     }
 
     #! The runner of the task of an HTTP/1.1 dispatch (see submitDispatchToHandlerPool())
@@ -1832,10 +2840,9 @@ public class HttpAsyncSocketIoController {
         cancels ends its dispatch in the pool's task cancel callback, which gets the task's handoff as its cancel data
         (Priv::HttpHandlerPool::cancelTask())
 
-        The error of a run that could not call the deleted controller (\c OBJECT-ALREADY-DELETED before the work item
-        was taken) is not raised again: the abort ended the dispatch, as the design of a pool that outlives its
-        controller expects, and the task has no error of its own; it was an unhandled exception of the pool's thread
-        (qore#8088).  The exception of a run that took the work item is raised again
+        The \c OBJECT-ALREADY-DELETED exception of a run that could not call the deleted controller is the expected end
+        of such a task, whose dispatch the abort ended: it is not raised as an unhandled exception of the pool's
+        thread.  Any other exception, and one raised after the run took the work item, is raised again.
     */
     private code<nothing()> dispatchTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
         return sub () {
@@ -1843,6 +2850,7 @@ public class HttpAsyncSocketIoController {
                 runDispatchPoolTask(pool, handoff);
             } catch (hash<ExceptionInfo> ex) {
                 if (handoff.abortDispatch() && ex.err == "OBJECT-ALREADY-DELETED") {
+                    # the controller was deleted before the run could take the work item; the abort ended the dispatch
                     return;
                 }
                 rethrow;
@@ -1888,7 +2896,7 @@ public class HttpAsyncSocketIoController {
                 exists target ? "body" : (exists body ? "target" : "target and body"));
             # the body that ends the dispatch is called, if there is one
             if (exists body) {
-                endAbortedDispatchBody(body, NOTHING);
+                logAbortedDispatchBodyError(endAbortedDispatchBody(body, NOTHING));
             }
             return;
         }
@@ -1897,7 +2905,16 @@ public class HttpAsyncSocketIoController {
         try {
             save = target.saveDispatchContext();
         } catch (hash<ExceptionInfo> ex) {
-            endAbortedDispatchBody(body, ex);
+            # static: the controller can have been deleted since the work item was taken, and the dispatch must still
+            # end (its work item is not in the handoff any more, so no abort ends it)
+            *hash<ExceptionInfo> body_ex = endAbortedDispatchBody(body, ex);
+            if (body_ex) {
+                try {
+                    logAbortedDispatchBodyError(body_ex);
+                } catch () {
+                    # the controller was deleted: nothing logs the error
+                }
+            }
             rethrow;
         }
         on_exit {
@@ -1911,21 +2928,35 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Calls the body of an HTTP/1.1 dispatch that cannot run, so that it ends its dispatch (qore#7769)
-    /** The body ends the dispatch with endAbortedDispatch(), whose steps do not depend on each other; an exception
-        that it raises nevertheless is logged here, as the error of the task is the one that is raised
+    /** The body ends the dispatch with endAbortedDispatch(), whose steps do not depend on each other.  Static: it
+        refers to no controller, so the dispatch ends also when the controller was deleted after its work item was
+        taken (qore#7011).
+
+        @return the exception that the body raised nevertheless, if any, which the caller logs with
+        logAbortedDispatchBodyError(), as the error of the task is the one that is raised
     */
-    private endAbortedDispatchBody(code<nothing()> body, *hash<ExceptionInfo> ex) {
+    private static *hash<ExceptionInfo> endAbortedDispatchBody(code<nothing()> body, *hash<ExceptionInfo> ex) {
         Priv::aborting_dispatch = ex ?? <ExceptionInfo>{"err": "HTTP-DISPATCH-ERROR",
             "desc": "the handler-pool task has no target"};
         on_exit Priv::aborting_dispatch = NOTHING;
         try {
             body();
         } catch (hash<ExceptionInfo> body_ex) {
-            try {
-                log(LoggerLevel::ERROR, "Error ending an HTTP/1.1 dispatch that cannot run: %s: %s: %s",
-                    get_ex_pos(body_ex), body_ex.err, body_ex.desc);
-            } catch () {
-            }
+            return body_ex;
+        }
+    }
+
+    #! Logs the error of the body of an HTTP/1.1 dispatch that could not end its dispatch, if any
+    /** A caller whose controller can have been deleted calls it in a \c try block
+    */
+    private logAbortedDispatchBodyError(*hash<ExceptionInfo> body_ex) {
+        if (!body_ex) {
+            return;
+        }
+        try {
+            log(LoggerLevel::ERROR, "Error ending an HTTP/1.1 dispatch that cannot run: %s: %s: %s",
+                get_ex_pos(body_ex), body_ex.err, body_ex.desc);
+        } catch () {
         }
     }
 
@@ -1960,7 +2991,14 @@ public class HttpAsyncSocketIoController {
             return;
         }
 
-        auto save = target.saveDispatchContext();
+        auto save;
+        try {
+            save = target.saveDispatchContext();
+        } catch (hash<ExceptionInfo> ex) {
+            # code that must run once and a request's cleanup do not depend on the dispatch context (qore#7011)
+            Priv::HttpHandlerHandoff::runWithoutContext(remove body, handoff.kind);
+            rethrow;
+        }
         on_exit {
             Priv::running_dispatch = NOTHING;
             # a target that the request deleted (qore#7996) is no value: it has no context to restore
@@ -1974,8 +3012,9 @@ public class HttpAsyncSocketIoController {
     #! Reserves a new HTTP/1 session attempt before dispatching to its handler
     string reservePersistentSessionAttempt(string key, object owner) {
         string attempt = get_random_bytes(16).toHex();
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         session_attempts{attempt} = {"key": key, "owner": owner};
         pending_attempts_by_key{key} = attempt;
         return attempt;
@@ -1983,8 +3022,9 @@ public class HttpAsyncSocketIoController {
 
     #! Requests owner-thread cleanup and returns its completion counter, including during initial dispatch
     *Counter closePersistentSessionAttempt(string attempt, object owner) {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         if (!session_attempts{attempt} || session_attempts{attempt}.owner !== owner) {
             return NOTHING;
         }
@@ -2004,8 +3044,9 @@ public class HttpAsyncSocketIoController {
 
     #! Registers an attempt's queue unless the close arrived first
     bool registerPersistentAttemptQueue(string attempt, string key, Queue q, object owner) {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         if (pending_attempts_by_key{key} != attempt || session_attempts{attempt}.owner !== owner
                 || session_attempts{attempt}.done) {
             return False;
@@ -2020,8 +3061,9 @@ public class HttpAsyncSocketIoController {
     finishPersistentSessionAttempt(string attempt) {
         *hash<auto> state;
         {
-            persistent_queue_mutex.lock();
-            on_exit persistent_queue_mutex.unlock();
+            # pinned for the method: see @ref httpasyncio_lock_pin
+            Mutex pqm_pin = persistent_queue_mutex;
+            AutoLock pqm_al(persistent_queue_mutex);
             state = remove session_attempts{attempt};
             if (state && pending_attempts_by_key{state.key} == attempt) {
                 remove pending_attempts_by_key{state.key};
@@ -2043,8 +3085,9 @@ public class HttpAsyncSocketIoController {
 
     */
     registerPersistentQueue(string key, Queue q, *code<bool(hash<auto>)> filter, *object owner) {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         registerPersistentQueueIntern(key, q, filter, owner);
     }
 
@@ -2089,8 +3132,9 @@ public class HttpAsyncSocketIoController {
 
     */
     deregisterPersistentQueue(string key, *Queue expected_queue) {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         if (expected_queue && persistent_queues{key}.queue !== expected_queue) {
             return;
         }
@@ -2110,13 +3154,14 @@ public class HttpAsyncSocketIoController {
     */
     bool pushPersistentQueue(string key, *hash<auto> hdr, hash<auto> entry,
             *code<nothing()> before_push) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
         # Copy references under the lock, then release before invoking the filter
         # to avoid holding the mutex during a user-provided callback
         *code<bool(hash<auto>)> filter;
         *Queue queue;
         {
-            persistent_queue_mutex.lock();
-            on_exit persistent_queue_mutex.unlock();
+            AutoLock pqm_al(persistent_queue_mutex);
             if (!persistent_queues{key}) {
                 return False;
             }
@@ -2128,8 +3173,7 @@ public class HttpAsyncSocketIoController {
             return False;
         }
 
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        AutoLock pqm_al(persistent_queue_mutex);
         *string attempt = persistent_queues{key}.attempt;
         if (!persistent_queues{key} || persistent_queues{key}.queue !== queue
                 || (attempt && session_attempts{attempt}.done)) {
@@ -2175,6 +3219,9 @@ public class HttpAsyncSocketIoController {
         }, sub () {
             log(LoggerLevel::DEBUG, "HTTP/1.x request routed to persistent queue: %y %s %s",
                 uh, conn_info.hdr.method, getLogRequestPath(conn_info.hdr.path));
+            # pinned where it is taken, so that a request with no persistent queue pays nothing: see
+            # @ref httpasyncio_lock_pin
+            RWLock route_m_pin = m;
             AutoWriteLock al(m);
             remove connections{uh};
         })) {
@@ -2205,8 +3252,9 @@ public class HttpAsyncSocketIoController {
             persistent queue was registered for @p uh
     */
     bool signalPersistentQueuesForConnection(string uh, *Queue close_ack, *object owner) {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         # A disconnect or drain can arrive while the owner is still setting up the session.
         *string pending = (!owner && !close_ack) ? pending_attempts_by_key{uh} : NOTHING;
         if (pending) {
@@ -2231,8 +3279,9 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     bool signalPersistentQueuesForSessionToken(string token, *Queue close_ack, *object owner) {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         *string uh = persistent_session_tokens{token};
         if (!uh) {
             return False;
@@ -2268,8 +3317,9 @@ public class HttpAsyncSocketIoController {
         @param prefix the persistent queue key prefix to match
     */
     private signalPersistentQueuesForPrefix(string prefix) {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         foreach string key in (keys persistent_queues) {
             if (key.startsWith(prefix)) {
                 log(LoggerLevel::DEBUG, "signalling persistent queue for closed connection: %y", key);
@@ -2298,6 +3348,8 @@ public class HttpAsyncSocketIoController {
             int ssl_verify_flags = SSL_VERIFY_NONE, bool ssl_accept_all_certs = True,
             bool get_remote_certs = False, int max_request_body_size = 0,
             *HttpServer::HttpListenerInterface http_listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         @assert(listener, "listener socket cannot be null");
         @assert(target, "target cannot be null");
         @assert(!ssl || (cert && key), "SSL mode requires certificate and key");
@@ -2356,6 +3408,8 @@ public class HttpAsyncSocketIoController {
         # the timer is added and recorded under the lock, which the timer takes when it fires, so that it forgets
         # itself only after it has been recorded; it is added only for a registration of the listener that is
         # still live and accepting, so that nothing is recorded for a listener that has stopped or been removed
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AutoWriteLock al(m);
         *hash<HttpListenerInfo> li = listeners{owner};
         if (!li || stopping || server_draining || stopped_accepting{owner}) {
@@ -2366,6 +3420,8 @@ public class HttpAsyncSocketIoController {
         }
         hash<string, int> timer;
         timer.id = controller.addTimerDelay(delay, sub () {
+            # pinned for the callback: see @ref httpasyncio_lock_pin
+            RWLock ctrl_m_pin = ctrl.m;
             bool go;
             {
                 AutoWriteLock cal(ctrl.m);
@@ -2440,6 +3496,8 @@ public class HttpAsyncSocketIoController {
             HttpServer::HttpListenerInterface http_listener,
             int ssl_verify_flags = SSL_VERIFY_NONE, bool ssl_accept_all_certs = True,
             bool get_remote_certs = False, int max_request_body_size = 0) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         @assert(listener, "listener socket cannot be null");
         @assert(target, "target cannot be null");
         @assert(cert && key, "QUIC requires certificate and key for TLS 1.3");
@@ -2517,7 +3575,7 @@ public class HttpAsyncSocketIoController {
     private HttpListenerDrainState newDrainState(object listener_obj, *HttpServer::HttpListenerInterface http_listener) {
         HttpListenerDrainState lds();
         lds.listener_obj = listener_obj;
-        lds.dispatch_count = (http_listener ? http_listener.dispatch_counter : NOTHING) ?? dispatch_count;
+        lds.dispatch_count = (http_listener ? http_listener.getDispatchCounter() : NOTHING) ?? dispatch_count;
         return lds;
     }
 
@@ -2534,6 +3592,9 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     stopAccepting(Socket listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        Mutex asm_pin = accept_submit_m;
         string lhash = listener.uniqueHash();
         *hash<HttpListenerInfo> linfo;
         list<int> retry_timers = ();
@@ -2563,8 +3624,7 @@ public class HttpAsyncSocketIoController {
         if (linfo.http_version != HttpVersionMode::H3) {
             # an accept operation that is being replenished is either submitted before the cancel, or sees the flag set
             # above and is not submitted (see submitAcceptOp())
-            accept_submit_m.lock();
-            on_exit accept_submit_m.unlock();
+            AutoLock asm_al(accept_submit_m);
             try {
                 controller.cancelByOwner(lhash);
             } catch (hash<ExceptionInfo> ex) {
@@ -2591,6 +3651,8 @@ public class HttpAsyncSocketIoController {
 
     #! Returns True if the listener with the given hash accepts no new connections or sessions (see stopAccepting())
     private bool stopsAccepting(string lhash) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AutoReadLock al(m);
         return stopped_accepting{lhash} ?? False;
     }
@@ -2621,6 +3683,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     bool startListenerDrain(Socket listener, timeout drain_timeout) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # no new connection or session is accepted first; for an HTTP/3 listener, this sends the GOAWAY notices
         stopAccepting(listener);
         string lhash;
@@ -2685,6 +3749,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     bool waitListenerDrain(Socket listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         *HttpListenerDrainState lds;
         {
             AutoReadLock al(m);
@@ -2716,6 +3782,8 @@ public class HttpAsyncSocketIoController {
         no longer waits for the listener's operation
     */
     private endOwnStreamConnection(HttpListenerDrainState lds, string uh) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         *HttpDrainToken h3_token;
         {
             AutoWriteLock al(m);
@@ -2757,6 +3825,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     closeListenerConnections(Socket listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         string lhash;
         *hash<HttpListenerInfo> linfo;
         {
@@ -2909,6 +3979,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     waitListenerDispatches(Socket listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         *Counter dc;
         {
             AutoReadLock al(m);
@@ -2932,6 +4004,8 @@ public class HttpAsyncSocketIoController {
         @param listener the listener (an HttpListener, or the UDP socket of an HTTP/3 listener)
     */
     bool isCallerRequestOf(Socket listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         *Counter own = Priv::running_dispatch;
         *string own_uh = Priv::running_stream_conn;
         if (!own && !own_uh) {
@@ -2960,6 +4034,8 @@ public class HttpAsyncSocketIoController {
         listener's view for its handlers)
     */
     int getListenerConnectionCount(HttpServer::HttpListenerInterface listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AutoReadLock al(m);
         *HttpListenerDrainState lds = lookupListenerStateUnlocked(listener);
         int rv = 0;
@@ -2990,6 +4066,8 @@ public class HttpAsyncSocketIoController {
     /** @param listener the listener to remove
     */
     removeListener(Socket listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # the drain token of an HTTP/3 listener that stopped accepting and whose operation has not ended
         *HttpDrainToken h3_token;
         list<int> retry_timers = ();
@@ -3024,8 +4102,9 @@ public class HttpAsyncSocketIoController {
         # serializes the submission of an accept operation, so that none is submitted after the cancel, whether it is
         # a replenishment or the retry of a timer (qore#8029)
         {
-            accept_submit_m.lock();
-            on_exit accept_submit_m.unlock();
+            # pinned for the method: see @ref httpasyncio_lock_pin
+            Mutex asm_pin = accept_submit_m;
+            AutoLock asm_al(accept_submit_m);
             if (linfo) {
                 AutoWriteLock al(m);
                 if (listeners{lhash}) {
@@ -3141,6 +4220,8 @@ public class HttpAsyncSocketIoController {
     */
     bool reloadListenerCertificateByHttpListener(HttpServer::HttpListenerInterface http_listener,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         @assert(http_listener, "http_listener cannot be null");
         @assert(cert && key, "cert and key cannot be null");
         string target_lhash;
@@ -3198,6 +4279,8 @@ public class HttpAsyncSocketIoController {
     */
     reloadListenerCertificate(Socket listener, *union<SSLCertificate, string, binary> cert,
             *union<SSLPrivateKey, string, binary> key) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         @assert(listener, "listener socket cannot be null");
         @assert(cert && key, "cert and key cannot be null");
         string lhash = listener.uniqueHash();
@@ -3243,6 +4326,8 @@ public class HttpAsyncSocketIoController {
     addIdleConnection(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx, HttpAsyncTarget target,
             timeout ttl = DefaultIdleTimeout,
             *HttpKeepAlivePollOperation reuse_op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # Guard against race: if the client closed the connection while the handler
         # thread was sending the response, don't re-register a closed socket
         if (!sock.isOpen()) {
@@ -3297,11 +4382,17 @@ public class HttpAsyncSocketIoController {
     registerH1WebSocketConnection(Socket sock, HttpWebSocketPollOperation poll_op,
             HttpAsyncTarget target, *HttpServer::HttpListenerInterface listener, hash<auto> cx,
             *HttpServer::HttpListenerInterface conn_listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         string uh = sock.uniqueHash();
         hash<HttpActiveConnectionInfo> cinfo;
         {
             AutoWriteLock al(m);
-            if (stopping) {
+            # a stopped controller keeps no WebSocket connection, which no stop would cancel: a request that is handled
+            # after the stop (a queued task of the handler pool that its stop runs) has its connection closed
+            # (qore#8097)
+            if (stopping || has_been_stopped) {
+                try { sock.close(); } catch () {}
                 # Signal the poll op as completed so the handler thread
                 # doesn't block forever in done.waitForZero()
                 poll_op.onComplete(<SocketPollResultInfo>{});
@@ -3333,6 +4424,8 @@ public class HttpAsyncSocketIoController {
     /** @param sock the WebSocket socket to deregister
     */
     deregisterH1WebSocketConnection(Socket sock) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         string uh = sock.uniqueHash();
         {
             AutoWriteLock al(m);
@@ -3348,6 +4441,8 @@ public class HttpAsyncSocketIoController {
 
     #! Gets controller statistics
     hash<auto> getStats() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AutoReadLock al(m);
         return {
             "listeners": listeners.size(),
@@ -3365,6 +4460,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     list<hash<auto>> getQuicStreamRegistrationInfo() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         list<Http3ServerPollOperation> ops = ();
         {
             AutoReadLock al(m);
@@ -3393,11 +4490,13 @@ public class HttpAsyncSocketIoController {
     private submitAcceptOp(Socket listener, HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner, int registration = 0) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        Mutex asm_pin = accept_submit_m;
         # serialized with stopAccepting() and removeListener(): no accept operation is submitted for a listener whose
         # stop or removal has started (qore#7690), nor for a registration that is not the listener's: a listener that
         # was removed and added again under the same hash is not served by work of its earlier registration (qore#8029)
-        accept_submit_m.lock();
-        on_exit accept_submit_m.unlock();
+        AutoLock asm_al(accept_submit_m);
         int seq;
         int ssl_verify_flags = SSL_VERIFY_NONE;
         bool ssl_accept_all_certs = True;
@@ -3464,7 +4563,10 @@ public class HttpAsyncSocketIoController {
         connection has been accepted (or the accept failed). This method:
         -# Decrements the outstanding accept count for the listener
         -# If the operation was canceled (shutdown in progress), returns immediately
-        -# Replenishes the accept operation pool so the listener stays ready for new connections
+        -# Replenishes the accept operation pool so the listener stays ready for new connections, unless the accept
+           failed because the listener's socket is not open: it can accept no connection then, and an accept that
+           is submitted again fails at once, which would make a loop that takes the callback dispatcher's workers
+           from the other operations of the process (qore#7011)
         -# On accept error, logs the error and returns
         -# On success, retrieves the accepted socket and delegates to @ref handleAcceptComplete()
            for SSL handshake, HTTP/2 negotiation, and connection tracking
@@ -3484,6 +4586,8 @@ public class HttpAsyncSocketIoController {
             HttpAsyncTarget target, bool ssl, *union<SSLCertificate, string, binary> cert,
             *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner, int registration = 0) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # The registration of the listener that the result is for is decided first, under the lock that all of the
         # handling of the result takes: the result of an operation of an earlier registration of the listener, which
         # was removed and added again under the same hash, is not the current listener's (stale), so it decrements the
@@ -3494,6 +4598,14 @@ public class HttpAsyncSocketIoController {
         # the configuration of the listener registration that the result is for, taken in the same critical section
         # that decides the match, so that the connection is handed off with that registration's configuration
         *hash<HttpListenerInfo> matched;
+
+        # an accept that failed on a listener socket that is not open is not submitted again: it would fail at once,
+        # in a loop (qore#7011)
+        if (result.ex && !listener.isOpen()) {
+            log(LoggerLevel::ERROR, "the listener socket of owner=%s is not open: it accepts no connections: %s: %s",
+                owner, result.ex.err, result.ex.desc);
+            return;
+        }
 
         # Replenish: submit a new accept operation (outside the lock to avoid deadlock,
         # since submitAcceptOp() also acquires m)
@@ -3674,6 +4786,8 @@ public class HttpAsyncSocketIoController {
     }
 
     private hash<auto> getActiveConnectionContext(string uh) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AutoReadLock al(m);
         *hash<HttpActiveConnectionInfo> cinfo = connections{uh};
         return cinfo ? cinfo.cx : getUnknownConnectionContext();
@@ -3681,6 +4795,8 @@ public class HttpAsyncSocketIoController {
 
     #! Handles accept completion
     private handleAcceptComplete(hash<HttpListenerInfo> linfo, hash<auto> output) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # the connection's socket is the server's: handler code gets it, and sandboxed code may not use it, also when
         # a trusted handler that gets it passes it on; the server does its own I/O on the connection through its alias
         # (qore#7338), which keeps the connection's socket while it exists.  The socket is marked also when the accept
@@ -3978,6 +5094,8 @@ public class HttpAsyncSocketIoController {
 
     #! Submits a QUIC accept operation on a UDP listener
     private submitQuicAcceptOp(Socket listener, HttpAsyncTarget target, string owner) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         int seq;
         {
             AutoWriteLock al(m);
@@ -4047,6 +5165,8 @@ public class HttpAsyncSocketIoController {
     #! Handles QUIC accept result
     handleQuicAcceptResult(hash<SocketPollResultInfo> result, Socket listener,
             HttpAsyncTarget target, string owner, Http3ServerPollOperation h3op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (result.canceled) {
             return;
         }
@@ -4152,6 +5272,8 @@ public class HttpAsyncSocketIoController {
     #! Handles an HTTP/3 request from a QUIC connection
     private handleHttp3Request(hash<HttpListenerInfo> linfo, Http3ServerPollOperation h3op,
             hash<auto> request, Socket listener, HttpAsyncTarget target, string old_uh) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         int session_id = request.session_id;
         int stream_id = request.stream_id;
 
@@ -4471,7 +5593,9 @@ public class HttpAsyncSocketIoController {
         #   - error paths during framework body reading (timeout, max_body, etc.)
         # resumeMultiplexedReading() silently handles double-resume (catches STATE-ERROR).
         try {
-            submitToHandlerPool(target, sub () {
+            # a request of the controller: a task that cannot run it cancels its preparation and releases its stream
+            # (qore#7011)
+            submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, target, sub () {
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
                 Priv::running_stream_conn = uh;
@@ -4493,6 +5617,13 @@ public class HttpAsyncSocketIoController {
                         } catch () {}
                     }
                     remove request_hold;
+                }
+                if (Priv::aborting_task) {
+                    # the task cannot run the request (qore#7011): its controller was deleted, the pool canceled it,
+                    # or the target's dispatch context could not be saved; the stream is released by the cleanup
+                    # block above
+                    HttpAsyncSocketIoController::abortMultiplexedRequest(target, conn_info);
+                    return;
                 }
                 try {
                     hash<HttpRequestResultInfo> result = target.onHttpRequest(conn_info);
@@ -4726,6 +5857,8 @@ public class HttpAsyncSocketIoController {
     #! Submits an SSL handshake operation
     private submitSslOp(Socket sock, string uh, AbstractPollOperation ssl_op,
             hash<HttpListenerInfo> linfo, string http_version) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         {
             AutoWriteLock al(m);
             if (stopping) {
@@ -4762,6 +5895,8 @@ public class HttpAsyncSocketIoController {
     #! Handles SSL handshake result
     private handleSslResult(hash<SocketPollResultInfo> result, string uh,
             hash<HttpListenerInfo> linfo, string http_version) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (result.canceled) {
             bool shutting_down;
             {
@@ -4921,6 +6056,8 @@ public class HttpAsyncSocketIoController {
     */
     private resumeMultiplexedReading(AbstractPollOperation stream_op, string uh,
             string state) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         try {
             call_object_method(stream_op, "continueReading");
         } catch (hash<ExceptionInfo> ex) {
@@ -4957,9 +6094,15 @@ public class HttpAsyncSocketIoController {
         }
     }
 
-    #! Submits a connection operation, skipping the stopping check (caller already verified)
-    private submitConnectionOpUnlocked(string uh, hash<HttpActiveConnectionInfo> cinfo) {
-        submitConnectionOpIntern(uh, cinfo);
+    #! Submits a connection operation, skipping the stopping check: the caller verified it, and counted the
+    #! submission in \c submitting under the same lock (\c submitting.inc()), which this call ends (see
+    #! submitCountedConnectionOp()); an uncounted call raises \c COUNTER-ERROR after the submission
+    /** @param uh the connection's key
+        @param cinfo the connection's entry
+        @param gen the run of the controller (\c start_gen) read under the lock of the check
+    */
+    private submitConnectionOpUnlocked(string uh, hash<HttpActiveConnectionInfo> cinfo, int gen) {
+        submitCountedConnectionOp(uh, cinfo, gen);
     }
 
     #! Returns @ref True "True" if the result body must be produced on a handler-pool thread
@@ -5017,6 +6160,8 @@ public class HttpAsyncSocketIoController {
     */
     private bool deferRequestResult(string owner, timeout delay,
             code<nothing()> callback) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (delay <= 0ms) {
             return False;
         }
@@ -5037,6 +6182,8 @@ public class HttpAsyncSocketIoController {
             # callback runs already, so that a destruction elsewhere could delete the controller under the callback
             HttpAsyncSocketIoController ctrl @= self;
             int timer_id = controller.addTimerDelay(delay, sub () {
+                # pinned for the callback: see @ref httpasyncio_lock_pin
+                RWLock ctrl_m_pin = ctrl.m;
                 bool dispatch;
                 {
                     AutoWriteLock wl(ctrl.m);
@@ -5058,6 +6205,8 @@ public class HttpAsyncSocketIoController {
 
     #! Cancels delayed responses belonging to the given connection/session owners
     private cancelDelayedResponses(*list<string> owners) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (!owners) {
             return;
         }
@@ -5115,26 +6264,22 @@ public class HttpAsyncSocketIoController {
     /** Checks the stopping flag before submitting; handler tasks may call this after stop() begins.
     */
     private submitConnectionOp(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # Check shutdown flag — handler tasks may call this after stop() begins
         bool stopped_conn;
+        # the run of the controller that the check is made in (see submitCountedConnectionOp())
+        int gen;
         {
             AutoWriteLock al(m);
             if (stopping) {
                 remove connections{uh};
-                # Do not close shared UDP socket for HTTP/3 connections
-                if (cinfo.state != HttpConnectionState::Http3
-                        && cinfo.state != HttpConnectionState::Http3Sending) {
-                    try { cinfo.sock.close(); } catch () {}
-                }
-                # Signal the stream_op as completed so any handler thread
-                # waiting in done.waitForZero() can unblock.
-                # setCompletionContext() has not been called yet (only called
-                # inside submitConnectionOpIntern), so onComplete() will NOT
-                # trigger handleConnectionResult() — it just signals done.
-                if (cinfo.stream_op) {
-                    cinfo.stream_op.onComplete(<SocketPollResultInfo>{});
-                }
+                closeRefusedConnection(cinfo);
                 stopped_conn = True;
+            } else {
+                # a stop waits for the submission (see submitCountedConnectionOp(), qore#8097)
+                submitting.inc();
+                gen = start_gen;
             }
         }
         if (stopped_conn) {
@@ -5143,7 +6288,221 @@ public class HttpAsyncSocketIoController {
             endConnectionSseStream(uh, cinfo);
             return;
         }
-        submitConnectionOpIntern(uh, cinfo);
+        submitCountedConnectionOp(uh, cinfo, gen);
+    }
+
+    #! Submits a connection operation whose submission passed the stopping check and was counted in \c submitting
+    /** The check and the submission are atomic with respect to a stop: a stop sets its flag, then waits for the
+        counted submissions (waitConnectionSubmissions()) before it cancels the connections' operations, so that an
+        operation is either refused by the check or submitted before the cancellation, which cancels it; none is
+        submitted after it, also when the controller is deleted (qore#8097).  A submission whose count a stop in code
+        that it calls released checks the controller again (refuseReleasedSubmission())
+
+        @param uh the connection's key
+        @param cinfo the connection's entry
+        @param gen the run of the controller (\c start_gen) read under the lock of the stopping check, with the count:
+        a start() after the check, even one while a stop that waits for this submission runs, makes the run greater,
+        and the stop's \c stop_gen is then not less than \a gen
+    */
+    private:internal submitCountedConnectionOp(string uh, hash<HttpActiveConnectionInfo> cinfo, int gen) {
+        # a local reference: the count ends also if the submission raises an exception
+        Counter count = submitting;
+        # the counts of the submissions that this thread is in, which a stop that the thread runs (from code that a
+        # submission calls) releases while it runs (see stop())
+        push Priv::submitting_conn_counts, count;
+        # the releases of the thread's counts so far: a release in code that the submission calls is seen below
+        int releases = Priv::submission_releases ?? 0;
+        try {
+            # test hook (a debug build of the library only, qore#8097)
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_connection_submit_hook) {
+                HttpAsyncSocketIoController::callConnectionSubmitHook(self, uh);
+            }
+            # code that the submission called made a stop or waited for one with this submission's count released: the
+            # controller may have been stopped (and started again), or deleted, meanwhile, the stop having dropped the
+            # connection's entry and closed its socket, so the stopping check is made again, and the submission is
+            # refused as one that finds the controller stopping (qore#8097); static, as the method of a deleted object
+            # cannot be called
+            if ((Priv::submission_releases ?? 0) == releases
+                    || !HttpAsyncSocketIoController::refuseReleasedSubmission(self, gen, uh, cinfo)) {
+                submitConnectionOpIntern(uh, cinfo);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            pop Priv::submitting_conn_counts;
+            count.dec();
+            rethrow;
+        }
+        pop Priv::submitting_conn_counts;
+        count.dec();
+    }
+
+    #! Refuses a submission whose count was released while code that it called ran, if the controller was stopped,
+    #! started again or deleted meanwhile (see submitCountedConnectionOp(), qore#8097)
+    /** The stop dropped the connection's entry and closed its socket, so an operation submitted now would be
+        registered for a connection that no stop or destructor cancels, or fail on the closed socket: the connection is
+        ended as by a submission that finds the controller stopping (see submitConnectionOp()).  A controller that was
+        started again after the stop is not stopping, but the stop dropped the entry all the same: the stop set
+        \c stop_gen to the run that it stopped, which is not less than \a gen (a stop claimed in that run before the
+        check left the controller stopped for the check, whose submissions close their connections after the
+        response, and is refused too); a start() of the running controller claims no stop, and the submission is
+        made.  A controller that was deleted meanwhile (no value here, as a deleted object is no
+        value for a class type, qore#7760, or one deleted after the call, whose lock and members raise
+        \c OBJECT-ALREADY-DELETED; the destructor's stop dropped the entry) refuses the submission as well: the
+        connection is closed once, without the controller.  An exception of the check other than
+        \c OBJECT-ALREADY-DELETED is raised after the connection is closed as by a refusal.  Static, as no method of a
+        deleted controller can be called
+
+        @param ctrl the controller of the submission; no value if it was deleted
+        @param gen the run of the controller that the submission's check was made in
+        @param uh the connection's key
+        @param cinfo the connection's entry as the submission has it
+
+        @return @ref True if the submission is refused
+    */
+    private:internal static bool refuseReleasedSubmission(*HttpAsyncSocketIoController ctrl, int gen, string uh,
+            hash<HttpActiveConnectionInfo> cinfo) {
+        # the controller was deleted while the submission's code ran
+        bool deleted = !ctrl;
+        if (!deleted) {
+            try {
+                AutoWriteLock al(ctrl.m);
+                # a stop claimed after the submission's check set stop_gen to the run that it stopped, which is gen or a
+                # later one; a stop claimed in gen's run before the check left the controller stopped for the check
+                # (its submissions close their connections after the response), and a start() claims no stop
+                if (!ctrl.stopping && !ctrl.has_been_stopped && ctrl.stop_gen < gen) {
+                    return False;
+                }
+                remove ctrl.connections{uh};
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    # the connection is ended as by a refusal (the socket closed, a stream operation completed, so
+                    # that a handler that waits for it resumes), then the caller's error path ends the dispatch
+                    HttpAsyncSocketIoController::closeRefusedConnection(cinfo);
+                    rethrow;
+                }
+                # the controller was deleted after the call
+                deleted = True;
+            }
+        }
+        HttpAsyncSocketIoController::closeRefusedConnection(cinfo);
+        # test hook (a debug build of the library only, qore#8097)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_submission_refused_hook) {
+            *code<nothing(string, bool)> hook = dbg_submission_refused_hook;
+            if (hook) {
+                try {
+                    hook(uh, deleted);
+                } catch () {
+                }
+            }
+        }
+        if (!deleted) {
+            # the stream's end is reported once (the close callback is taken); a controller deleted after the check
+            # cannot report it, and its destructor's stop reported it, as the connection's entry was in the stop's
+            # snapshot (endSseStreams())
+            try {
+                ctrl.endConnectionSseStream(uh, cinfo);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        }
+        return True;
+    }
+
+    #! Closes the connection of a refused submission of a connection operation; raises no exception
+    /** The shared UDP socket of an HTTP/3 connection is not closed.  The stream operation, if any, is completed, so
+        that a handler thread that waits for it (\c done.waitForZero()) resumes: setCompletionContext() has not been
+        called yet (it is called in submitConnectionOpIntern()), so onComplete() does not call
+        handleConnectionResult(), it only signals the completion
+    */
+    private:internal static closeRefusedConnection(hash<HttpActiveConnectionInfo> cinfo) {
+        if (cinfo.state != HttpConnectionState::Http3 && cinfo.state != HttpConnectionState::Http3Sending) {
+            try { cinfo.sock.close(); } catch () {}
+        }
+        if (cinfo.stream_op) {
+            try {
+                cinfo.stream_op.onComplete(<SocketPollResultInfo>{});
+            } catch () {
+            }
+        }
+    }
+
+    #! Releases the counts of the submissions of connection operations that the calling thread is in, for a stop or
+    #! a wait for a stop that the thread makes from code that a submission calls; returns them for
+    #! restoreThreadSubmissions() (qore#8097)
+    /** The thread makes no submission until its stop or wait has returned, so no stop's wait for the submissions
+        (waitConnectionSubmissions()) waits for a thread that waits itself.  The thread's list is cleared while the
+        counts are released: a stop or wait nested in it (a destructor that the stop runs, a stop of another controller)
+        releases nothing twice, and a submission that the thread makes meanwhile is counted in a list of its own.
+        Raises no exception
+    */
+    private:internal static *hash<HttpReleasedSubmissionsInfo> releaseThreadSubmissions() {
+        *list<Counter> held = remove Priv::submitting_conn_counts;
+        if (!held) {
+            return;
+        }
+        # a submission that resumes after the release checks the controller again (see submitCountedConnectionOp())
+        Priv::submission_releases = (Priv::submission_releases ?? 0) + 1;
+        hash<HttpReleasedSubmissionsInfo> rv({"held": held});
+        foreach Counter count in (held) {
+            try {
+                count.dec();
+                push rv.released, count;
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        return rv;
+    }
+
+    #! Takes the counts released by releaseThreadSubmissions() again, and restores the thread's list; raises no
+    #! exception
+    /** Only the counts that the release decremented are incremented, so the counts stay balanced.  The Counters are
+        the thread's own references, so this is safe also when their controllers were deleted meanwhile
+    */
+    private:internal static restoreThreadSubmissions(hash<HttpReleasedSubmissionsInfo> released) {
+        foreach Counter count in (released.released) {
+            try {
+                count.inc();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        Priv::submitting_conn_counts = released.held;
+    }
+
+    #! Waits for the counted submissions of connection operations (see submitCountedConnectionOp()); called by a stop
+    #! after it set its flag, with no lock held
+    /** Every stop waits: the stop of the running controller, a stop of the stopped controller, and a stop that joins a
+        stop in progress (qore#8109), before it waits for that stop.  A stop that a submission runs in its own thread
+        (from code that the submission calls, of this or another controller) released the counts of the thread's
+        submissions (see stop()), as has a wait for the stop of the server in progress (waitForStopInProgress()) and
+        the stop of a server (callWithThreadSubmissionsReleased()), so
+        that it does not wait for itself, and that no stop waits for a thread whose own stop waits (for a submission,
+        for the controller's handler pool, for a stop in progress or for the callbacks of the async I/O controller);
+        such a submission checks the controller again when it resumes, and is refused if the controller was stopped,
+        started again after a stop, or deleted meanwhile (see submitCountedConnectionOp()).  The wait does not
+        form a cycle with the flushes of the callbacks of a stop in progress either (a stop or the destructor in a
+        callback, qore#8182): the submission itself waits for no callback or stop, and code that it calls holds no
+        count while it stops a controller or a server or waits for a server's stop.  The stop runs with thread
+        cancellation deferred, so the wait is not interrupted by a cancellation in practice; an error of the wait is
+        logged, and the stop goes on with its other steps, each of which handles its own error (a submission that is
+        still pending can then be made after the cancellation).  Raises no exception
+    */
+    private:internal waitConnectionSubmissions() {
+        if (!submitting.getCount()) {
+            return;
+        }
+        # test hook (a debug build of the library only, qore#8097)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_submit_wait_hook) {
+            try {
+                dbg_stop_submit_wait_hook(self);
+            } catch () {
+            }
+        }
+        try {
+            submitting.waitForZero();
+        } catch (hash<ExceptionInfo> ex) {
+            logShutdownException("waiting for the pending submissions of connection operations", ex);
+        }
     }
 
     #! Returns @ref True "True" if removeListener() has removed \a listener (see \c removed_listeners)
@@ -5152,6 +6511,8 @@ public class HttpAsyncSocketIoController {
         any more, the entries are purged and the check is turned off until the next removal.
     */
     private bool listenerRemoved(HttpServer::HttpListenerInterface listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         {
             AutoReadLock al(m);
             bool any;
@@ -5185,6 +6546,8 @@ public class HttpAsyncSocketIoController {
 
     #! Shared implementation for submitConnectionOp / submitConnectionOpUnlocked
     private submitConnectionOpIntern(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AbstractPollOperation op;
         date timeout = io_operation_timeout;
         string owner = uh;
@@ -5408,6 +6771,8 @@ public class HttpAsyncSocketIoController {
     */
     handleConnectionResult(hash<SocketPollResultInfo> result, string uh,
             string orig_state) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (!result) {
             log(LoggerLevel::ERROR, "handleConnectionResult: null result for %s state=%y", uh,
                 orig_state);
@@ -5803,6 +7168,8 @@ public class HttpAsyncSocketIoController {
     */
     private lingeringClose(string uh, Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx,
             HttpAsyncTarget target, bool ssl) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (getLingeringCloseTimeout() <= 0s || !sock.isOpen()) {
             {
                 AutoWriteLock al(m);
@@ -5850,6 +7217,8 @@ public class HttpAsyncSocketIoController {
     #! Handles connection errors
     private handleConnectionError(string uh, hash<HttpActiveConnectionInfo> cinfo,
             string state, hash<ExceptionInfo> ex) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # the operation of a draining HTTP/3 listener has ended (qore#5899): its token is released when the error has
         # been handled; for HTTP/3, cinfo.sock is the listener's UDP socket
         on_exit if (state == HttpConnectionState::Http3 || state == HttpConnectionState::Http3Sending) {
@@ -5952,6 +7321,8 @@ public class HttpAsyncSocketIoController {
     */
     private bool sendBadRequest(string uh, hash<HttpActiveConnectionInfo> cinfo, string desc, int code = 400,
             string reason = "Bad Request") {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AbstractPollOperation op;
         try {
             op = cinfo.sock.startPollSendHttpResponse(code, reason, "1.1", {
@@ -5983,6 +7354,8 @@ public class HttpAsyncSocketIoController {
 
     #! Handles header read completion
     private handleHeaderComplete(string uh, hash<HttpActiveConnectionInfo> cinfo, hash<auto> output) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # a draining server answers the request and closes the connection: the handler's own response (one that it
         # sends itself, too) says so (RFC 9112 section 9.6); also a draining listener (qore#7692)
         if (draining && drainsConn(cinfo.listener)) {
@@ -6008,7 +7381,11 @@ public class HttpAsyncSocketIoController {
             "ssl": dispatch_ssl,
         };
 
-        output.info = addPersistentQueueClosures(output.info, dispatch_sock.uniqueHash());
+        # the key of an HTTP/1.1 connection's entry is the unique hash of its socket (see addIdleConnection() and
+        # handleAcceptComplete()), which this request's persistent queue is keyed by too (see
+        # routeRequestToPersistentQueue()): no pseudo-method call per request (qore#8144)
+        @assert(dispatch_uh == dispatch_sock.uniqueHash());
+        output.info = addPersistentQueueClosures(output.info, dispatch_uh);
         hash<HttpConnectionInfo> conn_info = <HttpConnectionInfo>{
             "sock": dispatch_sock,
             "hdr": output.hdr,
@@ -6094,7 +7471,7 @@ public class HttpAsyncSocketIoController {
             }
             # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the parameter,
             # not from the locals that the request's closure captures, whose access costs more
-            dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
+            dispatch_counter = (cinfo.listener ? cinfo.listener.getDispatchCounter() : NOTHING) ?? dispatch_count;
             dispatch_counter.inc();
         }
         # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher worker),
@@ -6112,7 +7489,7 @@ public class HttpAsyncSocketIoController {
         try {
             *hash<HttpRequestResultInfo> inline_result = dispatch_target.tryInlineRequest(conn_info);
             if (inline_result) {
-                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx,
+                handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx,
                     inline_result, dispatch_target);
                 handled1 = True;
             }
@@ -6143,7 +7520,7 @@ public class HttpAsyncSocketIoController {
             *hash<HttpRequestResultInfo> prepared_result =
                 dispatch_target.prepareHttpRequest(conn_info);
             if (prepared_result) {
-                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx,
+                handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx,
                     prepared_result, dispatch_target);
                 handled2 = True;
             }
@@ -6191,7 +7568,7 @@ public class HttpAsyncSocketIoController {
                 if (result.persistent_request_end) {
                     persistentRequestReturned(dispatch_target, conn_info, result.persistent_request_end);
                 }
-                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx, result,
+                handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx, result,
                     dispatch_target);
             } catch (hash<ExceptionInfo> ex) {
                 # the connection is closed, then the dispatch ends, unless a drain in this thread ended it; static, so
@@ -6347,6 +7724,18 @@ public class HttpAsyncSocketIoController {
         *code<nothing(HttpAsyncSocketIoController, string)> hook = dbg_running_dispatch_end_hook;
         # a deleted controller is no value for its class type: the hook is not called then
         if (hook && ctrl) {
+            try {
+                hook(ctrl, uh);
+            } catch () {
+            }
+        }
+    }
+
+    #! Calls the test hook of the submission of a connection operation (see dbgSetConnectionSubmitHook()); an
+    #! exception that it raises is ignored
+    private:internal static callConnectionSubmitHook(HttpAsyncSocketIoController ctrl, string uh) {
+        *code<nothing(HttpAsyncSocketIoController, string)> hook = dbg_connection_submit_hook;
+        if (hook) {
             try {
                 hook(ctrl, uh);
             } catch () {
@@ -6513,6 +7902,8 @@ public class HttpAsyncSocketIoController {
         @param body_data the body data read by the I/O controller (may be NOTHING for empty body)
     */
     private handleBodyComplete(string uh, hash<HttpActiveConnectionInfo> cinfo, *binary body_data) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # a draining server answers the request and closes the connection (see handleHeaderComplete())
         if (draining && drainsConn(cinfo.listener)) {
             cinfo.pending_header_info.close = True;
@@ -6579,7 +7970,7 @@ public class HttpAsyncSocketIoController {
             }
             # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the parameter,
             # not from the locals that the request's closure captures, whose access costs more
-            dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
+            dispatch_counter = (cinfo.listener ? cinfo.listener.getDispatchCounter() : NOTHING) ?? dispatch_count;
             dispatch_counter.inc();
         }
         # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher worker),
@@ -6596,7 +7987,7 @@ public class HttpAsyncSocketIoController {
             *hash<HttpRequestResultInfo> prepared_result =
                 dispatch_target.prepareHttpRequest(conn_info);
             if (prepared_result) {
-                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx,
+                handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx,
                     prepared_result, dispatch_target);
                 handled3 = True;
             }
@@ -6638,7 +8029,7 @@ public class HttpAsyncSocketIoController {
                 if (result.persistent_request_end) {
                     persistentRequestReturned(dispatch_target, conn_info, result.persistent_request_end);
                 }
-                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx, result,
+                handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx, result,
                     dispatch_target);
             } catch (hash<ExceptionInfo> ex) {
                 # the connection is closed, then the dispatch ends, unless a drain in this thread ended it; static, so
@@ -6682,9 +8073,13 @@ public class HttpAsyncSocketIoController {
     # @param linfo hash<HttpActiveConnectionInfo> — typed as auto to avoid circular
     #   dependency on HttpActiveConnectionInfo (defined in this module); callers always
     #   pass cinfo which is hash<HttpActiveConnectionInfo>
-    private handleRequestResult(Socket sock, auto linfo, hash<auto> cx,
+    private handleRequestResult(Socket sock, string uh, auto linfo, hash<auto> cx,
             hash<HttpRequestResultInfo> result, HttpAsyncTarget target) {
-        string uh = sock.uniqueHash();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        # the caller gives the key of the connection's entry, the unique hash of its socket, which it holds
+        # already: no pseudo-method call per request (qore#8144)
+        @assert(uh == sock.uniqueHash());
         # a draining server closes the connection after the response instead of waiting for another request on it, and
         # says so in the response if it sends it (RFC 9112 section 9.6): the response of a request dispatched before
         # the drain started was made for a persistent connection.  Only a result that returns the connection to the
@@ -6739,7 +8134,7 @@ public class HttpAsyncSocketIoController {
                 (connections{uh} @= (draining ? withDrainToken(uh, new_entry4) : new_entry4));
             }
             if (deferRequestResult(uh, response_delay, sub () {
-                    handleRequestResult(sock, linfo, cx, result, target);
+                    handleRequestResult(sock, uh, linfo, cx, result, target);
                 })) {
                 return;
             }
@@ -7017,6 +8412,14 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.streaming) {
+            # a stopped controller serves no stream, which no stop would cancel: the connection of a request that is
+            # handled after the stop (a queued task of the handler pool that its stop runs) is closed, and its stream
+            # ends, as a stop ends the streams that it finds (qore#8097)
+            if (has_been_stopped) {
+                try { sock.close(); } catch () {}
+                dispatchSseStreamEnd(target, result.stream_operation, uh);
+                return;
+            }
             # For H1 SSE/WS: send HTTP response headers via async poll operation
             # before entering streaming mode
             string stream_state = result.stream_type;
@@ -7098,6 +8501,8 @@ public class HttpAsyncSocketIoController {
 
     #! Handles idle timeout
     private handleIdleTimeout(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         log(LoggerLevel::DEBUG, "Idle timeout: %y", uh);
 
         {
@@ -7114,8 +8519,12 @@ public class HttpAsyncSocketIoController {
 
     #! Handles data ready on idle connection
     private handleIdleDataReady(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         log(LoggerLevel::DEBUG, "Data ready on idle: %y", uh);
 
+        # the run of the controller that the check is made in (see submitCountedConnectionOp())
+        int gen;
         # Opt 4: merge state update + stopping check into a single lock scope
         {
             AutoWriteLock al(m);
@@ -7128,13 +8537,18 @@ public class HttpAsyncSocketIoController {
             hash<HttpActiveConnectionInfo> conn_info = cast<hash<HttpActiveConnectionInfo>>(connections{uh});
             conn_info.state = HttpConnectionState::ReadHeader;
             cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
+            # a stop waits for the submission (qore#8097)
+            submitting.inc();
+            gen = start_gen;
         }
 
-        submitConnectionOpUnlocked(uh, cinfo);
+        submitConnectionOpUnlocked(uh, cinfo, gen);
     }
 
     #! Handles connection closed
     private handleConnectionClosed(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         log(LoggerLevel::INFO, "Connection closed: %y", uh);
 
         signalPersistentQueuesForConnection(uh);
@@ -7356,6 +8770,8 @@ public class HttpAsyncSocketIoController {
     */
     private handleSseDisconnect(string uh, hash<HttpActiveConnectionInfo> cinfo,
             HttpSseStreamPollOperation op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         log(LoggerLevel::INFO, "SSE disconnect: %y", uh);
 
         {
@@ -7402,6 +8818,8 @@ public class HttpAsyncSocketIoController {
     */
     private handleWebSocketClose(string uh, hash<HttpActiveConnectionInfo> cinfo,
             HttpWebSocketPollOperation op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         int close_code = op.getCloseCode();
         string close_reason = op.getCloseReason();
         log(LoggerLevel::INFO, "WebSocket close: %y (code: %d)", uh, close_code);
@@ -7450,6 +8868,8 @@ public class HttpAsyncSocketIoController {
     */
     private handleHttp2RequestReady(string uh, hash<HttpActiveConnectionInfo> cinfo,
             Http2PollOperation h2op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         *hash<auto> request = h2op.getOutput();
         if (!request) {
             # Could be a protocol-level rejection (RST_STREAM for invalid CONNECT, etc.)
@@ -7751,7 +9171,9 @@ public class HttpAsyncSocketIoController {
         #   - error paths during framework body reading (timeout, max_body, etc.)
         # resumeMultiplexedReading() silently handles double-resume (catches STATE-ERROR).
         try {
-            submitToHandlerPool(dispatch_target, sub () {
+            # a request of the controller: a task that cannot run it cancels its preparation and releases its stream
+            # (qore#7011)
+            submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, dispatch_target, sub () {
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
                 Priv::running_stream_conn = dispatch_uh;
@@ -7766,6 +9188,13 @@ public class HttpAsyncSocketIoController {
                     on_exit Priv::running_stream_conn = NOTHING;
                     cleanup_stream();
                     remove request_hold;
+                }
+                if (Priv::aborting_task) {
+                    # the task cannot run the request (qore#7011): its controller was deleted, the pool canceled it,
+                    # or the target's dispatch context could not be saved; the stream is released by the cleanup
+                    # block above
+                    HttpAsyncSocketIoController::abortMultiplexedRequest(dispatch_target, conn_info, dispatch_sock);
+                    return;
                 }
                 try {
                     hash<HttpRequestResultInfo> result = dispatch_target.onHttpRequest(conn_info);
@@ -7855,6 +9284,8 @@ public class HttpAsyncSocketIoController {
     private handleHttp2ExtendedConnect(string uh, hash<HttpActiveConnectionInfo> cinfo,
             Http2PollOperation h2op, hash<auto> request, int stream_id,
             bool is_websocket_connect = True) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         log(LoggerLevel::DEBUG, "HTTP/2 extended CONNECT (%s, multiplexed): %y stream=%d %s",
             request.headers.":protocol", uh, stream_id,
             getLogRequestPath(request.path));
@@ -8045,7 +9476,9 @@ public class HttpAsyncSocketIoController {
 
         # Dispatch to handler thread pool
         try {
-            submitToHandlerPool(dispatch_target, sub () {
+            # a request of the controller: a task that cannot run it cancels its preparation and releases its stream
+            # (qore#7011)
+            submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, dispatch_target, sub () {
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
                 Priv::running_stream_conn = dispatch_uh;
@@ -8055,6 +9488,13 @@ public class HttpAsyncSocketIoController {
                 on_exit {
                     on_exit Priv::running_stream_conn = NOTHING;
                     cleanup_stream();
+                }
+                if (Priv::aborting_task) {
+                    # the task cannot run the request (qore#7011): its controller was deleted, the pool canceled it,
+                    # or the target's dispatch context could not be saved; the stream is released by the cleanup
+                    # block above
+                    HttpAsyncSocketIoController::abortMultiplexedRequest(dispatch_target, conn_info, dispatch_sock);
+                    return;
                 }
                 try {
                     hash<HttpRequestResultInfo> result = dispatch_target.onHttpRequest(conn_info);
@@ -8324,12 +9764,16 @@ public class HttpAsyncSocketIoController {
         \c "h3"), \c reason, \c err and \c desc (the error, if any) and \c closed (when); at most the last 16
     */
     list<hash<auto>> getRecentConnectionCloses() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex rcl_pin = recent_closes_lock;
         AutoLock al(recent_closes_lock);
         return recent_closes;
     }
 
     #! Records why a connection was closed (see getRecentConnectionCloses()); only called when it is closed
     private recordConnectionClose(string uh, string protocol, string reason, *hash<auto> error) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex rcl_pin = recent_closes_lock;
         hash<auto> entry = {
             "connection": uh,
             "protocol": protocol,
@@ -8348,6 +9792,8 @@ public class HttpAsyncSocketIoController {
     #! Handles HTTP/2 connection closed
     private handleHttp2ConnectionClosed(string uh, hash<HttpActiveConnectionInfo> cinfo,
             Http2PollOperation h2op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         *hash<auto> error = h2op.getError();
         # where and why the operation closed the connection (qore#7443)
         string reason = h2op.getCloseReason() ?? "no reason recorded";
@@ -8389,6 +9835,8 @@ public class HttpAsyncSocketIoController {
     */
     private handleHttp2SendComplete(string uh, hash<HttpActiveConnectionInfo> cinfo,
             Http2PollOperation h2op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (h2op.shouldKeepAlive()) {
             log(LoggerLevel::DEBUG, "HTTP/2 async send complete, waiting for next request: %y", uh);
             h2op.startReadNextRequest();
@@ -8480,20 +9928,96 @@ class HttpHandlerPool inherits ThreadPool {
     /** The pool cancels the tasks that are still queued when it is stopped with ThreadPool::stop() or deleted (also
         when it outlived the controller: the controller was stopped in a task of its own pool and the thread that
         stops the pool could not be started).  The task of an HTTP/1.1 dispatch has its handoff as its cancel data:
-        its dispatch ends without its request (HttpHandlerHandoff::abortDispatch()).  No task is called: another
-        task (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is released with
-        nothing done, as by a pool without the callback.  This runs in the pool's own thread after the pool has
+        its dispatch ends without its request (HttpHandlerHandoff::abortDispatch()).  A task of
+        HttpAsyncSocketIoController::submitToHandlerPool() has its handoff as its cancel data too: its work item is
+        ended as for a task whose controller was deleted (HttpHandlerHandoff::runAborted(), qore#7011), as its kind
+        says (HttpHandlerTaskKind): ordinary work is dropped (qore#8088), code that must run once runs, and the body
+        of an HTTP/2 or HTTP/3 request cancels the request's preparation and releases its stream without running its
+        handler.  No task is called: a task that a
+        subclass of the controller submitted itself, with no handoff, is released with nothing done, as by a pool
+        without the callback.  This runs in the pool's own thread after the pool has
         stopped, which can be after the controller was deleted, with the context of the task's submission (its
         sandbox scope, run-time parse options and caller Program), as the task would have run; see
         @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"
 
         @param task the callable of the canceled task
-        @param cancel_data the task's cancel data: the handoff of an HTTP/1.1 dispatch
+        @param cancel_data the task's cancel data: the handoff of an HTTP/1.1 dispatch or of a task of
+        HttpAsyncSocketIoController::submitToHandlerPool()
     */
     static cancelTask(code task, auto cancel_data) {
         if (cancel_data instanceof HttpHandlerHandoff) {
-            cast<HttpHandlerHandoff>(cancel_data).abortDispatch();
+            HttpHandlerHandoff handoff = cast<HttpHandlerHandoff>(cancel_data);
+            if (!handoff.dispatch) {
+                handoff.runAborted();
+                return;
+            }
+            handoff.abortDispatch();
         }
+    }
+}
+
+#! The wait of a stop of the controller for its handler pool, which a task of the pool can release (qore#8109)
+/** See HttpAsyncSocketIoController::waitPoolStop(): the thread that stops the pool sets it done; a task of the pool
+    that waits for the stop releases it, so that the stop does not wait for the task's worker
+*/
+class HttpPoolStopWait {
+    private {
+        Mutex lck();
+        Condition cond();
+        bool done = False;
+        bool rel = False;
+    }
+
+    #! The pool has stopped
+    setDone() {
+        AutoLock al(lck);
+        done = True;
+        cond.broadcast();
+    }
+
+    #! A task of the pool waits for the stop
+    release() {
+        AutoLock al(lck);
+        rel = True;
+        cond.broadcast();
+    }
+
+    #! Returns @ref True if a task of the pool released the wait
+    bool released() {
+        AutoLock al(lck);
+        return rel;
+    }
+
+    #! Waits until the pool has stopped or a task released the wait; returns @ref True if the pool had not stopped
+    bool wait() {
+        AutoLock al(lck);
+        while (!done && !rel) {
+            cond.wait(lck);
+        }
+        return !done;
+    }
+}
+
+#! A loan of the HTTP/1.1 dispatch and the handler-pool share of a thread (see
+#! HttpAsyncSocketIoController::lendDispatch(); qore#7011)
+class HttpDispatchLoan {
+    public {
+        #! the dispatch that the lending thread ran, while it is lent
+        *Counter dispatch;
+        #! the dispatch that the borrowing thread ran before it took the loan
+        *Counter borrower_dispatch;
+        #! the pool of the borrowing thread before it took the loan
+        *ThreadPool borrower_pool;
+        #! the controller that made the loan
+        *object owner;
+        #! True while another thread has taken the loan
+        bool borrowed;
+        #! True once the loan was given back
+        bool returned;
+        #! the active-task counter of the lending thread's pool, whose share the lending thread gave up
+        *Counter pool_count;
+        #! the pool of the lending thread
+        *ThreadPool pool;
     }
 }
 
@@ -8502,19 +10026,158 @@ class HttpHandlerPool inherits ThreadPool {
     work item is handed to the worker of its own submission, never to a worker submitted by other code
 */
 class HttpHandlerHandoff {
+    public {
+        #! True for the work item of an HTTP/1.1 dispatch (HttpAsyncSocketIoController::submitDispatchToHandlerPool())
+        bool dispatch;
+        #! the kind of a work item of HttpAsyncSocketIoController::submitToHandlerPool() (qore#7011)
+        HttpHandlerTaskKind kind;
+    }
+
     private {
         *hash<auto> task;
     }
 
-    constructor(object target, code body) {
+    constructor(object target, code body, bool dispatch = False,
+            HttpHandlerTaskKind kind = HttpHandlerTaskKind::Ordinary) {
         task = {"target": target, "body": body};
+        self.dispatch = dispatch;
+        self.kind = kind;
     }
 
+
+    #! Submits code of the given kind with HttpAsyncSocketIoController::submitToHandlerPool() of \a c (and so with an
+    #! override of it), qore#7011
+    /** The kind is passed to the handoff of the submission in the thread-local variable \c submitting_task_kind,
+        which the first handoff made in this thread takes, and which is cleared when this call returns: an override of
+        submitToHandlerPool() calls the base method once for the code that it is given (it can wrap it), before it
+        submits anything else (see HttpAsyncSocketIoController::submitToHandlerPool()).
+
+        @param c the controller whose handler pool runs the code
+        @param kind the kind of the work: never HttpHandlerTaskKind::Ordinary, which plain submitToHandlerPool() calls
+        give
+        @param target the async target whose dispatch hooks should wrap the call
+        @param body the code; handed over (<tt>remove</tt>) by the caller
+
+        @throw any exception raised by submitToHandlerPool()
+    */
+    static submitOfKind(HttpAsyncSocketIoController c, HttpHandlerTaskKind kind, HttpAsyncTarget target,
+            code<nothing()> body) {
+        submitting_task_kind = kind;
+        on_exit submitting_task_kind = NOTHING;
+        c.submitToHandlerPool(target, remove body);
+    }
 
     #! Returns the work item and releases the handoff's reference to it; the worker calls it once
     *hash<auto> take() {
         *hash<auto> rv = remove task;
         return rv;
+    }
+
+    #! Ends the work item of a task of HttpAsyncSocketIoController::submitToHandlerPool() whose runner could not call
+    #! the controller, which was deleted, or that the pool canceled (qore#7011)
+    /** Called by the task's runner (HttpAsyncSocketIoController::handlerTaskRunner()) when its run raised an exception;
+        before the work item was taken, that means that the runner could not call the controller (the pool outlived
+        it).  A work item that a run took is not here any more, and nothing is done.
+
+        The work item is ended as its kind says (HttpHandlerTaskKind): ordinary work is dropped, without calling it
+        (qore#8088); code that must run once runs as it is; work that ends itself runs with \c aborting_task set, in
+        this thread only, and only ends its work: the body of an HTTP/2 or HTTP/3 request does not run the request's
+        handler (it cancels the request's preparation and releases its stream, see
+        @ref HttpServerAsyncIo::HttpAsyncTarget::cancelPreparedHttpRequest()
+        "HttpAsyncTarget::cancelPreparedHttpRequest()"), and the drainer of a WebSocket connection processes no
+        frame.  A body that is called runs as the runner would run it, with the pool's active count and the target's
+        dispatch context, but without the controller; if the target's saveDispatchContext() raises an exception, it
+        runs without the context (runWithoutContext()), and the exception is raised when it has run.  An exception
+        of the body is raised.  As in the runner, the work item (the target, the body and what they hold) is released
+        before the pool's active count drops (runAbortedItem()).
+
+        Also called by the pool's task cancel callback (HttpHandlerPool::cancelTask()) for a task that the pool
+        canceled, in the pool's own thread, without the pool: the work item is ended without the pool's active count
+        (the pool has stopped, and its object can have been deleted).
+
+        @param pool the pool whose worker runs the task, or @ref nothing for a task that the pool canceled
+
+        @return True if the work item was still here and was ended, False if a run took it
+    */
+    bool runAborted(*HttpHandlerPool pool) {
+        # only one of the task's runner (after its run raised an exception) and the pool's cancel callback calls this
+        if (!task.body) {
+            return False;
+        }
+        *Counter count;
+        if (pool) {
+            running_handler_pool = pool;
+            count = pool.active;
+            count.inc();
+            handler_task_count = count;
+        }
+        on_exit {
+            if (count && handler_task_count) {
+                handler_task_count = NOTHING;
+                count.dec();
+            }
+        }
+        runAbortedItem();
+        return True;
+    }
+
+    #! Code that must run once and work that ends itself whose target's saveDispatchContext() raised an exception
+    #! run without the dispatch context; ordinary work is dropped (qore#7011)
+    /** Work that ends itself runs with \c aborting_task set, in this thread only: the body of a request cancels the
+        request's preparation and releases its stream without running the request's handler, and the drainer of a
+        WebSocket connection processes no frame.  An exception of the body is raised.
+
+        @param body the body, handed over (<tt>remove</tt>)
+        @param kind the kind of the work item
+    */
+    static runWithoutContext(code<nothing()> body, HttpHandlerTaskKind kind) {
+        if (kind == HttpHandlerTaskKind::Ordinary) {
+            return;
+        }
+        if (kind == HttpHandlerTaskKind::SelfEnding) {
+            aborting_task = True;
+        }
+        on_exit aborting_task = NOTHING;
+        body();
+    }
+
+    #! Takes the work item and ends it for runAborted(); its frame releases the work item before runAborted() drops
+    #! the pool's active count, as HttpAsyncSocketIoController::runHandlerBody() does for a run (qore#7011)
+    private runAbortedItem() {
+        *hash<auto> t = remove task;
+        if (!t.body) {
+            return;
+        }
+        *HttpAsyncTarget target = remove t.target;
+        code<nothing()> body = remove t.body;
+        if (kind == HttpHandlerTaskKind::Ordinary) {
+            # dropped (qore#8088): released here, inside the pool's active count, without being called
+            return;
+        }
+        # a target that was deleted meanwhile is no value: it has no dispatch context to save
+        if (!target) {
+            runWithoutContext(remove body, kind);
+            return;
+        }
+        auto save;
+        try {
+            save = target.saveDispatchContext();
+        } catch (hash<ExceptionInfo> ex) {
+            runWithoutContext(remove body, kind);
+            rethrow;
+        }
+        on_exit {
+            running_dispatch = NOTHING;
+            # a target that the body deleted (qore#7996) is no value: it has no context to restore
+            if (target) {
+                target.restoreDispatchContext(save);
+            }
+        }
+        if (kind == HttpHandlerTaskKind::SelfEnding) {
+            aborting_task = True;
+        }
+        on_exit aborting_task = NOTHING;
+        body();
     }
 
     #! Ends the HTTP/1.1 dispatch of a task that cannot take the work item (qore#7784)
@@ -8617,6 +10280,48 @@ thread_local *string running_stream_conn;
 #! that never took its work item, qore#7784); set in the calling thread only around that call
 thread_local *hash<ExceptionInfo> aborting_dispatch;
 
+#! The counts of the submissions of connection operations that the current thread is in, which stops wait for, and
+#! which a stop that the thread runs releases while it runs (see HttpAsyncSocketIoController::stop() and
+#! HttpAsyncSocketIoController::submitCountedConnectionOp(), qore#8097)
+thread_local *list<Counter> submitting_conn_counts;
+
+#! The number of releases of the counts of the current thread's submissions of connection operations (see
+#! HttpAsyncSocketIoController::releaseThreadSubmissions()): a submission whose count was released while code that it
+#! called ran checks the controller again (HttpAsyncSocketIoController::submitCountedConnectionOp(), qore#8097)
+thread_local *int submission_releases;
+#! Set while work that ends itself (HttpHandlerTaskKind::SelfEnding: the body of an HTTP/2 or HTTP/3 request of the
+#! controller, the drainer of a WebSocket connection) is called only to end its work, as its task cannot run it: its
+#! controller was deleted before the task could call it, the pool canceled the task, or the target's dispatch context
+#! could not be saved (see HttpHandlerHandoff::runAborted() and HttpHandlerHandoff::runWithoutContext(), qore#7011):
+#! the body runs no user code then (no request handler, no frame); set in the calling thread only around that call
+thread_local *bool aborting_task;
+
+#! What a task of HttpAsyncSocketIoController::submitToHandlerPool() does with its work item when it cannot run it
+#! normally (qore#7011)
+/** A task cannot run its work item normally when its runner cannot call the controller, which was deleted (the pool
+    outlived it), when the pool cancels it (HttpHandlerPool::cancelTask()), or when the target's
+    saveDispatchContext() raises an exception
+*/
+enum HttpHandlerTaskKind : int {
+    #! code given to HttpAsyncSocketIoController::submitToHandlerPool(): dropped without the controller (qore#8088)
+    #! and when the dispatch context cannot be saved
+    Ordinary = 0,
+    #! code given to HttpAsyncSocketIoController::submitToHandlerPoolOrGiveBack(), which must run once (the result of
+    #! a response's transmission, the end of a stream, the end of a WebSocket connection): it runs, without the
+    #! controller, or without the dispatch context
+    Terminal = 1,
+    #! work that ends itself: its body runs with \c aborting_task set, in which it only ends its work, without user
+    #! code: the body of an HTTP/2 or HTTP/3 request of the controller (it cancels the request's preparation and
+    #! releases its stream without running its handler) and the drainer of a WebSocket connection (it drops the
+    #! connection's received frames, releases its claim and finishes the operation if its result was handed to it,
+    #! see HttpWebSocketPollOperation::handlerPoolDrain())
+    SelfEnding = 2,
+}
+
+#! The kind of the work that HttpAsyncSocketIoController::submitTaskOfKind() submits, for the handoff that
+#! HttpAsyncSocketIoController::submitToHandlerPool() makes in the same thread, which takes it (qore#7011)
+thread_local *HttpHandlerTaskKind submitting_task_kind;
+
 #! Returns the character sets and the media type of a request for its header information
 /** HTTP/1.x requests get them from Socket::readHTTPHeader() (\c "charset", \c "body-content-type" and
     \c "accept-charset"); the HTTP/2 and HTTP/3 requests, whose headers the controller decodes itself, get the same
@@ -8718,7 +10423,7 @@ class HttpDrainToken {
 #! The state of the drain of a listener whose stop has started (qore#7692)
 /** Created for every listener that the controller registers (HttpAsyncSocketIoController::listener_states), and found
     by its listener object on the paths of a drain; a request's dispatch is counted by the Counter of its listener
-    (HttpListenerInterface::dispatch_counter), so that the connections' entries, which are copied on every request,
+    (HttpListenerInterface::getDispatchCounter()), so that the connections' entries, which are copied on every request,
     carry nothing for it.  Its fields are written with the controller's lock held
 */
 class HttpListenerDrainState {
@@ -8728,7 +10433,7 @@ class HttpListenerDrainState {
 
         #! Counts the HTTP/1.1 requests of the listener that are dispatched to a handler: such a connection has no
         #! entry until the request's result has been handled; the Counter of the listener
-        #! (@ref HttpServer::HttpListenerInterface::dispatch_counter "HttpListenerInterface::dispatch_counter"),
+        #! (@ref HttpServer::HttpListenerInterface::getDispatchCounter() "HttpListenerInterface::getDispatchCounter()"),
         #! or the controller's own one
         Counter dispatch_count;
 
@@ -8876,6 +10581,16 @@ hashdecl HttpDelayedResponseInfo {
 
     #! Connection/session owner used for cancellation and callback drain
     string owner;
+}
+
+#! The counts of the submissions of connection operations of a thread, released for a stop or a wait for a stop (see
+#! HttpAsyncSocketIoController::releaseThreadSubmissions(), qore#8097)
+hashdecl HttpReleasedSubmissionsInfo {
+    #! the thread's list of the counts of its submissions, restored afterwards
+    list<Counter> held;
+
+    #! the counts that were decremented, and that are incremented again afterwards
+    list<Counter> released = ();
 }
 
 } # namespace Priv

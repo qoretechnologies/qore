@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Zoho Invoice для створення рахунків-фактур та рахунків"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Zoho Invoice REST Connection",
+          "source": "Zoho Invoice REST connection",
           "message": "Підключення до REST API Zoho Invoice"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

@@ -46,7 +46,7 @@ public class UnbounceFormSubmissionDataType inherits HashDataType {
                 "example_value": "192.168.1.1",
             },
             "form_data": {
-                "display_name": "Form Data",
+                "display_name": "Form data",
                 "short_desc": "Submitted form data",
                 "desc": "The form data as key-value pairs. Keys correspond to form field names "
                     "defined on the page",

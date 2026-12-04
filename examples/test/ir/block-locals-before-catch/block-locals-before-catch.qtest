@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - AOT code generation and linking of the exception paths of blocks with handlers
 
 %modern
 %no-child-restrictions
@@ -74,14 +73,12 @@ dtor v9-2
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script;
     }
 
     constructor() : QUnit::Test("BlockLocalsBeforeCatchTest", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         script = get_script_dir() + "/BlockLocalsBeforeCatch.q";
         foreach string mode in (ExecModeHarness::ExecModes) {
             addTestCase(mode + ": block locals before the catch block", \modeTest(), (mode,));
@@ -101,6 +98,7 @@ dtor v9-2
     aotTest(int opt) {
         TmpDir tmp("qore-block-locals-before-catch-");
         string exe = tmp.path + DirSep + "block-locals-before-catch";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
             script));
         assertTrue(is_file(exe), "compiled the executable: " + out);

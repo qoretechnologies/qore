@@ -9,7 +9,7 @@ public class BaseLinkerInvoiceAddressDataType inherits HashDataType {
     public {
         const Fields = {
             "invoice_fullname": {
-                "display_name": "Invoice Full Name",
+                "display_name": "Invoice full name",
                 "short_desc": "Billing recipient full name",
                 "type": SoftStringOrNothingType,
             },
@@ -25,7 +25,7 @@ public class BaseLinkerInvoiceAddressDataType inherits HashDataType {
                 "desc": "Tax ID (NIP in Poland, VAT ID in the EU, etc.).",
             },
             "invoice_address": {
-                "display_name": "Invoice Address",
+                "display_name": "Invoice address",
                 "short_desc": "Billing street address",
                 "type": SoftStringOrNothingType,
             },
@@ -45,7 +45,7 @@ public class BaseLinkerInvoiceAddressDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "invoice_country_code": {
-                "display_name": "Invoice Country Code",
+                "display_name": "Invoice country code",
                 "short_desc": "Billing 2-letter ISO country code",
                 "type": SoftStringOrNothingType,
             },

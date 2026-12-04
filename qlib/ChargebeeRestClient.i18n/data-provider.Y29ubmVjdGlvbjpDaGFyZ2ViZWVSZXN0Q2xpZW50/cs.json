@@ -8,7 +8,7 @@
           "message": "Připojení k rozhraní API Chargebee pro správu předplatných a příjmy.\n\nChargebee je platforma pro správu předplatných a příjmů, která pomáhá podnikům spravovat jejich opakující se příjmy. Tato integrace umožňuje spravovat předplatná, zákazníky, faktury, kupóny a přijímat oznámení o událostech.\n\n**Omezení rychlosti:**\n- Přibližně 150 požadavků za minutu pro testovací stránky\n- Závislé na plánu pro provozní stránky\n- HTTP 429 s hlavičkou Retry-After při překročení"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Připojení k rozhraní API Chargebee"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

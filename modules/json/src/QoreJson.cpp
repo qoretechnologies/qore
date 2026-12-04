@@ -739,7 +739,8 @@ static int do_json_value(QoreString* str, QoreValue v, int format, int depth,
             // 'e'), and nested values are written directly into the output, so the number is formatted in its
             // own buffer (with the output encoding) before being appended
             QoreString tmp(str->getEncoding());
-            tmp.sprintf("%.25g", f);
+            // as "%.25g" in the C locale: the decimal point does not depend on the locale (qore#8421)
+            q_concat_float_g(tmp, f, 25);
             // apply noise reduction algorithm
             qore_apply_rounding_heuristic(tmp, 6, 8);
             str->concat(tmp.c_str(), tmp.size());

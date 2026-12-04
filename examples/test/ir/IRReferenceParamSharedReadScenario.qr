@@ -14,10 +14,13 @@
 const Calls = 4;
 # waits of 10 ms each
 const MaxWaits = 500;
+# a debug build of the library can tell when a thread is blocked in a wait
+const WaitHook = Option::HAVE_LIBRARY_DEBUGGING;
 
 # The waiters call nothing but the builtin usleep() while waiting, so nothing prompts compiled code to read the
 # flag again if it keeps a copy; the flag is tested in the loop condition, as in a loop that runs until it is
-# told to stop.
+# told to stop.  The polling loop is the code under test (the loop of the FtpServer fixture that hung), so it stays;
+# its bound only keeps a regression from hanging the test.
 
 bool sub waitTyped(reference<bool> flag) {
     int n = 0;
@@ -45,14 +48,17 @@ bool sub run(bool typed, bool through_reference) {
     bool flag = False;
     bool seen;
     Counter done(1);
-    background sub () {
+    int tid = background sub () {
         on_exit done.dec();
         seen = typed ? waitTyped(\flag) : waitUntyped(\flag);
     }();
     # the flag is assigned while the waiter is waiting, so a copy of the flag kept by the waiter would still
-    # be False; the delay cannot make a correct waiter fail, it only decides whether the waiter reads the flag
-    # before or after the assignment
-    usleep(100ms);
+    # be False: a debug build of the library reports when the waiter is blocked in usleep() in its loop, which it
+    # enters after it has read the flag; other builds assign the flag at once, so the waiter may read it after the
+    # assignment, which a correct waiter passes as well
+    if (WaitHook && !call_function("dbg_wait_for_cancellable_wait", tid, 3600000)) {
+        throw "TEST-ERROR", sprintf("the waiter (TID %d) did not wait in its loop", tid);
+    }
     if (through_reference) {
         setThroughReference(\flag);
     } else {

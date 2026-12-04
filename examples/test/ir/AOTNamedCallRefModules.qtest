@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - AOT module compilation and loading of deferred cross-module call references
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -27,7 +26,6 @@ class AOTNamedCallRefModulesTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
 
         const Modes = ("ast", "ir", "tiered", "jit");
 
@@ -181,8 +179,6 @@ RUNTIME-OVERLOAD-ERROR
     constructor() : QUnit::Test("AOTNamedCallRefModulesTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         addTestCase("source and AOT modules give the same values in every mode", \testValues());
         addTestCase("deferred call references of per-file objects", \testDeferred());
         set_return_value(main());
@@ -229,6 +225,7 @@ RUNTIME-OVERLOAD-ERROR
     }
 
     testDeferred() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is unavailable");
             return;

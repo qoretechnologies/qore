@@ -580,6 +580,50 @@ static void my_module_delete() {
 }
     @endcode
 
+    @subsection module_call_context Running Work for a Caller on a Worker Thread
+
+    A module that hands the work of its callers to a long-lived worker thread of its own must run each piece of work
+    in the context of the call that submitted it: for that call's application (timers and cancellations belong to
+    it), under its parse-option restrictions and its sandbox, with its caller.  A worker thread serves no caller by
+    itself, so without this the work runs for no application under the worker's own restrictions.
+
+    QoreCallContext (\c qore/QoreCallContext.h, feature macro \c _QORE_HAS_CALL_CONTEXT) captures the context in
+    the submitting call; QoreCallContextHelper applies it on the worker around the work and restores the worker's own
+    context in its destructor, also when the work throws; QoreCallContext::run() runs a callback of the caller in it.
+    They are the C++ counterpart of the language API \c get_call_context() and \c with_call_context(), with the same
+    capture and the same fail-closed rules: a refused context (an empty one, one whose application or %Program no
+    longer exists, one of another %Program on a restricted worker, or one that would remove a restriction or replace
+    the sandbox or application of a restricted worker) raises \c CALL-CONTEXT-ERROR or \c PERMISSION-DENIED and
+    applies nothing.  Keep the helper in a named variable and check it: if its bool operator is false, the work must
+    not run, as code after it runs with the worker's own privileges (the class is \c [[nodiscard]], so compilers warn
+    about an unnamed temporary).  Release the last copy of a context on a thread that %Qore knows: a context kept in a
+    global or static object is released in the module's delete function (see @ref qore_module_teardown), not by a
+    static destructor, which can run after %Qore has released the data of the thread (when the module is not unloaded
+    with \c dlclose(), or modules stay loaded because a foreign thread is still in module code); the library ends the
+    process if the last copy of a context is released on a thread that it does not know.
+
+    @code{.cpp}
+// in the builtin function that submits the work (the caller's thread)
+queue.push(Work{QoreCallContext(), std::move(request)});
+
+// on the worker thread (a Qore thread, or a foreign thread registered with QoreForeignThreadHelper)
+ExceptionSink xsink;
+{
+    QoreCallContextHelper cch(work.ctx, &xsink);
+    if (cch) {
+        process(work.request, &xsink);
+    }
+}
+    @endcode
+
+    The worker does not need to enter the caller's %Program: on a trusted worker thread (without restrictions, a
+    sandbox or an application of its own), the helper enters the %Program that the context was captured in, if the
+    thread does not run in it; make the worker a foreign thread or a thread started by unrestricted code, as a thread
+    started from restricted code inherits its restrictions.  QoreSandboxCapture and QoreSandboxCaptureHelper
+    (\c qore/QoreSandboxManager.h) carry the sandbox alone; use them for an object whose later operations must be
+    checked against the policy of the code that created it.  See QoreCallContext for the lifetime and threading
+    rules, and the section on worker threads of the interruptible I/O module guide of the language reference.
+
     @subsection module_cpp_api_dev Sharing a C++ API Between Modules
 
     A module can publish a C++ API for other binary modules to consume, without the API having to be moved into
@@ -596,6 +640,70 @@ static void my_module_delete() {
     the process for bumping the major version, and complete producer and consumer examples.  Two builtin modules
     publish C++ APIs this way and are worth reading as real examples of both sides: @ref json_cpp_api, and
     @ref avro_cpp_api, which is itself a consumer of the first.
+
+    @subsection module_isolated_dependencies Modules With Library Dependencies of Their Own Version
+
+    %Qore loads a binary module into the global symbol scope of the process (\c RTLD_GLOBAL), and the libraries that
+    it depends on with it.  When two modules depend on two versions of one library whose symbols are not versioned
+    (such as \c libprotobuf, which a module can use directly while another loads another version of it for a library
+    of its own), the dynamic linker binds the symbols of the version loaded later to the definitions of the one loaded
+    first: each version then runs the other's code on its own data, which fails or corrupts memory.
+
+    A module that can meet another version of a library declares it once at file scope in one of its sources (the
+    macro is defined in \c qore/ModuleManager.h, with the feature macro \c _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES):
+
+    @code{.cpp}
+#ifdef _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES
+QORE_MODULE_ISOLATED_DEPENDENCIES;
+#endif
+    @endcode
+
+    The macro puts an ELF note in the module, which %Qore reads before it maps the module.  On Linux with glibc,
+    %Qore then opens the module with \c RTLD_LOCAL|RTLD_DEEPBIND: the module and the libraries loaded for it bind to
+    their own dependencies first, and none of them is added to the global scope, so that the libraries of other
+    modules do not bind to them either, whichever is loaded first.  The module's own symbols are not in the global
+    scope then: other modules reach a C++ API that it publishes (see @ref module_cpp_api_dev) through its own handle,
+    but cannot link against it.
+
+    The isolation is not done, and the module is loaded as any other, where it cannot work:
+    - on macOS, which has no \c RTLD_DEEPBIND: dyld binds the libraries of a module with two-level namespaces, so the
+      strong definitions of two versions of a library stay apart, but it coalesces the weak definitions of C++
+      (inline functions with static data, the static members of templates) across all images of the process, which
+      \c RTLD_LOCAL does not prevent, so two versions of a C++ library still share some of their code; there the
+      check of the module (below) is the only defence in the process
+    - with another C library than glibc (such as musl)
+    - in a process that interposes the memory allocation functions (\c malloc(), \c operator \c new and their kin;
+      a sanitizer runtime, or an allocator preloaded or linked into the program), as the module would allocate from
+      the C library and other code would free with the interposed allocator (valgrind redirects the C library's own
+      functions instead, so a module is isolated under it)
+    - in a process whose executable has a copy relocation of data defined in a shared library (other than the C
+      library's \c stdin, \c stdout and \c stderr, which are never replaced): the linker gives an executable that is
+      not built with \c -fPIC (a position-dependent one, or one built with \c -fPIE) a copy of the data of a library
+      that it reads, such as the %Qore library's \c QCS_DEFAULT, and the library then uses that copy; a module that is
+      isolated binds to the library's own object instead, which nothing writes.  Where %Qore is built with GCC or Clang on a
+      system other than macOS, the objects of the \c qore and \c qcc executables are compiled with \c -fPIC, and
+      neither has a copy of the %Qore library's data; a program that embeds the %Qore library and loads modules that
+      declare the isolation should be built with \c -fPIC as well.  %Qore reads the relocations of the executable once per
+      process, and the debug log (level 1) names the reason why a module is not isolated.
+    - in a process whose executable takes the address of a function of the %Qore library through a PLT entry: an
+      executable that is not position-independent (not built with \c -fPIC or \c -fPIE) makes such an entry the
+      address of the function for the whole process, the %Qore library included, while an isolated module would see
+      the library's own address.  The allocation functions of the C library may have such entries: they are the C
+      library's functions if their PLT entries jump to the C library's definitions
+    - when the file of the module is already mapped in the process (for example loaded by another library, or as
+      another module file that is a link to it): the dynamic linker would return the existing handle, in the global
+      scope
+
+    The data that C++ gives vague linkage (the static data of inline functions and of templates) is unified across
+    the process by GCC's \c STB_GNU_UNIQUE binding on Linux, also for an isolated module, but not when the module is
+    built with clang, which gives it weak binding: an isolated module then binds to its own copy.  The headers of the
+    %Qore library define no such data (only the type information objects of classes, which libstdc++ compares by
+    name), so a module built with either compiler shares the state of the library; the libraries that a module
+    isolates must not share such data with other objects of the process either.
+
+    A module that declares it therefore checks for the conflict that it can detect (for example more than one
+    version of its library loaded in the process) and refuses it with an exception when
+    qore_module_dependencies_isolated() returns false for an address in the module.
 
     @subsection module_environment Accessing the Process Environment
 

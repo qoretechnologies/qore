@@ -136,6 +136,8 @@ qclass ProtobufSchema [arg=QoreProtobufSchema* schema; ns=Qore::Protobuf];
 /** @param path the directory path for <tt>.proto</tt> file imports
     @param proto_file the <tt>.proto</tt> file name to load
 
+    @throw PROTOBUF-LIBRARY-CONFLICT if another version of the protobuf library is loaded in the process and the
+    module could not isolate its own from it (see @ref protobuflibraryconflict)
     @throw PROTOBUF-SCHEMA-ERROR if the file cannot be loaded or parsed, or if \a path or \a proto_file contains a NUL
     character
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow \a path to be read
@@ -163,6 +165,8 @@ ProtobufSchema::constructor(string path, string proto_file) [dom=FILESYSTEM] {
 
     @param proto_content the <tt>.proto</tt> file content as a string
 
+    @throw PROTOBUF-LIBRARY-CONFLICT if another version of the protobuf library is loaded in the process and the
+    module could not isolate its own from it (see @ref protobuflibraryconflict)
     @throw PROTOBUF-SCHEMA-ERROR if the content cannot be parsed
 
     @note a constructor with two strings loads a <tt>.proto</tt> file from the filesystem
@@ -180,6 +184,8 @@ ProtobufSchema::constructor(string proto_content) {
 
     @return the new schema
 
+    @throw PROTOBUF-LIBRARY-CONFLICT if another version of the protobuf library is loaded in the process and the
+    module could not isolate its own from it (see @ref protobuflibraryconflict)
     @throw PROTOBUF-SCHEMA-ERROR if the content cannot be parsed, or if \a filename contains a NUL character
 
     @par Example:
@@ -209,6 +215,8 @@ static ProtobufSchema ProtobufSchema::fromContent(string proto_content, *string 
 //! Creates a ProtobufSchema from serialized \c FileDescriptorProto data
 /** @param serialized_descriptors a list of binary data, each element containing one
         serialized \c FileDescriptorProto message
+    @throw PROTOBUF-LIBRARY-CONFLICT if another version of the protobuf library is loaded in the process and the
+    module could not isolate its own from it (see @ref protobuflibraryconflict)
     @throw PROTOBUF-SCHEMA-ERROR if deserialization or schema building fails
 
     @since %protobuf 1.0
@@ -247,6 +255,8 @@ ProtobufSchema::constructor(list<binary> serialized_descriptors) {
       \c {"methods": ({"name": "...", "input_type": "...", "output_type": "...",
       "client_streaming": bool, "server_streaming": bool}, ...)}
 
+    @throw PROTOBUF-LIBRARY-CONFLICT if another version of the protobuf library is loaded in the process and the
+    module could not isolate its own from it (see @ref protobuflibraryconflict)
     @throw PROTOBUF-SCHEMA-ERROR if the definition is invalid, if \c syntax is not a string, or if a name, type, label,
     \c syntax or \c package string contains a NUL character
 

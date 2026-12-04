@@ -30,7 +30,7 @@ public class ClickFunnelsCreateContactRequestDataType inherits HashDataType {
         const Fields = ClickFunnelsDataProviderBase::WorkspaceIdField + {
             "email_address": {
                 "type": EmailType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The contact's email address",
                 "desc": "The email address of the contact to create",
                 "required": True,
@@ -38,27 +38,27 @@ public class ClickFunnelsCreateContactRequestDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The first name of the contact",
                 "example_value": "John",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The last name of the contact",
                 "example_value": "Doe",
             },
             "phone_number": {
                 "type": StringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The contact's phone number",
                 "desc": "The phone number of the contact",
             },
             "time_zone": {
                 "type": StringOrNothingType,
-                "display_name": "Time Zone",
+                "display_name": "Time zone",
                 "short_desc": "The contact's time zone",
                 "desc": "The time zone of the contact (e.g., `America/New_York`)",
             },

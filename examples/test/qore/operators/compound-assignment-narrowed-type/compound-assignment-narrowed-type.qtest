@@ -107,14 +107,12 @@ class CompoundAssignmentNarrowedTypeTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string worker;
     }
 
     constructor() : QUnit::Test("CompoundAssignmentNarrowedType", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         worker = get_script_dir() + DirSep + "compound-assignment-narrowed-type-worker.q";
 
         addTestCase("each execution mode", \testExecModes());
@@ -134,6 +132,7 @@ class CompoundAssignmentNarrowedTypeTest inherits QUnit::Test {
     testCompiled() {
         TmpDir tmp("qore-compound-assignment-narrowed-type-");
         string exe = tmp.path + DirSep + "narrowed";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, worker));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         checkOutput("executable", ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",

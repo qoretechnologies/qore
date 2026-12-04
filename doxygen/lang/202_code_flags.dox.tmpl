@@ -118,4 +118,61 @@ binary frame = ws_encode_frame(message: payload, opcode: WSOP_Text, masked: Fals
 
     @note Only fixed parameters are part of the named-argument surface. Varargs-only builtin variants should not use
     this flag, and public parameter names should be reviewed before enabling it.
+
+    @section NO_PARTIAL_ARGS
+    A builtin function or method with this flag is not a candidate for a call that gives some, but not all, of its
+    parameters without a default value: a call with no arguments, or with all of them, still matches it.  Without the
+    flag, a parameter after the last argument is given no value, so a call with fewer arguments can match a variant
+    whose missing parameters accept no value, and win over a variant with as many parameters as the call has
+    arguments.  Modules that map methods of another language, whose parameters accept no value to pass a null, use it
+    so that a call with fewer arguments does not take an overload with more parameters (issue #7990).  An argument
+    given explicitly as @ref NOTHING counts as given, but a call whose only argument is the literal @ref NOTHING is
+    parsed as a call without arguments.  The parse-time and run-time variant searches check the
+    flag, as do the calls of a variant chosen explicitly (reflection, the explicit-variant calls of the C++ API); an AOT
+    module compiled before a variant had the flag keeps the variants its calls were bound to, and is to be compiled again.
+
+    @section CONDITIONAL_ACCESS
+    The module of a builtin method or constructor variant with this flag decides, each time a call is resolved at run
+    time, whether the variant can be called now: the run-time variant search calls the check that the class registered
+    with \c QoreClass::setVariantCallableCheck(), with the module data of the variant (the \c ptr argument of the
+    \c QoreClass::addMethod(), \c addConstMethod(), \c addStaticMethod() and \c addConstructor() calls for external
+    modules), and does not select a variant that the check refuses while another variant matches the call: the
+    next-best variant is selected instead.  If no other variant matches the call, the best variant refused is called,
+    so that the module raises its own error for it (which tells why it cannot be called) rather than a
+    \c RUNTIME-OVERLOAD-ERROR; a call that no variant matches, refused or not, raises \c RUNTIME-OVERLOAD-ERROR.  As
+    the check is made for each call, a variant that becomes callable (a module that opens access to it at run time) is
+    selected again by the same call sites; the result of such a search is not cached by call sites.  A call that no
+    variant matches, of a method with a variant with the flag (in its class or a parent class), is searched twice
+    before its error is raised.
+    - <b>parse time</b>: the parse-time searches do not check whether the variant can be called, as a call resolved at
+      parse time is not resolved again: a call that they would resolve to a variant with the flag is resolved at run
+      time instead, after its argument types have been checked; it has the return type of a call resolved at run time.
+      A call that another variant matches better is resolved at parse time as before.  A call with named arguments
+      that cannot be bound by name at run time (a constructor call) is refused at parse time
+      (\c NAMED-CALL-NOT-SUPPORTED) if another variant that the run-time search can select has other parameter names
+      at the positions of its arguments
+    - <b>the check</b>: it is called from any thread, concurrently, without any lock held, so it must be thread safe and
+      cheap (such as a read of a cached flag); it must not call %Qore code, and it must not raise an exception (one that
+      escapes a check without an exception specification is caught, and the variant is then taken as one that cannot be
+      called now, and a debug build of %Qore reports the first one of the process on stderr; a check declared
+      \c noexcept that throws terminates the process).  Only the variants with the flag are checked, so the calls of a
+      function or method without such a variant pay nothing for it; a run-time search that considers a variant with the
+      flag is not cached by call sites, also when another variant is selected.  A variant is checked with the check of
+      the class that it was added to: the variants of a subclass with the subclass's check, and the variants that a copy
+      of the class shares with the class with the class's check; a variant with the flag of a class without a check, or
+      one that is not an external variant, can always be called
+    - <b>variants chosen explicitly</b> (reflection, the explicit-variant calls of the C++ API) and the lookups of
+      variants by type are not checked: the variant is called, and its module decides
+    - <b>class signatures and AOT</b>: the flag is not part of the signature of the class, and AOT files do not store
+      it; when AOT code is loaded, a call is bound to a variant with the flag only if it is the only variant that the
+      call can be resolved to, which the run-time search would call as well, and a call whose variant AOT loading
+      resolves from the values of its arguments is not bound if the search can have depended on a variant with the
+      flag (a search that only checked the elements of a container argument is bound as before if neither the
+      method nor its parent classes' variants of it have a variant with the flag).  An AOT
+      module compiled before a variant had the flag keeps the variants its calls were bound to; it is to be compiled
+      again.
+
+    Modules that map members of another language whose access depends on the run-time state of the other language,
+    such as Java members with package access in a package that the Java module does not open, set it, so that a member
+    that cannot be called does not take a call that a public member can take (issue #8285).
 */

@@ -8,7 +8,7 @@
           "message": "[Cohere](https://cohere.com) REST API에 대한 연결: 채팅, 임베딩, 재정렬, 분류를 지원합니다.\n\nBearer 인증을 위해 API 키가 필요합니다. [Cohere 대시보드](https://dashboard.cohere.com/api-keys)에서 API 키를 획득하세요.\n\n이 연결이 채팅, 임베딩, 재정렬에 사용될 때 사용되는 모델은 `chat-model`, `embedding-model`, `rerank-model` 옵션으로 별도로 설정됩니다.\n\n핑은 콘텐츠 생성 없이 API 키를 검증합니다. 성공적인 핑은 체험용 키가 남은 추론 할당량을 의미하지 않습니다."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
+          "source": "Cohere REST connection",
           "message": "Cohere REST 연결"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

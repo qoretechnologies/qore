@@ -12,6 +12,7 @@
 %requires json
 %requires DebugMcpServer
 %requires McpClient
+%requires ../../qore/debug/ClosingDebugServer.qm
 
 %try-module process >= 2.2
 %define NoProcess
@@ -68,6 +69,20 @@ public class DebugMcpServerTest inherits QUnit::Test {
             "int k = 0;\n"                                                   # 5
             "++k;\n";                                                        # 6
 
+        #! a program for data breakpoints; the comments are the line numbers
+        const DataBreakpointProgram = "%modern\n"                          # 1
+            "our int g = 0;\n"                                              # 2
+            "int sub work(int n) {\n"                                       # 3
+            "    int x = n;\n"                                              # 4
+            "    x = x * 2;\n"                                              # 5
+            "    g = x;\n"                                                  # 6
+            "    return x;\n"                                               # 7
+            "}\n"                                                           # 8
+            "hash<auto> h = {\"a\": 1};\n"                                  # 9
+            "int r = work(3);\n"                                            # 10
+            "h.a = r;\n"                                                    # 11
+            "printf(\"r: %d\\n\", r);\n";                                   # 12
+
         #! the time that a tool waits for a pause of a running thread: only a limit for a failure, as the thread pauses
         #! at its next statement, however long that takes on a machine under load
         const PauseBound = 60000;
@@ -80,6 +95,10 @@ public class DebugMcpServerTest inherits QUnit::Test {
 
     constructor() : Test("DebugMcpServer", "1.0", \ARGV) {
         addTestCase("reports of a session", \reportTest());
+        addTestCase("an attached session: the connection ends before the welcome",
+            \remoteClosedBeforeWelcomeTest());
+        addTestCase("an attached session: the connection ends without an answer to a command",
+            \remoteClosedBeforeAnswerTest());
         addTestCase("tools of the server", \toolListTest());
         addTestCase("a launched script: breakpoints, stack, variables and expressions", \launchTest());
         addTestCase("an exception that matches a common pitfall", \trapTest());
@@ -90,6 +109,7 @@ public class DebugMcpServerTest inherits QUnit::Test {
         addTestCase("a token of the server", \tokenTest());
         addTestCase("attaching to a debug server", \attachTest());
         addTestCase("the usage of qdbg-mcp", \usageTest());
+        addTestCase("data breakpoints", \dataBreakpointTest());
         set_return_value(main());
     }
 
@@ -104,6 +124,8 @@ public class DebugMcpServerTest inherits QUnit::Test {
 
     # the report of a session: events, output and the end of the program, as JSON objects
     reportTest() {
+        assertEq("Time zone",
+            DebugMcpFields{"time_zone"}.display_name);
         hash<auto> o = DebugMcpSession::summarizeEvent({"type": "event", "event": "interrupt",
             "text": "Paused at exception E at a.q:4 (thread 2)", "hint": "hint (X): h",
             "data": {"func": "exception", "tid": 2, "file": "a.q", "line": 4, "uncaught": True,
@@ -191,6 +213,31 @@ public class DebugMcpServerTest inherits QUnit::Test {
         assertEq({"err": "E", "desc": "d", "file": "a.q", "line": 3, "arg": 1}, ex);
     }
 
+    # with no time limit for the answers of the debug server, the end of the connection before the welcome ends the
+    # connect at once, as no timer would
+    remoteClosedBeforeWelcomeTest() {
+        ClosingDebugServer server(False);
+        on_exit server.finish();
+        DebugMcpRemoteSession remote(sprintf("127.0.0.1:%d", server.getPort()), NOTHING, NOTHING, -1);
+        on_exit remote.close();
+        assertThrows("QORE-DEBUG", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection "
+            "without a welcome", \remote.connect());
+        assertTrue(server.finish(), "the session connected to the server");
+    }
+
+    # with no time limit for the answers of the debug server, the end of the connection after the welcome ends the
+    # first command at once, and every later command fails
+    remoteClosedBeforeAnswerTest() {
+        ClosingDebugServer server(True);
+        on_exit server.finish();
+        DebugMcpRemoteSession remote(sprintf("127.0.0.1:%d", server.getPort()), NOTHING, NOTHING, -1);
+        on_exit remote.close();
+        assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection "
+            "without an answer to the command \"session/get\"", \remote.connect());
+        assertThrows("DEBUG-MCP-ERROR", "closed the connection", \remote.doCommandImpl(), {"cmd": "session/get"});
+        assertTrue(server.finish(), "the session connected to the server");
+    }
+
 %ifdef NoProcess
     toolListTest() {
         testSkip("no process module 2.2 or later");
@@ -229,6 +276,10 @@ public class DebugMcpServerTest inherits QUnit::Test {
     }
 
     usageTest() {
+        testSkip("no process module 2.2 or later");
+    }
+
+    dataBreakpointTest() {
         testSkip("no process module 2.2 or later");
     }
 %else
@@ -338,8 +389,8 @@ public class DebugMcpServerTest inherits QUnit::Test {
         list<string> names = sort(map $1.name, s.client.listTools());
         assertEq(("qore_debug_attach", "qore_debug_command", "qore_debug_continue", "qore_debug_delete_breakpoint",
             "qore_debug_evaluate", "qore_debug_exception_filter", "qore_debug_launch", "qore_debug_pause",
-            "qore_debug_set_breakpoint", "qore_debug_stack", "qore_debug_status", "qore_debug_terminate",
-            "qore_debug_variables"), names);
+            "qore_debug_set_breakpoint", "qore_debug_set_data_breakpoint", "qore_debug_stack", "qore_debug_status",
+            "qore_debug_terminate", "qore_debug_variables"), names);
         # the modes of resuming a thread are listed
         hash<auto> cont = (select s.client.listTools(), $1.name == "qore_debug_continue")[0];
         assertEq(("run", "step", "next", "finish"), cont.inputSchema.properties.mode{"enum"});
@@ -347,6 +398,8 @@ public class DebugMcpServerTest inherits QUnit::Test {
         hash<auto> bp = (select s.client.listTools(), $1.name == "qore_debug_set_breakpoint")[0];
         assertEq(DebugMcpFields.location.desc, bp.inputSchema.properties.location.description);
         assertEq(DebugMcpFields.hit_condition.desc, bp.inputSchema.properties.hit_condition.description);
+        hash<auto> dbp = (select s.client.listTools(), $1.name == "qore_debug_set_data_breakpoint")[0];
+        assertEq(DebugMcpFields.variable.desc, dbp.inputSchema.properties.variable.description);
 
         # without launching scripts
         hash<auto> s2 = startServer(tmp.path, ("--no-launch",));
@@ -748,7 +801,7 @@ public class DebugMcpServerTest inherits QUnit::Test {
         TmpDir tmp("qore-dmcp-test-");
         hash<auto> s = startServer(tmp.path, NOTHING, "s3cret");
         on_exit s.process.terminate();
-        assertEq(13, s.client.listTools().size());
+        assertEq(14, s.client.listTools().size());
         # negative: no token and a wrong token
         McpClient::McpClient c(s.url);
         assertThrows("MCP-HTTP-ERROR", "401", \c.initialize(), <McpClientInfo>{"name": "x", "version": "1"});
@@ -812,6 +865,129 @@ public class DebugMcpServerTest inherits QUnit::Test {
         assertEq({"session": False}, r.state);
         assertRegex("Detached from the debug server; the paused threads of its programs continue", r.text);
         assertTrue(server.wait(30s), "the debug server ends with its program");
+    }
+    #! Data breakpoints: the qore_debug_set_data_breakpoint tool, its stops with old and new values, the removal of
+    #! one whose frame ended and the deletion with qore_debug_delete_breakpoint (qore#5565)
+    dataBreakpointTest() {
+        TmpDir tmp("qore-dmcp-test-");
+        string path = writeProgram(tmp.path, DataBreakpointProgram);
+        hash<auto> s = startServer(tmp.path);
+        on_exit s.process.terminate();
+        McpClient::McpClient c = s.client;
+
+        hash<auto> r = call(c, "qore_debug_launch", {"script": path});
+        assertTrue(r.ok);
+        r = call(c, "qore_debug_set_breakpoint", {"location": "target.q 5"});
+        int bkpt = r.breakpoint;
+        r = call(c, "qore_debug_continue");
+        assertEq(5, (select r.events, $1.reason == "breakpoint")[0].line);
+
+        # a local variable of the current frame, a global variable and a key of a local variable of another frame
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "x"});
+        assertTrue(r.ok, r.error);
+        int x = r.dataBreakpoint;
+        assertEq("x", r.description);
+        assertTrue(r.local);
+        hash<auto> ev = (select r.events, $1.change == "create")[0];
+        assertEq(x, ev.dataBreakpoint);
+        assertEq("x", ev.variable);
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "g", "access": "write"});
+        assertTrue(r.ok, r.error);
+        int g = r.dataBreakpoint;
+        assertFalse(r.local);
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "h.a", "frame": 1});
+        assertTrue(r.ok, r.error);
+        int ha = r.dataBreakpoint;
+        assertEq("h.a", r.description);
+        assertTrue(r.local);
+        assertEq(3, (keys {x: True, g: True, ha: True}).size(), "the numbers are distinct");
+        assertNeq(bkpt, x);
+        # a data breakpoint whose condition is never true, evaluated in the frame of the thread that changes the value
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "g", "condition": "x > 100", "max_elements": 10});
+        assertTrue(r.ok, r.error);
+        int gc = r.dataBreakpoint;
+
+        # invalid targets and arguments
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "nonexistent"});
+        assertFalse(r.ok);
+        assertRegex("nonexistent", r.error);
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "h.["});
+        assertFalse(r.ok);
+        assertRegex("invalid variable path", r.error);
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "x", "access": "read"});
+        assertFalse(r.ok);
+        assertRegex("access \"read\" is not supported", r.error);
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "x", "frame": 99});
+        assertFalse(r.ok);
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "x", "hit_condition": "x"});
+        assertFalse(r.ok);
+        assertRegex("invalid hit condition", r.error);
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "h", "frame": 1, "max_elements": 0});
+        assertFalse(r.ok);
+        assertRegex("max_elements", r.error);
+        hash<auto> err = callError(c, "qore_debug_set_data_breakpoint", {"variable": "x", "cond": "x > 1"});
+        assertEq("DEBUG-MCP-ERROR", err.err);
+        assertEq("qore_debug_set_data_breakpoint: unknown argument \"cond\"; the arguments of the tool are: "
+            "variable, thread, frame, access, condition, hit_condition, max_elements", err.desc);
+
+        # the breakpoint is deleted with the same tool as the data breakpoints
+        r = call(c, "qore_debug_delete_breakpoint", {"id": bkpt});
+        assertTrue(r.ok, r.error);
+
+        # x = x * 2 pauses before g = x, with the old and new values
+        r = call(c, "qore_debug_continue");
+        assertTrue(r.ok, r.error);
+        hash<auto> stop = (select r.events, $1.reason == "data breakpoint")[0];
+        assertEq(6, stop.line);
+        assertEq("work", stop.function);
+        assertEq(({"id": x, "variable": "x", "old": {"type": "integer", "value": "3"},
+            "new": {"type": "integer", "value": "6"}},), stop.dataBreakpoints);
+        assertRegex("^Paused at data breakpoint " + x + " at .*target.q:6", stop.text);
+        assertRegex("x changed from 3 to 6", stop.text);
+
+        r = call(c, "qore_debug_continue");
+        stop = (select r.events, $1.reason == "data breakpoint")[0];
+        assertEq(7, stop.line);
+        assertEq((g,), map $1.id, stop.dataBreakpoints);
+        assertEq("0", stop.dataBreakpoints[0].old.value);
+        assertEq("6", stop.dataBreakpoints[0].new.value);
+
+        # the frame of x ends: its data breakpoint is removed, with its last value; h.a = r pauses in the top-level
+        # code
+        r = call(c, "qore_debug_continue");
+        ev = (select r.events, $1.change == "removed")[0];
+        assertEq(x, ev.dataBreakpoint);
+        assertRegex("removed: x", ev.text);
+        assertEq("the frame of the local variable ended", ev.reason);
+        assertEq({"type": "integer", "value": "6"}, ev.last);
+        stop = (select r.events, $1.reason == "data breakpoint")[0];
+        assertEq(12, stop.line);
+        assertEq((ha,), map $1.id, stop.dataBreakpoints);
+        assertEq("1", stop.dataBreakpoints[0].old.value);
+        assertEq("6", stop.dataBreakpoints[0].new.value);
+
+        # the data breakpoints are listed with a command of qdbg, and deleted
+        r = call(c, "qore_debug_command", {"command": "watch list"});
+        assertTrue(r.ok, r.error);
+        assertRegex(sprintf("%d: g \\(global variable", g), r.text);
+        assertRegex(sprintf("%d: h.a \\(local variable", ha), r.text);
+        assertRegex(sprintf("%d: g \\(global variable of program [0-9]+; enabled; 0 elements; condition: x > 100\\)",
+            gc), r.text);
+        assertNRegex(sprintf("%d: x ", x), r.text);
+        r = call(c, "qore_debug_delete_breakpoint", {"id": gc});
+        assertTrue(r.ok, r.error);
+        r = call(c, "qore_debug_delete_breakpoint", {"id": g});
+        assertTrue(r.ok, r.error);
+        assertEq("delete", (select r.events, $1.dataBreakpoint == g)[0].change);
+        r = call(c, "qore_debug_command", {"command": "watch delete " + ha});
+        assertTrue(r.ok, r.error);
+        r = call(c, "qore_debug_delete_breakpoint", {"id": ha});
+        assertFalse(r.ok);
+
+        r = call(c, "qore_debug_continue");
+        assertEq("r: 6\n", r.programOutput);
+        assertTrue(r.state.programEnded);
+        call(c, "qore_debug_terminate");
     }
 %endif
 }

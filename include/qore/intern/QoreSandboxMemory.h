@@ -155,7 +155,7 @@ struct QoreSandboxMemTls {
 };
 
 //! the current thread's charge (see QoreSandboxMemTls)
-DLLLOCAL extern thread_local QoreSandboxMemTls qore_sb_mem;
+DLLLOCAL extern thread_local constinit QoreSandboxMemTls qore_sb_mem;
 
 //! the most a thread keeps borrowed after releasing memory; it returns the rest
 constexpr int64_t QORE_SB_MAX_BALANCE = 512 * 1024;
@@ -242,16 +242,23 @@ struct QoreSandboxChargeRecord {
     /** Storage without a charge that is not empty is charged to the current thread's call, if it has a memory limit;
         storage with a charge charges the difference to it (whichever thread changes it).  Empty storage does not
         keep a charge.
+
+        The test for storage that is not charged on a thread without a memory limit, the common case, is inlined
+        explicitly: GCC's decision to inline the function into the growth of a list depended on the size of the
+        libqore unit (qore#8024)
     */
-    DLLLOCAL void sync(size_t size) {
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void sync(size_t size) {
+        if (!charge && (!size || !qore_sb_mem.charge)) {
+            return;
+        }
+        syncCharged(size);
+    }
+
+    //! sync() of storage that has a charge or is to get one
+    DLLLOCAL QORE_INTERN_NOINLINE void syncCharged(size_t size) {
         if (!charge) {
-            if (!size) {
-                return;
-            }
             QoreSandboxCharge* current = qore_sb_mem.charge;
-            if (!current) {
-                return;
-            }
+            assert(size && current);
             charge = current;
             charged = size;
             qore_sb_charge(current, size);
@@ -306,6 +313,51 @@ DLLLOCAL void qore_sb_raise_memory_limit(const QoreSandboxMemoryAccount* account
 /** @return 0 if the request fits (or no limit applies), -1 if it does not (\c SANDBOX-MEMORY-LIMIT is raised)
 */
 DLLLOCAL int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation);
+
+//! Charges memory that is not allocated through %Qore to the current thread's sandbox charge while it exists
+/** For memory that a library allocates itself for the duration of a call, such as the working memory of a key
+    derivation function in OpenSSL (qore#8191): reserve() checks the request against the memory limits of the current
+    thread, as for an allocation of the same size (qore_sb_check_alloc()), and charges it; the destructor releases the
+    charge.  A thread without a memory limit charges nothing.
+*/
+class QoreSandboxMemoryReservation {
+public:
+    DLLLOCAL QoreSandboxMemoryReservation() = default;
+
+    DLLLOCAL ~QoreSandboxMemoryReservation() {
+        if (charge) {
+            qore_sb_release(charge, charged);
+        }
+    }
+
+    QoreSandboxMemoryReservation(const QoreSandboxMemoryReservation&) = delete;
+    QoreSandboxMemoryReservation& operator=(const QoreSandboxMemoryReservation&) = delete;
+
+    //! Charges \a n bytes to the current thread's charge for the life of the object, if they fit its memory limits
+    /** @return 0 if the bytes were charged or no limit applies; -1 if they do not fit (\c SANDBOX-MEMORY-LIMIT is
+        raised with \a operation) and nothing was charged
+    */
+    DLLLOCAL int reserve(size_t n, ExceptionSink* xsink, const char* operation) {
+        assert(!charge);
+        QoreSandboxCharge* current = qore_sb_mem.charge;
+        if (!current || !n) {
+            return 0;
+        }
+        if (qore_sb_check_alloc(n, xsink, operation)) {
+            return -1;
+        }
+        qore_sb_charge(current, n);
+        charge = current;
+        charged = n;
+        return 0;
+    }
+
+private:
+    //! the charge, or nullptr if nothing is charged
+    QoreSandboxCharge* charge = nullptr;
+    //! the bytes charged
+    size_t charged = 0;
+};
 
 //! Sets the sandbox charge of a binary buffer; a sparse table, since BinaryNode has no private data
 DLLLOCAL void qore_sb_binary_resize(const void* node, size_t old_size, size_t new_size);

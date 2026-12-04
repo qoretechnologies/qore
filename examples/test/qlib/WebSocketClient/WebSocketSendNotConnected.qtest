@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket connections over TLS on HTTP/1.1, HTTP/2 and HTTP/3 (QUIC), and their close
 
 /*  WebSocketSendNotConnected.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -103,6 +102,8 @@ class WebSocketSendNotConnectedTest inherits QUnit::Test {
     }
 
     testNeverConnected() {
+        assertEq("Request headers",
+            WebSocketClient::WebSocketClientDataProviderBase::ConstructorOptions{"headers"}.display_name);
         WebSocketClient wsc(sub (*data msg) {}, {"url": sprintf("wss://localhost:%d", port)});
         checkSends(wsc);
     }

@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur BaseLinker REST-API zum Verwalten von Bestellungen, Produkten, Lagerbeständen, Versanddienstleistern und externen Speicherintegrationen.\n\nBaseLinker bietet eine RPC-over-HTTP-API: Jede Operation ist eine POST-Anfrage an einen einzigen Endpunkt (`https://api.baselinker.com/connector.php`) mit einem formularcodierten Body im Format `method=<name>&parameters=<URL-encoded JSON>`.\n\nDie Authentifizierung erfolgt durch Senden des rohen API-Tokens im HTTP-Kopfzeilenfeld `X-BLToken` (kein `Bearer`-Präfix).\n\n**So erhalten Sie Ihren API-Token:**\n1. Melden Sie sich in Ihrem BaseLinker-Panel an\n2. Öffnen Sie **Konto und Sonstiges** → **Mein Konto**\n3. Öffnen Sie die Registerkarte **API**\n4. Generieren Sie einen neuen Token und kopieren Sie seinen Wert\n\n**Hinweis:** Der Token wird bei jeder Anfrage als Header `X-BLToken` gesendet."
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "BaseLinker REST Connection",
+          "source": "BaseLinker REST connection",
           "message": "BaseLinker REST-Verbindung"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

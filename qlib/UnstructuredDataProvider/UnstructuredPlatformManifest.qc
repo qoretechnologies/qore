@@ -312,13 +312,13 @@ public class UnstructuredPlatformManifest {
                         "ref_data": RefDestination,
                     },
                     "sort_by": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sort By",
+                        "display_name": "Sort by",
                         "short_desc": "The field to sort the results on",
                         "allowed_values": WorkflowSortValues,
                         "allowed_values_creatable": True,
                     },
                     "sort_direction": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sort Direction",
+                        "display_name": "Sort direction",
                         "short_desc": "The direction to sort in",
                         "allowed_values": SortDirectionValues,
                         "allowed_values_creatable": True,
@@ -342,11 +342,11 @@ public class UnstructuredPlatformManifest {
                         "short_desc": "Return only workflows created on or after this date",
                     },
                     "created_before": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created Before",
+                        "display_name": "Created before",
                         "short_desc": "Return only workflows created before this date",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "The number of workflows to return per page",
                         "example_value": 100,
                     },

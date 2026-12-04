@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
-# test-platform: macos - JIT and AOT code generation of comparisons and member reads with exception edges in try blocks and linking of qcc executables
 # Copyright 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
@@ -124,7 +123,6 @@ printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, 
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
         string fixture = get_script_dir() + "/TryTypedFastPaths/fixture.q";
         TmpDir dir("qore-try-typed-fast-paths-");
         #! the output of the fixture with the AST interpreter
@@ -267,6 +265,7 @@ printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, 
         string ast = getExpected();
         string executable = dir.path + "/fixture";
         foreach string level in (("-O0", "-O3")) {
+            string qcc = TestInterpreter::require_qcc_compiler();
             string out = run((qcc, level, "-o", executable, fixture));
             # negative: the compile does not refuse any function
             assertNRegex("cannot serialize function|slot map walk did not assign", out, level);
@@ -276,6 +275,7 @@ printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, 
 
     #! the IR of each function of the probe has the operations, with the try block's handler, and no invoke of them
     probeIr() {
+        string qcc = TestInterpreter::require_qcc_compiler();
         string out = run((qcc, "-O0", "-c", "--output-dir=" + dir.path, writeProbe()), "QORE_AOT_DUMP_IR=1 ");
         hash<string, string> ir = getSections(out, "^=== IR for ", "^=================");
         foreach string f in (ProbeFunctions) {
@@ -296,6 +296,7 @@ printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, 
         output is that of the AST interpreter
     */
     probeElision() {
+        string qcc = TestInterpreter::require_qcc_compiler();
         string out = run((qcc, "-O3", "-o", dir.path + "/probe", writeProbe()), "QORE_IR_OPT_STATS=1 QORE_AOT_DUMP_IR=1 ");
         *list<*string> m = out =~ x/^IR-OPT-AOT-EFFECTS: try_elide[^ ]*: .* native-specializations=([0-9]+) exception-edges-elided=([0-9]+)$/m;
         assertTrue(m.size() == 2, out);
@@ -341,6 +342,7 @@ printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, 
     #! the native code of the probe's functions calls neither generic helper, and reads the member by its slot
     probeNative() {
         foreach string level in (("0", "3")) {
+            string qcc = TestInterpreter::require_qcc_compiler();
             string out = run((qcc, "-O" + level, "-c", "--output-dir=" + dir.path, writeProbe()),
                 "QORE_DUMP_IR_BEFORE_OPT=1 ");
             hash<string, string> code = getSections(out, "^define ", "^}");

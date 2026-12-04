@@ -1,0 +1,390 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+# calls of the methods of a class of the Program that makes them, through the fast entries of the compiled code (the
+# call of a method of a typed object, of a method of self, and of a static method), under conditions that the Program
+# context of each call decides: the Program's sandbox, and calls from several threads; prints the results, which are the same in every execution mode and with and without the fast
+# entries (qore#8170)
+%modern
+
+const TenantSource = "%modern
+class Maker {
+    private {
+        int base = 1;
+    }
+
+    int make(int n) {
+        return n + base;
+    }
+
+    int twice(int n) {
+        # a call of a method of self
+        return make(n) + make(n);
+    }
+
+    static int next(int n) {
+        return n + 1;
+    }
+}
+class Derived inherits Maker {
+    int make(int n) {
+        return n * 2;
+    }
+}
+object sub mk_maker() {
+    return new Maker();
+}
+object sub mk_derived() {
+    return new Derived();
+}
+# the call sites: calls of a method of a typed object, of a method of self, and of a static method
+int sub call_make(Maker m, int n) {
+    return m.make(n);
+}
+int sub call_twice(Maker m, int n) {
+    return m.twice(n);
+}
+int sub call_next(int n) {
+    return Maker::next(n);
+}
+# warms the call sites: the compiled code is made for the sites that run often
+int sub warm(Maker m) {
+    int sum = 0;
+    for (int i = 0; i < 300; ++i) {
+        sum += call_make(m, i) + call_twice(m, i) + call_next(i);
+    }
+    return sum;
+}
+auto sub call(code c, *softlist<auto> args) {
+    return call_function_args(c, args);
+}
+";
+
+Program sub tenant(string domain, string name) {
+    SandboxManager m();
+    m.setUncontrolledApiPolicy(True);
+    m.setIsolationDomain(domain);
+    Program p(PO_MODERN);
+    p.setSandboxManager(m);
+    p.parse(TenantSource, name);
+    return p;
+}
+
+Program sub plain(string name) {
+    Program p(PO_MODERN);
+    p.parse(TenantSource, name);
+    return p;
+}
+
+string sub result(code c) {
+    try {
+        return sprintf("%y", c());
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s", ex.err, ex.desc);
+    }
+}
+
+# the calls that a Program makes of the methods of its own objects: the results of a sandboxed Program and of a plain one
+sub run_calls(string label, Program p) {
+    object maker = p.callFunction("mk_maker");
+    object derived = p.callFunction("mk_derived");
+    printf("%s, warm: %s\n", label, result(auto sub () { return p.callFunction("warm", maker); }));
+    printf("%s, warm derived: %s\n", label, result(auto sub () { return p.callFunction("warm", derived); }));
+    printf("%s, method: %s\n", label, result(auto sub () { return p.callFunction("call_make", maker, 5); }));
+    printf("%s, derived method: %s\n", label, result(auto sub () { return p.callFunction("call_make", derived, 5); }));
+    printf("%s, self method: %s\n", label, result(auto sub () { return p.callFunction("call_twice", maker, 5); }));
+    printf("%s, derived self method: %s\n", label, result(auto sub () { return p.callFunction("call_twice", derived, 5); }));
+    printf("%s, static method: %s\n", label, result(auto sub () { return p.callFunction("call_next", 5); }));
+}
+
+# 1: the calls of a plain Program and of two sandboxed ones
+run_calls("plain", plain("p"));
+run_calls("sandbox a", tenant("a", "a"));
+run_calls("sandbox b", tenant("b", "b"));
+
+# 2: threads call the warmed sites of a Program at once
+{
+    Program t = plain("t");
+    object maker = t.callFunction("mk_maker");
+    t.callFunction("warm", maker);
+    Counter done();
+    Mutex m();
+    hash<string, int> errors;
+    for (int i = 0; i < 8; ++i) {
+        int tid = i;
+        done.inc();
+        background sub () {
+            on_exit done.dec();
+            int bad = 0;
+            for (int k = 0; k < 500; ++k) {
+                if (t.callFunction("call_make", maker, k) != k + 1 || t.callFunction("call_twice", maker, k) != 2 * (k + 1)
+                    || t.callFunction("call_next", k) != k + 1) {
+                    ++bad;
+                }
+            }
+            m.lock();
+            on_exit m.unlock();
+            errors{tid} = bad;
+        }();
+    }
+    done.waitForZero();
+    printf("threads: %y\n", (map errors{$1}, sort(keys errors)));
+}
+
+# 3: when invoked with "fast-entries" in a debug build, measure dbg_get_method_fast_entry_count()
+# across same-Program unsandboxed, sandboxed, cross-Program, foreign-owner, and deleted-source calls
+if (ARGV[0] == "fast-entries" && Option::HAVE_LIBRARY_DEBUGGING) {
+    code<int()> fe_count = int sub () {
+        return call_function("dbg_get_method_fast_entry_count");
+    };
+
+    code<nothing(string, code)> measure = sub (string label, code c) {
+        int b = fe_count();
+        string r = result(c);
+        int delta = fe_count() - b;
+        printf("fe %s: result=%s delta=%d\n", label, r, delta);
+    };
+
+    # 3a. Same-Program unsandboxed (accepted -> fast entry taken)
+    {
+        Program p = plain("fe-plain");
+        object maker = p.callFunction("mk_maker");
+        p.callFunction("warm", maker);
+        measure("plain.method", auto sub () { return p.callFunction("call_make", maker, 5); });
+    }
+
+    # 3b. Sandboxed Program whose objects were created inside the sandbox (both sandbox_provenance and isSandboxed(pgm)
+    # refuse the fast entry -> delta == 0)
+    {
+        Program s = tenant("fe-a", "fe-sandbox");
+        object maker = s.callFunction("mk_maker");
+        s.callFunction("warm", maker);
+        measure("sandbox.method", auto sub () { return s.callFunction("call_make", maker, 5); });
+    }
+
+    # 3b-bis. Isolated isSandboxed(pgm) check: object created BEFORE setSandboxManager() has NO sandbox_provenance.
+    # Before attaching the SandboxManager, same-Program typed-receiver and self-method calls take the fast entry
+    # (delta == 1 and delta == 3). After setSandboxManager(), only isSandboxed(pgm) refuses them (delta == 0).
+    {
+        Program sp(PO_MODERN);
+        sp.parse("%modern
+class CleanBox {
+    private {
+        int base = 1;
+    }
+    final int val(int n) {
+        return n + base;
+    }
+    final int twice(int n) {
+        return val(n) + val(n);
+    }
+}
+CleanBox sub mk_box() {
+    return new CleanBox();
+}
+int sub call_val(CleanBox b, int n) {
+    return b.val(n);
+}
+int sub call_twice(CleanBox b, int n) {
+    return b.twice(n);
+}
+int sub warm_box(CleanBox b) {
+    int sum = 0;
+    for (int i = 0; i < 300; ++i) {
+        sum += call_val(b, i) + call_twice(b, i);
+    }
+    return sum;
+}
+", "clean-sandbox");
+        object clean_obj = sp.callFunction("mk_box");
+        sp.callFunction("warm_box", clean_obj);
+        measure("sandbox.clean_before_method", auto sub () { return sp.callFunction("call_val", clean_obj, 5); });
+        measure("sandbox.clean_before_self", auto sub () { return sp.callFunction("call_twice", clean_obj, 5); });
+
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("fe-is-sandboxed");
+        sp.setSandboxManager(sm);
+        measure("sandbox.clean_method", auto sub () { return sp.callFunction("call_val", clean_obj, 5); });
+        measure("sandbox.clean_self", auto sub () { return sp.callFunction("call_twice", clean_obj, 5); });
+    }
+
+    # 3c. Cross-Program: class defined in host Program, imported into child Program (refused -> delta == 0)
+    # 3d. Foreign-owner: object of host's class created by a sandboxed Program, passed back to host call site
+    # (HostBox has no subclass overrides, so HostBox::twice() also exercises the self-method fast entry #8168)
+    {
+        Program def(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        def.parse("%modern
+class HostBox {
+    private {
+        int base = 1;
+    }
+    final int val(int n) {
+        return n + base;
+    }
+    final int twice(int n) {
+        return val(n) + val(n);
+    }
+}
+HostBox sub mk_box() {
+    return new HostBox();
+}
+int sub call_val(HostBox b, int n) {
+    return b.val(n);
+}
+int sub call_twice(HostBox b, int n) {
+    return b.twice(n);
+}
+int sub warm_box(HostBox b) {
+    int sum = 0;
+    for (int i = 0; i < 300; ++i) {
+        sum += call_val(b, i) + call_twice(b, i);
+    }
+    return sum;
+}
+Program sub make_cross_caller() {
+    Program c(PO_MODERN);
+    c.importClass(\"HostBox\");
+    c.parse(\"%modern
+class ChildBox inherits HostBox {
+    final int childTwice(int n) {
+        return val(n) + val(n);
+    }
+}
+ChildBox sub mk_child() {
+    return new ChildBox();
+}
+int sub call_val(HostBox b, int n) {
+    return b.val(n);
+}
+int sub warm_box(HostBox b, ChildBox cb) {
+    int sum = 0;
+    for (int i = 0; i < 300; ++i) {
+        sum += call_val(b, i) + cb.childTwice(i);
+    }
+    return sum;
+}
+\", \"cross-caller\");
+    return c;
+}
+Program sub make_sandbox_box() {
+    SandboxManager sm();
+    sm.setUncontrolledApiPolicy(True);
+    sm.setIsolationDomain(\"fe-sandbox-box\");
+    Program sp(PO_MODERN);
+    sp.setSandboxManager(sm);
+    sp.parse(\"%modern
+class SBox {
+    private {
+        int base = 1;
+    }
+    final int val(int n) {
+        return n + base;
+    }
+    final int twice(int n) {
+        return val(n) + val(n);
+    }
+}
+SBox sub mk_box() {
+    return new SBox();
+}
+int sub call_twice(SBox b, int n) {
+    return b.twice(n);
+}
+int sub warm_box(SBox b) {
+    int sum = 0;
+    for (int i = 0; i < 300; ++i) {
+        sum += call_twice(b, i);
+    }
+    return sum;
+}
+\", \"sandbox-box\");
+    return sp;
+}
+object sub make_foreign_box() {
+    SandboxManager sm();
+    sm.setUncontrolledApiPolicy(True);
+    sm.setIsolationDomain(\"fe-foreign\");
+    Program sp(PO_MODERN);
+    sp.setSandboxManager(sm);
+    sp.importFunction(\"mk_box\");
+    sp.parse(\"%modern
+object sub mk() {
+    return mk_box();
+}
+\", \"foreign-maker\");
+    return sp.callFunction(\"mk\");
+}
+", "host-def");
+        object own_box = def.callFunction("mk_box");
+        def.callFunction("warm_box", own_box);
+
+        # Same-Program unsandboxed self-method call (accepted -> typed + 2x self fast entries)
+        measure("plain.self", auto sub () { return def.callFunction("call_twice", own_box, 5); });
+
+        # Sandboxed self-method call on a non-overridden class (refused -> delta == 0)
+        Program sbox = def.callFunction("make_sandbox_box");
+        object sb_obj = sbox.callFunction("mk_box");
+        sbox.callFunction("warm_box", sb_obj);
+        measure("sandbox.self", auto sub () { return sbox.callFunction("call_twice", sb_obj, 5); });
+
+        # Cross-Program caller: typed-receiver call (cross -> def) and inherited self-method call (ChildBox in cross ->
+        # HostBox::val in def). Refused before qore_get_method_pgm_context() by pgm != uvb->pgm (and class-identity /
+        # compile-time eligibility). In qore_rt_try_enter_native_method_object_jit(), owner != pgm is a defensive guard
+        # for both call kinds: self-method sites pass method->getClass() as qc (lib/QoreIRToLLVM.cpp:32879, 33173), and
+        # typed-receiver sites (arg_start != 0) are only emitted when method->getClass() == qc (lib/QoreIRToLLVM.cpp:17354),
+        # so an inherited call on an imported-back subclass (e.g. ChildBox cb; cb.val()) never emits a fast entry and
+        # every emitted fast entry has qc->spgm == uvb->pgm.
+        Program cross = def.callFunction("make_cross_caller");
+        object child_box = cross.callFunction("mk_child");
+        cross.callFunction("warm_box", own_box, child_box);
+        measure("cross.method", auto sub () { return cross.callFunction("call_val", own_box, 5); });
+        measure("cross.self", auto sub () { return child_box.childTwice(5); });
+
+        # Foreign-owner object at the warmed host call site (own object takes fast entry; sandbox object is refused)
+        object foreign_box = def.callFunction("make_foreign_box");
+        measure("foreign.own", auto sub () { return def.callFunction("call_val", own_box, 5); });
+        measure("foreign.sandbox_obj", auto sub () { return def.callFunction("call_val", foreign_box, 5); });
+    }
+
+    # 3e. Deleted-source Program: class imported from a child Program that is then deleted (refused -> delta == 0,
+    # runtime path raises PROGRAM-ERROR). In qore_rt_try_enter_native_method_object_jit(), pgm != uvb->pgm (and
+    # class-identity) refuses this before holder.sourceDeleted(); holder.sourceDeleted() is a defensive guard for both
+    # self-method and typed-receiver fast entries because qc == method->getClass() at every emitted fast-entry site
+    # (lib/QoreIRToLLVM.cpp:17354, 32879, 33173), so pgm == uvb->pgm implies qc->spgm == current, which returns current
+    # directly on getSourceProgramForCallImpl()'s fast path (include/qore/intern/QoreClassIntern.h:6435).
+    {
+        Program src(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        src.parse("%modern
+class SrcBox {
+    int val(int n) {
+        return n + 1;
+    }
+}
+SrcBox sub mk() {
+    return new SrcBox();
+}
+Program sub make_caller() {
+    Program c(PO_MODERN);
+    c.importClass(\"SrcBox\");
+    c.parse(\"%modern
+int sub call_val(SrcBox b, int n) {
+    return b.val(n);
+}
+int sub warm(SrcBox b) {
+    int sum = 0;
+    for (int i = 0; i < 300; ++i) {
+        sum += call_val(b, i);
+    }
+    return sum;
+}
+\", \"deleted-caller\");
+    return c;
+}
+", "src-pgm");
+        object sb = src.callFunction("mk");
+        Program caller = src.callFunction("make_caller");
+        caller.callFunction("warm", sb);
+        delete src;
+        measure("deleted.method", auto sub () { return caller.callFunction("call_val", sb, 5); });
+    }
+}

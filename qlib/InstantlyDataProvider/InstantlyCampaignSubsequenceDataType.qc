@@ -55,7 +55,7 @@ public class InstantlyCampaignSubsequenceDataType inherits HashDataType {
                 "desc": "The status of the subsequence",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "type": DateOrNothingType,
                 "desc": "The date and time the subsequence was created",

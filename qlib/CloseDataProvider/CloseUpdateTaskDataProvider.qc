@@ -39,7 +39,7 @@ public class CloseUpdateTaskRequestDataType inherits HashDataType {
             },
             "assigned_to": {
                 "type": StringOrNothingType,
-                "display_name": "Assigned To",
+                "display_name": "Assigned to",
                 "short_desc": "The user to assign the task to",
                 "desc": "The new user ID to assign this task to",
             },

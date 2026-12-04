@@ -51,7 +51,7 @@ public class FileDataType inherits AbstractDataProviderType {
             }),
             "mime_type": new QoreDataField({
                 "name": "mime_type",
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "The MIME type string for the file",
                 "desc": "The MIME type string for the file",
                 "type": StringType,

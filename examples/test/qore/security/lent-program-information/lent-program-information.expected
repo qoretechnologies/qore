@@ -5,6 +5,7 @@ borrower callStaticMethod: <borrower dir> False "INVALID-FUNCTION-ACCESS" "INVAL
 borrower callStaticMethodArgs: <borrower dir> False "INVALID-FUNCTION-ACCESS" "INVALID-FUNCTION-ACCESS" "INVALID-FUNCTION-ACCESS"
 borrower function reference: <borrower dir> False "INVALID-FUNCTION-ACCESS" "INVALID-FUNCTION-ACCESS" "INVALID-FUNCTION-ACCESS"
 borrower method reference: <borrower dir> False "INVALID-FUNCTION-ACCESS" "INVALID-FUNCTION-ACCESS" "INVALID-FUNCTION-ACCESS"
+borrower function reference to a host with its restrictions, called repeatedly: <borrower dir> False
 borrower expression: "SANDBOX-ACCESS-ERROR"
 borrower reference to callFunction(): <borrower dir> False "INVALID-FUNCTION-ACCESS" "INVALID-FUNCTION-ACCESS" "INVALID-FUNCTION-ACCESS"
 borrower run(): <borrower dir> False

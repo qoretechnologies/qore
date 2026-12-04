@@ -19,7 +19,6 @@ class PlainFunctionClassContextTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
         string source = get_script_dir() + "/AOTPlainFunctionClassContext.qr";
         string expected = "";
     }
@@ -80,6 +79,7 @@ class PlainFunctionClassContextTest inherits QUnit::Test {
         foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
             foreach string level in (("-O0", "-O3")) {
                 string executable = dir.path + "/fixture";
+                string qcc = TestInterpreter::require_qcc_compiler();
                 run((qcc, level, "--strip-source", "-o", executable, source), prefix);
                 foreach string control in (("", "QORE_AOT_DISABLE_PRELINKED_CALLS=1 ",
                         "QORE_DISABLE_IR_CONTEXT_ELISION=1 ")) {

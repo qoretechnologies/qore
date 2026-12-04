@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "LlamaParse Connection",
-          "message": "LlamaParse Connection"
+          "source": "LlamaParse connection",
+          "message": "LlamaParse connection"
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the LlamaIndex Cloud document APIs",

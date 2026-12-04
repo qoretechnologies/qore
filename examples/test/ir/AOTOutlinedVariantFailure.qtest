@@ -1,0 +1,113 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc in child processes
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class AOTOutlinedVariantFailureTest
+
+/*  A compile of a function or method variant that the outliner has outlined (see design/aot-function-outlining.md)
+    and that then fails ends with qcc's error: the exits of compileNamespaceFunctions() after the outlining undo it
+    before they delete the variant's IR function, which the destructor of the outliner otherwise read after it was
+    freed (qore#8318: qcc crashed or corrupted its heap).  Those exits are the fast entries' and a body that is
+    outlined has a fast entry only as a generic specialization, so a debug build's test hook
+    (QORE_AOT_TEST_FAIL_OUTLINED_VARIANT) makes the compile of the outlined variant take one of them, and a debug
+    build aborts when an outlined IR function is freed before its outlining is undone (qore#8332); a release build
+    has no such hook, and the test skips.
+*/
+class AOTOutlinedVariantFailureTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+
+        #! forces the outliner onto the fixtures' functions
+        const ForceOutlining = "QORE_AOT_DEBUG=1 QORE_AOT_OUTLINE_FN_MIN_INSTS=100 QORE_AOT_OUTLINE_FN_TARGET_INSTS=16 ";
+        #! the message of the failure that the hook injects
+        const Injected = "failure injected by QORE_AOT_TEST_FAIL_OUTLINED_VARIANT";
+    }
+
+    constructor() : Test("a failed compile of an outlined variant undoes the outlining first", "1.0", \ARGV) {
+        addTestCase("function", \checkFunction());
+        addTestCase("static method", \checkStaticMethod());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private static write(string path, string value) {
+        File file();
+        file.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        on_exit file.close();
+        file.write(value);
+    }
+
+    #! a body of conditional statements that the outliner splits into regions
+    private static list<string> body(string indent) {
+        list<string> lines = (indent + "int acc = n;",);
+        for (int i = 0; i < 40; ++i) {
+            push lines, sprintf("%sif (n > %d) { acc += %d; }", indent, i, i);
+        }
+        lines += (indent + "if (acc == 3) { return b; }", indent + "return left ? a : b;");
+        return lines;
+    }
+
+    private checkFunction() {
+        list<string> lines = ("%modern", "int sub big(bool left, int a, int b, int n) {") + body("    ")
+            + ("}", "printf(\"%d\\n\", big(True, 1, 2, 5));");
+        check("function", lines.join("\n") + "\n", "big", "function 'big(bool,int,int,int)'");
+    }
+
+    private checkStaticMethod() {
+        list<string> lines = ("%modern", "class C {", "    static int big(bool left, int a, int b, int n) {")
+            + body("        ") + ("    }", "}", "printf(\"%d\\n\", C::big(True, 1, 2, 5));");
+        check("static-method", lines.join("\n") + "\n", "C::_static_big", "method 'C::_static_big(bool,int,int,int)'");
+    }
+
+    #! compiles the fixture with the outliner forced and the hook set for the variant, and checks qcc's error
+    private check(string name, string source, string variant, string described) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook is only in a debug build of the library");
+        }
+        TmpDir tmp("qore-aot-outlined-variant-failure-");
+        string script = tmp.path + DirSep + name + ".q";
+        write(script, source);
+        string exe = tmp.path + DirSep + name;
+
+        # without the hook the outlined variant compiles, and the program runs
+        hash<ExecModeHarness::ModeRunResult> r = runQcc(ForceOutlining, ("-O0", "-o", exe, script));
+        assertEq(0, r.rc, "the outlined variant compiles: " + r.out);
+        assertRegex("AOT-OUTLINE-FN: '" + quotemeta(variant) + "' outlined", r.out,
+            "the outliner outlines the variant: " + r.out);
+        r = ExecModeHarness::run_command("LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " " + quote(exe));
+        assertEq("1\n", r.stdout, "the compiled program runs: " + r.out);
+
+        # with the hook its compile fails after the outlining: qcc reports the error and exits normally
+        unlink(exe);
+        r = runQcc(ForceOutlining + "QORE_AOT_TEST_FAIL_OUTLINED_VARIANT=" + variant + " ",
+            ("-O0", "-o", exe, script));
+        assertRegex("AOT-OUTLINE-FN: '" + quotemeta(variant) + "' outlined", r.out,
+            "the outliner outlines the variant before its compile fails: " + r.out);
+        assertEq(1, r.rc, "qcc exits with its error, not a signal: " + r.out);
+        assertRegex("generic fast-entry IR lowering failed for " + quotemeta(described) + ": " + Injected, r.out,
+            "qcc reports the injected failure: " + r.out);
+        assertFalse(is_file(exe), "no executable is written");
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runQcc(string prefix, list<string> args) {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        return ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH="
+            + quote(libdir) + " " + quote(qcc) + " " + (map quote($1), args).join(" "), NOTHING,
+            "QORE_JIT_TIMING=1");
+    }
+
+    private static string quotemeta(string value) {
+        return regex_subst(value, "([\\\\^$.|?*+()\\[\\]{}])", "\\\\$1", Qore::RE_Global);
+    }
+}

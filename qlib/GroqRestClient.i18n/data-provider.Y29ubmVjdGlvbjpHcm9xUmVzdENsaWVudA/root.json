@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Groq REST Connection",
-          "message": "Groq REST Connection"
+          "source": "Groq REST connection",
+          "message": "Groq REST connection"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Groq LPU inference REST API",

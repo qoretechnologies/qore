@@ -56,7 +56,7 @@ public class UnbounceLeadDeletionRequestsDataProvider inherits UnbounceDataProvi
                 "ref_data": "pages",
             },
             "deletion_request_id": <DataProviderOptionInfo>{
-                "display_name": "Deletion Request ID",
+                "display_name": "Deletion request ID",
                 "short_desc": "Get a specific deletion request by ID",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by deletion request ID for single record lookup",

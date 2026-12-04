@@ -38,14 +38,14 @@ public class WooCommerceUpdateStockQuantityRequestDataType inherits HashDataType
                 "ref_data": "products",
             },
             "stock_quantity": {
-                "display_name": "Stock Quantity",
+                "display_name": "Stock quantity",
                 "type": IntType,
                 "desc": "The new stock quantity",
                 "required": True,
                 "example_value": 75,
             },
             "manage_stock": {
-                "display_name": "Manage Stock",
+                "display_name": "Manage stock",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, stock management is enabled (defaults to `True`)",
                 "default_value": True,

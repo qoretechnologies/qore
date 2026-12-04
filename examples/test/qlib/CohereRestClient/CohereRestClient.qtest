@@ -167,7 +167,7 @@ public class CohereRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("cohere");
-        assertEq("Cohere REST Connection", info.display_name);
+        assertEq("Cohere REST connection", info.display_name);
         assertTrue(info.schemes.cohere);
         assertEq("apikey", info.required_options);
 

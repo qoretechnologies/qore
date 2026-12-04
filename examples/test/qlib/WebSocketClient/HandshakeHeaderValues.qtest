@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket opening handshakes over loopback TLS and QUIC sockets
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern

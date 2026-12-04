@@ -406,7 +406,7 @@ public class BflRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("BflRestClient",
             "BflRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Black Forest Labs Connection",
+            "display_name": "Black Forest Labs connection",
             "short_desc": "A connection to Black Forest Labs (FLUX models)",
             "desc": "A connection to [Black Forest Labs](https://bfl.ai) — "
                 "the company behind FLUX image and video generation models.\n\n"

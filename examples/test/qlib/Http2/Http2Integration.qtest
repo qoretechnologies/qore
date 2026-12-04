@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 connections over TLS (ALPN) between HTTPClient and HttpServer
 
 /*  Http2Integration.qtest Copyright 2026 Qore Technologies, s.r.o.
 

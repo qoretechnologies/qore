@@ -16,15 +16,12 @@
 class IRStaticTypedHashThreadTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("IRStaticTypedHashThreadTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("cross-thread static typed hash lookup", \testStaticTypedHashLookup());
         set_return_value(main());
@@ -162,7 +159,7 @@ main();
             assertEq("completed\n", output, mode + " preserves the static typed-hash entry: " + output);
         }
 
-        string compile_output = run(sprintf("%s %s -O3 -o %s %s", env, qcc_bin, app,
+        string compile_output = run(sprintf("%s %s -O3 -o %s %s", env, TestInterpreter::require_qcc_compiler(), app,
             source_path));
         assertTrue(is_file(app), "AOT test executable compiles: " + compile_output);
         if (is_file(app)) {

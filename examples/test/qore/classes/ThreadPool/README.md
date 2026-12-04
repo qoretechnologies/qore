@@ -5,8 +5,8 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 The native regression holds pthread TLS destructors at deterministic barriers.
 An external worker must remain in `tp_thread_counter` until its native join has
 completed, including three destructor passes. It also exercises concurrent first
-creation, repeated use of the cleanup queue, default/custom stacks, invalid
-stack rejection and recovery, and shutdown without starting external workers.
+creation, repeated use of the cleanup queue, default/custom stacks, rejection when all Qore thread IDs
+are reserved and recovery after their release, and shutdown without starting external workers.
 
 Use the existing Debug build configured with the installed Qore prefix:
 
@@ -58,8 +58,9 @@ was replaced while it was running; blocked callbacks must not be joined by exit.
 
 Run the existing `ThreadPool.qtest`, AsyncIoController unit/logger suites, and
 HTTP shutdown/consumer regressions with the new `libqore`, debugging enabled,
-and local module paths. For regex-heavy runs under Valgrind, set
-`QORE_PCRE2_NO_JIT=1` before starting Qore.
+and local module paths. Under Valgrind, Qore disables PCRE2 JIT automatically
+(set `QORE_PCRE2_NO_JIT=0` to force it on or `QORE_PCRE2_NO_JIT=1` to disable it
+explicitly).
 
 ## Independent libc failure-path finding
 

@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT native code and qcc AOT code generation of number division and divide-equals
 
 %modern
 %no-child-restrictions
@@ -66,7 +65,6 @@ class NumberZeroDivisorTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string worker;
         string expected;
@@ -75,7 +73,6 @@ class NumberZeroDivisorTest inherits QUnit::Test {
     constructor() : QUnit::Test("NumberZeroDivisor", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         worker = get_script_dir() + DirSep + "number-zero-divisor-worker.q";
         for (int i = 0; i < 2; ++i) {
             expected += sprintf("%d: %s\n", i, Results.join("; "));
@@ -101,6 +98,7 @@ class NumberZeroDivisorTest inherits QUnit::Test {
         TmpDir tmp("qore-number-zero-divisor-");
         foreach string opt in (("-O0", "-O3")) {
             string exe = tmp.path + DirSep + "division" + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
                 worker));
             assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));
