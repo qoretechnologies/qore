@@ -14,6 +14,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../../TestInterpreter.qm
+%requires ../../TestBuildTools.qm
 
 %exec-class ModuleIsolationTest
 
@@ -49,6 +50,8 @@ class ModuleIsolationTest inherits QUnit::Test {
         *string isonote;
         #! the file of the module isomodb
         string isomodb_file;
+        #! true if the module isomode is built (on ELF platforms; see examples/test/module-cpp-api/CMakeLists.txt)
+        bool have_isomode;
         #! whether the last host program run has a copy of QCS_DEFAULT
         *bool host_copy;
         #! whether the global scope of the last host program run resolves free() to the executable
@@ -93,6 +96,8 @@ class ModuleIsolationTest inherits QUnit::Test {
         string dir = dirname(dirname(isomoda_file));
         # isomodb is built as isomoda (ex: isomoda/isomoda-api-2.4.qmod)
         isomodb_file = dir + DirSep + "isomodb" + DirSep + replace(basename(isomoda_file), "isomoda", "isomodb");
+        have_isomode = is_file(dir + DirSep + "isomode" + DirSep + replace(basename(isomoda_file), "isomoda",
+            "isomode"));
         string tools = dir + DirSep + "isomalloc" + DirSep;
         if (is_file(tools + "libqoreisomalloc.so")) {
             isomalloc = tools + "libqoreisomalloc.so";
@@ -296,6 +301,40 @@ class ModuleIsolationTest inherits QUnit::Test {
         return rv;
     }
 
+    #! Checks the premise of a case that expects isolation in a host program: its only copy relocations are those of
+    #! the standard streams, the only ones that Qore accepts (see qore_find_executable() in lib/QoreModuleIsolation.cpp)
+    /** A build with a sanitizer (ex: -fsanitize=undefined) adds copy relocations of its runtime's data to the program
+        (ex: __ubsan_vptr_type_cache), so Qore rightly does not isolate modules in it: the case is skipped.  Any other
+        copy relocation fails the case.  Without readelf the premise is not checked, and the case runs as without the
+        check.
+    */
+    private requireStandardStreamCopiesOnly(string program) {
+        int rc;
+        string out = backquote(sprintf("readelf -rW %s 2>&1", quote(program)), \rc);
+        if (rc && !TestBuildTools::find_command("readelf")) {
+            return;
+        }
+        assertEq(0, rc, "readelf: " + out);
+        list<string> copies = ();
+        foreach string line in (out.split("\n")) {
+            *list<*string> m = (line =~ x/\bR_[A-Z0-9_]+_COPY\s+[0-9a-fA-F]+\s+([^\s@]+)/);
+            if (m) {
+                copies += m[0];
+            }
+        }
+        list<string> extra = select copies, !inlist($1, ("stdin", "stdout", "stderr"));
+        if (!extra) {
+            return;
+        }
+        list<string> other = select extra, !($1 =~ /^__(ubsan|asan|hwasan|tsan|msan|lsan|sanitizer)_/);
+        if (!other) {
+            testSkip(sprintf("the host program %s has copy relocations of the data of a sanitizer runtime (%s), so Qore "
+                "does not isolate modules in it", basename(program), extra.join(", ")));
+        }
+        assertEq((), other, sprintf("the only copy relocations of the host program %s are those of the standard "
+            "streams", basename(program)));
+    }
+
     #! Skips the case if modules are not isolated in this process
     private requireIsolation() {
         if (!isolation(run(("isomoda", "isomodb")))) {
@@ -325,6 +364,7 @@ class ModuleIsolationTest inherits QUnit::Test {
 
     testStandardStreamsHost() {
         string h = host("isohost-std");
+        requireStandardStreamCopiesOnly(h);
         requireIsolation();
         hash<string, hash<auto>> res = run(("isomoda", "isomodd", "isomodb"), NOTHING, h);
         assertFalse(host_copy);
@@ -333,6 +373,7 @@ class ModuleIsolationTest inherits QUnit::Test {
 
     testNonPieHost() {
         string h = host("isohost-nopie");
+        requireStandardStreamCopiesOnly(h);
         requireIsolation();
         hash<string, hash<auto>> res = run(("isomoda", "isomodd", "isomodb"), NOTHING, h);
         assertTrue(host_plt, "the executable has a canonical PLT entry of free()");
@@ -360,6 +401,11 @@ class ModuleIsolationTest inherits QUnit::Test {
     }
 
     testLargeNoteSegment() {
+        # isomode has an ELF note: it is built on ELF platforms, and Linux always has it
+        if (!have_isomode && !linux) {
+            testSkip(sprintf("the module with a large note segment is built on ELF platforms only, not on %s",
+                PlatformOS));
+        }
         hash<string, hash<auto>> res = run(("isomoda", "isomode"));
         bool iso = isolation(res);
         assertEq(iso, res.isomode.isolated, "the module flags note after a note of 8 KiB is read");
