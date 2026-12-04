@@ -2867,6 +2867,10 @@ llvm::Value* QoreIRToLLVM::emitCallTargetCacheHitInline(const QoreCallTargetChec
         llvm::AtomicOrdering::Monotonic, "cache.ctx");
     llvm::Value* entry_epoch = atomic_load(i64_type, field(QoreCallTargetCheckCache::getEpochOffset()), 8,
         llvm::AtomicOrdering::Monotonic, "cache.epoch");
+    // an entry for a class of another Program is found only with conditions that this test does not test
+    // (qore_class_private::runtimeMethodCheckCacheable()): it is a miss here, and the check finds it (qore#8451)
+    llvm::Value* entry_foreign = atomic_load(i32_type, field(QoreCallTargetCheckCache::getForeignOffset()), 4,
+        llvm::AtomicOrdering::Monotonic, "cache.foreign");
     llvm::Value* epoch = atomic_load(i64_type, const_ptr(qore_get_method_dispatch_epoch_addr()), 8,
         llvm::AtomicOrdering::Monotonic, "dispatch.epoch");
     builder->CreateFence(llvm::AtomicOrdering::Acquire);
@@ -2875,6 +2879,7 @@ llvm::Value* QoreIRToLLVM::emitCallTargetCacheHitInline(const QoreCallTargetChec
     llvm::Value* hit = builder->CreateAnd(even, builder->CreateICmpEQ(entry_class, obj_class));
     hit = builder->CreateAnd(hit, builder->CreateICmpEQ(entry_ctx, const_ptr(class_ctx)));
     hit = builder->CreateAnd(hit, builder->CreateICmpEQ(entry_epoch, epoch));
+    hit = builder->CreateAnd(hit, builder->CreateICmpEQ(entry_foreign, llvm::ConstantInt::get(i32_type, 0)));
     hit = builder->CreateAnd(hit, builder->CreateICmpEQ(seq2, seq), "cache.hit");
     builder->CreateBr(done_block);
     builder->SetInsertPoint(done_block);

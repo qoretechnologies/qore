@@ -80,8 +80,12 @@ public:
     //! records that the lookup for the class @a cls from the class context @a ctx finds a method
     /** @param epoch the method dispatch epoch read before the lookup, so that a change during the lookup makes the
         entry stale
+        @param foreign true for a class whose lookup is not stable (qore_class_private::runtimeMethodCheckCacheable():
+        its source Program is another one), whose entry is found only with the conditions of that function, which the
+        inline test of JIT code does not test: it takes such an entry for a miss (qore#8451)
     */
-    DLLLOCAL void set(const QoreClass* cls, const qore_class_private* ctx, uint64_t epoch) const {
+    DLLLOCAL void set(const QoreClass* cls, const qore_class_private* ctx, uint64_t epoch, bool foreign = false)
+            const {
         uint32_t s = seq.load(std::memory_order_relaxed);
         if ((s & 1) || !seq.compare_exchange_strong(s, s + 1, std::memory_order_relaxed)) {
             return;
@@ -90,6 +94,7 @@ public:
         this->cls.store(cls, std::memory_order_relaxed);
         this->ctx.store(ctx, std::memory_order_relaxed);
         this->epoch.store(epoch, std::memory_order_relaxed);
+        this->foreign.store(foreign ? 1 : 0, std::memory_order_relaxed);
         seq.store(s + 2, std::memory_order_release);
     }
 
@@ -106,6 +111,9 @@ public:
     DLLLOCAL static uint32_t getEpochOffset() {
         return getOffset(&QoreCallTargetCheckCache::epoch);
     }
+    DLLLOCAL static uint32_t getForeignOffset() {
+        return getOffset(&QoreCallTargetCheckCache::foreign);
+    }
 
 private:
     //! the offset of a field in an object of the class
@@ -117,6 +125,8 @@ private:
     }
 
     mutable std::atomic<uint32_t> seq{0};
+    //! 1: an entry for a class whose lookup is not stable (see set())
+    mutable std::atomic<uint32_t> foreign{0};
     mutable std::atomic<const QoreClass*> cls{nullptr};
     mutable std::atomic<const qore_class_private*> ctx{nullptr};
     //! 0: no entry (the epoch starts at 1)

@@ -6920,6 +6920,23 @@ public:
             || (spgm_module_lifetime.load(std::memory_order_acquire) && qore_module_lifetime_active()));
     }
 
+    //! Returns true if the check of a call of a method of the class found by name can be cached
+    /** As for a stable lookup (runtimeMethodLookupIsStable()), or for a class whose source Program is another one, which
+        the lookup enters (qore#8451): the errors that the lifecycle of that Program gives the lookup arise once its
+        teardown has started or its last reference has been released, which both change the method dispatch epoch
+        (qore_program_private::waitForTerminationAndClear(), qore_program_private::derefUnregister()), so that a check
+        cached while it was alive is not found any more; and the isolation of a trusted build, which can refuse the
+        Program, is not active on the thread (see runtimeMethodCheckCacheableSlow()).  A check that is found runs no
+        lookup and enters no Program: the call then enters it once, after its arguments
+        (QoreCallTargetCheckCache)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool runtimeMethodCheckCacheable(const QoreProgram* current_pgm) const {
+        return runtimeMethodLookupIsStable(current_pgm) || runtimeMethodCheckCacheableSlow();
+    }
+
+    //! the part of runtimeMethodCheckCacheable() for a class whose lookup is not stable; out of line
+    DLLLOCAL bool runtimeMethodCheckCacheableSlow() const;
+
     //! calls the named method of the object, resolved at run time
     /** @param pgm_ctx the Program that the call runs in, if not the current Program: a call reference created in
         another Program runs as a direct call there does (see RunTimeObjectMethodReferenceNode::execValue()); a user

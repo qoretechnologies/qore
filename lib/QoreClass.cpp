@@ -11051,12 +11051,19 @@ QoreValue qore_class_private::evalMemberGate(QoreObject* self, const char* nme, 
     return self->evalMethod(*memberGate, *args, xsink);
 }
 
+bool qore_class_private::runtimeMethodCheckCacheableSlow() const {
+    // a class with a source Program (not one that it has released, nor a builtin class), in a thread whose trusted
+    // build, if any, has no isolation, whose refusal of the Program the lookup raises (qore#6536)
+    return spgm.load(std::memory_order_acquire) && !qore_sandbox_isolation_active();
+}
+
 int qore_class_private::checkMethodForEval(const QoreObject* self, const char* nme,
         const qore_class_private* class_ctx, ExceptionSink* xsink, bool* found_method) const {
     // Compiled modes' CheckCallTarget pre-check before evaluating call arguments: intentionally uses a scoped
     // getMethodForEval() entry without a QoreMethodDispatchEntry hand-over so the target Program's thread_count is
-    // never held across side-effecting argument expressions.  For classes in other non-module Programs
-    // (runtimeMethodLookupIsStable() == false), this pre-check is permanent by design (qore#8207).
+    // never held across side-effecting argument expressions (qore#8207); a check that succeeded is cached by the call
+    // site (runtimeMethodCheckCacheable()), so that its later calls enter no Program before their arguments
+    // (qore#8451)
     if (!strcmp(nme, "copy")) {
         return 0;
     }
