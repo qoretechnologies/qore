@@ -143,10 +143,19 @@ void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
     // deref runs a Qore destructor over freed program code → SIGSEGV.
     Queue* q;
     QoreObject* qobj;
+    // the inner operation is aborted after op_lock is released: the abort of a streamed response resets its stream
+    // with a command that the I/O thread of the socket runs, and the I/O thread takes op_lock when it continues the
+    // operation or checks its timeout renewal, so an abort under op_lock could deadlock with it (qore#8496); once
+    // the operation is closed, which is final, no step and no method of the operation uses the inner operation
+    ReferenceHolder<SocketPollOperationBase> inner(xsink);
     {
         AutoLocker al(op_lock);
-        if (current_op) {
-            current_op->abort(xsink);
+        setClosed("the operation was aborted");
+        // the inner operation is taken once, so that no two threads abort it at the same time
+        if (current_op && !current_op_taken) {
+            current_op_taken = true;
+            current_op->ref();
+            inner = current_op;
         }
         clearStreamQueues(xsink);
         // Capture + clear the binding under op_lock; deref below after releasing
@@ -155,7 +164,14 @@ void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
         qobj = persistent_session_queue_obj;
         persistent_session_queue = nullptr;
         persistent_session_queue_obj = nullptr;
-        setClosed("the operation was aborted");
+    }
+    if (inner) {
+#ifdef DEBUG
+        // a test holds the thread here, with the inner operation taken and op_lock released, while the I/O thread
+        // continues the operation (qore#8496)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::ServerAbortInner, *self);
+#endif
+        inner->abort(xsink);
     }
     // Idempotent with the dedicated handler's own later deregister and ~cleanup()
     // (both find the binding already null).

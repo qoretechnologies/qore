@@ -645,6 +645,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an advance of the QUIC test clock parked the I/O threads and is about to check that they are quiet (the
     //! advancing thread; qore#8472)
     QuicClockParked,
+    //! an HTTP/2 or HTTP/3 server poll operation's abort() closed the operation, took its inner operations and
+    //! released its lock, and is about to abort them, which waits for the I/O thread of the socket (the aborting
+    //! thread; armed for the server operation's object; qore#8496)
+    ServerAbortInner,
     //! the number of hold points
     Count,
 };
