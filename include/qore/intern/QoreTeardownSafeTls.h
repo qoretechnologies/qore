@@ -45,7 +45,9 @@
     This class holds the object of each thread through a thread-local pointer, which has no destructor: the object is
     created when the thread first uses it and deleted when the thread-local objects of the thread are destroyed (when
     the thread ends, or when it calls exit()), and code that uses it after that gets a new object, which is not
-    deleted: it stays reachable through the pointer until the process ends.  Code that keeps a reference to the object
+    deleted: on the thread that called exit(), it stays reachable through the pointer until the process ends (on a
+    thread that ends, such an object, created by a later destructor of the thread's objects, is lost).  Code that
+    keeps a reference to the object
     must therefore not keep it across the end of its thread, which no code that runs on the thread can observe.
 
     Each object is a distinct instantiation: give each one a tag type of its own, declared in an unnamed namespace or
@@ -101,7 +103,7 @@ public:
 private:
     //! the object of the thread; no destructor, so that it can be used at any time while the thread runs
     static inline constinit thread_local T* obj = nullptr;
-    //! true once the thread-local objects of the thread were destroyed: an object created then is not deleted
+    //! true once the thread-local objects of the thread were destroyed: an object created then is not deleted (see the class)
     static inline constinit thread_local bool ended = false;
 
     //! deletes the object of the thread when the thread-local objects of the thread are destroyed

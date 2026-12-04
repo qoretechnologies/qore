@@ -1544,7 +1544,17 @@ static void type_owner_release(std::vector<QoreTypeOwner*>& release_list) {
     if (release_list.empty()) {
         return;
     }
-    QoreTypeOwnerReleaseQueue& q = type_owner_release_queue_tls::get();
+    // called by destructors: it must not throw, so without the queue (no memory for it), the references are released
+    // here, and a chain of declarations is then freed with recursion
+    QoreTypeOwnerReleaseQueue* qp = type_owner_release_queue_tls::tryGet();
+    if (!qp) {
+        for (QoreTypeOwner* o : release_list) {
+            o->derefTypeOwner();
+        }
+        release_list.clear();
+        return;
+    }
+    QoreTypeOwnerReleaseQueue& q = *qp;
     if (q.active) {
         q.pending.insert(q.pending.end(), release_list.begin(), release_list.end());
         return;

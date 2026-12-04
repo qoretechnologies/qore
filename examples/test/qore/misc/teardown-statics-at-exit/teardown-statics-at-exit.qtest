@@ -105,8 +105,8 @@ class TeardownStaticsAtExitTest inherits QUnit::Test {
     private int runChild(string mode, bool call_exit, reference<string> output) {
         string out_file = sprintf("%s/%s-%s.log", tmp_dir.path, mode, call_exit ? "exit" : "end");
         on_exit unlink(out_file);
-        # the jit mode compiles a function when it is first called, so that the static Program's function runs its
-        # native code at exit (qore#8448); and a background JIT compile still in LLVM at exit() would make the process
+        # with QORE_JIT_SYNC_COMPILE=1, the first call of a function in the jit mode waits for its native code, so that
+        # the static Program's function runs its native code at exit (qore#8448); and a background JIT compile still in LLVM at exit() would make the process
         # end without static destructors (QoreJIT::exitQuickly()), so that the late code would never run: a build
         # without library debugging cannot wait for it in the child (warmup.q), so every compile ends before the code
         # that queued it continues (qore#8424)

@@ -10965,7 +10965,13 @@ QoreAOTModuleExpectedDomainsHelper::QoreAOTModuleExpectedDomainsHelper(const cha
 }
 
 QoreAOTModuleExpectedDomainsHelper::~QoreAOTModuleExpectedDomainsHelper() {
-    aot_module_init_expected_module().swap(old_module);
+    // the constructor created the object, and the thread's objects are destroyed only by exit(), which does not
+    // return here: no object is created (and nothing can throw) in the destructor
+    std::string* expected = aot_module_init_expected_module_tls::getIfExists();
+    assert(expected);
+    if (expected) {
+        expected->swap(old_module);
+    }
     aot_module_init_expected_domains = old_domains;
     aot_module_init_expected_set = old_set;
 }
