@@ -124,12 +124,14 @@ decides it as any declaration of the Program:
   types lock that the collection holds: `qore_type_retirement_free()` is freeing it (`type_owner_freeing`), and it is
   skipped, as its class object can be freed already and its types and the compound types that copied their specs are
   freed with it; or its last reference was released and `qore_type_owner_released()` is retiring it, and it is
-  referenced as any other, as it lives on retired after the class bound is freed: the retirement keeps a placeholder
-  that has references when it takes the lock, and the release of a reference taken once it is retired leaves the
-  decision to the retiring thread.  Compound types made after the binding with copies of the bound specs are recorded as
-  naming the class (`qore_type_note_named_locked()`).  A copy whose compound type is retired (purged with another
-  declaration that it names) is removed from its pending class (`qore_pending_class_untrack_copied_types()`), so the
-  copies of a global pending class do not accumulate with the Programs that are deleted; a union that cannot be
+  referenced as any other, as it lives on retired after the class bound is freed (only the placeholder of a
+  Program-scoped pending class can be bound to a retiring class, and it is always retired, never freed directly, when
+  its last reference is released, as its key is a derived-type key from its creation): the retirement keeps a
+  placeholder that has references when it takes the lock, and the release of a reference taken once it is retired leaves
+  the decision to the retiring thread.  Compound types made after the binding with copies of the bound specs are
+  recorded as naming the class (`qore_type_note_named_locked()`).  A copy whose compound type is retired (purged with
+  another declaration that it names) is removed from its pending class (`qore_pending_class_untrack_copied_types()`), so
+  the copies of a global pending class do not accumulate with the Programs that are deleted; a union that cannot be
   published removes its records before it is freed.  The private data of a pending class stays in the registry while its
   placeholder lives (also after its references are released), so that a class bound to a placeholder that survives its
   Program is still found; the placeholder's destructor removes it (`qore_pending_placeholder_destroyed()`), and runs

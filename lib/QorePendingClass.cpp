@@ -721,9 +721,13 @@ void qore_pending_class_collect_named_locked(QoreTypeOwner* retiring, std::set<c
             // its last reference was released, and it is being retired (or is about to be) by
             // qore_type_owner_released(), which keeps it: its class object lives, it lives on retired after the
             // class bound is freed, and its types and their copies must be orphaned from the class like those of a
-            // live placeholder.  The retirement handles a reference taken now: a placeholder that has references
-            // when its retirement takes the lock is kept by them, and the release of a reference taken once it is
-            // retired leaves the decision to the retiring thread
+            // live placeholder.  This holds because only the placeholder of a Program-scoped pending class can be
+            // found here (bound_owner is set only for one), and such a placeholder is a mortal declaration whose key
+            // is a derived-type key from its creation (init()), so it is always retired, never freed directly, when
+            // its last reference is released.  The retirement handles a reference taken now: a placeholder that has
+            // references when its retirement takes the lock is kept by them, and the release of a reference taken
+            // once it is retired leaves the decision to the retiring thread
+            assert(pp->program_local.load(std::memory_order_acquire));
             pp->refs.ROreference();
         }
         // the class object lives while the reference is held: released by the caller, also if this function throws

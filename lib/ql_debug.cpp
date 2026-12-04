@@ -1214,7 +1214,7 @@ static QoreValue f_dbg_pending_class_wildcards(const QoreListNode* params, Runti
 static int dbg_pending_placeholder_hold_point_arg(const QoreListNode* params, ExceptionSink* xsink) {
     int64 point = get_param_value(params, 0).getAsBigInt();
     if (point != QORE_DBG_PENDING_HOLD_FREE && point != QORE_DBG_PENDING_HOLD_RETIRING) {
-        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid pending placeholder hold point %lld", point);
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid pending placeholder hold point " QLLD, point);
         return -1;
     }
     return static_cast<int>(point);

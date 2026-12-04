@@ -72,9 +72,9 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
 
     #! the class bound is retired by another thread while this thread frees the retired placeholder class bound to it,
     #! between the release of the placeholder's class object and the removal of its pending class from the registry
-    /** Deterministic with the hold of dbg_pending_placeholder_free_arm(): the retirement of the class bound looks for
-        the pending classes bound to it in the registry, and must not read the freed class object of the placeholder,
-        nor take a reference to the placeholder, whose last reference is released
+    /** Deterministic with the hold of dbg_pending_placeholder_hold(HoldFree): the retirement of the class bound looks
+        for the pending classes bound to it in the registry, and must not read the freed class object of the
+        placeholder, nor take a reference to the placeholder, whose last reference is released
     */
     placeholderFreeTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -201,12 +201,13 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
     #! of the class bound, which retires the class, and releases the thread held
     private static retireWhileHeld(PendingObjectBox box, int point, Counter done, Queue res) {
         on_exit done.dec();
-        bool held = call_function("dbg_pending_placeholder_wait_held", point);
-        # the thread held is released and the result given also if the release of the object fails
+        bool held;
+        # the thread held is released and the result given also if the wait or the release of the object fails
         on_exit {
             call_function("dbg_pending_placeholder_release", point);
             res.push(held);
         }
+        held = call_function("dbg_pending_placeholder_wait_held", point);
         remove box.t;
     }
 
