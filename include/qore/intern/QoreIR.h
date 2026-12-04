@@ -1259,7 +1259,29 @@ enum class QoreIROpcode : uint16_t {
     */
     PopImplicitLoopContext = 451,
 
-    // NOTE: When adding new opcodes, assign the next sequential ID (448, 449, ...)
+    //! Pins the code that a call through a call reference to a member holding code (\\a.mc()) will call: reads the
+    //! member before the arguments of the call are evaluated, as the AST interpreter does (qore#8409)
+    /** One operand, the callee of the call, and a result: a new reference to the value that the call is made with.
+        For a reference to a member holding code, it is a node that calls the code that the member holds now, which a
+        later change of the member (an argument that removes or replaces it) does not change; any other value is its
+        own result.  The result is called in place of the callee.  It can raise an exception (the sandbox refuses the
+        read of the member), and is emitted only for a call whose arguments can have side effects.
+    */
+    PinCallTarget = 452,
+
+    //! Pins the code that a direct call of a member holding code (\\a.mc(args)) will call: reads the member before the
+    //! arguments of the call are evaluated, as the AST interpreter does (qore#8419)
+    /** Two operands, the receiver of the call and the name of the method, and a result that the call uses as its base
+        in place of the receiver: a new reference to a node that calls the code that the receiver's member of the name
+        holds now (if the receiver is an object whose class has no method of the name and a member that the call can
+        access holds code), which a later change of the member does not change, otherwise a new reference to the
+        receiver, which the call handles by name as before.  The result is released when the call returns.  It can
+        raise an exception (the sandbox refuses the read of the member), and is emitted only for a call whose
+        arguments can have side effects.
+    */
+    PinMemberCallTarget = 453,
+
+    // NOTE: When adding new opcodes, assign the next sequential ID (454, 455, ...)
     // QORE_IR_MAX_OPCODE is derived automatically from the last enum value below.
 };
 
@@ -1268,8 +1290,8 @@ enum class QoreIROpcode : uint16_t {
 //! static_assert guards that will break when this value changes, forcing
 //! review of their dispatch switches.
 constexpr uint16_t QORE_IR_MAX_OPCODE
-    = static_cast<uint16_t>(QoreIROpcode::PopImplicitLoopContext);
-static_assert(QORE_IR_MAX_OPCODE == 451, "QORE_IR_MAX_OPCODE changed — update this assertion and "
+    = static_cast<uint16_t>(QoreIROpcode::PinMemberCallTarget);
+static_assert(QORE_IR_MAX_OPCODE == 453, "QORE_IR_MAX_OPCODE changed — update this assertion and "
     "verify binary format compatibility");
 
 //! Returns the Any comparison of a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin), or \a op itself

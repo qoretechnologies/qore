@@ -669,6 +669,10 @@ static bool qore_ir_opcode_holds_receiver(QoreIROpcode op) {
         case QoreIROpcode::HashDerefDynamic:
         case QoreIROpcode::ListIndexAccess:
         case QoreIROpcode::ListIndexDynamic:
+        // the pin of the code that a call chooses before its arguments (qore#8409, qore#8419) reads the receiver of the
+        // call, which the statement holds as it holds the receiver of any call
+        case QoreIROpcode::PinCallTarget:
+        case QoreIROpcode::PinMemberCallTarget:
             return true;
         default:
             return false;
@@ -3030,6 +3034,12 @@ static const QoreValue* qore_ir_fusable_method_call_expr(const QoreIRInstruction
 static bool qore_ir_check_fuses_into(const QoreIRInstruction* check, const QoreIRInstruction* call) {
     const QoreValue& check_expr = static_cast<const QoreIRExprInstruction*>(check)->expr;
     const QoreValue* call_expr = qore_ir_fusable_method_call_expr(call);
+    // the target of the check is the base of the call: a call whose base is the pin of its member code or receiver
+    // (PinMemberCallTarget, qore#8419) keeps the check of its receiver as an instruction of its own, as the analyses
+    // of the interpreter count the uses of the receiver in the instructions of a block, not in a fused check
+    if (!check->operands.empty() && (call->operands.empty() || call->operands.front().id != check->operands.front().id)) {
+        return false;
+    }
     return call_expr && check_expr.isPointer() && call_expr->isPointer() && check_expr.getType() != NT_FUNCREFCALL
         && call_expr->getInternalNode() == check_expr.getInternalNode();
 }

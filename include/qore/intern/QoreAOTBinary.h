@@ -818,6 +818,11 @@ constexpr uint16_t QORE_AOT_BATCH_AOT5_VERSION = 56;
 //!        group; 448 and 449 may have an entry in the exit restoration table (restored before the handlers); the
 //!        native code of an image keeps the context in a frame slot of QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE (24) bytes,
 //!        which the runtime's QoreImplicitLoopContext must fit
+//!      - the pin of the code that a call to a member holding code calls, read before the arguments of the call
+//!        (qore#8409, qore#8419): opcodes 452 (PinCallTarget: the callee of a call through a call reference, its result
+//!        the value to call) and 453 (PinMemberCallTarget: the receiver and the method name of a direct call, its
+//!        result the code of the member or NOTHING), written in the Base and Expr groups as the unary and binary
+//!        operations are
 //!        (an AOT5 reader, v56, refuses a v57 image by its version and by its max opcode ID)
 //! The shared format version for the changes of the AOT6 batch (see v57 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT6_VERSION = 57;
@@ -839,6 +844,9 @@ constexpr uint16_t QORE_AOT_FOLDR_EXIT_RELEASE_VERSION = QORE_AOT_BATCH_AOT5_VER
 //! First format version whose serialized IR functions can have the opcodes of a loop's implicit-argument context
 //! (448-451, see v57 above, qore#7917)
 constexpr uint16_t QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
+//! First format version whose serialized IR functions can have the opcodes that pin the code of a call to a member
+//! holding code (452 and 453, see v57 above, qore#8409, qore#8419)
+constexpr uint16_t QORE_AOT_PIN_CALL_TARGET_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
 //! First format version whose CLOSURE_CREATE records preserve the closure's synchronized gate, deprecated flag,
 //! and deprecation message (see v57 above, qore#8236)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAGS_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
@@ -895,9 +903,9 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! ambient date literals of a v56 image keep their civil fields and are resolved in the loading Program's zone
 //! (qore#8045), and the reverse iterators of its foldr operators have their exit releases (qore#8076)
 //! Old compiled artifacts must be rebuilt (see v57 above): the reader refuses v56 and older images the same way; the
-//! IR functions of a v57 image can have the opcodes of a loop's implicit-argument context (qore#7917), and its
-//! CLOSURE_CREATE records preserve the closure's synchronized gate, deprecated flag, and deprecation message
-//! (qore#8236)
+//! IR functions of a v57 image can have the opcodes of a loop's implicit-argument context (qore#7917) and the opcodes
+//! that pin the code of a call to a member holding code (qore#8409), and its CLOSURE_CREATE records preserve the
+//! closure's synchronized gate, deprecated flag, and deprecation message (qore#8236)
 constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
 //! First format version whose function variant flags record each variant's public flag (see v25 above).
 constexpr uint16_t QORE_AOT_VARIANT_PUBLIC_VERSION = 25;
@@ -1096,6 +1104,7 @@ static_assert(QORE_AOT_AMBIENT_DATE_VERSION == QORE_AOT_BATCH_AOT5_VERSION
     && QORE_AOT_FOLDR_EXIT_RELEASE_VERSION == QORE_AOT_BATCH_AOT5_VERSION,
     "the format changes of the AOT5 batch share one format version (v56)");
 static_assert(QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION == QORE_AOT_BATCH_AOT6_VERSION
+    && QORE_AOT_PIN_CALL_TARGET_VERSION == QORE_AOT_BATCH_AOT6_VERSION
     && QORE_AOT_CLOSURE_FLAGS_VERSION == QORE_AOT_BATCH_AOT6_VERSION
     && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT6_VERSION
     && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT6_VERSION,

@@ -521,6 +521,8 @@ constexpr OpcodeInfo OPCODE_REGISTRY[QORE_IR_MAX_OPCODE + 1] = {
     { QoreIROpcode::SetImplicitLoopElement, "SetImplicitLoopElement" , false, false, false,  3, "Set the element of a loop's implicit-argument context", false, true , "ParseNode", false, false, false, false, false }, // 449
     { QoreIROpcode::ClearImplicitLoopElement, "ClearImplicitLoopElement", false, false, false,  1, "Clear the element of a loop's implicit-argument context", true , true , "ParseNode", false, false, false, false, false }, // 450
     { QoreIROpcode::PopImplicitLoopContext, "PopImplicitLoopContext" , false, false, false,  1, "End the implicit-argument context of a loop", false, false, "ParseNode", false, false, false, false, false }, // 451
+    { QoreIROpcode::PinCallTarget, "PinCallTarget"                , false, true , false,  1, "Pin the member that a call through a call reference to a member holding code calls, before the arguments are evaluated", true , true , "CallReferenceCallNode", true , false, false, true , false }, // 452
+    { QoreIROpcode::PinMemberCallTarget, "PinMemberCallTarget"        , true , false, false,  2, "Pin the member that a direct call of a member holding code calls, before the arguments are evaluated", true , true , "QoreDotEvalOperatorNode", true , false, false, false, true  }, // 453
 };
 
 //! Returns true if row i of OPCODE_REGISTRY is the opcode with value i, for every row

@@ -3730,6 +3730,7 @@ static bool qore_ir_opcode_never_gives_reference(QoreIROpcode op) {
         case QoreIROpcode::UnaryMinusInt:
         case QoreIROpcode::UnaryMinusFloat:
         case QoreIROpcode::UnaryMinusAny:
+        case QoreIROpcode::PinCallTarget:
         case QoreIROpcode::IncrementLocalInt:
         case QoreIROpcode::AddAssignLocalInt:
         // compound assignments computing a variable's new value from the value loaded, which is dereferenced

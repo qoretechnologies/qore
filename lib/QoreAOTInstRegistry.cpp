@@ -559,6 +559,10 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::SetImplicitLoopElement, {G::Base}},
     {O::ClearImplicitLoopElement, {G::Base}},
     {O::PopImplicitLoopContext, {G::Base}},
+    // the pin of the member that a call through a call reference to a member holding code calls (qore#8409)
+    {O::PinCallTarget, {G::Base, G::Expr}, true},
+    // the pin of the member that a direct call of a member holding code calls (qore#8419)
+    {O::PinMemberCallTarget, {G::Base, G::Expr}, true},
 };
 
 constexpr bool aotOpcodeLayoutsIndexed() {

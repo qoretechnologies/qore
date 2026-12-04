@@ -350,6 +350,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_list_index_int_compare",
         reinterpret_cast<void*>(&qore_rt_list_index_int_compare) },
     { "qore_rt_unary_op", reinterpret_cast<void*>(&qore_rt_unary_op) },
+    { "qore_rt_pin_member_call_target", reinterpret_cast<void*>(&qore_rt_pin_member_call_target) },
     { "qore_rt_plugin_unary", reinterpret_cast<void*>(&qore_rt_plugin_unary) },
     { "qore_rt_plugin_binary", reinterpret_cast<void*>(&qore_rt_plugin_binary) },
     { "qore_rt_plugin_call", reinterpret_cast<void*>(&qore_rt_plugin_call) },
@@ -5103,6 +5104,17 @@ extern "C" DLLEXPORT uint64_t qore_rt_unary_op(int opcode, uint64_t operand, Exc
     QoreValue result = QoreIRInterpreter::evalUnary(static_cast<QoreIROpcode>(opcode), val, xsink);
     return toBits(result);
 }
+
+extern "C" DLLEXPORT uint64_t qore_rt_pin_member_call_target(uint64_t receiver, const char* name,
+        ExceptionSink* xsink) try {
+    // the same as qore_rt_binary_op() for PinMemberCallTarget, with the method name as a constant that the call site
+    // holds, so that no string is made at each call (qore#8419)
+    QoreIROperandHolder rv(fromBits(receiver), xsink);
+    if (xsink && *xsink) {
+        return toBits(QoreValue());
+    }
+    return toBits(qore_pin_member_call_target(*rv, name, xsink));
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_expr_op(int opcode, uint64_t expr_bits, ExceptionSink* xsink) {
     return qore_rt_raise_ir_ast_fallback(expr_bits, xsink, "qore_rt_expr_op", opcode);
@@ -27186,6 +27198,17 @@ static uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method_n
 #endif
         return toBits(priv->evalMethod(o, method_name, *arg_list, class_ctx, rc, xsink,
             explicit_type_param_instantiation));
+    }
+
+    // the code of a member that a direct call chose before its arguments is called in place of the call by name
+    // (qore#8419)
+    if (const QorePinnedDirectMemberNode* pinned = qore_get_pinned_direct_member(base)) {
+#ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
+        if (arg_cleanups) {
+            return toBits(qore_rt_invoke_call_ref_given_list(pinned, *arg_list, xsink));
+        }
+#endif
+        return toBits(pinned->invoke(*arg_list, xsink));
     }
 
     // Check for hash member closures/call references (e.g. h.f() where h.f is a closure)
