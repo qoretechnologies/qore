@@ -6309,12 +6309,19 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
     SSL_set_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
 
     // set verification mode
-    if (qs.ssl_verify_mode != SSL_VERIFY_NONE
-            && setVerifyMode(qs.ssl_verify_mode, qs.ssl_accept_all_certs, qs.client_target)) {
-        sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store" : "SSL_CTX_load_verify_locations", true,
-            SslCall::Setup);
-        assert(*xsink);
-        return -1;
+    if (qs.ssl_verify_mode != SSL_VERIFY_NONE) {
+        int rc = setVerifyMode(qs.ssl_verify_mode, qs.ssl_accept_all_certs, qs.client_target);
+        if (rc == VERIFY_HOST_ERROR) {
+            xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): OpenSSL cannot set the host name '%s' "
+                "as the host that the certificate of the peer must be valid for", mname, qs.client_target.c_str());
+            return -1;
+        }
+        if (rc) {
+            sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store"
+                : "SSL_CTX_load_verify_locations", true, SslCall::Setup);
+            assert(*xsink);
+            return -1;
+        }
     }
 
     if (qore_library_options & QLO_MINIMUM_TLS_13) {
@@ -7110,9 +7117,11 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
         // accepted, even if the hostname does not match; see:
         // https://gist.github.com/theopolis/aeaa8e4808f6b09328dd6996a2ed6c34
         SSL_set_hostflags(ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-        if (!SSL_set1_host(ssl, target.c_str())) {
-            // FIXME: openssl docs do not specify what can cause the SSL_set1_host() call to fail
-            printd(0, "DEBUG: SSL_set1_host() %s failed\n", target.c_str());
+        if (!qore_ssl_set1_host(ssl, target.c_str()) && !rc) {
+            // the name is not a valid DNS name or IP address for OpenSSL (OpenSSL 4.0 refuses some names that earlier
+            // versions take, such as a fully qualified name with its trailing dot); the connection must fail, as
+            // without the expected host any certificate issued by a trusted CA would be accepted (qore#8464)
+            rc = VERIFY_HOST_ERROR;
         }
     }
 
