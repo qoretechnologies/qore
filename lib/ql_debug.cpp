@@ -39779,7 +39779,7 @@ static QoreValue f_dbg_wait_bg_compile_teardown_waiting(const QoreListNode* para
 }
 
 //! reads a value that was never written and branches on it, so that valgrind reports an error of Qore's own code
-/** For examples/test/qore/misc/valgrind-suppressions.qtest: the suppressions of examples/test/valgrind.supp must not
+/** For examples/test/qore/misc/ValgrindSuppressions.qc: the suppressions of examples/test/valgrind.supp must not
     hide a report of Qore's code; the value is read from a heap allocation that is not initialized, through a volatile
     pointer, so that the compiler can neither assume nor remove the read
 
@@ -39805,7 +39805,7 @@ static QoreValue f_dbg_read_uninitialized(const QoreListNode* params, RuntimeCon
 }
 
 //! reads memory after it was freed, so that valgrind reports an error of Qore's own code
-/** For examples/test/qore/misc/valgrind-suppressions.qtest: the suppressions of examples/test/valgrind.supp must not
+/** For examples/test/qore/misc/ValgrindSuppressions.qc: the suppressions of examples/test/valgrind.supp must not
     hide it; the pointer is read through a volatile, so that the compiler can neither assume nor remove the read
 */
 static QoreValue f_dbg_use_after_free(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -39816,7 +39816,7 @@ static QoreValue f_dbg_use_after_free(const QoreListNode* params, RuntimeConfig&
 }
 
 //! passes an optimization level that was never written to LLVM's pipeline (qore_jit_dbg_pipeline_uninitialized_level())
-/** For examples/test/qore/misc/valgrind-suppressions.qtest: an uninitialised value that Qore's code passes to LLVM is
+/** For examples/test/qore/misc/ValgrindSuppressions.qc: an uninitialised value that Qore's code passes to LLVM is
     reported in the LLVM function that uses it, which the suppressions of examples/test/valgrind.supp do not match
 */
 static QoreValue f_dbg_llvm_uninitialized_level(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {

@@ -9,8 +9,9 @@
    - align8: the alignment of the segment is 8 bytes (as when a linker merges it with .note.gnu.property)
    - zeros: the notes of the segment before it are zeroed (empty notes, which the scan must step over a bounded number
      of times)
-   - class32: the module is marked as a 32-bit ELF file, so its 64-bit headers are read as 32-bit headers (in a 64-bit
-     process)
+   - class32: the module is marked as a 32-bit ELF file (in a 64-bit process): Qore refuses it before dlopen(), as
+     musl's dynamic loader would read its headers as its own and map it
+   - otherdata: the module is marked with the other byte order: Qore refuses it likewise
    Exits with 0 if the copy was written, 1 on errors, 2 if the module has no such note.
 
    Copyright (C) 2026 Qore Technologies, s.r.o.  MIT license (see the module sources of this directory).
@@ -121,6 +122,8 @@ int main(int argc, char* argv[]) {
         memset(buf + seg->p_offset, 0, note);
     } else if (!strcmp(v, "class32")) {
         eh->e_ident[EI_CLASS] = ELFCLASS32;
+    } else if (!strcmp(v, "otherdata")) {
+        eh->e_ident[EI_DATA] = eh->e_ident[EI_DATA] == ELFDATA2LSB ? ELFDATA2MSB : ELFDATA2LSB;
     } else {
         fprintf(stderr, "unknown variant: %s\n", v);
         return 1;
