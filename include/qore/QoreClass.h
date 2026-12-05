@@ -194,12 +194,13 @@ using q_member_write_gate_t = QoreValue (*)(QoreObject* self, AbstractPrivateDat
 
     @note called by the run-time variant search for every variant with QCF_CONDITIONAL_ACCESS that it considers, from
     any thread and concurrently, without any %Qore lock held: it must be thread safe and cheap (such as a read of a
-    cached flag), must not call %Qore code, and must not raise an exception.  If an exception escapes a function
-    without an exception specification, %Qore catches it and takes the variant as one that cannot be called now; a
-    function declared \c noexcept that throws terminates the process (std::terminate()) before %Qore can catch
-    anything.  The type has no exception specification, so that the header is the same from C++11 on (an exception
-    specification is not part of a type alias before C++17) and the setter has the same symbol for modules built
-    with any standard
+    cached flag), must not call %Qore code, and must not raise an exception.  If an exception escapes a function without
+    an exception specification, %Qore catches it and takes the variant as one that cannot be called now (a debug build
+    of %Qore reports the first such exception of the process, of any class, on stderr, with the method's name and the
+    exception's message); a function declared \c noexcept that throws terminates the process (std::terminate()) before
+    %Qore can catch anything.  The type has no exception specification, so that the header is the same from C++11 on (an
+    exception specification is not part of a type alias before C++17) and the setter has the same symbol for modules
+    built with any standard
 
     @see QoreClass::setVariantCallableCheck()
 

@@ -25,7 +25,6 @@
 class AOTDeprecatedClassesTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
 
@@ -49,7 +48,6 @@ class AOTDeprecatedClassesTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTDeprecatedClassesTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? libqore_dir + "/qcc";
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
 
         addTestCase("module -O0", \moduleTest(), "-O0");
@@ -176,6 +174,7 @@ printf(\"runtime warnings: %y\\n\", l);
         writeFile(quiet_path, moduleScript(True));
 
         string qmod_path = qmod_dir + "/AOTDepClassMod.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = ExecModeHarness::run_any(sprintf("%s %s -m --strip-source %s -o %s %s", env, qcc_bin,
             opt, qmod_path, qm_path));
         assertTrue(is_file(qmod_path), "compiled module: " + compile_out);
@@ -218,6 +217,7 @@ printf(\"runtime warnings: %y\\n\", l);
         }
 
         string exe = tmp.path + "/pgm";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
         assertTrue(is_file(exe), "qcc " + opt + " compiles the program: " + compile_out);
         # the compiled program's own deprecated class keeps its flag: the class that it imports into the Program

@@ -47,6 +47,7 @@
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 
+#include <type_traits>
 #include <cstring>
 #include <shared_mutex>
 #include <optional>
@@ -173,6 +174,8 @@ static const QoreMethod* qore_call_reference_code_method(const ResolvedCallRefer
 // only those of the code that authored it (qore_callable_authored_restrictions_po(), qore#7056)
 static QoreParseOptions qore_callable_restrictions_po(const QoreValue v, bool recorded_origin) {
     // only the restricting options are domains: not the positive options (PO_ALLOW_*) or PO_IN_MODULE
+    static_assert(std::is_trivially_destructible_v<QoreParseOptions>,
+        "code run at exit can use the object: it must have no destructor (qore#8448)");
     static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(PO_IN_MODULE);
     QoreParseOptions rv;

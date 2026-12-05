@@ -402,6 +402,80 @@ public class DebugMcpSession inherits DebugCmdLine::DebugCommandLine {
         return {"expression": expr} + DebugMcpSession::describeValue(d, d.serialized);
     }
 
+    #! Sets a data breakpoint, which pauses the thread that changes a variable or an element or key of its value
+    /** @param variable the variable, with an optional path into its value, as \c "h.lines[1]" (see
+        @ref DebugCmdLine::DebugCommandLine::parseVariablePath() "DebugCommandLine::parseVariablePath()"): a local
+        variable of the frame, or a global variable
+        @param tid the thread, which becomes the current thread; the current thread if not given; when neither
+        \a tid nor \a frame is given and the current thread is not paused, a global variable is watched without a
+        thread
+        @param frame the frame, as given by getStack(); the current frame of the thread if not given
+        @param condition an expression that must be true, with the variables of the frame of the thread that changed
+        the value, for the thread to pause
+        @param hit_condition a hit condition, as for breakpoints, counting the changes with the condition true
+        @param max_elements the most elements and keys in all that the value can have (at most 100000, the default)
+
+        @return the report (see makeReport()) with \c dataBreakpoint, the number of the data breakpoint, which
+        qore_debug_delete_breakpoint deletes, \c description, the variable and its path, and \c local, @ref True for
+        a local variable; or with \c ok @ref False and the \c error if it cannot be set
+    */
+    public hash<auto> setDataBreakpoint(string variable, *int tid, *int frame, *string condition,
+            *string hit_condition, *int max_elements) {
+        hash<auto> info;
+        hash<auto> opts = {
+            "condition": condition,
+            "hitCondition": hit_condition,
+            "maxElements": max_elements,
+        };
+        try {
+            hash<auto> pv = DebugCommandLine::parseVariablePath(variable);
+            int pgm_id = checkProgramId();
+            *softint t = tid ?? getContextValue('threadId');
+            if (exists t && isThreadPaused(pgm_id, t)) {
+                setContextValue('threadId', t);
+                hash<auto!> cmd = {"tid": t};
+                if (exists frame) {
+                    cmd.frameid = frame;
+                }
+                *list<auto> locals = doCommand(cmd + {"cmd": "thread/local//list"}, False).result;
+                info = doCommand(cmd + {
+                    "cmd": "thread/databreakpoint/create",
+                    "root": inlist(pv.name, locals ?? ()) ? {"local": pv.name} : {"global": pv.name},
+                    "path": pv.path,
+                } + opts, False).result;
+            } else {
+                if (exists tid || exists frame) {
+                    throw "DEBUG-MCP-ERROR", sprintf("%s; a variable of the frames of a thread is watched while the "
+                        "thread is paused", exists t ? sprintf("thread %d is not paused", t) : "no thread is paused");
+                }
+                # without a paused thread, a global variable
+                info = doCommand({
+                    "cmd": "program/" + pgm_id + "/databreakpoint//create",
+                    "root": {"global": pv.name},
+                    "path": pv.path,
+                } + opts, False).result;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return makeReport({"ok": False, "error": DebugCommandLine::getErrorText(ex)});
+        }
+        return makeReport({
+            "dataBreakpoint": info.id,
+            "description": info.description,
+            "local": info.local,
+        });
+    }
+
+    #! Returns True if a debugged program has a data breakpoint with the given number
+    public bool isDataBreakpoint(int id) {
+        try {
+            *list<auto> l = doCommand({"cmd": "program//databreakpoint//list"}, False).result;
+            return boolean(select l ?? (), $1.id == id);
+        } catch (hash<ExceptionInfo> ex) {
+            # a debug server that has no data breakpoints
+            return False;
+        }
+    }
+
     #! Pauses the current program, and waits for a thread to pause as long as the wait timeout
     /** @return the report; see makeReport()
     */
@@ -499,7 +573,7 @@ public class DebugMcpSession inherits DebugCmdLine::DebugCommandLine {
     #! Returns the reason of an interrupt event of the debugger for a report
     /** @return \c "start" (the start of the program), \c "thread start", \c "breakpoint", \c "step", \c "pause" (a
         pause that was requested, as when the time of a command passed), \c "function entry", \c "function exit",
-        \c "exception", \c "end of code" or \c "thread end"
+        \c "exception", \c "end of code", \c "thread end" or \c "data breakpoint"
     */
     static string getStopReason(hash<auto> d) {
         switch (d.func) {
@@ -510,6 +584,7 @@ public class DebugMcpSession inherits DebugCmdLine::DebugCommandLine {
             case "exception": return "exception";
             case "exit": return "end of code";
             case "detach": return "thread end";
+            case DebugDataBreakpointFunc: return "data breakpoint";
         }
         return d.func ?? "stop";
     }
@@ -542,6 +617,15 @@ public class DebugMcpSession inherits DebugCmdLine::DebugCommandLine {
                 } else if (d.bkptid) {
                     rv.breakpoints = (d.bkptid,);
                 }
+                # the data breakpoints whose values changed, with the old and new values
+                if (d.hits) {
+                    rv.dataBreakpoints = map (
+                        "id": $1.id,
+                        "variable": $1.description,
+                        "old": {"type": $1.old.type, "value": $1.old.text},
+                        "new": {"type": $1.new.type, "value": $1.new.text},
+                    ), d.hits;
+                }
                 # the value that the function returned to a thread that ran until it returned
                 if (d.returned) {
                     rv.returned = {"function": d.returned.function} + DebugMcpSession::describeValue(
@@ -564,6 +648,31 @@ public class DebugMcpSession inherits DebugCmdLine::DebugCommandLine {
                 if (*hash<auto> st = d.info.statements[0]) {
                     rv.file = st.file;
                     rv.line = st.start_line + st.offset;
+                }
+                break;
+            case DebugEventCmd::DataBreakpoint:
+                rv.dataBreakpoint = d.info.id;
+                rv.change = d.event;
+                rv.variable = d.info.description;
+                switch (d.event) {
+                    case DebugDataBreakpointChange::Removed:
+                        # why it ended, with the last value of the variable
+                        if (d.reason) {
+                            rv.reason = d.reason;
+                        }
+                        if (d.last) {
+                            rv.last = {"type": d.last.type, "value": d.last.text};
+                        }
+                        break;
+                    case DebugDataBreakpointChange::Changed:
+                        # a change made by a thread that cannot be paused; no thread pauses
+                        rv.old = {"type": d.old.type, "value": d.old.text};
+                        rv.new = {"type": d.new.type, "value": d.new.text};
+                        rv.foreign = True;
+                        if (exists d.writertid) {
+                            rv.writerTid = d.writertid;
+                        }
+                        break;
                 }
                 break;
             case DebugEventCmd::Run:

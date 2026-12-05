@@ -340,6 +340,12 @@ const QoreMethod* pseudo_classes_find_method(qore_type_t t, const char *mname, Q
     return m;
 }
 
+bool pseudo_classes_object_has_method(const char* mname) {
+    ClassAccess access = Public;
+    return qore_class_private::get(*pseudo_get_class(NT_OBJECT))->runtimeFindCommittedMethod(mname, access, nullptr)
+        != nullptr;
+}
+
 const QoreMethod* pseudo_classes_find_method(const QoreTypeInfo* typeInfo, const char* mname, QoreClass*& qc, bool& possible_match) {
     assert(typeInfo && QoreTypeInfo::hasType(typeInfo));
 

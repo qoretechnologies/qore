@@ -16,20 +16,21 @@
 %exec-class JITCleanupFrameCostTest
 
 #! the size of the JIT's cleanup frame grows linearly with the function (qore#8317)
-/** The temporaries of a function whose exits release them with a table are slots of its cleanup frame, an alloca of
-    the entry block (QoreIRToLLVM::finalizeCleanupFrame()).  LLVM's function passes walk the users of the frame (the
-    address of each slot, the memset that clears it and each helper call given it) and the uses of the addresses of
-    the slots, so the compile cost of a function grows with them: they must grow linearly with the statements of the
-    function, each statement having temporaries of its own that are released at its end.  A lowering that kept the
-    temporaries of a statement live in the later statements, gave each use of a slot an address of its own, or gave
-    the frame to helper calls for each slot would make them grow faster, and the compile superlinear
-    (QORE_IR_OPT_STATS).
+/** The temporaries of a function whose exits release them with a table are slots of its cleanup frame
+    (QoreIRToLLVM::finalizeCleanupFrame()).  LLVM's function passes walk the users of the frame (the address of each
+    slot, the memset that clears it and each helper call given it) and the uses of the addresses of the slots, so the
+    compile cost of a function grows with them: they must grow linearly with the statements of the function, each
+    statement having temporaries of its own that are released at its end.  A lowering that kept the temporaries of a
+    statement live in the later statements, gave each use of a slot an address of its own, or gave the frame to helper
+    calls for each slot would make them grow faster, and the compile superlinear (QORE_IR_OPT_STATS).  The frame is a
+    call of qore.frame.new until the optimizer is done (qore#8380): the optimizer sees no alloca with these users,
+    which SROA walked on each of its runs.
 */
 class JITCleanupFrameCostTest inherits QUnit::Test {
     public {
         #! the line of QORE_IR_OPT_STATS for the cleanup frame of a function
         const StatsPattern = "^IR-OPT-LLVM: cleanup-frame function=([^ ]+) slots=([0-9]+) frame-users=([0-9]+) "
-            "slot-uses=([0-9]+)$";
+            "slot-uses=([0-9]+) frame=([a-z]+)$";
 
         #! the statements of the smaller function
         const Small = 60;
@@ -72,6 +73,8 @@ class JITCleanupFrameCostTest inherits QUnit::Test {
         addTestCase("the frame and the uses of its slots grow linearly with the function", \testScaling());
         addTestCase("native code releases its temporaries through the frame as the AST does", \testOutput());
         addTestCase("negative: a function without temporaries released by a table has no frame", \testNoFrame());
+        addTestCase("negative: the frame is an alloca with a user for each slot when the intrinsic is disabled",
+            \testAllocaFrame());
         set_return_value(main());
     }
 
@@ -89,6 +92,8 @@ class JITCleanupFrameCostTest inherits QUnit::Test {
         }
         # one user of the frame for each slot address, and a few more
         foreach hash<auto> s in (small, large) {
+            # the users are those of the call of qore.frame.new, not of an alloca (qore#8380)
+            assertEq("intrinsic", s.frame, "the frame is a call of qore.frame.new: " + s.line);
             int stmts = $# ? Large : Small;
             assertTrue(s.frame_users > s.slots, "a user for each slot address and the memset: " + s.line);
             assertTrue((s.frame_users - s.slots) * 10 <= stmts * MaxOtherFrameUsersPerStmt10
@@ -128,17 +133,30 @@ printf(\"rv:%d\\n\", big(10));
         assertEq({}, r, "no cleanup frame");
     }
 
+    #! negative: with QORE_JIT_DISABLE_FRAME_INTRINSIC the optimizer sees the frame as an alloca with the same users
+    testAllocaFrame() {
+        hash<auto> on = getStats(getCode(Small), True);
+        hash<auto> off = getStats(getCode(Small), True, "QORE_JIT_DISABLE_FRAME_INTRINSIC=1");
+        assertEq("intrinsic", on.frame, "the default: " + on.line);
+        assertEq("alloca", off.frame, "disabled: " + off.line);
+        # the same frame either way
+        foreach string key in ("slots", "frame_users", "slot_uses") {
+            assertEq(on{key}, off{key}, key + ": " + on.line + " / " + off.line);
+        }
+    }
+
     #! returns the statistics of the cleanup frame of big() in \a code, compiled in the jit mode
     /** @param code the script
         @param expect True if big() must have a cleanup frame; if False, it must have none, and an empty hash is
         returned
+        @param env the environment of the run
     */
-    private hash<auto> getStats(string code, bool expect) {
+    private hash<auto> getStats(string code, bool expect, string env = "") {
         TmpFile tmp(NOTHING, ".qr");
         tmp.file.write(code);
         tmp.file.close();
-        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("QORE_JIT_SPLIT_MIN_INSTS=0 "
-            "QORE_IR_OPT_STATS=1 %s --enable-debug --exec-mode=jit %s", qore_bin, tmp.path));
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s QORE_JIT_SPLIT_MIN_INSTS=0 "
+            "QORE_IR_OPT_STATS=1 %s --enable-debug --exec-mode=jit %s", env, qore_bin, tmp.path));
         ExecModeHarness::check_loader_warnings(r);
         assertEq(0, r.rc, "exit status: " + r.stderr);
         assertRegex("^rv", r.stdout, "the script ran");
@@ -151,6 +169,7 @@ printf(\"rv:%d\\n\", big(10));
                     "slots": m[1].toInt(),
                     "frame_users": m[2].toInt(),
                     "slot_uses": m[3].toInt(),
+                    "frame": m[4],
                 };
             }
         }

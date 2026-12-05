@@ -1,6 +1,4 @@
-#!/usr/bin/env qore
-# -*- mode: qore; indent-tabs-mode: nil -*-
-# test-listener-addresses.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # Fails when a test listens on all interfaces without saying why.  A test's clients connect to a loopback address or
 # to a host name, and a socket that another program binds to a more specific address of the same port receives those
@@ -10,13 +8,6 @@
 # call, or on a comment line directly above it:
 #
 #     server.bindINET(NOTHING, 0, True);  # all-interfaces: a socket on all interfaces serves IPv6 clients too
-
-%modern
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires Util
-
-%exec-class TestListenerAddressesTest
 
 #! A call in a test source that listens on all interfaces without saying why
 hashdecl ListenerFinding {
@@ -94,9 +85,9 @@ class ListenerScanner {
     }
 
     #! scans the Qore sources under a directory, except AOT test copies and hidden directories
-    static hash<ListenerScan> scanDirectory(string dir) {
+    static hash<ListenerScan> scanDirectory(string dir, int part, string prefix = "") {
         hash<ListenerScan> rv();
-        scanDirectoryIntern(dir, "", \rv);
+        scanDirectoryIntern(dir, prefix, part, \rv);
         return rv;
     }
 
@@ -217,12 +208,29 @@ class ListenerScanner {
         return <LexedSource>{"code": code, "bare": bare};
     }
 
-    private static scanDirectoryIntern(string dir, string prefix, reference<hash<ListenerScan>> scan) {
+    #! Assigns every source to one part. The qlib tree takes most of the scan time, with its HTTP tests the largest group.
+    private static int sourcePart(string file) {
+        if (!file.startsWith("qlib/")) {
+            return 1;
+        }
+        if (file =~ /^qlib\/[a-g]/i) {
+            return 2;
+        }
+        if (file =~ /^qlib\/h/i) {
+            return 3;
+        }
+        if (file =~ /^qlib\/[i-r]/i) {
+            return 4;
+        }
+        return 5;
+    }
+
+    private static scanDirectoryIntern(string dir, string prefix, int part, reference<hash<ListenerScan>> scan) {
         Dir d();
         d.chdir(dir);
         foreach string name in (sort(d.listFiles())) {
             *string ext = (name =~ x/\.([^.]+)$/)[0];
-            if (!inlist(ext, Sources) || name =~ /\.aot\.qtest$/) {
+            if (!inlist(ext, Sources) || name =~ /\.aot\.qtest$/ || sourcePart(prefix + name) != part) {
                 continue;
             }
             string text = ReadOnlyFile::readTextFile(dir + DirSep + name);
@@ -232,7 +240,7 @@ class ListenerScanner {
         }
         foreach string name in (sort(d.listDirs())) {
             if (name !~ /^\./) {
-                scanDirectoryIntern(dir + DirSep + name, prefix + name + "/", \scan);
+                scanDirectoryIntern(dir + DirSep + name, prefix + name + "/", part, \scan);
             }
         }
     }
@@ -581,13 +589,28 @@ class ListenerScanner {
     }
 }
 
-public class TestListenerAddressesTest inherits QUnit::Test {
-    constructor() : Test("TestListenerAddressesTest", "1.0") {
-        addTestCase("Every way a test can listen on all interfaces is reported with its line", \wildcards());
-        addTestCase("A listener that names its host, and code that is not a listener, is not reported", \named());
-        addTestCase("A call that listens on all interfaces on purpose says why", \marked());
-        addTestCase("No test listens on all interfaces without saying why", \tests());
+public class TestListenerAddressesBase inherits QUnit::Test {
+    private {
+        int part;
+    }
+
+    constructor(string name, int part) : Test(name, "1.0", \ARGV) {
+        self.part = part;
+        addPartCase(1, "Every way a test can listen on all interfaces is reported with its line", \wildcards());
+        addPartCase(1, "A listener that names its host, and code that is not a listener, is not reported", \named());
+        addPartCase(1, "A call that listens on all interfaces on purpose says why", \marked());
+        addPartCase(1, "Core and binary module test listeners", \tests());
+        addPartCase(2, "Standard library test listeners A through G", \tests());
+        addPartCase(3, "Standard library test listeners H", \tests());
+        addPartCase(4, "Standard library test listeners I through R", \tests());
+        addPartCase(5, "Remaining standard library test listeners", \tests());
         set_return_value(main());
+    }
+
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     private hash<ListenerScan> scan(list<string> lines) {
@@ -703,28 +726,25 @@ public class TestListenerAddressesTest inherits QUnit::Test {
     tests() {
         # the tests in examples/test, and those of the binary modules
         string root = normalize_dir(get_script_dir() + "/../../../..");
-        hash<ListenerScan> result = ListenerScanner::scanDirectory(root + "/examples/test");
+        hash<ListenerScan> result = ListenerScanner::scanDirectory(root + "/examples/test", part);
         Dir modules();
-        if (modules.chdir(root + "/modules")) {
+        if (part == 1 && modules.chdir(root + "/modules")) {
             foreach string name in (sort(modules.listDirs())) {
                 string dir = root + "/modules/" + name + "/test";
                 if (is_dir(dir)) {
-                    hash<ListenerScan> module_result = ListenerScanner::scanDirectory(dir);
+                    hash<ListenerScan> module_result = ListenerScanner::scanDirectory(dir, part,
+                            "modules/" + name + "/test/");
                     result.calls += module_result.calls;
                     result.marked += module_result.marked;
-                    result.findings += map <ListenerFinding>{
-                        "file": "modules/" + name + "/test/" + $1.file,
-                        "line": $1.line,
-                        "call": $1.call,
-                        "reason": $1.reason,
-                    }, module_result.findings;
+                    result.findings += module_result.findings;
                 }
             }
         }
         assertEq((), describe(result.findings));
-        # the test servers make hundreds of listening calls, so a scan that finds far fewer has stopped recognizing
-        # them
-        assertGt(500, result.calls, "listening calls examined");
-        assertGt(0, result.marked, "calls that listen on all interfaces on purpose");
+        # Five disjoint scans each find more than 100 calls, retaining the repository-wide floor of 500.
+        assertGt(100, result.calls, "listening calls examined");
+        if (part == 3) {
+            assertGt(0, result.marked, "HTTP tests that listen on all interfaces on purpose");
+        }
     }
 }

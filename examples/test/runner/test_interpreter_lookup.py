@@ -140,13 +140,6 @@ class InterpreterLookupTest(unittest.TestCase):
         self.assertEqual([], errors, "\n".join(errors))
 
     def test_tests_use_the_shared_compiler_selector(self):
-        # Temporary per-file budget for the remaining #8445 migration chunks.
-        baseline_path = Path(__file__).with_name("qcc-lookup-remaining.txt")
-        expected = {}
-        for line in baseline_path.read_text().splitlines():
-            count, path = line.split(" ", 1)
-            expected[path] = int(count)
-        actual = {}
         for path in sources(SOURCE_SUFFIXES + (".qr", ".q")):
             if path == INTERPRETER_MODULE:
                 continue
@@ -155,10 +148,7 @@ class InterpreterLookupTest(unittest.TestCase):
                 matches = lookups(text, QCC_LOOKUP)
                 if matches:
                     rel = str(path.relative_to(ROOT))
-                    actual[rel] = len(matches)
-                    if len(matches) > expected.get(rel, 0):
-                        self.fail(f"{rel}: use TestInterpreter::qcc_compiler() or require_qcc_compiler(): {matches}")
-        self.assertEqual(expected, actual, "remove migrated private qcc lookups from the baseline")
+                    self.fail(f"{rel}: use TestInterpreter::qcc_compiler() or require_qcc_compiler(): {matches}")
 
     def test_compiler_lookup_check(self):
         bad = [

@@ -1,0 +1,16 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+
+%include TestListenerAddresses.qc
+%exec-class TestListenerAddressesPart4
+
+class TestListenerAddressesPart4 inherits TestListenerAddressesBase {
+    constructor() : TestListenerAddressesBase("TestListenerAddressesPart4", 4) {
+    }
+}

@@ -606,8 +606,12 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
            return nullptr;
         }
 
-        l = new QoreListNode(autoTypeInfo);
-        l->priv->pushIntern(holder.getReferencedValue());
+        // the storage is allocated before the value is referenced: a std::bad_alloc releases the new list, and leaves
+        // no reference owned by nobody (qore#8468)
+        ReferenceHolder<QoreListNode> new_list(new QoreListNode(autoTypeInfo), xsink);
+        new_list->priv->reserve(1);
+        new_list->priv->pushIntern(holder.getReferencedValue());
+        l = new_list.release();
         holder = init = l;
     }
 
@@ -960,12 +964,17 @@ QoreListNode* QoreListNode::copy() const {
 }
 
 QoreListNode* QoreListNode::copyListFrom(size_t index) const {
-    QoreListNode* nl = priv->getCopy();
+    ReferenceHolder<QoreListNode> nl(priv->getCopy(), nullptr);
+    // the storage is allocated before the values are referenced: a std::bad_alloc releases the new list, and leaves no
+    // reference owned by nobody (qore#8468)
+    if (index < priv->length) {
+        nl->priv->reserve(priv->length - index);
+    }
     for (size_t i = index; i < priv->length; ++i) {
         nl->priv->pushIntern(priv->entry[i].refSelf());
     }
 
-    return nl;
+    return nl.release();
 }
 
 QoreListNode* QoreListNode::splice(ptrdiff_t offset) {
@@ -1168,7 +1177,8 @@ QoreListNode* qore_list_private::eval(ExceptionSink* xsink) {
 }
 
 // mergesort for controlled and interruptible sorts (stable)
-int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascending, ExceptionSink* xsink) {
+int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascending, ExceptionSink* xsink,
+        bool copy_weak) {
     //printd(5, "List::mergesort() ENTER this: %p, pgm: %p, f: %p length: %d\n", this, pgm, f, length);
 
     if (length <= 1) {
@@ -1181,13 +1191,21 @@ int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascen
     qore_list_private* l = left->priv;
     qore_list_private* r = right->priv;
     size_t mid = length / 2;
+    // the storage of the halves and the copies that a move stores are made before the entries are moved to them:
+    // the halves do not own the entries until the length of this list is set to 0 below, so a std::bad_alloc while
+    // they were filled released entries that this list still held, and its caller released them again (qore#8468)
+    l->reserve(mid);
+    r->reserve(length - mid);
+    if (copy_weak) {
+        copyWeakSharedEntries(0, length);
+    }
     {
         size_t i = 0;
         for (; i < mid; ++i) {
-            l->pushIntern(entry[i]);
+            l->pushInternShared(entry[i]);
         }
         for (; i < length; ++i) {
-            r->pushIntern(entry[i]);
+            r->pushInternShared(entry[i]);
         }
     }
 
@@ -1197,7 +1215,7 @@ int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascen
     obj_count = 0;
 
     // mergesort the two lists
-    if (l->mergesort(fr, ascending, xsink) || r->mergesort(fr, ascending, xsink)) {
+    if (l->mergesort(fr, ascending, xsink, false) || r->mergesort(fr, ascending, xsink, false)) {
         return -1;
     }
 
@@ -1223,18 +1241,18 @@ int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascen
         }
         if ((ascending && rc <= 0)
             || (!ascending && rc >= 0)) {
-            pushIntern(l->getAndClear(li++));
+            pushInternShared(l->getAndClear(li++));
         } else {
-            pushIntern(r->getAndClear(ri++));
+            pushInternShared(r->getAndClear(ri++));
         }
     }
 
     // only one list will have entries left...
     while (li < l->length) {
-        pushIntern(l->getAndClear(li++));
+        pushInternShared(l->getAndClear(li++));
     }
     while (ri < r->length) {
-        pushIntern(r->getAndClear(ri++));
+        pushInternShared(r->getAndClear(ri++));
     }
 
     //printd(5, "List::mergesort() EXIT this: %p, length: %d\n", this, length);

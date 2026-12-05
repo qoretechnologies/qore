@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -815,6 +816,23 @@ int dataFrameConvertUtf8Bytes(const char* data, size_t len, const QoreEncoding* 
         ExceptionSink* xsink) {
     SimpleRefHolder<QoreStringNode> str(new QoreStringNode(data, len, enc));
     return dataFrameConvertUtf8String(QoreValue(*str), out, xsink);
+}
+
+size_t dataFrameFormatDuration(char (&buf)[DataFrameDurationBufSize], int64_t micros) {
+    uint64_t abs_micros = micros < 0 ? -static_cast<uint64_t>(micros) : static_cast<uint64_t>(micros);
+    int len = snprintf(buf, DataFrameDurationBufSize, "%sPT%llu", micros < 0 ? "-" : "",
+        static_cast<unsigned long long>(abs_micros / 1000000));
+    assert(len > 0 && static_cast<size_t>(len) < DataFrameDurationBufSize - 8);
+    unsigned frac = static_cast<unsigned>(abs_micros % 1000000);
+    if (frac) {
+        len += snprintf(buf + len, DataFrameDurationBufSize - len, ".%06u", frac);
+        while (buf[len - 1] == '0') {
+            --len;
+        }
+    }
+    assert(static_cast<size_t>(len) < DataFrameDurationBufSize);
+    buf[len++] = 'S';
+    return len;
 }
 
 int dataFrameConvertFromUtf8(const std::string& utf8, const QoreEncoding* enc, std::string& out,

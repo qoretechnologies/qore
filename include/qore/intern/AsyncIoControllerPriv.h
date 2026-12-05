@@ -1292,6 +1292,33 @@ public:
     //! Debug-only: the number of onComplete() calls dispatched so far; 0 if no dispatcher has been created
     DLLLOCAL int64_t dbgOnCompleteDispatched();
 
+    //! Debug-only: parks every running I/O thread between two iterations of its loop (qore#8472)
+    /** Each I/O thread is woken and waits at the top of its loop, where it runs no step of an operation, until
+        dbgUnparkIoThreads() is called; while they are parked, nothing that an operation of the controller does on an
+        I/O thread (a step for an event, a wake or a timer, which can process and send QUIC packets) can happen, so a
+        caller sees a state that no I/O thread changes until it unparks them (see qore_quic_test_advance_clock()).
+        An I/O thread whose step does not return (a test's debug hold) is not parked.
+
+        @param timeout_ms the maximum time to wait for the threads to park
+
+        @return true if every running I/O thread is parked; false if they were not when \a timeout_ms elapsed, in
+        which case the threads are unparked
+    */
+    DLLLOCAL bool dbgParkIoThreads(int timeout_ms);
+
+    //! Debug-only: lets the I/O threads parked by dbgParkIoThreads() go on
+    DLLLOCAL void dbgUnparkIoThreads();
+
+    //! Debug-only: waits until a call of dbgParkIoThreads() is parking the I/O threads or has parked them
+    /** A test reads with it that the QUIC test clock waits for the I/O threads (see qore_quic_test_advance_clock()):
+        while a step that the test holds runs on an I/O thread, the threads stay parking until the step ends
+
+        @param timeout_ms the maximum time to wait
+
+        @return true if the threads are parking or parked; false if no park started within \a timeout_ms
+    */
+    DLLLOCAL bool dbgWaitParkPending(int64 timeout_ms);
+
     //! Debug-only: sets or clears the shutdown mark of an owner, as flushCallbacksByOwner() does around its wait
     /** For tests of the work of an owner that is shutting down, which cannot otherwise hold the mark at a given point
     */
@@ -3216,6 +3243,20 @@ private:
     bool ready_flag;
     std::atomic<int> submit_seq;          //!< Incremented on each submit() call (global; per-thread tracking lives on IoThreadContext)
     QoreCondition processed_cond;         //!< Signaled when any thread's processed_seq advances
+#ifdef DEBUG
+    //! Debug-only: the lock of the parking of the I/O threads (see dbgParkIoThreads()); a leaf lock
+    QoreThreadLock dbg_park_m;
+    //! Debug-only: signaled when a park starts, when an I/O thread parks or leaves its parking, and when the threads
+    //! are unparked
+    QoreCondition dbg_park_cond;
+    //! Debug-only: true while the I/O threads are to park; set under dbg_park_m, read without it by the threads
+    std::atomic<bool> dbg_park{false};
+    //! Debug-only: the number of I/O threads parked; under dbg_park_m
+    int dbg_parked = 0;
+
+    //! Debug-only: parks the calling I/O thread while the threads are to park (see dbgParkIoThreads())
+    DLLLOCAL void dbgParkIoThread();
+#endif
     QoreLoggerBridge* logger;              //!< Referenced or nullptr
     std::unordered_map<int64_t, TimerInfo> timer_info_map; //!< Timer ID -> user data
     ResolvedCallReferenceNode* timer_callback; //!< Timer callback (referenced, or nullptr)

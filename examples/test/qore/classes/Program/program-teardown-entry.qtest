@@ -619,9 +619,10 @@ printf(\"native=%y before=%y held=%y early=%y waiting=%y continued=%y rv=%y err=
             "QORE_MODULE_DIR=%s %s/child --enable-debug", tmp.path, tmp.path), NOTHING, "QORE_JIT_TIMING=1");
         output = r.out;
         assertEq(0, r.rc, sprintf("the child exits normally: %s", output));
+        assertEq("", r.stderr, "the child writes nothing to stderr");
         assertRegex("native=True before=6 held=True early=False waiting=True continued=True rv=6 err=null "
-            "stopped=True", output, sprintf("the AOT call-reference entry was read only after the call held the "
-            "module's Program, and the module cleanup waited for it: %s", output));
+            "stopped=True", r.stdout, sprintf("the AOT call-reference entry was read only after the call held the "
+            "module's Program, and the module cleanup waited for it: %s", r.out));
     }
 
     #! module cleanup closing after uncounted entries stop but before counted entry is refused atomically (qore#8252)

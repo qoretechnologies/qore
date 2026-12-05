@@ -17488,6 +17488,9 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
             const QoreMethod* method = m->getMethod();
             const QoreClass* qc = m->getClass();
             const AbstractQoreFunctionVariant* variant = m->getVariant();
+            // see QoreIRDotEvalMethodDirectInstruction::parse_method
+            const QoreMethod* parse_method = nullptr;
+            const QoreClass* parse_qc = nullptr;
             const QoreFunction* method_func = method
                 ? qore_method_private::get(*method)->getFunction() : nullptr;
             bool generic_class_target = qc && method
@@ -17511,6 +17514,12 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
                 // the method and the variant resolved at parse time are kept, as the AST call keeps them; the call
                 // resolves the variant again if the arguments do not match it (see try_dispatch_method_fast())
                 if (!method || !qc || !method->isStatic()) {
+                    // the method of a call whose variant the parser did not resolve is kept for the JIT, which calls
+                    // the single variant of the method when the arguments fit (qore#8255)
+                    if (method && qc && !variant && !method->isStatic() && !generic_class_target) {
+                        parse_method = method;
+                        parse_qc = qc;
+                    }
                     method = nullptr;
                     qc = nullptr;
                     variant = nullptr;
@@ -17536,6 +17545,8 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
                 auto* inst = builder.createInvokeDotEvalMethodDirect(method, qc, variant, expr, m->isPseudo(),
                     operands, normal_block, handler, op->loc);
                 inst->fallback_method_name = strdup(m->getName());
+                inst->parse_method = parse_method;
+                inst->parse_qc = parse_qc;
                 inst->explicit_type_param_inst = m->getExplicitTypeParamInstantiation();
                 inst->pseudo_base_known_string = pseudo_base_known_string;
                 inst->pseudo_base_known_assigned_string = pseudo_base_known_assigned_string;
@@ -17550,6 +17561,8 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
                 auto* inst = builder.createDotEvalMethodDirect(method, qc, variant, expr, m->isPseudo(),
                     operands, op->loc);
                 inst->fallback_method_name = strdup(m->getName());
+                inst->parse_method = parse_method;
+                inst->parse_qc = parse_qc;
                 inst->explicit_type_param_inst = m->getExplicitTypeParamInstantiation();
                 inst->pseudo_base_known_string = pseudo_base_known_string;
                 inst->pseudo_base_known_assigned_string = pseudo_base_known_assigned_string;

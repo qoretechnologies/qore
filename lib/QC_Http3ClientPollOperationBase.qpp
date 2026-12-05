@@ -1285,11 +1285,6 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
 
     endSubmitOk(stream_id);
 
-#ifdef DEBUG
-    // a test holds the thread here, with the I/O thread woken, so that the response arrives before the registration
-    dbgHoldBeforeRegister();
-#endif
-
     // Phase 3: register stream with action (guard action ref across registerStream so std::bad_alloc leaks nothing)
     ReferenceHolder<AbstractAsyncAction> action_holder(action, xsink);
     bool need_cancel = false;
@@ -1350,6 +1345,11 @@ bool Http3ClientPollOperationPriv::hasBufferedResponseEndLocked(const std::strin
 
 AbstractAsyncAction* Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
         AbstractAsyncAction* action, bool& need_cancel, ExceptionSink* xsink) {
+#ifdef DEBUG
+    // a test holds the thread here, with the I/O thread woken, so that the response arrives before the registration;
+    // reached by every caller: submitRequest() and the registerStreamWith*() methods (qore#8513)
+    dbgHoldBeforeRegister();
+#endif
     // Build sid before taking stream_lock so std::bad_alloc leaves no partial state
     std::string sid = std::to_string(stream_id);
     need_cancel = false;
@@ -1698,7 +1698,8 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
 
 #ifdef DEBUG
     // a test holds the registering thread here, after registerStream() released stream_lock, so that a later
-    // response for the same stream can arrive on the I/O thread during buffered dispatch (qore#8220)
+    // response or a reset of the same stream can arrive on the I/O thread during buffered dispatch; the I/O thread
+    // queues it behind the buffered responses in buffered_dispatch (qore#8220, qore#8513)
     qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3BufferedDispatch, *self);
 #endif
 
@@ -2874,9 +2875,6 @@ nothing Http3ClientPollOperationBase::setStreamStreaming(int stream_id) [flags=N
         clean_xsink.clear();
         return QoreValue();
     }
-#ifdef DEBUG
-    priv->dbgHoldBeforeRegister();
-#endif
     // Ownership: priv->registerStream takes the ref on success and returns a
     // strong dispatch ref if buffered responses exist (qore#8220).
     AbstractAsyncAction* dispatch_action = priv->registerStream(stream_id, *action, need_cancel, xsink);
@@ -2926,9 +2924,6 @@ nothing Http3ClientPollOperationBase::setStreamStreaming(int stream_id) [flags=N
         clean_xsink.clear();
         return QoreValue();
     }
-#ifdef DEBUG
-    priv->dbgHoldBeforeRegister();
-#endif
     // Ownership: priv->registerStream takes the ref on success and returns a
     // strong dispatch ref if buffered responses exist (qore#8220).
     AbstractAsyncAction* dispatch_action = priv->registerStream(stream_id, *action, need_cancel, xsink);

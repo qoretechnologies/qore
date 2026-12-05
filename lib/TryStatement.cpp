@@ -113,6 +113,9 @@ int TryStatement::execImpl(QoreValue& return_value, ExceptionSink *xsink) {
     QoreException* except = qore_exception_sink_ops(xsink).catchException();
     if (except) {
         printd(5, "TryStatement::execImpl() entering catch handler, e=%p\n", except);
+        // the exception chain is deleted when the holder goes out of scope, also when the hash of the exception for
+        // the catch block cannot be allocated (qore#8467)
+        CaughtExceptionHolder except_holder(except, xsink);
 
         if (catch_block) {
             CatchExceptionHelper ceh(except);
@@ -126,11 +129,9 @@ int TryStatement::execImpl(QoreValue& return_value, ExceptionSink *xsink) {
             // uninstantiate extra args
             if (param)
                 id->uninstantiate(xsink);
-        } else
+        } else {
             rc = 0;
-
-        // delete exception chain
-        except->del(xsink);
+        }
     }
 
     qore_try_give_return(rc, trv, return_value, xsink);
@@ -154,6 +155,9 @@ int TryStatement::execImpl(RuntimeConfig& rc, QoreValue& return_value, Exception
     QoreException* except = qore_exception_sink_ops(xsink).catchException();
     if (except) {
         printd(5, "TryStatement::execImpl() entering catch handler, e=%p\n", except);
+        // the exception chain is deleted when the holder goes out of scope, also when the hash of the exception for
+        // the catch block cannot be allocated (qore#8467)
+        CaughtExceptionHolder except_holder(except, xsink);
 
         if (catch_block) {
             CatchExceptionHelper ceh(except);
@@ -167,11 +171,9 @@ int TryStatement::execImpl(RuntimeConfig& rc, QoreValue& return_value, Exception
             // uninstantiate extra args
             if (param)
                 id->uninstantiate(xsink);
-        } else
+        } else {
             rc_state = 0;
-
-        // delete exception chain
-        except->del(xsink);
+        }
     }
 
     qore_try_give_return(rc_state, trv, return_value, xsink);

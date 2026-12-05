@@ -11,6 +11,7 @@
 #include "qore/intern/AssertStatement.h"
 #include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/QoreJITIncludes.h"
+#include <type_traits>
 #include <qore/intern/QoreIRInterpreter.h>
 #include <qore/intern/QoreHashKeyHelper.h>
 #include "qore/intern/qore_string_private.h"
@@ -1141,6 +1142,8 @@ int QoreIRInterpreter::execStatement(QoreIROpcode op, const AbstractStatement* s
 // the env var is set when execute() reads it (its readers check the same
 // variable): the two stores per instruction cost every instruction's
 // dispatch otherwise.
+static_assert(std::is_trivially_destructible_v<QoreIROpcode>,
+    "code run at exit can use the object: it must have no destructor (qore#8448)");
 static thread_local QoreIROpcode tls_last_silent_fail_opcode = QoreIROpcode::ConstNothing;
 static thread_local const QoreProgramLocation* tls_last_silent_fail_loc = nullptr;
 
@@ -3575,6 +3578,17 @@ static bool qore_ir_type_may_hold_reference(const QoreTypeInfo* ti) {
     return !QoreTypeInfo::hasType(ti) || QoreTypeInfo::isReference(ti);
 }
 
+//! Forgets the local that ensureLocalInstantiated() recorded as instantiated by the frame when its instantiation failed
+/** The variable is not on the stack then (LocalVar::instantiate()): the frame must not uninstantiate it when it ends
+    (cleanupInstantiatedLocals()), which would remove an entry of another variable or the frame's boundary (qore#8447)
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_forget_failed_local(const LocalVar* var,
+        IRLocalVarSet& locals, std::vector<const LocalVar*>& locals_ordered) {
+    assert(!locals_ordered.empty() && locals_ordered.back() == var);
+    locals_ordered.pop_back();
+    locals.erase(var);
+}
+
 static void ensureLocalInstantiated(LocalVar* var, IRLocalVarSet& locals,
         std::vector<const LocalVar*>& locals_ordered,
         const IRPreInstantiated* pre_instantiated = nullptr,
@@ -3592,7 +3606,13 @@ static void ensureLocalInstantiated(LocalVar* var, IRLocalVarSet& locals,
         return;
     }
     if (locals.insert(var)) {
-        locals_ordered.push_back(var);
+        try {
+            locals_ordered.push_back(var);
+        } catch (...) {
+            // the variable is neither recorded nor instantiated (qore#8447)
+            locals.erase(var);
+            throw;
+        }
         // Pre-instantiated variables (params, argvid, selfid, ast_visible_body_locals)
         // are already on the thread-local stack from evalTiered.  We skip re-instantiation
         // UNLESS the variable was explicitly uninstantiated mid-execution (e.g., a
@@ -3608,7 +3628,14 @@ static void ensureLocalInstantiated(LocalVar* var, IRLocalVarSet& locals,
         bool skip_instantiation = is_pre && !(locally_uninst && var->closureUse());
 
         if (!skip_instantiation) {
-            var->instantiate(QoreParseOptions());
+            // recorded first, so that a record that cannot grow leaves the variable uninstantiated; an instantiation
+            // that fails leaves no variable on the stack, and its record is removed
+            try {
+                var->instantiate(QoreParseOptions());
+            } catch (...) {
+                qore_ir_forget_failed_local(var, locals, locals_ordered);
+                throw;
+            }
         } else if (locally_uninst) {
             // a pre-instantiated local that UninstantiateLocal cleared at the end of its block stays on the stack,
             // marked as cleared (LocalVarValue::del()); the block runs again, so the entry is active again, as an
@@ -6120,7 +6147,8 @@ static __attribute__((noinline, cold)) void qore_ir_fast_call_param_mismatch(con
 //! the result of instantiateInterpreterFastCallParams() for an argument that does not match its parameter
 /** The parameter type error is in the exception sink; a caller that can make the call through the generic call path
     clears it and does so, which gives the outcome of the AST interpreter, which resolves the variant again with the
-    arguments (issue #5686)
+    arguments (issue #5686); an inlined call of a function, a closure or a method, which has entered the Program of its
+    code, raises that outcome itself (qore_ir_inline_call_param_mismatch(), qore#8395)
 */
 static constexpr int QORE_IR_FAST_CALL_PARAM_MISMATCH = -2;
 
@@ -8176,6 +8204,37 @@ static QORE_INTERN_NOINLINE bool qore_ir_execute_inline_body_in_call_program_con
         nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
 }
 
+//! Gives the parameter type error of an inlined call of a function, a closure or a method the outcome of the AST
+//! interpreter
+/** RUNTIME-OVERLOAD-ERROR when the signature does not accept the arguments (issues #5686, #5864); raised in the
+    caller's frame, as the AST interpreter raises it before it calls the code: the frame of the inlined call is taken off
+    the call stack meanwhile (it is linked to the caller's frame, as RuntimeConfigStackHelper restores one).  An inlined
+    call raises it in the Program that it entered rather than leaving the call to the generic call path, which would
+    enter the Program again (qore#8395)
+*/
+static __attribute__((noinline, cold)) void qore_ir_inline_call_param_mismatch(const QoreFunction* func,
+        const QoreTypeInfo* receiver_type_info, QoreStackLocation& stack_loc, unsigned nargs, const uint64_t* args,
+        ExceptionSink* xsink) {
+    update_runtime_stack_location(stack_loc.getNext());
+    qore_ir_fast_call_param_mismatch(func, receiver_type_info, nargs, args, xsink);
+    update_runtime_stack_location(&stack_loc);
+}
+
+//! Raises the error of the regular call path for an inlined call whose body failed without an exception
+/** QoreIRInterpreter::execute() fails only with an exception raised in the sink given to it, which every inline caller
+    gives (asserted by the callers); in a release build, the error that UserVariantBase::evalIntern() raises for such a
+    failure is the outcome of the call, which has entered the Program of its code and run its body, and so is not made
+    again by the generic call path (qore#8395)
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_inline_call_silent_fail(const char* name,
+        ExceptionSink* xsink) {
+    if (xsink) {
+        xsink->raiseException("IR-EXECUTION-ERROR",
+            "specialized IR execution of '%s' failed without raising an exception; this is a bug in the IR "
+            "interpreter (silent AST fallback disabled)", name ? name : "<fn>");
+    }
+}
+
 //! Runs a plain function inline in the interpreter, if it can
 /** @param thread_data the current thread's data (RuntimeLocationCache::thread_data), for the switch of the object and
     class context (CalleeContextHelper)
@@ -8254,12 +8313,11 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
     qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);
-        if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
-            // the generic call path gives the outcome of the AST interpreter (issue #5686)
-            xsink->clear();
-            return false;
-        }
         if (bind_rc < 0) {
+            // the error of the AST interpreter is raised here, in the Program entered (qore#8395)
+            if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
+                qore_ir_inline_call_param_mismatch(inst->func, nullptr, stack_loc, nargs, args, xsink);
+            }
             result = QoreValue();
             return true;
         }
@@ -8312,10 +8370,11 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
     if (param_scope) {
         param_scope->cleanup();
     }
-    if (!ok && !(xsink && *xsink)) {
-        ir_return_value.discard(xsink);
+    // execute() fails only with an exception raised in the sink given to it (see qore_ir_inline_call_silent_fail())
+    assert(ok || (xsink && *xsink));
+    if (!ok && !(xsink && *xsink)) [[unlikely]] {
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-        return false;
+        qore_ir_inline_call_silent_fail(uvb->getCallName().c_str(), xsink);
     }
     // the references that the caller gave to the call are released in the callee's frame
     if constexpr (GIVEN) {
@@ -8350,11 +8409,22 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool interpreterInlineMethodCallDen
         METHV_const(access_variant)->getAccess(), method->getName(), xsink);
 }
 
+#ifdef DEBUG
+// see dbg_decline_next_ir_inline_method_call()
+extern std::atomic<bool> qore_dbg_ir_inline_method_decline;
+#endif
+
+// returns false if the call is not made here: before the method's Program is entered, so that the Program entry of a
+// lookup that the caller holds is still held; once it is entered, the call returns true (an error raised there, such as
+// a parameter type error, is the outcome of the call), as QoreIRInterpreter::execute() fails only with an exception
+// raised in the sink that it is given; *executed is set once the interpreter is entered for the body, after which the
+// call must not be made again
 template <bool GIVEN = false, typename DirectMethodInst>
 static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const QoreMethod* method,
         QoreObject* self, const QoreTypeInfo* receiver_type_info, int8_t inline_state,
         uint64_t* args, int nargs, QoreValue& result, ExceptionSink* xsink,
-        bool* may_invalidate_external_caches = nullptr, uint64_t** arg_cleanups = nullptr) {
+        bool* may_invalidate_external_caches = nullptr, uint64_t** arg_cleanups = nullptr,
+        bool* executed = nullptr) {
     QoreSandboxProvenanceHelper provenance(self);
     // no code runs in an entry refused for the isolation of a trusted build: the regular call path raises it
     // (qore#6536)
@@ -8362,7 +8432,12 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         return false;
     }
     const UserVariantBase* uvb = inst->cached_uvb;
-    if (uvb->hasCachedFunction()) {
+    if (uvb->hasCachedFunction()
+#ifdef DEBUG
+            || (qore_dbg_ir_inline_method_decline.load(std::memory_order_relaxed)
+                && qore_dbg_ir_inline_method_decline.exchange(false, std::memory_order_acq_rel))
+#endif
+            ) {
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
         return false;
     }
@@ -8420,6 +8495,10 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         result = QoreValue();
         return true;
     }
+    // the override belongs to the call that the lent object's grant is made for (qore#8154)
+    if (__builtin_expect(ptcch.capabilityMarked(), 0)) {
+        ptcch.refreshCapability();
+    }
     unsigned num_params = sig->numParams();
     // Use the executing variant's class as the runtime class context (not
     // method->getClass()): for a method injected/synthesized into a derived
@@ -8443,12 +8522,14 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, receiver_type_info);
-        if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
-            // the generic call path gives the outcome of the AST interpreter (issue #5686)
-            xsink->clear();
-            return false;
-        }
         if (bind_rc < 0) {
+            // the error of the AST interpreter is raised here, in the Program entered: falling back to the generic
+            // call path would leave the Program, whose entry took over that of the method's lookup, and enter it
+            // again (qore#8395)
+            if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
+                qore_ir_inline_call_param_mismatch(qore_method_private::get(*method)->getFunction(),
+                    receiver_type_info, stack_loc, nargs, args, xsink);
+            }
             result = QoreValue();
             return true;
         }
@@ -8465,6 +8546,9 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     QoreValue ir_return_value;
     IRDirectParams dp{args, nargs};
     const IRDirectParams* direct_params = use_direct_params ? &dp : nullptr;
+    if (executed) {
+        *executed = true;
+    }
     bool ok = QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
         nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
         nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
@@ -8484,10 +8568,12 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     if (param_scope) {
         param_scope->cleanup();
     }
-    if (!ok && !(xsink && *xsink)) {
-        ir_return_value.discard(xsink);
+    // execute() fails only with an exception raised in the sink given to it, which every caller of this function
+    // gives (see qore_ir_inline_call_silent_fail())
+    assert(ok || (xsink && *xsink));
+    if (!ok && !(xsink && *xsink)) [[unlikely]] {
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-        return false;
+        qore_ir_inline_call_silent_fail(uvb->getCallName().c_str(), xsink);
     }
     // the references that the caller gave to the call are released in the callee's frame
     if constexpr (GIVEN) {
@@ -8533,11 +8619,43 @@ static QORE_INTERN_ALWAYS_INLINE bool tryExecuteInterpreterInlineIRMethod(Direct
         inline_state, args, nargs, result, xsink, may_invalidate_external_caches, arg_cleanups);
 }
 
+//! Makes the call of a method by name whose inline resolution found \a method but cannot run it inline (qore#8395)
+/** The generic call (dot_eval_fallback_with_args()) would look the method up again and enter its Program a second
+    time; the call is made with the method found and the Program entry of the lookup instead, as the generic call
+    makes it
+*/
+template <bool GIVEN>
+static QORE_IR_COLD_NOINLINE bool irDotEvalResolvedMethod(QoreObject* self, const char* method_name,
+        const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+        int nargs, QoreValue& result, ExceptionSink* xsink, bool* may_invalidate_external_caches,
+        uint64_t** arg_cleanups) {
+    // as the generic call
+    if (may_invalidate_external_caches) {
+        *may_invalidate_external_caches = true;
+    }
+    if constexpr (GIVEN) {
+        // the method takes the arguments given to the call over (issue #5958)
+        result = fromBits(dot_eval_resolved_method_with_args_consume(self, method_name, method, entry, class_ctx,
+            args, arg_cleanups, nargs, xsink));
+    } else {
+        result = fromBits(dot_eval_resolved_method_with_args(self, method_name, method, entry, class_ctx, args,
+            nargs, xsink));
+    }
+    return true;
+}
+
+//! Runs a method call by name inline in the interpreter, if it can
+/** @param complete_resolved_call if true, a call by name (an instruction without a method) whose method was looked up
+    here but cannot run inline is made here as the generic call makes it, with the Program entry of the lookup
+    (irDotEvalResolvedMethod(), qore#8395); the caller's generic call is then a call by name
+    (dot_eval_fallback_with_args())
+*/
 template <bool GIVEN = false, typename DotEvalInst>
 static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreValue base,
         const char* method_name, const QoreTypeParamInstantiation* explicit_inst, QoreProgram* caller_pgm,
         uint64_t* args, int nargs, QoreValue& result, ExceptionSink* xsink,
-        bool* may_invalidate_external_caches = nullptr, uint64_t** arg_cleanups = nullptr) {
+        bool* may_invalidate_external_caches = nullptr, uint64_t** arg_cleanups = nullptr,
+        bool complete_resolved_call = false) {
     if (!caller_pgm || inst->pseudo || explicit_inst || !method_name) {
         return false;
     }
@@ -8643,12 +8761,16 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
 
     bool needs_class_ctx = inherited_receiver;
     std::optional<QoreMethodDispatchEntry> dispatch_entry;
+    // the method dispatch epoch before a lookup by name, with which a resolved call records the method found in the
+    // call site's dispatch cache (see resolved_call below)
+    uint64_t dispatch_epoch = 0;
     if (!method || inherited_receiver) {
         if (!strcmp(method_name, "copy")) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
             return false;
         }
         const qore_class_private* priv = qore_class_private::get(*object_class);
+        dispatch_epoch = qore_get_method_dispatch_epoch();
         dispatch_entry.emplace(xsink);
         const QoreMethod* selected = priv->getMethodForEval(method_name, self->getProgram(), class_ctx, xsink,
             &*dispatch_entry);
@@ -8662,32 +8784,41 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
             return false;
         }
         if (!selected) {
+            // the class has no method of the name (a member holding code, methodGate(), a pseudo-method or the
+            // exception): the call is made by the generic path, whose call site records it (qore#8163); without this,
+            // every call of the site looked the name up here and again in the generic path
+            inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
             return false;
         }
         method = selected;
+        // a call by name that cannot run inline from here is made with the method found and the Program entry of its
+        // lookup (qore#8395)
+        complete_resolved_call &= !inst->method;
         const auto* function = qore_method_private::get(*method)->getFunction();
         const auto* selected_variant = function->getSinglePositionalMethodVariant(nargs);
         needs_class_ctx |= function->hasInheritedVariants();
         if (variant && selected_variant != variant) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-            return false;
+            goto resolved_call;
         }
         variant = selected_variant;
         if (!variant) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-            return false;
+            goto resolved_call;
         }
         // a variant that the class context cannot call is not cached: the generic call path raises the error of the
         // AST interpreter, whose variant search skips it (qore#6735)
         if (!qore_class_private::runtimeCheckMethodVariantAccess(*method, variant, class_ctx)) {
-            return false;
+            goto resolved_call;
         }
         // a variant with functional domains declared in Qore source is checked against the caller on each call
         // that resolves it at run time (see qore_get_variant_denied_domains()), so it is not cached here
         if (variant->isUser() && variant->getUserVariantBase()->getDeclaredDomain()) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-            return false;
+            goto resolved_call;
         }
+    } else {
+        complete_resolved_call = false;
     }
 
     inst->cached_object_class = object_class;
@@ -8698,11 +8829,36 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
     inst->cached_method = method;
     state = ensureInterpreterResolvedInlineIRCallState(inst, method, variant, caller_pgm, nargs, true, true);
     if (state <= 0) {
-        return false;
+        goto resolved_call;
     }
 
-    return executeInterpreterInlineIRMethodTarget<GIVEN>(inst, method, self, nullptr,
-        state, args, nargs, result, xsink, may_invalidate_external_caches, arg_cleanups);
+    {
+        bool executed = false;
+        if (executeInterpreterInlineIRMethodTarget<GIVEN>(inst, method, self, nullptr, state, args, nargs, result,
+                xsink, may_invalidate_external_caches, arg_cleanups, &executed)) {
+            return true;
+        }
+        // a call that was not made before its body ran is made with the method found, with the caller's arguments,
+        // which the regular call path would use as well (qore#8395); a call whose body was entered is not made
+        // again here (see executeInterpreterInlineIRMethodTarget())
+        if (executed) {
+            return false;
+        }
+    }
+
+resolved_call:
+    // a call by name that cannot run inline after its lookup (qore#8395)
+    if (!complete_resolved_call) {
+        return false;
+    }
+    // the call can run any code, such as this call site again, which then resolves it if it is still unchecked
+    claim.release();
+    // the method found is recorded in the call site's dispatch cache, as the generic call path records the method
+    // that its own lookup finds: the next calls of the class, by this interpreter or by the native code compiled for
+    // the function, call it without the lookup (qore#8163)
+    qore_rt_object_pseudo_site_record_found(inst->object_pseudo_cache, self, method_name, method, dispatch_epoch);
+    return irDotEvalResolvedMethod<GIVEN>(self, method_name, *method, *dispatch_entry, class_ctx, args, nargs,
+        result, xsink, may_invalidate_external_caches, arg_cleanups);
 }
 
 #ifdef DEBUG
@@ -8784,12 +8940,13 @@ static bool tryExecuteInterpreterInlineIRStaticMethod(QoreIRCallStaticDirectInst
     qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);
-        if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
-            // the generic call path gives the outcome of the AST interpreter (issue #5686)
-            xsink->clear();
-            return false;
-        }
         if (bind_rc < 0) {
+            // the error of the AST interpreter is raised here, in the Program entered (qore#8395)
+            if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
+                qore_ir_inline_call_param_mismatch(inst->method
+                    ? qore_method_private::get(*inst->method)->getFunction() : nullptr, nullptr, stack_loc, nargs,
+                    args, xsink);
+            }
             result = QoreValue();
             return true;
         }
@@ -8832,10 +8989,11 @@ static bool tryExecuteInterpreterInlineIRStaticMethod(QoreIRCallStaticDirectInst
     if (param_scope) {
         param_scope->cleanup();
     }
-    if (!ok && !(xsink && *xsink)) {
-        ir_return_value.discard(xsink);
+    // execute() fails only with an exception raised in the sink given to it (see qore_ir_inline_call_silent_fail())
+    assert(ok || (xsink && *xsink));
+    if (!ok && !(xsink && *xsink)) [[unlikely]] {
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-        return false;
+        qore_ir_inline_call_silent_fail(uvb->getCallName().c_str(), xsink);
     }
     // the references that the caller gave to the call are released in the callee's frame
     if constexpr (GIVEN) {
@@ -8878,18 +9036,6 @@ static QoreValue qore_ir_uninstantiate_scan_value(ClosureVarValue& cvv, Exceptio
 std::atomic<int64_t> qore_dbg_closure_call_cache_program_misses{0};
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 #endif
-
-//! Gives the parameter type error of an inlined closure call the outcome of the AST interpreter
-/** RUNTIME-OVERLOAD-ERROR when the closure's signature does not accept the arguments (issues #5686, #5864); raised in
-    the caller's frame, as the AST interpreter raises it before it calls the closure: the frame of the inlined call is
-    taken off the call stack meanwhile (it is linked to the caller's frame, as RuntimeConfigStackHelper restores one)
-*/
-static __attribute__((noinline, cold)) void qore_ir_inline_closure_param_mismatch(const QoreFunction* func,
-        QoreStackLocation& stack_loc, unsigned nargs, const uint64_t* args, ExceptionSink* xsink) {
-    update_runtime_stack_location(stack_loc.getNext());
-    qore_ir_fast_call_param_mismatch(func, nullptr, nargs, args, xsink);
-    update_runtime_stack_location(&stack_loc);
-}
 
 //! true if a closure variable in the current frame has the name of one that the closure captured, but is another
 /** see tryExecuteInterpreterInlineIRClosure(); qore#6050 */
@@ -8998,6 +9144,8 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
         const QoreIRIncrementLocalIntInstruction* simple_increment = nullptr;
         unsigned num_params = 0;
     };
+    static_assert(std::is_trivially_destructible_v<ClosureInlineCache>,
+        "code run at exit can use the object: it must have no destructor (qore#8448)");
     static thread_local ClosureInlineCache closure_inline_cache;
 
     const UserVariantBase* uvb = nullptr;
@@ -9150,7 +9298,7 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);
         if (bind_rc < 0) {
             if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
-                qore_ir_inline_closure_param_mismatch(uf, stack_loc, num_params, args, xsink);
+                qore_ir_inline_call_param_mismatch(uf, nullptr, stack_loc, num_params, args, xsink);
             }
             result = QoreValue();
             return true;
@@ -12183,12 +12331,21 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
         } else if (name_dispatch_first && method_name) {
             called_external = true;
             if constexpr (GIVEN) {
-                // the callee found takes the arguments given to the call over (issue #5958)
-                res = fromBits(dot_eval_fallback_with_args_consume(base, method_name, nanboxed_args, given.get(), nargs,
-                    xsink, explicit_inst));
+                if (base_type == NT_OBJECT) {
+                    // an object's call uses the site's dispatch cache, which records that its class has no method of
+                    // the name and the pseudo-method that the call reaches (qore#8160)
+                    res = fromBits(qore_rt_dot_eval_object_pseudo_site(direct_inst->object_pseudo_cache, base,
+                        method_name, nanboxed_args, given.get(), nargs, xsink, explicit_inst));
+                } else {
+                    // the callee found takes the arguments given to the call over (issue #5958)
+                    res = fromBits(dot_eval_fallback_with_args_consume(base, method_name, nanboxed_args, given.get(),
+                        nargs, xsink, explicit_inst));
+                }
             } else {
-                res = fromBits(dot_eval_fallback_with_args(base, method_name,
-                    nanboxed_args, nargs, xsink, explicit_inst));
+                // an object's call with the site's dispatch cache (qore#8160), in one call (see
+                // qore_rt_ir_dot_eval_by_name())
+                res = fromBits(qore_rt_ir_dot_eval_by_name(base, method_name, nanboxed_args, nargs, xsink,
+                    explicit_inst, direct_inst->object_pseudo_cache));
             }
         } else if (qore_ir_try_common_no_arg_pseudo_fast_path(intrinsic,
                 base, nargs, res)) {
@@ -12209,7 +12366,7 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
         // (qore#7272: without the hint, GCC placed it out of line, with a jump back, after an unrelated change)
         if (mname && tryExecuteInterpreterInlineIRDotEvalMethod<GIVEN>(direct_inst, base, mname,
                 explicit_inst, pgm, nanboxed_args, nargs, res, xsink,
-                &inline_may_invalidate_external_caches, given.get())) [[likely]] {
+                &inline_may_invalidate_external_caches, given.get(), true)) [[likely]] {
             // Result produced by the inline IR path.
             called_external = inline_may_invalidate_external_caches;
         } else if (direct_inst->method && direct_inst->qc) {
@@ -12238,12 +12395,20 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
         } else if (mname) {
             called_external = true;
             if constexpr (GIVEN) {
-                // the callee found takes the arguments given to the call over (issue #5958)
-                res = fromBits(dot_eval_fallback_with_args_consume(base, mname, nanboxed_args, given.get(), nargs,
-                    xsink, explicit_inst));
+                if (base.getType() == NT_OBJECT) {
+                    // a call of an object by name uses the site's dispatch cache (qore#8160, qore#8163)
+                    res = fromBits(qore_rt_dot_eval_object_pseudo_site(direct_inst->object_pseudo_cache, base, mname,
+                        nanboxed_args, given.get(), nargs, xsink, explicit_inst));
+                } else {
+                    // the callee found takes the arguments given to the call over (issue #5958)
+                    res = fromBits(dot_eval_fallback_with_args_consume(base, mname, nanboxed_args, given.get(), nargs,
+                        xsink, explicit_inst));
+                }
             } else {
-                res = fromBits(dot_eval_fallback_with_args(base, mname,
-                    nanboxed_args, nargs, xsink, explicit_inst));
+                // a call of an object by name with the site's dispatch cache (qore#8160, qore#8163), in one call
+                // (see qore_rt_ir_dot_eval_by_name())
+                res = fromBits(qore_rt_ir_dot_eval_by_name(base, mname, nanboxed_args, nargs, xsink, explicit_inst,
+                    direct_inst->object_pseudo_cache));
             }
         } else {
             xsink->raiseException("IR-ERROR",
@@ -12319,12 +12484,21 @@ static QORE_IR_INLINE_SITE void irInvokeDotEvalMethodDirect(Given& given,
         } else if (name_dispatch_first && method_name) {
             called_external = true;
             if constexpr (GIVEN) {
-                // the callee found takes the arguments given to the call over (issue #5958)
-                res = fromBits(dot_eval_fallback_with_args_consume(base, method_name, nanboxed_args, given.get(), nargs,
-                    xsink, explicit_inst));
+                if (base_type == NT_OBJECT) {
+                    // an object's call uses the site's dispatch cache, which records that its class has no method of
+                    // the name and the pseudo-method that the call reaches (qore#8160)
+                    res = fromBits(qore_rt_dot_eval_object_pseudo_site(de_invoke_inst->object_pseudo_cache, base,
+                        method_name, nanboxed_args, given.get(), nargs, xsink, explicit_inst));
+                } else {
+                    // the callee found takes the arguments given to the call over (issue #5958)
+                    res = fromBits(dot_eval_fallback_with_args_consume(base, method_name, nanboxed_args, given.get(),
+                        nargs, xsink, explicit_inst));
+                }
             } else {
-                res = fromBits(dot_eval_fallback_with_args(base, method_name,
-                    nanboxed_args, nargs, xsink, explicit_inst));
+                // an object's call with the site's dispatch cache (qore#8160), in one call (see
+                // qore_rt_ir_dot_eval_by_name())
+                res = fromBits(qore_rt_ir_dot_eval_by_name(base, method_name, nanboxed_args, nargs, xsink,
+                    explicit_inst, de_invoke_inst->object_pseudo_cache));
             }
         } else if (qore_ir_try_common_no_arg_pseudo_fast_path(intrinsic,
                 base, nargs, res)) {
@@ -12343,7 +12517,7 @@ static QORE_IR_INLINE_SITE void irInvokeDotEvalMethodDirect(Given& given,
         bool inline_may_invalidate_external_caches = true;
         if (mname && tryExecuteInterpreterInlineIRDotEvalMethod<GIVEN>(de_invoke_inst, base, mname,
                 explicit_inst, pgm, nanboxed_args, nargs, res, xsink,
-                &inline_may_invalidate_external_caches, given.get())) {
+                &inline_may_invalidate_external_caches, given.get(), true)) {
             // Result produced by the inline IR path.
             called_external = inline_may_invalidate_external_caches;
         } else if (de_invoke_inst->method && de_invoke_inst->qc) {
@@ -12366,12 +12540,20 @@ static QORE_IR_INLINE_SITE void irInvokeDotEvalMethodDirect(Given& given,
         } else if (mname) {
             called_external = true;
             if constexpr (GIVEN) {
-                // the callee found takes the arguments given to the call over (issue #5958)
-                res = fromBits(dot_eval_fallback_with_args_consume(base, mname, nanboxed_args, given.get(), nargs,
-                    xsink, explicit_inst));
+                if (base.getType() == NT_OBJECT) {
+                    // a call of an object by name uses the site's dispatch cache (qore#8160, qore#8163)
+                    res = fromBits(qore_rt_dot_eval_object_pseudo_site(de_invoke_inst->object_pseudo_cache, base, mname,
+                        nanboxed_args, given.get(), nargs, xsink, explicit_inst));
+                } else {
+                    // the callee found takes the arguments given to the call over (issue #5958)
+                    res = fromBits(dot_eval_fallback_with_args_consume(base, mname, nanboxed_args, given.get(), nargs,
+                        xsink, explicit_inst));
+                }
             } else {
-                res = fromBits(dot_eval_fallback_with_args(base, mname,
-                    nanboxed_args, nargs, xsink, explicit_inst));
+                // a call of an object by name with the site's dispatch cache (qore#8160, qore#8163), in one call
+                // (see qore_rt_ir_dot_eval_by_name())
+                res = fromBits(qore_rt_ir_dot_eval_by_name(base, mname, nanboxed_args, nargs, xsink, explicit_inst,
+                    de_invoke_inst->object_pseudo_cache));
             }
         } else {
             xsink->raiseException("IR-ERROR",
@@ -25239,13 +25421,21 @@ load_local_done:
                     // the exception is raised in the throw statement's location (its runtime location, which the
                     // dispatch has stored already unless the frame keeps the statement's location of a debugger)
                     QoreProgramOptionalLocationHelper loc_helper(inst->stmt_loc ? inst->stmt_loc : inst->loc);
-                    // throw args are always a list: (err, desc[, arg])
-                    // use the same raiseException(list) API as the AST path
-                    if (arg.getType() == NT_LIST) {
-                        qore_exception_sink_ops(xsink).raiseException(arg.get<const QoreListNode>());
-                    } else {
-                        QoreValue owned_arg = arg.needsRef() ? arg.refSelf() : arg;
-                        xsink->raiseExceptionArg("IR-EXEC-THROW", owned_arg, "throw");
+                    try {
+                        // throw args are always a list: (err, desc[, arg])
+                        // use the same raiseException(list) API as the AST path
+                        if (arg.getType() == NT_LIST) {
+                            qore_exception_sink_ops(xsink).raiseException(arg.get<const QoreListNode>());
+                        } else {
+                            QoreValue owned_arg = arg.needsRef() ? arg.refSelf() : arg;
+                            xsink->raiseExceptionArg("IR-EXEC-THROW", owned_arg, "throw");
+                        }
+                    } catch (const std::bad_alloc&) {
+                        // the exception cannot be created for lack of memory (its call stack, for example):
+                        // MEMORY-ALLOCATION-ERROR is raised in its place and takes the exception path of the throw
+                        // below, to a try block of the function, as the AST interpreter raises it at the statement
+                        // (qore#8481); the frame's handler of a std::bad_alloc would leave the function
+                        qore_raise_allocation_failure(xsink, "compiled code");
                     }
                 }
                 if (debug_active && xsink && *xsink) {
@@ -25299,27 +25489,34 @@ load_local_done:
                 // (e.g. foreach reference cleanup) just propagate the exception
                 // already on xsink without touching td->catchException.
                 if (!rethrow_inst->synthetic) {
-                    QoreException* ex = catch_get_exception();
-                    if (!ex) {
-                        xsink->raiseException("IR-EXEC-ERROR", "rethrow without exception");
-                    } else {
-                        if (!inst->operands.empty()) {
-                            // Rethrow with args: modify the exception's err/desc/arg
-                            // before rethrowing (matches AST RethrowStatement::execImpl)
-                            QoreValue arg = getIRValue(values, inst->operands[0]);
-                            // The args may contain unevaluated AST nodes (e.g., $1.err + "-NEW"
-                            // wrapped in a QoreListNode by RethrowStatement::parseInitImpl).
-                            // Evaluate like the AST path does via ValueEvalOptimizedRefHolder.
-                            if (arg.needsEval()) {
-                                ValueEvalOptimizedRefHolder v(arg, xsink);
-                                if (!*xsink && v->getType() == NT_LIST) {
-                                    ex = ex->replaceTop(*v->get<const QoreListNode>(), *xsink);
+                    try {
+                        QoreException* ex = catch_get_exception();
+                        if (!ex) {
+                            xsink->raiseException("IR-EXEC-ERROR", "rethrow without exception");
+                        } else {
+                            if (!inst->operands.empty()) {
+                                // Rethrow with args: modify the exception's err/desc/arg
+                                // before rethrowing (matches AST RethrowStatement::execImpl)
+                                QoreValue arg = getIRValue(values, inst->operands[0]);
+                                // The args may contain unevaluated AST nodes (e.g., $1.err + "-NEW"
+                                // wrapped in a QoreListNode by RethrowStatement::parseInitImpl).
+                                // Evaluate like the AST path does via ValueEvalOptimizedRefHolder.
+                                if (arg.needsEval()) {
+                                    ValueEvalOptimizedRefHolder v(arg, xsink);
+                                    if (!*xsink && v->getType() == NT_LIST) {
+                                        ex = ex->replaceTop(*v->get<const QoreListNode>(), *xsink);
+                                    }
+                                } else if (arg.getType() == NT_LIST) {
+                                    ex = ex->replaceTop(*arg.get<const QoreListNode>(), *xsink);
                                 }
-                            } else if (arg.getType() == NT_LIST) {
-                                ex = ex->replaceTop(*arg.get<const QoreListNode>(), *xsink);
                             }
+                            qore_es_private::get(*xsink)->rethrow(ex);
                         }
-                        qore_es_private::get(*xsink)->rethrow(ex);
+                    } catch (const std::bad_alloc&) {
+                        // the rethrown exception cannot be copied for lack of memory (its call stack gets the
+                        // rethrow): MEMORY-ALLOCATION-ERROR is raised in its place and takes the exception path of the
+                        // rethrow, as for a throw (qore#8481)
+                        qore_raise_allocation_failure(xsink, "compiled code");
                     }
                 }
                 if (debug_active && *xsink && rethrow_inst->synthetic) {

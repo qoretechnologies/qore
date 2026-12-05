@@ -61,10 +61,7 @@ class ReadOnlySharedLocalsTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-readonly-shared-locals-");
         foreach hash<auto> i in (Programs.pairIterator()) {
             string name = i.key;

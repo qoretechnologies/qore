@@ -106,7 +106,7 @@ protected:
     DLLLOCAL QoreValue evalCommon(bool& needs_deref, ExceptionSink* xsink) const;
     const QoreTypeInfo* returnTypeInfo = nullptr;
 
-    DLLLOCAL static QoreString map_str;
+    DLLLOCAL static QoreString& map_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

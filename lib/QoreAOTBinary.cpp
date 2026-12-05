@@ -31,6 +31,7 @@
 
 #include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/QoreAOTBinary.h"
+#include "qore/intern/QoreTeardownSafeTls.h"
 #include "qore/intern/QoreIR.h"
 #include "qore/intern/QoreIRAnalysis.h"
 
@@ -185,7 +186,13 @@
 #include "qore/intern/xxhash.h"
 #include <zstd.h>
 
-static thread_local std::string qore_aot_expr_serialization_error;
+namespace {
+struct qore_aot_expr_serialization_error_tag {};
+//! the first expression serialization error of the thread; not a thread_local object with a destructor, as code run at
+//! exit by the static objects can compile code after exit() destroyed the thread-local objects of its thread
+//! (qore#8448)
+using qore_aot_expr_serialization_error_tls = QoreTeardownSafeTls<std::string, qore_aot_expr_serialization_error_tag>;
+}
 
 extern std::string getVariantKey(const char* name, const AbstractQoreFunctionVariant* variant);
 
@@ -1079,21 +1086,25 @@ static void tracePluginQord(const std::string& msg) {
 }
 
 static void qoreAOTClearExprSerializationError() {
-    qore_aot_expr_serialization_error.clear();
+    if (std::string* err = qore_aot_expr_serialization_error_tls::getIfExists()) {
+        err->clear();
+    }
 }
 
 static void qoreAOTSetExprSerializationError(std::string msg) {
-    if (qore_aot_expr_serialization_error.empty()) {
-        qore_aot_expr_serialization_error = std::move(msg);
+    std::string& err = qore_aot_expr_serialization_error_tls::get();
+    if (err.empty()) {
+        err = std::move(msg);
     }
 }
 
 static bool qoreAOTTakeExprSerializationError(std::string& error) {
-    if (qore_aot_expr_serialization_error.empty()) {
+    std::string* err = qore_aot_expr_serialization_error_tls::getIfExists();
+    if (!err || err->empty()) {
         return false;
     }
-    error = std::move(qore_aot_expr_serialization_error);
-    qore_aot_expr_serialization_error.clear();
+    error = std::move(*err);
+    err->clear();
     return true;
 }
 
@@ -5881,7 +5892,15 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
                     return QoreValue();
                 }
                 needs_eval |= wrap_const_ref_in_rcr && elem.needsEval();
-                qore_list_private::get(**list)->pushIntern(elem);
+                qore_list_private* lp = qore_list_private::get(**list);
+                // the storage is grown while the value is still owned here: a std::bad_alloc releases it (qore#8468)
+                try {
+                    lp->reserveForPush();
+                } catch (std::bad_alloc&) {
+                    elem.discard(nullptr);
+                    throw;
+                }
+                lp->pushIntern(elem);
             }
             QoreValue rv(list.release());
             if (!qoreAOTApplyContainerValueType(rv, kind, type_path, getProgram(), error)) {
@@ -16440,7 +16459,10 @@ static std::string getLocalTypePathString(const LocalVar* lv) {
 }
 
 const char* getLocalTypePath(const LocalVar* lv) {
-    thread_local std::string path;
+    // valid until the next call on the thread; not a thread_local object with a destructor, as code run at exit by
+    // the static objects can compile code after exit() destroyed the thread-local objects of its thread (qore#8448)
+    struct local_type_path_tag {};
+    std::string& path = QoreTeardownSafeTls<std::string, local_type_path_tag>::get();
     path = getLocalTypePathString(lv);
     return path.c_str();
 }

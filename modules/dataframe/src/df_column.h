@@ -134,6 +134,16 @@ DLLLOCAL void dataFrameRaiseDateRangeError(const char* desc, ExceptionSink* xsin
 */
 DLLLOCAL int dataFrameDateOutOfRange(const DateTimeNode* dt, ExceptionSink* xsink);
 
+//! The size of the buffer for the text of a duration; the longest is 24 characters ("-PT9223372036854.775808S")
+static constexpr size_t DataFrameDurationBufSize = 32;
+
+//! Writes the text of a duration as an ISO-8601 duration in seconds to the buffer and returns its length
+/** The text has the microseconds of the duration with no trailing zeros, if it has any (ex: \c "PT90S",
+    \c "PT1.5S", \c "-PT0.000001S"); it tells every two durations apart.  It is the label of a duration in pivot()
+    and the text of a duration in a CSV file (qore#8502).
+*/
+DLLLOCAL size_t dataFrameFormatDuration(char (&buf)[DataFrameDurationBufSize], int64_t micros);
+
 //! Stores a date as the microseconds since the epoch of a date cell, an int64 (qore#6092)
 /** @return 0 for success, -1 if a DATAFRAME-DATE-RANGE-ERROR exception was raised for a date outside the range of
     an int64 of microseconds since the epoch, which the cell cannot hold

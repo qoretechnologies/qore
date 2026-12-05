@@ -58,7 +58,7 @@ protected:
     template <bool StrictBoolean>
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue evalCommon(bool& needs_deref, ExceptionSink* xsink) const;
 
-    DLLLOCAL static QoreString LogicalNot_str;
+    DLLLOCAL static QoreString& LogicalNot_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

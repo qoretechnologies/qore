@@ -60,18 +60,21 @@
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cinttypes>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <climits>
 #include <clocale>
 #include <cstring>
 #include <ctime>
 #include <locale>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -117,6 +120,7 @@ const char* qore_module_dir          = MODULE_DIR;
 const char* qore_user_module_dir     = USER_MODULE_DIR;
 const char* qore_module_ver_dir      = MODULE_VER_DIR;
 const char* qore_user_module_ver_dir = USER_MODULE_VER_DIR;
+const char* qore_install_prefix      = QORE_INSTALL_PREFIX;
 const char* qore_cplusplus_compiler  = QORE_LIB_CXX;
 const char* qore_cflags              = QORE_LIB_CFLAGS;
 const char* qore_ldflags             = QORE_LIB_LDFLAGS;
@@ -136,13 +140,17 @@ QoreString random_salt;
 DLLLOCAL bool q_disable_gc = false;
 
 // issue #3045: module options
-DLLLOCAL QoreThreadLock mod_opt_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> mod_opt_lock_storage;
+DLLLOCAL QoreThreadLock& mod_opt_lock = mod_opt_lock_storage.value;
 typedef std::map<std::string, QoreValue> mod_opt_val_map_t;
 typedef std::map<std::string, mod_opt_val_map_t> mod_opt_map_t;
 DLLLOCAL mod_opt_map_t mod_opt_map;
 
 // application registry: write requires QDOM_PROCESS, read is unrestricted
-DLLLOCAL QoreThreadLock app_reg_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> app_reg_lock_storage;
+DLLLOCAL QoreThreadLock& app_reg_lock = app_reg_lock_storage.value;
 typedef std::map<std::string, QoreValue> app_reg_map_t;
 DLLLOCAL app_reg_map_t app_reg_map;
 
@@ -151,38 +159,51 @@ static void qore_set_module_option_intern(std::string mod, std::string opt, Qore
 
 // the module options and the application registry can be used in a child process created with fork() (see
 // QoreForkHandlers.h)
-static QoreForkThreadLock mod_opt_fork_handler(mod_opt_lock, QFLR_LEAF, "module_options");
-static QoreForkThreadLock app_reg_fork_handler(app_reg_lock, QFLR_LEAF, "app_registry");
+static QoreNeverDestroyed<QoreForkThreadLock> mod_opt_fork_handler(mod_opt_lock, QFLR_LEAF, "module_options");
+static QoreNeverDestroyed<QoreForkThreadLock> app_reg_fork_handler(app_reg_lock, QFLR_LEAF, "app_registry");
 
 #ifndef HAVE_LOCALTIME_R
-DLLLOCAL QoreThreadLock lck_localtime;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> lck_localtime_storage;
+DLLLOCAL QoreThreadLock& lck_localtime = lck_localtime_storage.value;
 #endif
 
 #ifndef HAVE_GMTIME_R
-DLLLOCAL QoreThreadLock lck_gmtime;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> lck_gmtime_storage;
+DLLLOCAL QoreThreadLock& lck_gmtime = lck_gmtime_storage.value;
 #endif
 
 #if defined(HAVE_GETPWUID_R) || defined(HAVE_GETPWNAM_R)
 static long pwsize = 0;
 #else
 // for the getpwuid() and getpwnam() functions
-static QoreThreadLock lck_passwd;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> lck_passwd_storage;
+static QoreThreadLock& lck_passwd = lck_passwd_storage.value;
 #endif
 
 #if defined(HAVE_GETGRGID_R) || defined(HAVE_GETGRNAM_R)
 static long grsize = 0;
 #else
 // for the getgrgid() and getgrnam() functions
-static QoreThreadLock lck_group;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> lck_group_storage;
+static QoreThreadLock& lck_group = lck_group_storage.value;
 #endif
 
 // time zone information source
-QoreTimeZoneManager QTZM;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreTimeZoneManager> QTZM_storage;
+QoreTimeZoneManager& QTZM = QTZM_storage.value;
 
 // the time zone maps can be used in a child process created with fork() (see QoreForkHandlers.h); a zone is loaded
 // with the zone map locked, which can check for cancellation (the thread list)
-static QoreForkRWLock qtzm_fork_handler(QTZM.getZoneLockForFork(), QFLR_TIME_ZONES, "time_zones");
-static QoreForkRWLock qtzm_offset_fork_handler(QTZM.getOffsetLockForFork(), QFLR_LEAF, "utc_offset_zones");
+// never destroyed, like the locks that it handles (qore#8458)
+static QoreNeverDestroyed<QoreForkRWLock> qtzm_fork_handler(QTZM.getZoneLockForFork(), QFLR_TIME_ZONES, "time_zones");
+// never destroyed, like the locks that it handles (qore#8458)
+static QoreNeverDestroyed<QoreForkRWLock> qtzm_offset_fork_handler(QTZM.getOffsetLockForFork(), QFLR_LEAF,
+    "utc_offset_zones");
 
 // parse location for objects parsed on the command-line
 QoreCommandLineLocation qoreCommandLineLocation;
@@ -2928,9 +2949,10 @@ void q_strerror(QoreString &str, int err) {
 
 #else
    // global static lock for strerror() access
-   static QoreThreadLock strerror_m;
+   // never destroyed: code run at exit can still format errors (qore#8450)
+   static QoreNeverDestroyed<QoreThreadLock> strerror_m;
 
-   AutoLocker al(strerror_m);
+   AutoLocker al(strerror_m.value);
    str.concat(strerror(err));
 #endif
 }
@@ -4228,42 +4250,56 @@ static locale_t q_get_classic_locale() {
     static locale_t classic = newlocale(LC_ALL_MASK, "C", (locale_t)0);
     return classic;
 }
-
-//! Installs the classic locale on the calling thread for the lifetime of the object.
-/** uselocale() is per-thread, so unlike setlocale() this cannot disturb any other thread.
-*/
-class QoreClassicLocaleHelper {
-public:
-    DLLLOCAL QoreClassicLocaleHelper() {
-        locale_t classic = q_get_classic_locale();
-        if (classic != (locale_t)0) {
-            prev = uselocale(classic);
-        }
-    }
-
-    DLLLOCAL ~QoreClassicLocaleHelper() {
-        if (prev != (locale_t)0) {
-            uselocale(prev);
-        }
-    }
-
-    DLLLOCAL QoreClassicLocaleHelper(const QoreClassicLocaleHelper&) = delete;
-    DLLLOCAL QoreClassicLocaleHelper& operator=(const QoreClassicLocaleHelper&) = delete;
-
-private:
-    locale_t prev = (locale_t)0;
-};
 #endif
+
+QoreClassicLocaleHelper::QoreClassicLocaleHelper() {
+#ifdef HAVE_USELOCALE
+    locale_t classic = q_get_classic_locale();
+    if (classic != (locale_t)0) {
+        prev = static_cast<void*>(uselocale(classic));
+    }
+#endif
+}
+
+QoreClassicLocaleHelper::~QoreClassicLocaleHelper() {
+#ifdef HAVE_USELOCALE
+    if (prev) {
+        uselocale(static_cast<locale_t>(prev));
+    }
+#endif
+}
+
+QoreString& q_concat_float_g(QoreString& str, double f, int precision) {
+    if (std::isnan(f)) [[unlikely]] {
+        // written here so that the text of a NaN does not depend on the C++ library
+        str.concat(std::signbit(f) ? "-nan" : "nan");
+        return str;
+    }
+    if (precision < 0) {
+        precision = 6;
+    }
+    // "%.*g" writes at most the significant digits, a sign, a decimal point and an exponent ("e-308")
+    size_t size = static_cast<size_t>(precision) + 16;
+    char small[64];
+    std::unique_ptr<char[]> large;
+    char* buf = small;
+    if (size > sizeof(small)) {
+        large.reset(new char[size]);
+        buf = large.get();
+    }
+    std::to_chars_result rv = std::to_chars(buf, buf + size, f, std::chars_format::general, precision);
+    assert(rv.ec == std::errc());
+    str.concat(buf, rv.ptr - buf);
+    return str;
+}
 
 double q_strtod(const char* str) {
     if (!str) {
         return 0.0;
     }
-#ifdef HAVE_USELOCALE
     // an external module or embedding application that called setlocale() must not be able to
     // change the decimal point character this conversion accepts (issue 1556)
     QoreClassicLocaleHelper classic;
-#endif
     // strtod() is used rather than a std::istringstream extraction because the set of characters
     // the stream's num_get facet accumulates before conversion is implementation-defined, and
     // libstdc++ and libc++ disagree on it: "1x" converted to 1.0 on one and 0.0 on the other,
@@ -4628,7 +4664,8 @@ double qore_plus_equals_nonfloat_float_operand(const QoreValue v) {
     if (v.isShortString()) {
         char buf[8];
         v.getShortString(buf);
-        return strtod(buf, nullptr);
+        // as for a string node: the decimal point does not depend on the locale (qore#8421)
+        return q_strtod(buf);
     }
     if (v.isFloat()) {
         return v.getDouble();
@@ -5685,9 +5722,12 @@ QoreString& q_concat_float_printf(QoreString& str, const char* fmt, double f) {
 
 QoreString& q_concat_float(QoreString& str, double f) {
     size_t offset = str.size();
-    q_concat_float_printf(str, "%.9g", f);
-    // issue 1556: external modules that call setlocale() can change the decimal point character from '.' to ','
-    q_fix_decimal(&str, offset);
+    // the decimal point does not depend on the locale (issue 1556, qore#8421)
+    q_concat_float_g(str, f, 9);
+    // concatenate ".0" to a value without a decimal point or an exponent, as q_fix_decimal() does
+    if (!strchrs(str.c_str() + offset, ".e")) {
+        str.concat(".0");
+    }
     return str;
 }
 
@@ -6201,13 +6241,36 @@ static thread_local size_t qore_dbg_alloc_fail_min_size = 0;
 
 std::atomic<int64> qore_aot_stack_bound_calls{0};
 
+//! true if only the allocations made while an exception is constructed count for qore_dbg_alloc_fail_countdown
+//! (qore#8452)
+static thread_local bool qore_dbg_alloc_fail_in_exception_construction = false;
+//! the constructions of exceptions in progress in this thread (see QoreDbgExceptionConstructionScope)
+static thread_local int qore_dbg_exception_construction_depth = 0;
+
 void qore_dbg_fail_allocation(int64 n, size_t min_size) {
     qore_dbg_alloc_fail_countdown = n > 0 ? n : 0;
     qore_dbg_alloc_fail_min_size = min_size;
+    qore_dbg_alloc_fail_in_exception_construction = false;
+}
+
+void qore_dbg_fail_allocation_in_exception_construction(int64 n) {
+    qore_dbg_alloc_fail_countdown = n > 0 ? n : 0;
+    qore_dbg_alloc_fail_min_size = 0;
+    qore_dbg_alloc_fail_in_exception_construction = n > 0;
+}
+
+QoreDbgExceptionConstructionScope::QoreDbgExceptionConstructionScope() {
+    ++qore_dbg_exception_construction_depth;
+}
+
+QoreDbgExceptionConstructionScope::~QoreDbgExceptionConstructionScope() {
+    --qore_dbg_exception_construction_depth;
 }
 
 bool qore_dbg_allocation_fails(size_t size) {
-    return qore_dbg_alloc_fail_countdown && size >= qore_dbg_alloc_fail_min_size && !--qore_dbg_alloc_fail_countdown;
+    return qore_dbg_alloc_fail_countdown && size >= qore_dbg_alloc_fail_min_size
+        && (!qore_dbg_alloc_fail_in_exception_construction || qore_dbg_exception_construction_depth)
+        && !--qore_dbg_alloc_fail_countdown;
 }
 
 //! the creations of hash members left in this thread before one fails; 0: none fails
@@ -6284,6 +6347,17 @@ void qore_dbg_fail_aot_parse_ref_alloc(int64 n) {
 
 bool qore_dbg_aot_parse_ref_alloc_fails() {
     return qore_dbg_aot_parse_ref_alloc_fail_countdown && !--qore_dbg_aot_parse_ref_alloc_fail_countdown;
+}
+
+//! the allocations of the construction of an exception left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_exception_construction_fail_countdown = 0;
+
+void qore_dbg_fail_exception_construction(int64 n) {
+    qore_dbg_exception_construction_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_exception_construction_fails() {
+    return qore_dbg_exception_construction_fail_countdown && !--qore_dbg_exception_construction_fail_countdown;
 }
 
 //! the allocations of the state of a copy of a RuntimeConfig left in this thread before one fails; 0: none fails

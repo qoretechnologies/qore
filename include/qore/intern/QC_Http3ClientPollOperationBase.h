@@ -160,8 +160,9 @@ public:
     //! stream's action was registered); stream_lock must be held
     DLLLOCAL bool hasBufferedResponseEndLocked(const std::string& sid) const;
 
-    //! Dispatches buffered responses (and any responses queued by the I/O thread during dispatch)
-    //! in FIFO order, consuming the strong @a action reference returned by registerStream() (qore#8220)
+    //! Dispatches buffered responses (and any responses queued by the I/O thread during dispatch, including a stream
+    //! reset) in FIFO order, consuming the strong @a action reference returned by registerStream(), so no I/O-thread
+    //! output overtakes a buffered response or releases @a action while it is dispatched (qore#8220, qore#8513)
     DLLLOCAL void dispatchBufferedResponses(int64_t stream_id, AbstractAsyncAction* action,
         ExceptionSink* xsink);
 

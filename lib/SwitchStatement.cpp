@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include <qore/QoreEnumDecl.h>
 #include "qore/intern/SwitchStatement.h"
@@ -528,7 +529,9 @@ void SwitchStatement::parseCommit(QoreProgram* pgm) {
     }
 }
 
-QoreString QoreSwitchValueOperatorNode::op_str("switch value");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreSwitchValueOperatorNode_op_str_storage("switch value");
+QoreString& QoreSwitchValueOperatorNode::op_str = QoreSwitchValueOperatorNode_op_str_storage.value;
 
 namespace {
 //! the value of the switch statement whose case is being matched (QoreSwitchCaseValueScope)

@@ -1,0 +1,298 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+# calls by a name that is not that of a pseudo-method of objects (qore#8163): overrides, a static method, private
+# methods, a member holding code, methodGate(), a missing method, a temporary argument, a deleted object, polymorphic
+# and megamorphic sites, classes added by a parse commit, a Program deleted and created again, threads; prints the
+# results, which are the same in every execution mode; with OMC_COUNT=1, also the number of method lookups of loops
+# of calls of sites that have resolved their classes (only the debug library counts them)
+%modern
+# the Program of the parse commit case allows reparsing
+%no-child-restrictions
+
+class Base {
+    abstract string label();
+}
+
+class A inherits Base {
+    string label() {
+        return "a";
+    }
+}
+
+class B inherits Base {
+    string label() {
+        return "b";
+    }
+}
+
+class Static {
+    static string value() {
+        return "static";
+    }
+}
+
+class Private {
+    private string label() {
+        return "private";
+    }
+
+    # a call site in the class: the private method is called
+    string callLabel(object o) {
+        return o.label();
+    }
+}
+
+class Member {
+    public {
+        auto label = string sub () { return "member"; };
+    }
+}
+
+class GateCall {
+    auto methodGate(string name) {
+        return "gate " + name;
+    }
+}
+
+class NoMethod {
+}
+
+class Arg {
+    bool matches(string m) {
+        return m == "x";
+    }
+}
+
+# the classes of the polymorphic and megamorphic sites: more than a site's cache holds
+class P0 { string label() { return "p0"; } }
+class P1 { string label() { return "p1"; } }
+class P2 { string label() { return "p2"; } }
+class P3 { string label() { return "p3"; } }
+class P4 { string label() { return "p4"; } }
+class P5 { string label() { return "p5"; } }
+
+# the call sites: calls by name on an object of no declared class
+string sub label_of(object o) {
+    return o.label();
+}
+
+auto sub value_of(object o) {
+    return o.value();
+}
+
+auto sub any_label(auto o) {
+    return o.label();
+}
+
+# the sites of the lookup counts alone
+string sub found_label(object o) {
+    return o.label();
+}
+
+auto sub gate_label(object o) {
+    return o.label();
+}
+
+auto sub member_label(object o) {
+    return o.label();
+}
+
+auto sub matches(object o, string m) {
+    # a temporary argument
+    return o.matches(m + "");
+}
+
+# a method that the IR interpreter's call sites do not run inline (the local of its on_exit handler): a call site that
+# looks it up by name makes the call itself, and records the method found in its dispatch cache (qore#8395, qore#8163)
+class Resolved {
+    string label() {
+        on_exit {
+            string done = "done";
+            done += "";
+        }
+        return "resolved";
+    }
+}
+
+string sub resolved_label(object o) {
+    return o.label();
+}
+
+string sub poly_label(object o) {
+    return o.label();
+}
+
+string sub mega_label(object o) {
+    return o.label();
+}
+
+string sub result(code c) {
+    try {
+        return sprintf("%y", c());
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s", ex.err, ex.desc);
+    }
+}
+
+list<string> results;
+sub check(string label, auto value) {
+    results += sprintf("%s: %s", label, value);
+}
+
+A a();
+B b();
+Static st();
+Private pr();
+Member mb();
+GateCall gc();
+NoMethod nm();
+Arg arg();
+
+for (int round = 0; round < 2; ++round) {
+    check("override a " + round, result(auto sub () { return label_of(a); }));
+    check("override b " + round, result(auto sub () { return label_of(b); }));
+    check("missing " + round, result(auto sub () { return label_of(nm); }));
+    check("static " + round, result(auto sub () { return value_of(st); }));
+    check("static missing " + round, result(auto sub () { return value_of(a); }));
+    check("private outside " + round, result(auto sub () { return label_of(pr); }));
+    check("private inside " + round, result(auto sub () { return pr.callLabel(pr); }));
+    check("member " + round, result(auto sub () { return label_of(mb); }));
+    check("gate " + round, result(auto sub () { return label_of(gc); }));
+    check("temporary argument " + round, result(auto sub () { return matches(arg, "x"); }));
+    check("temporary argument missing " + round, result(auto sub () { return matches(a, "x"); }));
+}
+
+# a member's value
+mb.label = 1;
+check("member value", result(auto sub () { return label_of(mb); }));
+
+# a deleted object, after the site has resolved its class
+{
+    A gone();
+    auto ref = gone;
+    check("before delete", result(auto sub () { return any_label(ref); }));
+    delete gone;
+    check("deleted", result(auto sub () { return any_label(ref); }));
+}
+
+# a polymorphic site, which its cache holds, and a megamorphic one, which it does not: every call gets the method of
+# its object's class
+{
+    list<object> poly = (new P0(), new P1(), new P2());
+    list<object> mega = (new P0(), new P1(), new P2(), new P3(), new P4(), new P5(), gc, nm, new Member());
+    list<string> got;
+    for (int i = 0; i < 9; ++i) {
+        got += poly_label(poly[i % poly.size()]);
+    }
+    check("polymorphic", sprintf("%y", got));
+    got = ();
+    for (int i = 0; i < 27; ++i) {
+        got += result(auto sub () { return mega_label(mega[i % mega.size()]); });
+    }
+    check("megamorphic", got.join(", "));
+}
+
+# a class that a parse commit adds after the site has resolved the classes before it
+{
+    Program p(PO_MODERN | PO_ALLOW_REPARSE);
+    p.parsePending("class X { string label() { return \"x\"; } } object sub mk_x() { return new X(); }", "x");
+    p.parseCommit();
+    object x = p.callFunction("mk_x");
+    check("parsed x", result(auto sub () { return label_of(x); }));
+    p.parsePending("class Y inherits X { string label() { return \"y\"; } } object sub mk_y() { return new Y(); }",
+        "y");
+    p.parseCommit();
+    object y = p.callFunction("mk_y");
+    check("committed y", result(auto sub () { return label_of(y); }));
+    check("parsed x again", result(auto sub () { return label_of(x); }));
+}
+
+# a Program deleted and created again, with a class of the same name and another method
+for (int i = 0; i < 3; ++i) {
+    Program p(PO_MODERN);
+    p.parse(sprintf("class Z { string label() { return \"z%d\"; } } object sub mk() { return new Z(); }", i), "z");
+    object z = p.callFunction("mk");
+    check("recreated " + i, result(auto sub () { return label_of(z); }));
+    delete z;
+    delete p;
+}
+
+# threads call the same megamorphic site at once with objects of more classes than its cache holds
+{
+    list<object> objs = (new P0(), new P1(), new P2(), new P3(), new P4(), new P5(), new A());
+    list<string> expected = ("p0", "p1", "p2", "p3", "p4", "p5", "a");
+    Counter done();
+    Mutex m();
+    hash<string, int> errors;
+    for (int i = 0; i < 8; ++i) {
+        int t = i;
+        done.inc();
+        background sub () {
+            on_exit done.dec();
+            int bad = 0;
+            for (int k = 0; k < 2000; ++k) {
+                int j = (k + t) % objs.size();
+                if (label_of(objs[j]) != expected[j]) {
+                    ++bad;
+                }
+            }
+            m.lock();
+            on_exit m.unlock();
+            errors{t} = bad;
+        }();
+    }
+    done.waitForZero();
+    check("threads", sprintf("%y", (map errors{$1}, sort(keys errors))));
+}
+
+# a site whose function tiers up from the IR tier to native code during the loop (QORE_JIT_THRESHOLD)
+string sub tier_label(object o) {
+    return o.label();
+}
+{
+    list<object> objs = (new A(), new B(), new P0());
+    list<string> expected = ("a", "b", "p0");
+    int bad = 0;
+    for (int i = 0; i < 400; ++i) {
+        int j = i % objs.size();
+        if (tier_label(objs[j]) != expected[j]) {
+            ++bad;
+        }
+    }
+    check("tier mismatches", bad);
+}
+
+foreach string line in (results) {
+    printf("%s\n", line);
+}
+
+# the counter is a debug builtin: the debug library only
+if (ENV.OMC_COUNT == "1" && Option::HAVE_LIBRARY_DEBUGGING) {
+    # the method lookups of 120 calls of a site that has resolved its classes
+    code count = int sub (code site, list<object> objs) {
+        # every class is seen first
+        map site($1), objs;
+        int before = call_function("dbg_get_method_eval_lookup_count");
+        for (int i = 0; i < 120; ++i) {
+            site(objs[i % objs.size()]);
+        }
+        return call_function("dbg_get_method_eval_lookup_count") - before;
+    };
+    # a method found: no lookup; in the jit and tiered modes, the first call of found_label() runs on the IR tier,
+    # whose call site makes the call that its lookup resolved (A::label() has native code, which it does not run
+    # inline), and the next ones run its native code, which calls the method that the lookup recorded
+    printf("lookups: %d\n", count(\found_label(), (new A(),)));
+    # a method that the IR interpreter does not run inline, in every mode: the call site records the method found
+    printf("resolved lookups: %d\n", count(\resolved_label(), (new Resolved(),)));
+    # three classes, which the cache holds: no lookup
+    printf("polymorphic lookups: %d\n", count(\poly_label(), (new P0(), new P1(), new P2())));
+    # six classes, more than the cache holds: the calls of the four classes that it holds make no lookup, those of the
+    # other two only evalMethod()'s
+    printf("megamorphic lookups: %d\n", count(\mega_label(),
+        (new P0(), new P1(), new P2(), new P3(), new P4(), new P5())));
+    # a static method called on an object, which the IR interpreter does not inline
+    printf("static lookups: %d\n", count(\value_of(), (new Static(),)));
+    # methodGate() and a member holding code: evalMethod()'s lookup only
+    printf("gate lookups: %d\n", count(\gate_label(), (new GateCall(),)));
+    printf("member lookups: %d\n", count(\member_label(), (new Member(),)));
+}

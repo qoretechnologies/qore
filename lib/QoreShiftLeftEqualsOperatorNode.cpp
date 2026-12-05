@@ -29,9 +29,12 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 
-QoreString QoreShiftLeftEqualsOperatorNode::op_str("<<= operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreShiftLeftEqualsOperatorNode_op_str_storage("<<= operator expression");
+QoreString& QoreShiftLeftEqualsOperatorNode::op_str = QoreShiftLeftEqualsOperatorNode_op_str_storage.value;
 
 int QoreShiftLeftEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     return parseInitIntLValue("<<=", parse_context);

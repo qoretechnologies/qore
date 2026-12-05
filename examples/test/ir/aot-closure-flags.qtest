@@ -20,7 +20,6 @@
 #! Tests that qcc AOT compilation preserves closure synchronized and deprecated flags (qore#8236)
 public class AotClosureFlagsTest inherits QUnit::Test {
     private {
-        string qcc_bin;
         string libqore_dir;
         string qlib_dir;
     }
@@ -28,7 +27,6 @@ public class AotClosureFlagsTest inherits QUnit::Test {
     constructor() : QUnit::Test("AotClosureFlagsTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = dirname(qore_bin);
-        qcc_bin = libqore_dir + "/qcc";
         qlib_dir = normalize_dir(get_script_dir() + "/../../../qlib");
 
         addTestCase("source deprecated closure is not synchronized; synchronized deprecated is both", \testSourceDeprecatedNotSynced());
@@ -244,9 +242,7 @@ public namespace %s {
     }
 
     testQmodClosureSync() {
-        if (!is_executable(qcc_bin)) {
-            testSkip("qcc executable not available");
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-8236-qmod-");
         string env_prefix = buildEnvPrefix();
 
@@ -358,9 +354,7 @@ public namespace %s {
     }
 
     testExecClosureSync() {
-        if (!is_executable(qcc_bin)) {
-            testSkip("qcc executable not available");
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-8236-exec-");
         string env_prefix = buildEnvPrefix();
         string src_path = tmp.path + "/prog.q";

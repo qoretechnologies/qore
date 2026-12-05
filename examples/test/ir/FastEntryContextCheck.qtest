@@ -1,0 +1,149 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - JIT and AOT code generation and linking of the fixture with qcc, and its fast entries
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class FastEntryContextCheckTest
+
+#! The fast entries of compiled code run the per-call Program context check as the calls without them do (qore#8170)
+/** A call of a method of a typed object, of a method of self, or of a static method that compiled code makes through
+    a fast entry gives the results of the same call made without it and in the other execution modes, also when the
+    Program context of the call decides: the Program's sandbox, or threads that call at once
+*/
+class FastEntryContextCheckTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string source = get_script_dir() + "/FastEntryContextCheck.qr";
+    }
+
+    constructor() : Test("fast entry context check", "1.0", \ARGV) {
+        addTestCase("results in every mode and with and without the fast entries", \results());
+        addTestCase("fast entry accept and refuse decisions in jit and tiered", \fastEntryDecisions());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a program and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private results() {
+        string expected = run((qore, "--exec-mode=ast", source));
+        # the calls of the Programs themselves
+        assertRegex("plain, method: 6\n", expected);
+        assertRegex("plain, derived method: 10\n", expected);
+        assertRegex("plain, self method: 12\n", expected);
+        assertRegex("plain, static method: 6\n", expected);
+        assertRegex("sandbox a, method: 6\n", expected);
+        assertRegex("sandbox b, static method: 6\n", expected);
+        assertRegex("threads: \\[0, 0, 0, 0, 0, 0, 0, 0\\]", expected);
+        # the other execution modes, with and without the fast entries of the JIT
+        foreach string mode in (("ir", "jit", "tiered")) {
+            foreach string env in (("", "QORE_DISABLE_JIT_METHOD_FAST_ENTRY=1 QORE_DISABLE_JIT_STATIC_METHOD_FAST_ENTRY=1 ")) {
+                assertEq(expected, run((qore, "--exec-mode=" + mode, source), env), mode + " " + env);
+            }
+        }
+        TmpDir dir("qore-fast-entry-context-");
+        foreach string level in (("-O0", "-O3")) {
+            string executable = dir.path + "/fixture" + level;
+            string qcc = TestInterpreter::require_qcc_compiler();
+            run((qcc, level, "--strip-source", "-o", executable, source));
+            assertEq(expected, run((executable,)), level);
+        }
+    }
+
+    private static hash<string, hash<auto>> parseFastEntries(string out) {
+        hash<string, hash<auto>> rv;
+        foreach string line in (out.split("\n")) {
+            *list<*string> m = (line =~ x/^fe ([a-z_.]+): result=(.*) delta=(-?[0-9]+)$/);
+            if (m) {
+                rv{m[0]} = {"result": m[1], "delta": m[2].toInt()};
+            }
+        }
+        return rv;
+    }
+
+    private fastEntryDecisions() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_get_method_fast_entry_count() is only available in debug builds");
+        }
+        foreach string mode in (("jit", "tiered")) {
+            hash<string, hash<auto>> fe = parseFastEntries(run((qore, "--exec-mode=" + mode, source, "fast-entries")));
+
+            # Same-Program unsandboxed calls take the fast entry (exact counts catch double counting)
+            assertEq("6", fe."plain.method".result, mode + " plain.method result");
+            assertEq(1, fe."plain.method".delta, mode + " plain.method takes 1 fast entry");
+            assertEq("12", fe."plain.self".result, mode + " plain.self result");
+            assertEq(3, fe."plain.self".delta, mode + " plain.self takes 1 typed + 2 self fast entries");
+
+            # Sandboxed Program calls (objects created inside the sandbox) are refused to the runtime path
+            assertEq("6", fe."sandbox.method".result, mode + " sandbox.method result");
+            assertEq(0, fe."sandbox.method".delta, mode + " sandbox.method refused by fast entry");
+            assertEq("12", fe."sandbox.self".result, mode + " sandbox.self result");
+            assertEq(0, fe."sandbox.self".delta, mode + " sandbox.self refused by fast entry");
+
+            # Isolated isSandboxed(pgm) check: object created before setSandboxManager() has no sandbox_provenance
+            assertEq("6", fe."sandbox.clean_before_method".result, mode + " sandbox.clean_before_method result");
+            assertEq(1, fe."sandbox.clean_before_method".delta, mode + " sandbox.clean_before_method takes fast entry");
+            assertEq("12", fe."sandbox.clean_before_self".result, mode + " sandbox.clean_before_self result");
+            assertEq(3, fe."sandbox.clean_before_self".delta, mode + " sandbox.clean_before_self takes fast entries");
+            assertEq("6", fe."sandbox.clean_method".result, mode + " sandbox.clean_method result");
+            assertEq(0, fe."sandbox.clean_method".delta, mode + " sandbox.clean_method refused by isSandboxed(pgm)");
+            assertEq("12", fe."sandbox.clean_self".result, mode + " sandbox.clean_self result");
+            assertEq(0, fe."sandbox.clean_self".delta, mode + " sandbox.clean_self refused by isSandboxed(pgm)");
+
+            # Cross-Program calls (imported class from another Program) are refused before qore_get_method_pgm_context()
+            assertEq("6", fe."cross.method".result, mode + " cross.method result");
+            assertEq(0, fe."cross.method".delta, mode + " cross.method refused by fast entry");
+            assertEq("12", fe."cross.self".result, mode + " cross.self result");
+            assertEq(0, fe."cross.self".delta, mode + " cross.self refused by fast entry");
+
+            # Foreign-owner object (sandbox_provenance on an exact host-class instance) at a warmed host call site:
+            # own object takes fast entry, foreign object is refused to the runtime path
+            assertEq("6", fe."foreign.own".result, mode + " foreign.own result");
+            assertEq(1, fe."foreign.own".delta, mode + " foreign.own takes 1 fast entry");
+            assertEq("6", fe."foreign.sandbox_obj".result, mode + " foreign.sandbox_obj result");
+            assertEq(0, fe."foreign.sandbox_obj".delta, mode + " foreign.sandbox_obj refused by fast entry");
+
+            # Deleted-source Program: refused by fast entry (pgm != uvb->pgm) and runtime path raises PROGRAM-ERROR
+            assertRegex("^PROGRAM-ERROR:", fe."deleted.method".result, mode + " deleted.method raises PROGRAM-ERROR");
+            assertEq(0, fe."deleted.method".delta, mode + " deleted.method refused by fast entry");
+
+            # Disabling JIT method fast entries drops the accepted counts to 0 while preserving all results
+            hash<string, hash<auto>> disabled = parseFastEntries(run((qore, "--exec-mode=" + mode, source, "fast-entries"),
+                "QORE_DISABLE_JIT_METHOD_FAST_ENTRY=1 "));
+            assertEq("6", disabled."plain.method".result, mode + " disabled plain.method result");
+            assertEq(0, disabled."plain.method".delta, mode + " disabled plain.method delta");
+            assertEq("12", disabled."plain.self".result, mode + " disabled plain.self result");
+            assertEq(0, disabled."plain.self".delta, mode + " disabled plain.self delta");
+            assertEq("6", disabled."sandbox.clean_before_method".result, mode + " disabled sandbox.clean_before_method result");
+            assertEq(0, disabled."sandbox.clean_before_method".delta, mode + " disabled sandbox.clean_before_method delta");
+            assertEq("12", disabled."sandbox.clean_before_self".result, mode + " disabled sandbox.clean_before_self result");
+            assertEq(0, disabled."sandbox.clean_before_self".delta, mode + " disabled sandbox.clean_before_self delta");
+            assertEq("6", disabled."sandbox.clean_method".result, mode + " disabled sandbox.clean_method result");
+            assertEq(0, disabled."sandbox.clean_method".delta, mode + " disabled sandbox.clean_method delta");
+            assertEq("12", disabled."sandbox.clean_self".result, mode + " disabled sandbox.clean_self result");
+            assertEq(0, disabled."sandbox.clean_self".delta, mode + " disabled sandbox.clean_self delta");
+            assertEq("6", disabled."foreign.own".result, mode + " disabled foreign.own result");
+            assertEq(0, disabled."foreign.own".delta, mode + " disabled foreign.own delta");
+            assertEq("6", disabled."foreign.sandbox_obj".result, mode + " disabled foreign.sandbox_obj result");
+            assertEq(0, disabled."foreign.sandbox_obj".delta, mode + " disabled foreign.sandbox_obj delta");
+        }
+    }
+}

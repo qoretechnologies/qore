@@ -30,6 +30,7 @@
 */
 
 #include "qore/intern/QoreRuntimeDiagnostic.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/AssertStatement.h"
 #include "qore/intern/QoreJITIncludes.h"
 #include "qore/intern/QoreHandlerRun.h"
@@ -53,6 +54,7 @@
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QoreTeardownSafeTls.h"
 
 // Macro for JIT runtime functions: check xsink and throw C++ exception
 // if a Qore exception was raised. Used at return points of qore_rt_*
@@ -92,6 +94,7 @@ static __attribute__((noinline, cold)) void qore_rt_raise_allocation_failure(Exc
     return rv; \
 }
 
+#include <type_traits>
 #include <cstring>
 #include <algorithm>
 #include <atomic>
@@ -749,6 +752,11 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_pop_native_call_frame", reinterpret_cast<void*>(&qore_rt_pop_native_call_frame) },
     { "qore_rt_push_native_function_context_v1",
         reinterpret_cast<void*>(&qore_rt_push_native_function_context_v1) },
+    { "qore_rt_try_enter_native_method_jit_v1",
+        reinterpret_cast<void*>(&qore_rt_try_enter_native_method_jit_v1) },
+    { "qore_rt_try_enter_native_method_self_jit_v1",
+        reinterpret_cast<void*>(&qore_rt_try_enter_native_method_self_jit_v1) },
+    { "qore_rt_leave_native_method_v1", reinterpret_cast<void*>(&qore_rt_leave_native_method_v1) },
     { "qore_rt_push_native_static_method_context_v1",
         reinterpret_cast<void*>(&qore_rt_push_native_static_method_context_v1) },
     { "qore_rt_pop_native_function_context_v1", reinterpret_cast<void*>(&qore_rt_pop_native_function_context_v1) },
@@ -1816,7 +1824,10 @@ extern "C" DLLEXPORT void qore_rt_throw(ExceptionSink* xsink, const char* err, c
     }
 }
 
-extern "C" DLLEXPORT void qore_rt_throw_value(ExceptionSink* xsink, uint64_t val) {
+// the exception of a throw statement that cannot be created for lack of memory (its call stack, for example) is
+// raised as MEMORY-ALLOCATION-ERROR in its place, which the try blocks of the function catch, as in the AST interpreter
+// (qore#8481)
+extern "C" DLLEXPORT void qore_rt_throw_value(ExceptionSink* xsink, uint64_t val) try {
     if (!xsink) {
         return;
     }
@@ -1827,7 +1838,7 @@ extern "C" DLLEXPORT void qore_rt_throw_value(ExceptionSink* xsink, uint64_t val
         QoreValue owned_arg = arg.needsRef() ? arg.refSelf() : arg;
         xsink->raiseExceptionArg("THROW-ERROR", owned_arg, "throw");
     }
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 extern "C" DLLEXPORT __attribute__((pure)) int64_t qore_rt_has_exception(ExceptionSink* xsink) {
     return (xsink && *xsink) ? 1 : 0;
@@ -2074,8 +2085,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_string(const char* str) {
 
 // the keys converted by qore_rt_aot_key(), owned for the lifetime of the process: the slot of an image keeps a pointer
 // to its key
-static std::mutex qore_aot_key_lock;
-static std::vector<std::unique_ptr<char[]>> qore_aot_keys;
+static QoreNeverDestroyed<std::mutex> qore_aot_key_lock_storage;
+static std::mutex& qore_aot_key_lock = qore_aot_key_lock_storage.value;
+static QoreNeverDestroyed<std::vector<std::unique_ptr<char[]>>> qore_aot_keys_storage;
+static std::vector<std::unique_ptr<char[]>>& qore_aot_keys = qore_aot_keys_storage.value;
 
 extern "C" DLLEXPORT const char* qore_rt_aot_key(QoreAotKeySlot* slot, ExceptionSink* xsink) {
     if (__atomic_load_n(&slot->state, __ATOMIC_ACQUIRE)) {
@@ -2213,7 +2226,18 @@ struct CatchEntry {
     QoreException* caught;  // the caught exception
     QoreException* saved;   // the previous td->catchException value
 };
-static thread_local std::vector<CatchEntry> catch_stack;
+namespace {
+struct catch_stack_tag {};
+//! the catch stack of the thread; not a thread_local object with a destructor, as code run at exit by the static
+//! objects can catch exceptions after exit() destroyed the thread-local objects of its thread (qore#8448)
+using catch_stack_tls = QoreTeardownSafeTls<std::vector<CatchEntry>, catch_stack_tag>;
+}
+
+//! returns the number of catch scopes open on the thread
+static size_t qore_catch_stack_depth() {
+    std::vector<CatchEntry>* catch_stack = catch_stack_tls::getIfExists();
+    return catch_stack ? catch_stack->size() : 0;
+}
 
 extern "C" DLLEXPORT uint64_t qore_rt_catch_thread_exit(ExceptionSink* xsink) {
     return qore_catch_thread_exit(xsink) ? 1 : 0;
@@ -2223,6 +2247,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_catch_exception(ExceptionSink* xsink) {
     // a thread_exit never reaches here: CatchException branches past the catch block (qore_rt_catch_thread_exit());
     // with no exception to catch, the catch value is NOTHING
     assert(!xsink || !xsink->isThreadExit());
+    std::vector<CatchEntry>& catch_stack = catch_stack_tls::get();
     if (!xsink || !xsink->isException()) {
         catch_stack.push_back({nullptr, nullptr});
         return toBits(QoreValue());
@@ -2235,11 +2260,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_catch_exception(ExceptionSink* xsink) {
 }
 
 extern "C" DLLEXPORT void qore_rt_catch_end(ExceptionSink* xsink) {
-    if (catch_stack.empty()) {
+    std::vector<CatchEntry>* catch_stack = catch_stack_tls::getIfExists();
+    if (!catch_stack || catch_stack->empty()) {
         return;
     }
-    auto entry = catch_stack.back();
-    catch_stack.pop_back();
+    auto entry = catch_stack->back();
+    catch_stack->pop_back();
     if (entry.caught) {
         catch_swap_exception(entry.saved);
         entry.caught->del(xsink);
@@ -2247,7 +2273,7 @@ extern "C" DLLEXPORT void qore_rt_catch_end(ExceptionSink* xsink) {
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_catch_depth() {
-    return catch_stack.size();
+    return qore_catch_stack_depth();
 }
 
 extern "C" DLLEXPORT void qore_rt_catch_unwind(uint64_t depth, ExceptionSink* xsink) {
@@ -2256,7 +2282,7 @@ extern "C" DLLEXPORT void qore_rt_catch_unwind(uint64_t depth, ExceptionSink* xs
     // Called on exception-exit paths (error return, unwind landing pad,
     // deopt) where a call inside a catch block raised and control leaves
     // the function without reaching the catch block's CatchCleanup.
-    while (catch_stack.size() > depth) {
+    while (qore_catch_stack_depth() > depth) {
         qore_rt_catch_end(xsink);
     }
 }
@@ -2267,14 +2293,17 @@ extern "C" DLLEXPORT void qore_rt_catch_unwind(uint64_t depth, ExceptionSink* xs
 // rethrow in an on_error handler is in no catch scope of the frame: its exception is the handler's
 // (CatchExceptionHelper, set by the code that runs the handler), and popping a scope there would pop one that belongs
 // to a caller and delete the exception that a later rethrow in that caller reads.
-extern "C" DLLEXPORT void qore_rt_rethrow(ExceptionSink* xsink) {
+//
+// A rethrown exception that cannot be copied for lack of memory (its call stack gets the rethrow) is raised as
+// MEMORY-ALLOCATION-ERROR in its place, as the exception of a throw statement is (qore#8481).
+extern "C" DLLEXPORT void qore_rt_rethrow(ExceptionSink* xsink) try {
     QoreException* ex = catch_get_exception();
     if (ex) {
         qore_es_private::get(*xsink)->rethrow(ex);
     }
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
-extern "C" DLLEXPORT void qore_rt_rethrow_with_args(uint64_t args_bits, ExceptionSink* xsink) {
+extern "C" DLLEXPORT void qore_rt_rethrow_with_args(uint64_t args_bits, ExceptionSink* xsink) try {
     QoreException* ex = catch_get_exception();
     if (ex) {
         QoreValue args = fromBits(args_bits);
@@ -2291,7 +2320,7 @@ extern "C" DLLEXPORT void qore_rt_rethrow_with_args(uint64_t args_bits, Exceptio
         }
         qore_es_private::get(*xsink)->rethrow(ex);
     }
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 // --- Deopt helpers ---
 
@@ -2520,7 +2549,7 @@ bool qore_call_target_cache_hit(const QoreCallTargetCheckCache* cache, const Qor
     QoreProgram* pgm;
     runtime_get_program_and_class(pgm, ctx);
     const QoreClass* cls = obj->getClass();
-    return qore_class_private::get(*cls)->runtimeMethodLookupIsStable(pgm) && cache->hit(cls, ctx);
+    return qore_class_private::get(*cls)->runtimeMethodCheckCacheable(pgm) && cache->hit(cls, ctx);
 }
 
 bool qore_call_target_cache_hit_static(const QoreCallTargetCheckCache* cache, const QoreValue& target,
@@ -2535,7 +2564,7 @@ bool qore_call_target_cache_hit_static(const QoreCallTargetCheckCache* cache, co
     const QoreObject* obj = static_cast<const QoreObject*>(n);
     const QoreClass* cls = obj->getClass();
     return qore_object_private::isValidOfClass(obj, nullptr, nullptr, true)
-        && qore_class_private::get(*cls)->runtimeMethodLookupIsStable(pgm) && cache->hit(cls, ctx);
+        && qore_class_private::get(*cls)->runtimeMethodCheckCacheable(pgm) && cache->hit(cls, ctx);
 }
 
 extern "C" DLLEXPORT bool qore_rt_call_target_cache_hit(const QoreCallTargetCheckCache* cache,
@@ -7156,16 +7185,19 @@ static void qore_rt_aot_path_cache_add(M& cache, QoreAOTPathCacheOrder& order, Q
 //! nullptr if it cannot be allocated (the caller then does not use a front cache)
 /** The cache is on the heap, with only its pointer in thread-local storage: a thread_local array of the cache's size
     would be in libqore's static TLS block, which glibc takes from the stack of every thread, also of threads that
-    never run Qore code (examples/test/qore/threads/small-thread-stack.qtest); the cache is freed when the thread ends,
-    by the destructor of its thread_local holder (qore#7765)
+    never run Qore code (examples/test/qore/threads/small-thread-stack.qtest); the cache is freed when the thread ends
+    (qore#7765), by QoreTeardownSafeTls, as code run at exit by the static objects can use it after exit() destroyed
+    the thread-local objects of its thread (qore#8448)
 */
 template <typename T, size_t N>
 static T* qore_rt_thread_front_cache() {
-    thread_local std::unique_ptr<T[]> cache;
-    if (!cache) {
-        cache.reset(new (std::nothrow) T[N]());
-    }
-    return cache.get();
+    struct FrontCache {
+        T entries[N] = {};
+    };
+    // a class local to the instantiation: each front cache has its own thread-local storage
+    struct front_cache_tag {};
+    FrontCache* cache = QoreTeardownSafeTls<FrontCache, front_cache_tag>::tryGet();
+    return cache ? cache->entries : nullptr;
 }
 
 //! The number of entries of a set of the front caches of the AOT path resolution (qore#8150)
@@ -7492,7 +7524,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_push_implicit_arg(uint64_t value_bits, Exc
     QoreValue value = fromBits(value_bits);
     // a value of NOTHING gives no list, as the AST interpreter's SingleArgvContextHelper and the IR interpreter do, so
     // that $$ is NOTHING (qore#5804); NULL is a value.  The single-element list is one of the thread's spare lists, if
-    // it has one (qore#5694); it is pushed with pushIntern() to preserve complex types (e.g., hash<string, bool>)
+    // it has one (qore#5694); it is pushed with pushHeld() to preserve complex types (e.g., hash<string, bool>)
     // a value that owns nothing (an int, for example) needs no reference; an enum value holds a reference to its
     // declaration without a node, and needsRef() is true for it as for a node (qore#7917)
     const QoreListNode* old_argv = thread_push_single_implicit_arg(value.needsRef() ? value.refSelf() : value, false,
@@ -7975,6 +8007,28 @@ static thread_local int64 static_method_runtime_calls = 0;
 int64 qore_rt_dbg_static_method_runtime_call_count() {
     return static_method_runtime_calls;
 }
+
+//! Debug-only: the number of calls of a method of an object (obj.m()) that this thread made through the runtime call
+//! helper (qore_rt_dot_eval_method_direct_impl()), which finds the method of the object and builds the call context
+//! on every call (qore#8154)
+static thread_local int64 method_runtime_calls = 0;
+
+//! Debug-only: returns the number of calls of a method of an object that this thread made through the runtime call
+//! helper instead of the fast entry of the method; for the tests that check that native code called the fast entry
+int64 qore_rt_dbg_method_runtime_call_count() {
+    return method_runtime_calls;
+}
+
+//! Debug-only: the number of implicit-self method calls (m() in a method of the same object) that this thread made
+//! through the runtime call helper (qore_rt_call_method_fast()), which builds the call context on every call
+//! (qore#8168)
+static thread_local int64 self_method_runtime_calls = 0;
+
+//! Debug-only: returns the number of implicit-self method calls that this thread made through the runtime call
+//! helper instead of the fast entry of the method; for the tests that check that native code called the fast entry
+int64 qore_rt_dbg_self_method_runtime_call_count() {
+    return self_method_runtime_calls;
+}
 #endif
 
 // applies the declared return type to a missing return value like the caller of a standard entry does, which locates
@@ -8364,7 +8418,11 @@ extern "C" DLLEXPORT void qore_rt_list_append(uint64_t list_bits, uint64_t value
 
 extern "C" DLLEXPORT void qore_rt_list_append_exact(uint64_t list_bits, uint64_t value_bits) {
     QoreListNode* list = fromBits(list_bits).get<QoreListNode>();
-    qore_list_private::get(*list)->pushIntern(fromBits(value_bits).refSelf());
+    qore_list_private* priv = qore_list_private::get(*list);
+    // the storage is grown before the value is referenced: a std::bad_alloc leaves no reference owned by nobody
+    // (qore#8468)
+    priv->reserveForPush();
+    priv->pushIntern(fromBits(value_bits).refSelf());
 }
 
 static uint64_t qore_rt_list_push_impl(QoreValue list_val, QoreValue push_val,
@@ -9404,6 +9462,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_instanceof_by_type_path(uint64_t val_bits,
     // 64 sets of 4 ways, the most recently used first
     static constexpr unsigned INSTANCEOF_TYPE_CACHE_SET_BITS = 6;
     static constexpr unsigned INSTANCEOF_TYPE_CACHE_WAYS = 4;
+    static_assert(std::is_trivially_destructible_v<InstanceOfTypeCacheEntry>,
+        "code run at exit can use the object: it must have no destructor (qore#8448)");
     thread_local InstanceOfTypeCacheEntry cache[1u << INSTANCEOF_TYPE_CACHE_SET_BITS][INSTANCEOF_TYPE_CACHE_WAYS];
     const qore_program_id_t pgm_id = pgm->getProgramId();
     // the paths of related types are adjacent in the image (the path of T can be the end of the path of *T, one byte
@@ -11968,8 +12028,16 @@ static bool tryExecClosureNativeLeaf(const AbstractQoreNode* node,
     // descriptor, derived from the IR of the freed variant, was used for another closure then.  The cache is
     // therefore keyed by the serial of the variant, which is never reused (UserVariantBase::serial): the variant with
     // the serial cached is the variant cached, and its IR, which is never replaced (UserVariantBase::setCachedIR()),
-    // the IR cached
-    static thread_local NativeClosureLeafCache cache;
+    // the IR cached.  It is held by QoreTeardownSafeTls, as code run at exit by the static objects can call closures
+    // after exit() destroyed the thread-local objects of its thread (qore#8448); without it, the call takes the call
+    // path
+    struct native_closure_leaf_cache_tag {};
+    using native_closure_leaf_cache_tls = QoreTeardownSafeTls<NativeClosureLeafCache, native_closure_leaf_cache_tag>;
+    NativeClosureLeafCache* cachep = native_closure_leaf_cache_tls::tryGet();
+    if (!cachep) {
+        return false;
+    }
+    NativeClosureLeafCache& cache = *cachep;
 #ifdef DEBUG
     // a variant at the address of the one cached with another serial is another variant; counted for tests that
     // reproduce the reuse of a freed closure's addresses (dbg_closure_call_cache_program_misses())
@@ -12150,6 +12218,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_1(uint64_t ref_bits, uint64_t
 
     // Build single-element list with pre-allocated capacity
     ReferenceHolder<QoreListNode> arg_list(new QoreListNode(autoTypeInfo), xsink);
+    // the storage is allocated before the argument is referenced: a std::bad_alloc leaves no reference owned by
+    // nobody (qore#8468)
+    qore_list_private::get(**arg_list)->reserve(1);
     QoreValue arg0 = fromBits(arg0_bits);
     if (arg0.needsRef()) {
         arg0.refSelf();
@@ -15753,9 +15824,14 @@ extern "C" DLLEXPORT void qore_rt_push_native_inline_call_frame_aot(void* storag
 //! the table of the frame names of AOT-compiled code and its lock, a leaf lock that a child of fork() gets free
 //! (qore#7554); not function-local statics, whose guard a child could inherit held, and whose handler would be
 //! registered at the first use
-static std::mutex native_call_names_lock;
-static std::unordered_map<std::string, std::unique_ptr<const std::string>> native_call_names;
-static QoreForkStdMutex native_call_names_fork_handler(native_call_names_lock, QFLR_LEAF, "native_call_names");
+static QoreNeverDestroyed<std::mutex> native_call_names_lock_storage;
+static std::mutex& native_call_names_lock = native_call_names_lock_storage.value;
+static QoreNeverDestroyed<std::unordered_map<std::string, std::unique_ptr<const std::string>>>
+    native_call_names_storage;
+static std::unordered_map<std::string, std::unique_ptr<const std::string>>& native_call_names
+    = native_call_names_storage.value;
+static QoreNeverDestroyed<QoreForkStdMutex> native_call_names_fork_handler(native_call_names_lock, QFLR_LEAF,
+    "native_call_names");
 
 //! Returns the frame name for a name given by AOT-compiled code, which lives for the rest of the process
 static const std::string* qore_rt_intern_native_call_name(const char* name) {
@@ -16833,6 +16909,102 @@ extern "C" DLLEXPORT int qore_rt_try_enter_native_method_v1(void* storage, QoreA
     }
     return qore_native_method_context_enter(storage, ctx->pgm, target.method, target.qc, method, uvb,
         target.receiver_type_info, target.is_self_method, explicit_obj, xsink);
+}
+
+#ifdef DEBUG
+//! Debug-only: the number of methods of objects that this thread entered through qore_rt_try_enter_native_method_jit_v1()
+//! (qore#8154)
+static thread_local int64 method_fast_entries = 0;
+
+//! Debug-only: returns the number of methods of objects that this thread called through their fast entries; for the
+//! tests that check that native code took the fast entry of a method
+int64 qore_rt_dbg_method_fast_entry_count() {
+    return method_fast_entries;
+}
+#endif
+
+//! JIT: enters the object and class context of a method whose fast entry JIT code calls (qore#8154)
+/** As qore_rt_try_enter_native_method_v1(), for a call that JIT code makes on a receiver of the class of the call
+    (\a qc) of a method of its own Program.  A refusal (0) leaves the caller intact: the call is then made through the
+    runtime helper, which dispatches the method by the object's class, refuses or raises as the AST interpreter does and
+    takes the arguments that need binding.  The object is entered as the helper paths enter it, reading its status once
+    (qore_object_private::checkFastCallEntry()): the caller holds a reference to the receiver for the call.
+
+    This is the check that both entries share (qore_rt_try_enter_native_method_jit_v1() and
+    qore_rt_try_enter_native_method_self_jit_v1()); it is inlined into each, so that the call of the first entry costs
+    no more than it did before the second one existed.
+
+    @param obj the object whose method is called: the receiver of an object's method call (qore#8154), or the current
+    object (qore#8168); nullptr is refused
+    @param qc the class of the call
+    @param exact_class true if the object must be of exactly the class \a qc (a call on a receiver: an override or a
+    subclass takes the dispatch of the runtime); false for a call of a method of the current object, whose target cannot
+    be overridden, so that an object of any class is called
+    @return 1 if the context was entered, which qore_rt_leave_native_method_v1() restores; 0 otherwise
+*/
+static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_enter_native_method_object_jit(void* storage, QoreObject* obj,
+        const QoreClass* qc,
+        const AbstractQoreFunctionVariant* variant, bool exact_class, ExceptionSink* xsink) {
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const MethodVariantBase* method = variant ? variant->getMethodVariantBase() : nullptr;
+    if (!obj || !method || !uvb || !qc || method->method()->isStatic() || !method->isStaticallyFastMethodCallEligible()
+            || qore_rt_debugger_attached(uvb)) {
+        return 0;
+    }
+    // an override or a subclass takes the dispatch of the runtime; a copy() makes an object
+    if ((exact_class && obj->getClass() != qc) || method->method()->getNameStr() == "copy") {
+        return 0;
+    }
+    // an object that is deleted or being destroyed by another thread, or that has a sandbox provenance
+    if (qore_object_private::checkFastCallEntry(obj) || qore_object_private::get(*obj)->sandbox_provenance) {
+        return 0;
+    }
+    QoreProgram* pgm = getProgram();
+    if (!pgm || pgm != uvb->pgm || qore_program_private::isSandboxed(pgm)
+            || (qore_program_private::hasThreadEntryHandlers(*pgm) && thread_entry_pending(pgm))) {
+        return 0;
+    }
+    QoreSourceProgramHolder holder(nullptr);
+    QoreProgram* owner = qore_get_method_pgm_context(*qc, holder);
+    if ((owner && owner != pgm) || holder.sourceDeleted()) {
+        return 0;
+    }
+    const QoreTypeInfo* receiver_ti = qore_get_object_receiver_type_info(obj);
+    if (QoreTypeInfo::getParameterizedClassType(receiver_ti)) {
+        return 0;
+    }
+    qore_native_method_context_enter_checked(storage, obj, method, uvb, pgm, receiver_ti, xsink);
+#ifdef DEBUG
+    ++method_fast_entries;
+#endif
+    return 1;
+}
+
+extern "C" DLLEXPORT int qore_rt_try_enter_native_method_jit_v1(void* storage, uint64_t receiver,
+        const QoreClass* qc, const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
+    QoreValue value = fromBits(receiver);
+    if (value.getType() != NT_OBJECT) {
+        return 0;
+    }
+    return qore_rt_try_enter_native_method_object_jit(storage, value.get<QoreObject>(), qc, variant, true, xsink);
+}
+
+//! JIT: enters the object and class context of a method of the current object whose fast entry JIT code calls
+//! (qore#8168)
+/** As qore_rt_try_enter_native_method_jit_v1(), for a call of a method of the object that the calling code runs on
+    (m() in a method of the same object), whose target cannot be overridden: the receiver is the current object (the
+    object of the calling method's context, as qore_rt_call_method_fast() takes it), of any class, so that the class of
+    the object is not compared with \a qc.  The class context of the call is that of the method called (the class of
+    its variant), as for the call through the runtime helper, which a method of a base class called from a method of a
+    derived class needs.  A refusal (0) leaves the caller intact: the call is then made through the runtime helper.
+
+    @param qc the class of the method called
+    @return 1 if the context was entered, which qore_rt_leave_native_method_v1() restores; 0 otherwise
+*/
+extern "C" DLLEXPORT int qore_rt_try_enter_native_method_self_jit_v1(void* storage, const QoreClass* qc,
+        const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
+    return qore_rt_try_enter_native_method_object_jit(storage, runtime_get_stack_object(), qc, variant, false,
+        xsink);
 }
 
 extern "C" DLLEXPORT void qore_rt_leave_native_method_v1(void* storage) {
@@ -17961,7 +18133,8 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_closure_program_has_module_lifetim
 
 //! the name of the frame of a closure call, as an AST call of a closure names it (see
 //! qore_rt_push_native_closure_call_frame())
-static const std::string qore_rt_closure_call_name("<anonymous closure>");
+static const QoreNeverDestroyed<std::string> qore_rt_closure_call_name_storage("<anonymous closure>");
+static const std::string& qore_rt_closure_call_name = qore_rt_closure_call_name_storage.value;
 
 //! returns true if a closure of the given class has a call path that the call-reference entries can take
 /** Only a closure created outside a method (QoreClosureNode, exactly: an object closure, QoreObjectClosureNode,
@@ -19787,6 +19960,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_method_fast_impl_t(const 
         }
         qore_rt_assert_own_program_code(exec_pgm, uvb);
         QoreRtUserCallOverrideHelper po_override(exec_pgm, uvb, caller_pgm);
+        // the override belongs to the call that the lent object's grant is made for (qore#8154)
+        if (__builtin_expect(ptcch.capabilityMarked(), 0)) {
+            ptcch.refreshCapability();
+        }
         // the frame storage of the call keeps the method on the stack through the check of its return value; the native
         // body keeps an instantiation of execJITWithDeopt() of its own, which keeps its call as fast as without the
         // storage, and the IR bodies (direct parameters, or the parameters instantiated above) share another
@@ -19874,6 +20051,9 @@ DLLLOCAL uint64_t qore_rt_call_method_fast_consume_impl(const QoreMethod* method
 static uint64_t qore_rt_call_method_fast_impl(const QoreMethod* method,
         const AbstractQoreFunctionVariant* variant, uint64_t* args, uint64_t** arg_cleanups,
         int nargs, ExceptionSink* xsink) {
+#ifdef DEBUG
+    ++self_method_runtime_calls;
+#endif
     // a call that gives the references of its temporary arguments releases them in the callee's frame (issue
     // #5882)
     if (arg_cleanups) {
@@ -19911,7 +20091,13 @@ struct JITOnBlockExitHandler {
     size_t catch_depth = 0;
 };
 
-static thread_local std::vector<JITOnBlockExitHandler> jit_obe_handlers;
+namespace {
+struct jit_obe_handlers_tag {};
+//! the on_block_exit handlers that native code registered on the thread; not a thread_local object with a destructor,
+//! as code run at exit by the static objects can register and run handlers after exit() destroyed the thread-local
+//! objects of its thread (qore#8448)
+using jit_obe_handlers_tls = QoreTeardownSafeTls<std::vector<JITOnBlockExitHandler>, jit_obe_handlers_tag>;
+}
 
 // Thread-local pointer to the innermost IR interpreter's slot cache
 // Set/restored by QoreIRInterpreter::execute() to allow qore_rt_exec_on_block_exit_impl
@@ -20020,18 +20206,20 @@ extern "C" DLLEXPORT void qore_rt_end_native_ir_slot_cache(void* guard_ptr, Exce
 extern "C" DLLEXPORT void qore_rt_push_compiled_handler(int type, uint64_t (*compiled_fn)(ExceptionSink*),
         const QoreIRFunction* handler_func) {
     assert(compiled_fn);
-    jit_obe_handlers.push_back({static_cast<obe_type_e>(type), compiled_fn, handler_func, nullptr, nullptr,
-        catch_stack.size()});
+    jit_obe_handlers_tls::get().push_back({static_cast<obe_type_e>(type), compiled_fn, handler_func, nullptr, nullptr,
+        qore_catch_stack_depth()});
 }
 
 extern "C" DLLEXPORT void qore_rt_push_compiled_handler_aot(QoreAOTContext* ctx, int type,
         uint64_t (*aot_fn)(QoreAOTContext*, ExceptionSink*)) {
     assert(ctx && aot_fn);
-    jit_obe_handlers.push_back({static_cast<obe_type_e>(type), nullptr, nullptr, aot_fn, ctx, catch_stack.size()});
+    jit_obe_handlers_tls::get().push_back({static_cast<obe_type_e>(type), nullptr, nullptr, aot_fn, ctx,
+        qore_catch_stack_depth()});
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_get_on_block_exit_count() {
-    return static_cast<int64_t>(jit_obe_handlers.size());
+    std::vector<JITOnBlockExitHandler>* jit_obe_handlers = jit_obe_handlers_tls::getIfExists();
+    return jit_obe_handlers ? static_cast<int64_t>(jit_obe_handlers->size()) : 0;
 }
 
 // documented in QoreHandlerRun.h
@@ -20208,9 +20396,13 @@ extern "C" DLLEXPORT void qore_rt_release_handed_over_return(uint64_t* hold, int
 static inline __attribute__((always_inline)) int8_t qore_rt_exec_on_block_exit_intern(int64_t saved_count,
         ExceptionSink* xsink, bool inline_lowered, QoreNativeHandlerHold* hold, bool forward, bool returning) {
     size_t start = static_cast<size_t>(saved_count);
-    if (jit_obe_handlers.size() <= start) {
+    std::vector<JITOnBlockExitHandler>* handlers = jit_obe_handlers_tls::getIfExists();
+    if (!handlers || handlers->size() <= start) {
         return 0;
     }
+    // the handlers' code uses the same vector: it is only deleted when the thread-local objects of the thread are
+    // destroyed, which does not happen while this function runs on the thread
+    std::vector<JITOnBlockExitHandler>& jit_obe_handlers = *handlers;
     // handlers lowered inline (or discarded by a deopt) are only dropped: nothing runs, so no sink and no slot cache
     // state are needed (qore#5927)
     if (inline_lowered) {
@@ -20275,7 +20467,7 @@ static inline __attribute__((always_inline)) int8_t qore_rt_exec_on_block_exit_i
             // (#5969); the handlers run last registered first, so the depths only go down.  Only with an exception or
             // a thread_exit pending: handlers run on a break, continue or return out of a catch block run before the
             // code closes the catch blocks that it leaves (qore_rt_catch_end())
-            if (catch_stack.size() > jit_obe_handlers[i].catch_depth && xsink && *xsink) {
+            if (qore_catch_stack_depth() > jit_obe_handlers[i].catch_depth && xsink && *xsink) {
                 qore_rt_catch_unwind(jit_obe_handlers[i].catch_depth, xsink);
             }
             if (type == OBE_Unconditional || (!error && type == OBE_Success) || (error && type == OBE_Error)) {
@@ -26147,11 +26339,15 @@ struct AOTRegexCacheKeyHash {
 };
 
 //! the compiled regexes of AOT pattern operands; see qore_rt_get_cached_aot_regex()
-std::unordered_map<AOTRegexCacheKey, std::unique_ptr<QoreRegex>, AOTRegexCacheKeyHash> aot_regex_cache;
+static QoreNeverDestroyed<std::unordered_map<AOTRegexCacheKey, std::unique_ptr<QoreRegex>, AOTRegexCacheKeyHash>>
+    aot_regex_cache_storage;
+std::unordered_map<AOTRegexCacheKey, std::unique_ptr<QoreRegex>, AOTRegexCacheKeyHash>& aot_regex_cache
+    = aot_regex_cache_storage.value;
 //! protects aot_regex_cache; a leaf lock
-std::mutex aot_regex_cache_mutex;
+static QoreNeverDestroyed<std::mutex> aot_regex_cache_mutex_storage;
+std::mutex& aot_regex_cache_mutex = aot_regex_cache_mutex_storage.value;
 //! the cache can be used in a child process created with fork() (see QoreForkHandlers.h)
-QoreForkStdMutex aot_regex_cache_fork_handler(aot_regex_cache_mutex, QFLR_LEAF, "aot_regex_cache");
+QoreNeverDestroyed<QoreForkStdMutex> aot_regex_cache_fork_handler(aot_regex_cache_mutex, QFLR_LEAF, "aot_regex_cache");
 }
 
 //! Returns a compiled regex for an AOT pattern operand, compiling it at most once per process
@@ -27350,6 +27546,10 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
         }
         qore_rt_assert_own_program_code(exec_pgm, uvb);
         QoreRtUserCallOverrideHelper po_override(exec_pgm, uvb, caller_pgm);
+        // the override belongs to the call that the lent object's grant is made for (qore#8154)
+        if (__builtin_expect(ptcch.capabilityMarked(), 0)) {
+            ptcch.refreshCapability();
+        }
         const bool use_native = !use_direct_params && uvb->hasCachedFunction() && !use_specialized_ir;
         // Use one call frame for the three ways to run the body. Separate instantiations of execJITWithDeopt
         // made GCC reserve more stack in every recursive method call while the return check kept that frame alive.
@@ -27594,7 +27794,8 @@ static uint64_t qore_rt_dot_eval_pseudo_method_direct_impl(uint64_t base_bits,
         const QoreMethod* method, const QoreClass* qc,
         const AbstractQoreFunctionVariant* variant, uint64_t* args,
         uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
-        const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr);
+        const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
+        std::atomic<QoreAOTMethodDispatchCache*>* site = nullptr);
 
 static uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method_name,
         uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
@@ -27608,6 +27809,9 @@ static uint64_t qore_rt_dot_eval_method_direct_impl(uint64_t base_bits, const Qo
         const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
         uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+#if defined(DEBUG) && !defined(QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT)
+    ++method_runtime_calls;
+#endif
     // method/qc may be null for abstract/unresolved method calls generated by IR lowering
     // to pass pre-evaluated args (avoids EXPR_TREE local variable access issues in AOT).
     // In this case, the method name must be retrieved from the embedded expression by the
@@ -27772,10 +27976,12 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) uint64_t qore_rt_eval_pseudo_m
     return toBits(pseudo_classes_eval(base, name, args, xsink));
 }
 
+//! \a site: the dispatch cache of the call site of native code, which an object's call uses (qore#8160)
 static uint64_t qore_rt_dot_eval_pseudo_method_direct_impl(uint64_t base_bits, const QoreMethod* method,
         const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
         uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
-        const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+        const QoreTypeParamInstantiation* explicit_type_param_instantiation,
+        std::atomic<QoreAOTMethodDispatchCache*>* site) {
     assert(method);
     assert(qc);
 
@@ -27800,6 +28006,11 @@ static uint64_t qore_rt_dot_eval_pseudo_method_direct_impl(uint64_t base_bits, c
     qore_type_t bt = base.getType();
     switch (bt) {
         case NT_OBJECT:
+            if (site) {
+                return qore_rt_dot_eval_object_pseudo_site(*site, base, method->getName(), args, arg_cleanups, nargs,
+                    xsink, explicit_type_param_instantiation);
+            }
+            [[fallthrough]];
         case NT_WEAKREF:
         case NT_HASH:
         case NT_WEAKREF_HASH:
@@ -27839,9 +28050,10 @@ static uint64_t qore_rt_dot_eval_pseudo_method_direct_impl(uint64_t base_bits, c
 // documented in QoreJITIncludes.h
 DLLLOCAL uint64_t qore_rt_dot_eval_pseudo_method_direct_given(uint64_t base_bits, const QoreMethod* method,
         const QoreClass* qc, const AbstractQoreFunctionVariant* variant, uint64_t* args, uint64_t** arg_cleanups,
-        int nargs, ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+        int nargs, ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation,
+        std::atomic<QoreAOTMethodDispatchCache*>* site) {
     return qore_rt_dot_eval_pseudo_method_direct_impl(base_bits, method, qc, variant, args, arg_cleanups, nargs,
-        xsink, explicit_type_param_instantiation);
+        xsink, explicit_type_param_instantiation, site);
 }
 #endif
 
@@ -27852,6 +28064,25 @@ extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_pseudo_method_direct(uint64_t bas
         ExceptionSink* xsink) {
     return qore_rt_dot_eval_pseudo_method_direct_impl(base_bits, method, qc,
         variant, args, nullptr, nargs, xsink);
+}
+
+//! as qore_rt_dot_eval_pseudo_method_direct(), with the dispatch cache of the call site of native code (the IR
+//! instruction's object_pseudo_cache), which an object's call uses (qore#8160)
+extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_pseudo_method_direct_site(uint64_t base_bits,
+        const QoreMethod* method, const QoreClass* qc,
+        const AbstractQoreFunctionVariant* variant, uint64_t* args, int nargs,
+        std::atomic<QoreAOTMethodDispatchCache*>* site, ExceptionSink* xsink) {
+    return qore_rt_dot_eval_pseudo_method_direct_impl(base_bits, method, qc,
+        variant, args, nullptr, nargs, xsink, nullptr, site);
+}
+
+//! as qore_rt_dot_eval_pseudo_method_direct_consume_args(), with the dispatch cache of the call site (qore#8160)
+extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_pseudo_method_direct_site_consume_args(
+        uint64_t base_bits, const QoreMethod* method, const QoreClass* qc,
+        const AbstractQoreFunctionVariant* variant, uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, std::atomic<QoreAOTMethodDispatchCache*>* site, ExceptionSink* xsink) {
+    return qore_rt_dot_eval_pseudo_method_direct_given(base_bits, method, qc,
+        variant, args, arg_cleanups, nargs, xsink, nullptr, site);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_pseudo_method_direct_with_inst(uint64_t base_bits,
@@ -28007,6 +28238,44 @@ static uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method_n
     // For non-objects, use pseudo-class lookup
     return toBits(pseudo_classes_eval(base, method_name, *arg_list, xsink));
 }
+
+// the call of dot_eval_fallback_with_args() for an object, with the method that the interpreter's inline call
+// resolution found and the Program entry of its lookup (qore#8395); see dot_eval_resolved_method_with_args()
+static uint64_t dot_eval_resolved_method_with_args(QoreObject* self, const char* method_name,
+        const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
+    // declared after the arguments: an entry that the call does not adopt is released before them, whose release can
+    // run code, which must not find the entry pending
+    QoreMethodDispatchEntryReleaser entry_release;
+    entry_release.set(entry);
+    if (*xsink) {
+        return toBits(QoreValue());
+    }
+    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+        return toBits(QoreValue());
+    }
+    RuntimeConfig& rc = rc_get_current_ref();
+    const qore_class_private* priv = qore_class_private::get(*self->getClass());
+#ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
+    // a write to a parameter of the method then releases its argument, as in the AST interpreter
+    if (arg_cleanups) {
+        return toBits(priv->evalResolvedMethodGivenArgs(self, method_name, method, entry, *arg_list, class_ctx, rc,
+            xsink));
+    }
+#endif
+    return toBits(priv->evalResolvedMethod(self, method_name, method, entry, *arg_list, class_ctx, rc, xsink));
+}
+#endif
+
+#ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
+// documented in QoreJITIncludes.h
+DLLLOCAL uint64_t dot_eval_resolved_method_with_args_consume(QoreObject* self, const char* method_name,
+        const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
+    return dot_eval_resolved_method_with_args(self, method_name, method, entry, class_ctx, args, arg_cleanups, nargs,
+        xsink);
+}
 #endif
 
 #ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
@@ -28035,12 +28304,44 @@ DLLLOCAL uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method
         xsink, explicit_type_param_instantiation);
 }
 
+// documented in QoreJITIncludes.h
+DLLLOCAL uint64_t dot_eval_resolved_method_with_args(QoreObject* self, const char* method_name,
+        const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+        int nargs, ExceptionSink* xsink) {
+    return dot_eval_resolved_method_with_args(self, method_name, method, entry, class_ctx, args, nullptr, nargs,
+        xsink);
+}
+
 // Exported wrapper for unresolved/abstract method calls from JIT LLVM code.
 // Uses name-based dispatch with pre-evaluated args (avoids EXPR_TREE local variable issues).
 extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_method_by_name(uint64_t base_bits, const char* method_name,
         uint64_t* args, int nargs, ExceptionSink* xsink) {
     QoreValue base = fromBits(base_bits);
     return dot_eval_fallback_with_args(base, method_name, args, nullptr, nargs, xsink);
+}
+
+//! as qore_rt_dot_eval_method_by_name(), for a site whose name is that of an <object> pseudo-method, with its dispatch
+//! cache (the IR instruction's object_pseudo_cache, qore#8160)
+extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_method_by_name_site(uint64_t base_bits, const char* method_name,
+        uint64_t* args, int nargs, std::atomic<QoreAOTMethodDispatchCache*>* site, ExceptionSink* xsink) {
+    QoreValue base = fromBits(base_bits);
+    // any other value is called as qore_rt_dot_eval_method_by_name() calls it
+    if (base.getType() != NT_OBJECT) {
+        return dot_eval_fallback_with_args(base, method_name, args, nullptr, nargs, xsink);
+    }
+    return qore_rt_dot_eval_object_pseudo_site(*site, base, method_name, args, nullptr, nargs, xsink, nullptr);
+}
+
+//! as qore_rt_dot_eval_method_by_name_consume_args(), with the site's dispatch cache (qore#8160)
+extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_method_by_name_site_consume_args(uint64_t base_bits,
+        const char* method_name, uint64_t* args, uint64_t** arg_cleanups, int nargs,
+        std::atomic<QoreAOTMethodDispatchCache*>* site, ExceptionSink* xsink) {
+    QoreValue base = fromBits(base_bits);
+    // any other value is called as qore_rt_dot_eval_method_by_name_consume_args() calls it
+    if (base.getType() != NT_OBJECT) {
+        return dot_eval_fallback_with_args_consume(base, method_name, args, arg_cleanups, nargs, xsink);
+    }
+    return qore_rt_dot_eval_object_pseudo_site(*site, base, method_name, args, arg_cleanups, nargs, xsink, nullptr);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_method_by_name_with_inst(uint64_t base_bits,
@@ -28142,27 +28443,35 @@ static bool qore_rt_build_aot_dispatch_key(QoreObject* object,
     return true;
 }
 
-static QoreAOTMethodDispatchCache* qore_rt_get_aot_method_dispatch_cache(
-        QoreAOTCallTarget& target) {
+//! returns the method dispatch cache of a call site, allocating it at the first call (one thread's allocation is
+//! published, the others' are freed), or nullptr if the caches are disabled; inline, as in the dispatch of AOT code,
+//! whose only caller it had been (qore#8160)
+static QORE_INTERN_ALWAYS_INLINE QoreAOTMethodDispatchCache* qore_rt_get_method_dispatch_cache(
+        std::atomic<QoreAOTMethodDispatchCache*>& slot) {
     static constinit QoreEnvFlag enabled_env("QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE");
     const bool enabled = !enabled_env.get();
     if (!enabled) {
         return nullptr;
     }
     QoreAOTMethodDispatchCache* cache =
-        target.method_dispatch_cache.load(std::memory_order_acquire);
+        slot.load(std::memory_order_acquire);
     if (cache) {
         return cache;
     }
     std::unique_ptr<QoreAOTMethodDispatchCache> resolved(
         new QoreAOTMethodDispatchCache);
     QoreAOTMethodDispatchCache* expected = nullptr;
-    if (target.method_dispatch_cache.compare_exchange_strong(expected,
+    if (slot.compare_exchange_strong(expected,
             resolved.get(), std::memory_order_release,
             std::memory_order_acquire)) {
         return resolved.release();
     }
     return expected;
+}
+
+static QoreAOTMethodDispatchCache* qore_rt_get_aot_method_dispatch_cache(
+        QoreAOTCallTarget& target) {
+    return qore_rt_get_method_dispatch_cache(target.method_dispatch_cache);
 }
 
 namespace {
@@ -28185,13 +28494,24 @@ public:
     }
 };
 
-QoreAOTMethodDispatchReclaimForkHandler aot_method_dispatch_reclaim_fork_handler;
+QoreNeverDestroyed<QoreAOTMethodDispatchReclaimForkHandler> aot_method_dispatch_reclaim_fork_handler;
 }
 
 //! the method and variant of a matching cache entry; no method if none matched
 struct QoreAOTMethodDispatchHit {
     const QoreMethod* method = nullptr;
     const AbstractQoreFunctionVariant* variant = nullptr;
+    //! the pseudo-method of an object whose class has no method of the name (qore#8144)
+    bool pseudo = false;
+    //! the call is dispatched by name (see QoreAOTMethodDispatchCacheEntry::by_name, qore#8160)
+    bool by_name = false;
+    //! the method found by name for the key (see QoreAOTMethodDispatchCacheEntry::found, qore#8162)
+    bool found = false;
+
+    //! true if an entry matched (an entry of a call made by name has no method, qore#8163)
+    bool matched() const {
+        return method || by_name;
+    }
 };
 
 //! looks up a cache entry in a read section with @p reader, the calling thread's record
@@ -28210,7 +28530,7 @@ qore_rt_find_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchReclaimer::Rec
             QoreAOTMethodDispatchCacheEntry::MAX_ARGS>& arg_types,
         const std::array<uint8_t,
             QoreAOTMethodDispatchCacheEntry::MAX_ARGS>& arg_states,
-        int nargs) {
+        int nargs, bool* full = nullptr) {
     QoreAOTMethodDispatchHit hit;
     if (!cache) {
         return hit;
@@ -28242,9 +28562,21 @@ qore_rt_find_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchReclaimer::Rec
             if (match) {
                 hit.method = entry->method;
                 hit.variant = entry->variant;
+                hit.pseudo = entry->pseudo;
+                hit.by_name = entry->by_name;
+                hit.found = entry->found;
                 return hit;
             }
         }
+    }
+    if (full) {
+        // a miss: whether every slot holds an entry of the dispatch epoch, which
+        // qore_rt_add_aot_method_dispatch_cache_entry() does not replace (qore#8163)
+        *full = std::all_of(std::begin(cache->entries), std::end(cache->entries),
+            [dispatch_epoch](const std::atomic<const QoreAOTMethodDispatchCacheEntry*>& slot) {
+                const QoreAOTMethodDispatchCacheEntry* entry = slot.load(std::memory_order_acquire);
+                return entry && entry->dispatch_epoch == dispatch_epoch;
+            });
     }
     return hit;
 }
@@ -28260,14 +28592,15 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
         const std::array<uint8_t,
             QoreAOTMethodDispatchCacheEntry::MAX_ARGS>& arg_states,
         int nargs, const QoreMethod* method,
-        const AbstractQoreFunctionVariant* variant) {
-    if (!cache || !receiver_class || !method || !variant
+        const AbstractQoreFunctionVariant* variant, bool pseudo = false, bool by_name = false, bool found = false) {
+    // only an entry of a call made by name has no method (qore#8163)
+    if (!cache || !receiver_class || (!method && !by_name) || (!variant && !pseudo && !by_name && !found)
             || dispatch_epoch != qore_get_method_dispatch_epoch()) {
         return;
     }
     if (qore_rt_find_aot_method_dispatch_cache_entry(reader, cache, receiver_class,
             receiver_type_info, class_ctx, caller_program_id, object_program_id,
-            parse_options, dispatch_epoch, arg_types, arg_states, nargs).method) {
+            parse_options, dispatch_epoch, arg_types, arg_states, nargs).matched()) {
         return;
     }
     std::unique_ptr<QoreAOTMethodDispatchCacheEntry> entry(
@@ -28284,6 +28617,9 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
     entry->arg_types = arg_types;
     entry->arg_states = arg_states;
     entry->nargs = static_cast<uint8_t>(nargs);
+    entry->pseudo = pseudo;
+    entry->by_name = by_name;
+    entry->found = found;
     // the entry replaced is retired after the lock is released: the retirement takes the reclamation domain's lock,
     // which a fork() holds, and a thread holding the cache's lock (which has no fork handler) while waiting for it
     // would leave the cache's lock held in the child
@@ -28293,7 +28629,7 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
         std::lock_guard<std::mutex> lock(cache->write_mutex);
         if (qore_rt_find_aot_method_dispatch_cache_entry(reader, cache, receiver_class,
                 receiver_type_info, class_ctx, caller_program_id, object_program_id,
-                parse_options, dispatch_epoch, arg_types, arg_states, nargs).method) {
+                parse_options, dispatch_epoch, arg_types, arg_states, nargs).matched()) {
             return;
         }
         // owned_entries holds exactly the entries in the slots: a replaced entry is retired, and freed once no reader
@@ -28541,10 +28877,48 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
                 thread_ctx.reader = qore_acquire_aot_dispatch_thread_reader();
             }
             dispatch_epoch = qore_get_method_dispatch_epoch();
+            bool full = false;
             QoreAOTMethodDispatchHit hit = qore_rt_find_aot_method_dispatch_cache_entry(thread_ctx.reader,
                 cache, object->getClass(), receiver_type_info, class_ctx, caller_program_id, object_program_id,
-                parse_options, dispatch_epoch, arg_types, arg_states, nargs);
+                parse_options, dispatch_epoch, arg_types, arg_states, nargs, &full);
+            if (hit.by_name || (!hit.matched() && full)) {
+                // a call made by name (the class has no method of the name and no pseudo-method of it that the call
+                // reaches), or a key that the cache, full, cannot record: the call is made as without the cache,
+                // with evalMethod()'s lookup alone (qore#8163)
+                cacheable = false;
+            } else if (hit.pseudo) {
+                // the class has no method of the name: the pseudo-method that the lookups below reached for the same
+                // key is called without them (qore#8144)
+                ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
+                if (*xsink || clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                    return toBits(QoreValue());
+                }
+                return toBits(qore_class_private::get(*object->getClass())->evalStableMissingMethodPseudoMethod(
+                    *hit.method, object, method_name, *arg_list, class_ctx, rc_get_current_ref(), xsink));
+            }
             if (hit.method) {
+                // the checks of the context of evalMethod()'s lookup (getMethodForEval()), which depend on the state
+                // of the class's Program and on the calling code, not on the entry's key: none in the common case, a
+                // lookup in the current Program (as enterMethodEvalContext())
+                const qore_class_private* object_priv = qore_class_private::get(*object->getClass());
+                if (!object_priv->methodEvalContextIsCurrent(thread_ctx.pgm)) {
+                    // the checks enter the Program of the lookup, and the entry is handed over to the call, as the
+                    // call without the cache does, which enters it once (qore#8383); the arguments are evaluated and
+                    // released first, as in the call without the cache (they are released also when the call cannot
+                    // be made), so that the code that releases them cannot adopt the entry; it is declared after
+                    // them, so that an entry that the call did not adopt is released before them
+                    ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
+                    if (*xsink || clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                        return toBits(QoreValue());
+                    }
+                    QoreMethodDispatchEntry dispatch_entry(xsink);
+                    if (!object_priv->enterMethodEvalContext(method_name, object->getProgram(), class_ctx,
+                            *hit.method, dispatch_entry, xsink)) {
+                        return toBits(QoreValue());
+                    }
+                    return toBits(qore_method_private::evalTmpArgs(*hit.method, xsink, rc_get_current_ref(), object,
+                        *arg_list, class_ctx, hit.variant, receiver_type_info, explicit_type_param_instantiation));
+                }
                 const QoreMethod* cached_method = hit.method;
                 const AbstractQoreFunctionVariant* cached_variant = hit.variant;
                 uint64_t result;
@@ -28607,6 +28981,21 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
         return toBits(QoreValue());
     }
     if (!method) {
+        // a name that is not a method of the class and that reaches a pseudo-method whatever the object's state: the
+        // pseudo-method is cached for the key, so that the next calls do not look up the method twice and miss
+        // (qore#8144); explicit_type_param_instantiation is null here (cacheable)
+        if (const QoreMethod* pseudo = object_class->getStableMissingMethodPseudoMethod(method_name, class_ctx)) {
+            qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, object->getClass(),
+                receiver_type_info, class_ctx, caller_program_id, object_program_id, parse_options, dispatch_epoch,
+                arg_types, arg_states, nargs, pseudo, nullptr, true);
+            return toBits(object_class->evalStableMissingMethodPseudoMethod(*pseudo, object, method_name, *arg_list,
+                class_ctx, rc_get_current_ref(), xsink));
+        }
+        // a call made by name (a member holding code, methodGate() or the exception): recorded, so that the next
+        // calls of the key make evalMethod()'s lookup alone, not this one first (qore#8163)
+        qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, object->getClass(),
+            receiver_type_info, class_ctx, caller_program_id, object_program_id, parse_options, dispatch_epoch,
+            arg_types, arg_states, nargs, nullptr, nullptr, false, true);
         if (arg_cleanups && !explicit_type_param_instantiation) {
             return qore_rt_eval_method_given_args(object_class, object, method_name, *arg_list, class_ctx, xsink);
         }
@@ -28631,6 +29020,185 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
             arg_states, nargs, method, resolved_variant);
     }
     return toBits(result);
+}
+
+void qore_ir_delete_method_dispatch_cache(QoreAOTMethodDispatchCache* cache) {
+    delete cache;
+}
+
+//! the class context with which a call by name of \a o is looked up and keyed in its site's dispatch cache: the
+//! thread's, if it can access \a o's class privately (qore#8163)
+static QORE_INTERN_ALWAYS_INLINE const qore_class_private* qore_rt_object_site_class_ctx(QoreObject* o,
+        const QoreAOTDispatchThreadContext& thread_ctx) {
+    const qore_class_private* class_ctx = thread_ctx.class_ctx;
+    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*o->getClass(), class_ctx)) {
+        return nullptr;
+    }
+    return class_ctx;
+}
+
+//! returns true if a call by name of \a o can use its site's dispatch cache; then acquires the thread's record in
+//! \a thread_ctx if it has none yet
+/** A deleted object raises its error in evalMethod(), before any lookup; a call of a class or an object of another
+    Program is made by evalMethod(), whose lookup gives its entry into the Program to the call, which then enters it
+    once (qore#8207): the context check of a cached call (evalFoundMethod()) would enter it, and the call again
+    (qore#8163)
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_rt_object_site_cacheable(QoreObject* o,
+        QoreAOTDispatchThreadContext& thread_ctx) {
+    if (!o->isValid()
+            || qore_class_private::get(*o->getClass())->mayNeedCrossProgramDispatchEntryFrom(thread_ctx.pgm,
+                o->getProgram())) {
+        return false;
+    }
+    if (!thread_ctx.reader) {
+        thread_ctx.reader = qore_acquire_aot_dispatch_thread_reader();
+    }
+    return true;
+}
+
+//! a call by name of an object is keyed without its arguments: the choice depends on the class, the class context
+//! and the Programs, not on the arguments
+static constexpr std::array<const QoreTypeInfo*, QoreAOTMethodDispatchCacheEntry::MAX_ARGS>
+    qore_rt_object_site_no_arg_types{};
+static constexpr std::array<uint8_t, QoreAOTMethodDispatchCacheEntry::MAX_ARGS>
+    qore_rt_object_site_no_arg_states{};
+
+// documented in QoreJITIncludes.h
+void qore_rt_object_pseudo_site_record_found(std::atomic<QoreAOTMethodDispatchCache*>& site, QoreObject* o,
+        const char* method_name, const QoreMethod* method, uint64_t dispatch_epoch) {
+    assert(method);
+    // the calls that qore_rt_dot_eval_object_pseudo_site() makes without its cache are not recorded
+    if (!strcmp(method_name, "copy")) {
+        return;
+    }
+    QoreAOTMethodDispatchCache* cache = qore_rt_get_method_dispatch_cache(site);
+    if (!cache) {
+        return;
+    }
+    QoreAOTDispatchThreadContext thread_ctx;
+    qore_get_aot_dispatch_thread_context(thread_ctx);
+    const qore_class_private* class_ctx = qore_rt_object_site_class_ctx(o, thread_ctx);
+    if (!qore_rt_object_site_cacheable(o, thread_ctx)) {
+        return;
+    }
+    // the entry that the site records for the method that its own lookup finds (qore#8162); a change of the dispatch
+    // epoch since the lookup leaves the cache as it is
+    qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, o->getClass(), nullptr, class_ctx,
+        qore_rt_aot_dispatch_program_id(thread_ctx.pgm), qore_rt_aot_dispatch_program_id(o->getProgram()),
+        thread_ctx.parse_options, dispatch_epoch, qore_rt_object_site_no_arg_types,
+        qore_rt_object_site_no_arg_states, 0, method, nullptr, false, false, true);
+}
+
+//! the code of qore_rt_dot_eval_object_pseudo_site(); \a OBJECT: \a base is known to be an object (the copy that
+//! qore_rt_ir_dot_eval_by_name() calls)
+template <bool OBJECT>
+static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_dot_eval_object_pseudo_site_impl(
+        std::atomic<QoreAOTMethodDispatchCache*>& site, QoreValue base, const char* method_name, uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
+        const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+    assert(!OBJECT || base.getType() == NT_OBJECT);
+    QoreAOTMethodDispatchCache* cache = nullptr;
+    // copy() creates an object (see dot_eval_fallback_with_args()); a call with explicit type arguments is resolved
+    // for them
+    if ((!OBJECT && base.getType() != NT_OBJECT) || explicit_type_param_instantiation || !strcmp(method_name, "copy")
+            || !(cache = qore_rt_get_method_dispatch_cache(site))) {
+        // a call that gives its arguments is made by the code compiled for it (JITRuntimeTakeOver.cpp)
+        return arg_cleanups
+            ? dot_eval_fallback_with_args_consume(base, method_name, args, arg_cleanups, nargs, xsink,
+                explicit_type_param_instantiation)
+            : dot_eval_fallback_with_args(base, method_name, args, nullptr, nargs, xsink,
+                explicit_type_param_instantiation);
+    }
+    // as in dot_eval_fallback_with_args(): the arguments first, then the class context
+    ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
+    if (*xsink || clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+        return toBits(QoreValue());
+    }
+    QoreObject* o = base.get<QoreObject>();
+    QoreAOTDispatchThreadContext thread_ctx;
+    qore_get_aot_dispatch_thread_context(thread_ctx);
+    const qore_class_private* class_ctx = qore_rt_object_site_class_ctx(o, thread_ctx);
+    RuntimeConfig& rc = rc_get_current_ref();
+    const qore_class_private* priv = qore_class_private::get(*o->getClass());
+    if (qore_rt_object_site_cacheable(o, thread_ctx)) {
+        const auto& no_arg_types = qore_rt_object_site_no_arg_types;
+        const auto& no_arg_states = qore_rt_object_site_no_arg_states;
+        qore_program_id_t caller_program_id = qore_rt_aot_dispatch_program_id(thread_ctx.pgm);
+        qore_program_id_t object_program_id = qore_rt_aot_dispatch_program_id(o->getProgram());
+        uint64_t dispatch_epoch = qore_get_method_dispatch_epoch();
+        bool full = false;
+        QoreAOTMethodDispatchHit hit = qore_rt_find_aot_method_dispatch_cache_entry(thread_ctx.reader, cache,
+            o->getClass(), nullptr, class_ctx, caller_program_id, object_program_id, thread_ctx.parse_options,
+            dispatch_epoch, no_arg_types, no_arg_states, 0, &full);
+        const QoreMethod* pseudo = hit.pseudo ? hit.method : nullptr;
+        if (!hit.matched() && !full) {
+            // the lookup of evalMethod(), which raises the same exception
+            const QoreMethod* method = priv->getMethodForEval(method_name, o->getProgram(), class_ctx, xsink);
+            if (*xsink) {
+                return toBits(QoreValue());
+            }
+            pseudo = method ? nullptr : priv->getStableMissingMethodPseudoMethod(method_name, class_ctx);
+            // the method found is recorded, so that the next calls call it without the lookup (qore#8162); else the
+            // pseudo-method that the call reaches, or else that the call is dispatched by name (a member,
+            // methodGate() or the exception), without a method, so that the next calls make it with evalMethod()'s
+            // lookup alone (qore#8163)
+            qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, o->getClass(), nullptr,
+                class_ctx, caller_program_id, object_program_id, thread_ctx.parse_options, dispatch_epoch,
+                no_arg_types, no_arg_states, 0, method ? method : pseudo, nullptr, pseudo != nullptr,
+                !method && !pseudo, method != nullptr);
+        } else if (hit.found) {
+            // the method that the lookup found for the key, called as evalMethod() calls it (qore#8162)
+            if (arg_cleanups) {
+                return toBits(priv->evalFoundMethodGivenArgs(*hit.method, o, method_name, *arg_list, class_ctx, rc,
+                    xsink));
+            }
+            return toBits(priv->evalFoundMethod(*hit.method, o, method_name, *arg_list, class_ctx, rc, xsink));
+        }
+        if (pseudo) {
+            // the class has no method of the name: the pseudo-method that evalMethod() reaches without the lookups
+            return toBits(priv->evalStableMissingMethodPseudoMethod(*pseudo, o, method_name, *arg_list, class_ctx,
+                rc, xsink));
+        }
+    }
+    // as dot_eval_fallback_with_args() calls it
+    if (arg_cleanups) {
+        return toBits(priv->evalMethodGivenArgs(o, method_name, *arg_list, class_ctx, rc, xsink, nullptr));
+    }
+    return toBits(priv->evalMethod(o, method_name, *arg_list, class_ctx, rc, xsink, nullptr));
+}
+
+// documented in QoreJITIncludes.h
+DLLLOCAL uint64_t qore_rt_dot_eval_object_pseudo_site(std::atomic<QoreAOTMethodDispatchCache*>& site,
+        QoreValue base, const char* method_name, uint64_t* args, uint64_t** arg_cleanups, int nargs,
+        ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+    return qore_rt_dot_eval_object_pseudo_site_impl<false>(site, base, method_name, args, arg_cleanups, nargs, xsink,
+        explicit_type_param_instantiation);
+}
+
+//! qore_rt_dot_eval_object_pseudo_site() for an object (see qore_rt_ir_dot_eval_by_name())
+static QORE_INTERN_NOINLINE uint64_t qore_rt_ir_dot_eval_object_pseudo_site(
+        std::atomic<QoreAOTMethodDispatchCache*>& site, QoreValue base, const char* method_name, uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
+        const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+    return qore_rt_dot_eval_object_pseudo_site_impl<true>(site, base, method_name, args, arg_cleanups, nargs, xsink,
+        explicit_type_param_instantiation);
+}
+
+// documented in QoreJITIncludes.h
+DLLLOCAL uint64_t qore_rt_ir_dot_eval_by_name(QoreValue base, const char* method_name, uint64_t* args, int nargs,
+        ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation,
+        std::atomic<QoreAOTMethodDispatchCache*>& site) {
+    // the test of QoreValue::getType() == NT_OBJECT, inline: an object is a node, held by a pointer or by an opaque
+    // reference (an enum value is never one); so no address of base escapes, and both calls are tail calls, whose
+    // arguments take no more stack than this function's
+    const AbstractQoreNode* n = base.isPointer() ? base.getPtr() : nullptr;
+    if (n && n->getType() == NT_OBJECT) {
+        return qore_rt_ir_dot_eval_object_pseudo_site(site, base, method_name, args, nullptr, nargs, xsink,
+            explicit_type_param_instantiation);
+    }
+    return dot_eval_fallback_with_args(base, method_name, args, nullptr, nargs, xsink,
+        explicit_type_param_instantiation);
 }
 
 static bool qore_rt_aot_object_method_needs_runtime_dispatch(

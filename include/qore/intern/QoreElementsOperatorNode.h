@@ -35,7 +35,7 @@
 
 class QoreElementsOperatorNode : public QoreSingleExpressionOperatorNode<QoreOperatorNode> {
 protected:
-    DLLLOCAL static QoreString Elements_str;
+    DLLLOCAL static QoreString& Elements_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

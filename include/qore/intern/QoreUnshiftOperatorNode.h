@@ -84,7 +84,7 @@ protected:
     //! how the lvalue path is resolved, decided when the operation first runs (unshift and push, qore#7391)
     QoreStorePathMode store_mode;
 
-    DLLLOCAL static QoreString unshift_str;
+    DLLLOCAL static QoreString& unshift_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

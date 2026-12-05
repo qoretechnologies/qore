@@ -1,0 +1,149 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - AOT code generation and linking of the fixture with qcc, and its run-time dispatch cache
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class IRObjectNameMethodCacheTest
+
+#! calls by a name that is not that of a pseudo-method of objects (qore#8163)
+/** The call sites by name of the IR interpreter and of JIT code record the method found for the object's class, so
+    that the next calls of the class call it without the lookup, and record a call made by name (a member holding
+    code, methodGate(), a missing method), whose next calls make evalMethod()'s lookup alone; a site with more
+    classes than its cache holds makes the calls of the classes that it does not hold with evalMethod()'s lookup
+    alone; the results are those of every other execution mode, with and without the cache
+*/
+class IRObjectNameMethodCacheTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string source = get_script_dir() + "/IRObjectNameMethodCache.qr";
+    }
+
+    constructor() : Test("IR object name method cache", "1.0", \ARGV) {
+        addTestCase("results in every mode and with and without the cache", \results());
+        addTestCase("call sites do not look the method up again", \counts());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command and checks that it succeeds; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace
+    private string runCommand(list<string> args, string prefix = "") {
+        return runIntern(args, prefix).out;
+    }
+
+    #! runs a program like runCommand() and checks that it writes nothing to stderr; returns its output on stdout
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runIntern(args, prefix);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    #! runs a command with native compilation at the first call of a function, or at call \a jit_threshold
+    private hash<ExecModeHarness::ModeRunResult> runIntern(list<string> args, string prefix,
+            int jit_threshold = 1) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=" + jit_threshold + " "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
+    }
+
+    #! compiles the fixture with qcc and returns the path of the executable
+    private string compile(TmpDir dir, string level) {
+        string executable = dir.path + "/fixture" + level;
+        string qcc = TestInterpreter::require_qcc_compiler();
+        runCommand((qcc, level, "--strip-source", "-o", executable, source));
+        return executable;
+    }
+
+    private results() {
+        string expected = run((qore, "--exec-mode=ast", source));
+        assertRegex("override a 1: \"a\"", expected);
+        assertRegex("override b 1: \"b\"", expected);
+        assertRegex("missing 1: METHOD-DOES-NOT-EXIST: ", expected);
+        assertRegex("static 1: \"static\"", expected);
+        assertRegex("static missing 1: METHOD-DOES-NOT-EXIST: ", expected);
+        assertRegex("private inside 1: \"private\"", expected);
+        assertRegex("private outside 1: [A-Z-]+: ", expected);
+        assertRegex("member 1: \"member\"", expected);
+        assertRegex("gate 1: \"gate label\"", expected);
+        assertRegex("member value: ", expected);
+        assertRegex("temporary argument 1: True", expected);
+        assertRegex("temporary argument missing 1: METHOD-DOES-NOT-EXIST: ", expected);
+        assertRegex("deleted: OBJECT-ALREADY-DELETED: ", expected);
+        assertRegex("polymorphic: \\[\"p0\", \"p1\", \"p2\", \"p0\"", expected);
+        assertRegex("megamorphic: .*\"p5\", \"gate label\", METHOD-DOES-NOT-EXIST: .*, \"member\"", expected);
+        assertRegex("committed y: \"y\"", expected);
+        assertRegex("parsed x again: \"x\"", expected);
+        assertRegex("recreated 2: \"z2\"", expected);
+        assertRegex("threads: \\[0, 0, 0, 0, 0, 0, 0, 0\\]", expected);
+        assertRegex("tier mismatches: 0", expected);
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(expected, run((qore, "--exec-mode=" + mode, source)), mode);
+            assertEq(expected, run((qore, "--exec-mode=" + mode, source),
+                "QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 "), mode + " without the cache");
+        }
+        # a site that tiers up from the IR tier to native code during its loop (at its 100th call of 400)
+        hash<ExecModeHarness::ModeRunResult> r = runIntern((qore, "--exec-mode=tiered", source), "", 100);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        assertRegex("tier_label", r.trace.join("\n"));
+        assertEq(expected, r.stdout, "tier-up");
+        TmpDir dir("qore-ir-object-name-method-cache-");
+        foreach string level in (("-O0", "-O3")) {
+            string executable = compile(dir, level);
+            foreach string runtime in (("", "QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 ")) {
+                assertEq(expected, run((executable,), runtime), level + " " + runtime);
+            }
+        }
+    }
+
+    #! checks the lookup counts of the fixture's sites that use a cache: 120 calls of each
+    /** @param megamorphic the lookups of the megamorphic site: 40, as 40 of the 120 calls are of the two classes of
+        six that the site's cache does not hold, or 20 in the IR interpreter, whose call site also inlines the calls
+        of the first class that it sees (and so its cache holds four of the other five)
+    */
+    private checkCounts(string out, string label, int megamorphic = 40) {
+        assertRegex("\nlookups: 0\n", out, label);
+        assertRegex("\nresolved lookups: 0\n", out, label);
+        assertRegex("\npolymorphic lookups: 0\n", out, label);
+        assertRegex("\nmegamorphic lookups: " + megamorphic + "\n", out, label);
+        assertRegex("\nstatic lookups: 0\n", out, label);
+        assertRegex("\ngate lookups: 120\n", out, label);
+        assertRegex("\nmember lookups: 120\n", out, label);
+    }
+
+    private counts() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("only the debug library counts the method lookups");
+        }
+        # the sites of the IR interpreter and of JIT code: no lookup once the classes are resolved (the IR
+        # interpreter's inlined calls of user methods make none either), and evalMethod()'s lookup alone for the calls
+        # that it makes
+        foreach string mode in (("ir", "jit", "tiered")) {
+            string out = run((qore, "--exec-mode=" + mode, source), "OMC_COUNT=1 ");
+            checkCounts(out, mode, mode == "ir" ? 20 : 40);
+        }
+        # without the site cache, the calls of native code look the method up every time
+        foreach string mode in (("jit", "tiered")) {
+            string out = run((qore, "--exec-mode=" + mode, source),
+                "OMC_COUNT=1 QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 ");
+            assertRegex("\nlookups: 120\n", out, mode + " without the cache");
+            assertRegex("\nstatic lookups: 120\n", out, mode + " without the cache");
+        }
+        TmpDir dir("qore-ir-object-name-method-count-");
+        string executable = compile(dir, "-O0");
+        checkCounts(run((executable,), "OMC_COUNT=1 "), "aot");
+        # the AST interpreter has no call-site cache
+        assertRegex("\nlookups: 120\n", run((qore, "--exec-mode=ast", source), "OMC_COUNT=1 "), "ast");
+    }
+}

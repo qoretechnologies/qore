@@ -62,68 +62,68 @@ class RpcClientHeaderValuesTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("RpcClientHeaderValuesTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + DirSep + "qcc") ? libqore_dir + DirSep + "qcc"
-                : dirname(qore_bin) + DirSep + "qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
-        addTestCase("each execution mode", \testExecModes());
-        addTestCase("no native compilation in a timed request", \testTimedRequests());
+        addTestCase("each execution mode, no native compilation in a timed request", \testExecModes());
         addTestCase("compiled program and modules", \testCompiled());
 
         set_return_value(main());
     }
 
+    #! runs the worker in each execution mode, and checks that no code is compiled to native code in a timed request
+    /** qore#6731: with JIT and tiered execution, the harness compiles each function synchronously before its first
+        call (see ExecModeHarness), on the thread that calls it, so that the first request of a client included the
+        compilation of the code of its whole path, in the client and in the server: seconds on an idle machine with the
+        modules loaded from source, and more than the clients' default timeout of 45 seconds under the load of parallel
+        tests, which the check reported as \c HTTPCLIENT-TIMEOUT.  The worker makes each request once with no time
+        limit before the checks. It also makes one synchronous request before its connection can become ready and
+        another after its own connection reports ready (warm_up_readiness() in the worker). The trace (\c QORE_JIT_TIMING), which
+        is written on stderr in order with the worker's <tt>[timed-begin <name>]</tt> and <tt>[timed-end <name>]</tt>
+        lines, must have no compilation between them.
+
+        One run of each mode makes both checks, the results and the trace: the native compilation of the whole path
+        of the clients and servers (hundreds of functions, 40 seconds in a Debug build with the modules loaded from
+        source, as when their AOT modules are out of date for a binary module) is the cost of a run in the JIT and
+        tiered modes, so that a second run of each only for the trace doubled the time of the test to more than the
+        watchdog of 300 seconds of the test runner (qore#8483).
+    */
     testExecModes() {
         foreach string mode in (ExecModes) {
-            string out = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
-                libqore_dir, qore_bin, mode, getWorker()));
-            checkWorkerOutput(mode, out, NOTHING);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s", libqore_dir, qore_bin, mode, getWorker()));
+            assertEq(0, r.rc, mode + ": exit status: " + r.out);
+            ExecModeHarness::check_loader_warnings(r);
+            ExecModeHarness::check_native(r);
+            checkWorkerOutput(mode, r.out, NOTHING);
+            if (mode == "jit" || mode == "tiered") {
+                checkTimedRequests(mode, r.stderr_lines);
+            }
         }
     }
 
-    #! qore#6731: no code is compiled to native code while a request check runs
-    /** With JIT and tiered execution, the harness compiles each function synchronously before its first call (see
-        ExecModeHarness), on the thread that calls it, so that the first request of a client included the compilation
-        of the code of its whole path, in the client and in the server: seconds on an idle machine with the modules
-        loaded from source, and more than the clients' default timeout of 45 seconds under the load of parallel tests,
-        which the check reported as \c HTTPCLIENT-TIMEOUT.  The worker makes each request once with no time limit
-        before the checks (warm_up() in the worker); the trace of native compilation (\c QORE_JIT_TIMING), which is
-        written on stderr in order with the worker's <tt>[timed-begin <name>]</tt> and <tt>[timed-end <name>]</tt>
-        lines, must have no compilation between them.
-    */
-    testTimedRequests() {
-        foreach string mode in (("jit", "tiered")) {
-            TmpFile err("qore-rpc-header-values-", ".err");
-            int rc;
-            backquote(sprintf("(export %s; LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s) 2>%s",
-                ExecModeHarness::TraceEnv, libqore_dir, qore_bin, mode, getWorker(), err.path), \rc);
-            assertEq(0, rc, mode + ": exit status");
-            hash<string, list<string>> compiled = {};
-            *string check;
-            foreach string line in ((ReadOnlyFile::readTextFile(err.path) ?? "").split("\n")) {
-                if (*list<*string> m = (line =~ x/^\[timed-begin (.*)\]$/)) {
-                    check = m[0];
-                    compiled{check} = ();
-                } else if (line =~ /^\[timed-end /) {
-                    remove check;
-                } else if (check && ExecModeHarness::is_native_compilation(line)) {
-                    push compiled{check}, line;
-                }
+    #! checks that no code is compiled to native code between the markers of a request check on stderr
+    private checkTimedRequests(string mode, list<string> lines) {
+        hash<string, list<string>> compiled = {};
+        *string check;
+        foreach string line in (lines) {
+            if (*list<*string> m = (line =~ x/^\[timed-begin (.*)\]$/)) {
+                check = m[0];
+                compiled{check} = ();
+            } else if (line =~ /^\[timed-end /) {
+                remove check;
+            } else if (check && ExecModeHarness::is_native_compilation(line)) {
+                push compiled{check}, line;
             }
-            assertEq((map {$1: ()}, Calls), compiled, mode + ": native compilation in the request checks");
         }
+        assertEq((map {$1: ()}, Calls), compiled, mode + ": native compilation in the request checks");
     }
 
     testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-rpc-header-values-");
         string qlib = get_script_dir() + "/../../../../qlib";
         foreach string mod in (Modules) {

@@ -55,7 +55,6 @@ class UndefinedArithmeticBase inherits QUnit::Test {
 
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string expected;
         string probes;
     }
@@ -64,7 +63,6 @@ class UndefinedArithmeticBase inherits QUnit::Test {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         string dir = get_script_dir() + DirSep + "undefined-arithmetic" + DirSep;
         string lines = ReadOnlyFile::readTextFile(dir + "expected.txt");
         for (int i = 0; i < 2; ++i) {
@@ -122,6 +120,7 @@ class UndefinedArithmeticBase inherits QUnit::Test {
         string file = writeScript(tmp.path);
         foreach string opt in (("-O0", "-O3")) {
             string exe = file + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
                 file));
             assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));
@@ -144,6 +143,7 @@ class UndefinedArithmeticBase inherits QUnit::Test {
             "    author = \"Qore Technologies, s.r.o.\";\n    url = \"https://qore.org\";\n}\n\n"
             + replace(probes, "\nstring sub probes()", "\npublic string sub probes()"));
         f.close();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -m -o %s %s 2>&1", libqore_dir, qcc_bin, qmod, qm));
         assertTrue(is_file(qmod), "qcc compiled the module: " + out);
         string code = "for (int i = 0; i < 2; ++i) { printf(\"%d:\\n%s\", i, probes()); }";

@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - checks executables compiled by qcc and a qore run of the same script
+# test-platform: macos - AOT code generation and linking of calls of builtins whose signatures use pending class types
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+%exec-class PendingClassAotTest
+
+#! Tests executables compiled against signatures that use a pending class type (qore#7703)
+/** pending-class-aot.q is compiled by qcc while the pending class is not bound, and the executable binds it and calls
+    the builtins whose signatures use its types: the AOT identities of the signatures are those of the class's types,
+    so the calls compiled against the unbound signatures are calls of the same variants once it is bound.  The output
+    is compared with a qore run of the script.
+*/
+class PendingClassAotTest inherits QUnit::Test {
+    public {
+        const Expected = "bound False
+unbound opt False
+unbound pick target
+unbound take not-available
+bind 0
+take object Target
+opt True
+echo True
+list 2
+union object Target
+pick target int
+assign True
+member True
+static object Target
+";
+    }
+
+    constructor() : Test("compiled calls of signatures with pending class types", "1.0", \ARGV) {
+        addTestCase("qore", \qoreTest());
+        addTestCase("qcc -O0", sub () { check(0); });
+        addTestCase("qcc -O3", sub () { check(3); });
+        set_return_value(main());
+    }
+
+    qoreTest() {
+        hash<ExecModeHarness::ModeRunResult> run = ExecModeHarness::run_command(sprintf("%s %s",
+            quote(TestInterpreter::qore_interpreter()), quote(source())), NOTHING, NOTHING);
+        assertEq(0, run.rc, run.out);
+        assertEq("", run.stderr);
+        assertEq(Expected, run.stdout);
+    }
+
+    private check(int opt) {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("no qcc compiler");
+        }
+        TmpDir tmp("qore-pending-class-");
+        string program = tmp.path + "/pending-class";
+        hash<ExecModeHarness::ModeRunResult> build = ExecModeHarness::run_command(sprintf("%s -O%d -o %s %s",
+            quote(qcc), opt, quote(program), quote(source())), NOTHING, NOTHING);
+        assertEq(0, build.rc, build.out);
+        assertTrue(is_file(program), build.out);
+        hash<ExecModeHarness::ModeRunResult> run = ExecModeHarness::run_command(quote(program), NOTHING, NOTHING);
+        assertEq(0, run.rc, run.out);
+        assertEq("", run.stderr);
+        assertEq(Expected, run.stdout);
+    }
+
+    private static string source() {
+        return get_script_dir() + "/pending-class-aot.q";
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

@@ -91,10 +91,7 @@ class OptionalOperandArithmeticBase inherits QUnit::Test {
     }
 
     testCompiled(list<string> programs, list<string> opts) {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-optional-operand-arithmetic-");
         foreach string name in (programs) {
             foreach string opt in (opts) {

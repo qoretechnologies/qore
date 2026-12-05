@@ -244,6 +244,10 @@ public:
     DLLLOCAL explicit qore_breakpoint_ops(QoreBreakpoint* n_b) : b(n_b) {
     }
 
+    //! returns a new breakpoint ID, which data breakpoints take as well, so that a client can delete either kind by
+    //! its ID (qore#5565)
+    DLLLOCAL static unsigned allocateBreakpointId();
+
     template <typename H, typename = decltype(std::declval<H&>().operator->())>
     DLLLOCAL explicit qore_breakpoint_ops(H& holder) : qore_breakpoint_ops(holder.operator->()) {
     }

@@ -198,15 +198,26 @@ public:
     a candidate of GCC's IPA inliner, which stopped inlining it into StatementBlock::execImpl() when the unit reached
     its growth limit (--param inline-unit-growth) before it, so that each iteration of such a loop paid a call
     (qore#8410).  The loops are inline candidates as before.
+
+    The variables are instantiated all or none: when one cannot be instantiated (std::bad_alloc, for a new block of
+    the thread's local or closure variable stack), those before it are uninstantiated in reverse order before the
+    exception leaves the constructor (qore#8447).  The constructor delegates to another one, so that the object is
+    constructed when the variables are instantiated and its destructor runs if the instantiation of one fails; the
+    destructor uninstantiates the variables instantiated (count), the variable that failed is not on the stack
+    (LocalVar::instantiate()).  The loop of the instantiation has no exception handler of its own, which kept GCC from
+    inlining it into StatementBlock::execImpl().
 */
 class LVListInstantiator {
     const LVList* l;
     ExceptionSink* xsink;
     QoreParseOptions parse_options;
+    //! the variables instantiated, which the destructor uninstantiates
+    unsigned count;
 
 public:
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE LVListInstantiator(ExceptionSink* xs, const LVList* l,
-            const QoreParseOptions& parse_options) : l(l) {
+            const QoreParseOptions& parse_options) : LVListInstantiator(l) {
+        // the object is constructed: the destructor runs if an instantiation fails
         if (l) {
             instantiate(xs, parse_options);
         }
@@ -219,18 +230,24 @@ public:
     }
 
 private:
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE explicit LVListInstantiator(const LVList* l) : l(l) {
+    }
+
     //! instantiates the variables of the list
+    /** @throw std::bad_alloc if a variable cannot be instantiated: it is not on the stack then
+        (LocalVar::instantiate()), and the destructor uninstantiates the variables before it (qore#8447)
+    */
     DLLLOCAL void instantiate(ExceptionSink* xs, const QoreParseOptions& parse_options) {
         assert(l->size());
         xsink = xs;
-        for (unsigned i = 0; i < l->size(); ++i) {
-            l->lv[i]->instantiate(parse_options);
+        for (count = 0; count < l->size(); ++count) {
+            l->lv[count]->instantiate(parse_options);
         }
     }
 
     //! uninstantiates the variables of the list in reverse order
     DLLLOCAL void uninstantiate() {
-        for (int i = (int)l->size() - 1; i >= 0; --i) {
+        for (int i = (int)count - 1; i >= 0; --i) {
             l->lv[i]->uninstantiate(xsink);
         }
     }
@@ -694,6 +711,25 @@ protected:
     ParseWarnOptions decl_opts;
     //! true if decl_opts is set (a variable declared in a Program's code)
     bool has_decl_opts = false;
+};
+
+//! Owns an exception that a catch block caught (taken from its sink) until it goes out of scope, where it is deleted
+/** The hash of the exception for the catch block is made after the exception was taken from the sink: when it cannot
+    be allocated (std::bad_alloc), the exception and its values are released here (qore#8467)
+*/
+class CaughtExceptionHolder {
+public:
+    DLLLOCAL CaughtExceptionHolder(QoreException* e, ExceptionSink* xsink) : e(e), xsink(xsink) {
+    }
+
+    DLLLOCAL ~CaughtExceptionHolder();
+
+    DLLLOCAL CaughtExceptionHolder(const CaughtExceptionHolder&) = delete;
+    DLLLOCAL CaughtExceptionHolder& operator=(const CaughtExceptionHolder&) = delete;
+
+private:
+    QoreException* e;
+    ExceptionSink* xsink;
 };
 
 class CatchExceptionHelper {

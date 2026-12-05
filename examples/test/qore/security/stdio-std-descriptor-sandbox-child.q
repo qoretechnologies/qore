@@ -4,12 +4,12 @@
 
 # The child process of stdio-std-descriptor-sandbox.qtest (qore#8347): the parent starts this process with its
 # standard descriptors on /dev/null, and native code (the cppapiuser test module) closes one of them (0, 1 or 2, the
-# third argument) after startup, as a module or an embedding application can (the startup of the process reserves
-# missing standard descriptors).  Code in a given sandbox context opens descriptors, which would take the closed
-# number, and calls the methods that the standard-stream guard covers on a File of the host whose descriptor has that
-# number, and on Files of the host that share its open file description; the result of each case is written to the
-# file given as the first argument.  The fourth argument is a directory of the child's own for unnamed files
-# (File::openUnnamed(), qore#8259).
+# third argument) once the sandbox is set up, as a module or an embedding application can (the startup of the process
+# and the activation of a sandbox reopen missing standard descriptors).  Code in a given sandbox context opens
+# descriptors, which would take the closed number, and calls the methods that the standard-stream guard covers on a
+# File of the host whose descriptor has that number, and on Files of the host that share its open file description;
+# the result of each case is written to the file given as the first argument.  The fourth argument is a directory of
+# the child's own for unnamed files (File::openUnnamed(), qore#8259).
 
 %modern
 %no-child-restrictions
@@ -132,14 +132,6 @@ string run_ctx = ARGV[1];
 int closed_fd = ARGV[2].toInt();
 string unnamed_dir = ARGV[3];
 
-# native code closes the standard descriptor, which the parent opened on /dev/null
-{
-    hash<auto> c = cpp_api_fd_write_and_close(closed_fd, "/dev/null", "");
-    if (!c.same_file || c.close_rc) {
-        exit(2);
-    }
-}
-
 # a manager for the context
 *SandboxManager sm;
 switch (run_ctx) {
@@ -187,6 +179,16 @@ host.parse(case_code, "cases");
 code cap = SandboxManager::createSystemPolicyCall(auto sub (string func, string arg, *File given) {
     return given ? host.callFunction(func, arg, given) : host.callFunction(func, arg);
 });
+
+# native code closes the standard descriptor, which the parent opened on /dev/null, once the sandbox is set up: a
+# standard descriptor that is closed when a sandbox manager is given to a Program is reopened on the null device
+# (stdio-std-descriptor-refill.qtest)
+{
+    hash<auto> c = cpp_api_fd_write_and_close(closed_fd, "/dev/null", "");
+    if (!c.same_file || c.close_rc) {
+        exit(2);
+    }
+}
 
 #! returns the result of a case in the context
 auto sub run(string func, string arg, *File given) {

@@ -31,14 +31,12 @@ class NumberRoundExactTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string expected;
     }
 
     constructor() : QUnit::Test("NumberRoundExact", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         string lines = ReadOnlyFile::readTextFile(get_script_dir() + DirSep + "number-round-exact" + DirSep
             + "expected.txt");
         for (int i = 0; i < 3; ++i) {
@@ -69,6 +67,7 @@ class NumberRoundExactTest inherits QUnit::Test {
             "%s 2>&1", env, qore_bin, file)), "tiered, promoted");
         foreach string opt in (("-O0", "-O3")) {
             string exe = file + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
                 file));
             assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));

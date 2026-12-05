@@ -82,6 +82,7 @@ class AOTSharedClassOwnerTest inherits QUnit::Test {
         # the modules that it requires exist: DependentJava is parsed when DependentJavaClient is compiled
         string images_path = module_path;
         module_path = src + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         foreach string name in ("SharedJavaA", "DependentJava", "DependentJavaClient") {
             run((qcc_bin, "-O3", "-m", "-o", images.path + "/" + name + ".qmod", src + "/" + name + ".qm"));
         }
@@ -101,11 +102,8 @@ class AOTSharedClassOwnerTest inherits QUnit::Test {
         }
     }
 
-    #! skips the test case without qcc, the jni module or a Java runtime; sets the module path of the child processes
+    #! skips the test case without the jni module or a Java runtime; sets the module path of the child processes
     private checkPrerequisites(string images) {
-        if (!is_file(qcc_bin)) {
-            testSkip("qcc is not available at " + qcc_bin);
-        }
         module_path = images + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
         # the jni module and a Java runtime are needed
         hash<ExecModeHarness::ModeRunResult> probe = ExecModeHarness::run_command(command((qore_bin, "-e",

@@ -131,7 +131,7 @@ class DeletingTarget inherits HttpAsyncTarget {
                 return r;
             }
             case "/delcounter-raise": {
-                Counter c = info.listener.dispatch_counter;
+                Counter c = info.listener.getDispatchCounter();
                 delete c;
                 deleted.push(path);
                 throw "TEST-ERROR", "the request fails after its Counter was deleted";
@@ -181,7 +181,7 @@ class DeletingTarget inherits HttpAsyncTarget {
 
     #! Deletes the listener's Counter of a \c delcounter case in the target's call, which the controller runs
     private deleteCounter(hash<HttpConnectionInfo> info, string path) {
-        Counter c = info.listener.dispatch_counter;
+        Counter c = info.listener.getDispatchCounter();
         delete c;
         deleted.push(path);
     }
@@ -247,7 +247,7 @@ class DeletingTarget inherits HttpAsyncTarget {
                 throw "TEST-ERROR", "the preparation fails after the socket was deleted";
             }
             case "/prep-delcounter-raise": {
-                Counter c = info.listener.dispatch_counter;
+                Counter c = info.listener.getDispatchCounter();
                 delete c;
                 deleted.push(path);
                 throw "TEST-ERROR", "the preparation fails after the Counter was deleted";
@@ -539,8 +539,14 @@ class HttpServerDeletedDispatchObjectsTest inherits QUnit::Test {
             sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
         }
         HttpServer::HttpListenerInterface l = listeners.get(HangTimeout);
-        # the Counter that counts the request (a deleted Counter is no value)
-        *Counter dc = l.dispatch_counter;
+        # the Counter that counts the request; the target may have deleted it already, for which the read raises an
+        # exception (a deleted Counter is no value)
+        *Counter dc;
+        try {
+            dc = l.getDispatchCounter();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err, "the read of a deleted Counter raises the type error");
+        }
         on_exit releaseCount(dc);
         assertEq(path, deleted.get(HangTimeout), "the target has deleted the object of the case");
 
@@ -719,11 +725,14 @@ class HttpServerDeletedDispatchObjectsTest inherits QUnit::Test {
         assertEq("first", h.handled.get(HangTimeout), "the handler of the first request ran");
         HttpServer::HttpListenerInterface l = listeners.get(HangTimeout);
         {
-            Counter c = l.dispatch_counter;
+            Counter c = l.getDispatchCounter();
             assertEq(0, c.waitForZero(HangTimeout), "the count of the first request ends");
             # the listener's Counter is deleted between the requests
             delete c;
         }
+        # a deleted Counter is no value for its class type (qore#7760): its read raises an exception, which tells it
+        # from a listener without one
+        assertThrows("RUNTIME-TYPE-ERROR", \l.getDispatchCounter());
 
         # the next request cannot be counted: it is refused, and its connection is closed
         if (with_body) {
