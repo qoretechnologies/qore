@@ -3523,6 +3523,11 @@
       (<tt>--exec-mode =jit</tt>, see @ref cmdline_option_values) no longer aborts the process with an invalid free
       (<a href="https://github.com/qoretechnologies/qore/issues/8528">issue 8528</a>)
 
+    - a long option of the \c qore command line after short options and blanks in one argument, as a \c #! line gives
+      them (<tt>-b --exec-mode=jit</tt>, see @ref cmdline_grouped_options), is recognized, and trailing blanks there
+      no longer set \c --exec-mode
+      (<a href="https://github.com/qoretechnologies/qore/issues/8557">issue 8557</a>)
+
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
       embedding application or a module sets with \c setlocale()

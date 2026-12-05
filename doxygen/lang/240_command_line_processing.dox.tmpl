@@ -19,6 +19,14 @@
     option whose value is optional (\c --exec-class) takes it from the next argument only after a trailing \c = or
     \c : (<tt>--exec-class= Foo</tt>); <tt>--exec-class Foo</tt> gives it no value.
 
+    @anchor cmdline_grouped_options
+    Short options can be given together in one argument (<tt>-bG</tt>), and blanks in such an argument separate
+    further short and long options, as a \c #! line gives the options after the interpreter to it as one argument
+    (<tt>#!/usr/bin/qore -b --exec-mode=jit</tt>).  There, an option that takes a mandatory value takes the rest of the
+    argument after the blanks that follow it (<tt>"-b --exec-mode jit"</tt>, <tt>"-b -c UTF-8"</tt>), or the next
+    argument if nothing follows them; a value after \c = or \c : is taken as above; the options go on after an option
+    without a value (<tt>"-b --allow-bare-refs -G"</tt>).
+
     @note When no script file is given and the \c --exec option is not used, %Qore will automatically enter
     interactive REPL (Read-Eval-Print Loop) mode if standard input is a terminal. Use \c --no-repl to disable
     this behavior and read from standard input instead.
