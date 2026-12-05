@@ -189,6 +189,47 @@ load_module("UncontrolledApiLibProgram");
             }));
         }
     }
+    # a library module that declares a restriction class (EXTERNAL_PROCESS) as well as the uncontrolled-API domain,
+    # called by a sandboxed caller that imposes the class: the declaration lifts the class from the module's own
+    # builtin calls of that domain (qore#8523), not from the uncontrolled APIs that it calls, which the caller's
+    # class still refuses, as for a module that does not declare it (qore#7832)
+    foreach bool trusting in ((True, False)) {
+        SandboxManager decl_sm();
+        if (trusting) {
+            decl_sm.setUncontrolledApiPolicy(True);
+            decl_sm.setFilesystemDefaultPolicy(True);
+            decl_sm.setNetworkDefaultPolicy(True);
+        }
+        Program decl_sandboxed(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        decl_sandboxed.setExecMode(mode);
+        decl_sandboxed.setSandboxManager(decl_sm);
+        string sb = trusting ? "trusting" : "refusing";
+        # the paths of the declaring module and of the control, the module that declares only the uncontrolled-API
+        # domain (UncontrolledApiLibExt): a class found at run time and when the module is parsed, and a function
+        # found at run time
+        hash<string, string> calls = {
+            "ext-decl-dynamic": "uncontrolled_lib_ext_decl_dynamic_value",
+            "ext-decl-fixed": "uncontrolled_lib_ext_decl_value",
+            "ext-decl-call-function": "uncontrolled_lib_ext_decl_call_function",
+            "ext-fixed": "uncontrolled_lib_ext_value",
+            "ext-call-function": "uncontrolled_lib_ext_call_function",
+        };
+        try {
+            decl_sandboxed.parse("%modern\n%requires UncontrolledApiLibExtDecl\n%requires UncontrolledApiLibExt\n"
+                "auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n"
+                + (foldl $1 + $2, (map sprintf("auto sub t_%s() { return run(\\%s()); }\n", replace($1.key, "-", "_"),
+                    $1.value), calls.pairIterator())), "uncontrolled-api-lib-ext-decl-sandboxed");
+            foreach hash<auto> c in (calls.pairIterator()) {
+                printf("first-load|library-module-%s-sandboxed-%s|%y\n", c.key, sb, run(auto sub () {
+                    return decl_sandboxed.callFunction("t_" + replace(c.key, "-", "_"));
+                }));
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            foreach string key in (keys calls) {
+                printf("first-load|library-module-%s-sandboxed-%s|%y\n", key, sb, ex.err);
+            }
+        }
+    }
     # code of restricted callers that a library module loaded first by code restricted from every restriction class
     # parses in its own Program (qore#7860 takes the caller's restrictions there; the library's relief of uncontrolled
     # APIs must not reach the code: refused as the baseline is) and in an evaluation Program of it; the first loader

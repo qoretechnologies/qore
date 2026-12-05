@@ -37,3 +37,8 @@ public auto sub uncontrolled_lib_ext_new_program() {
     p.parse("auto sub f() { return (new UncontrolledProbe::Probe()).value(); }", "uncontrolled-lib-new-program");
     return p.callFunction("f");
 }
+
+#! returns the value of the probe module's function, resolved at run time
+public auto sub uncontrolled_lib_ext_call_function() {
+    return call_function("UncontrolledProbe::call");
+}

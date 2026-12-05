@@ -3433,8 +3433,9 @@ socket) and connects to the checked addresses only
     - a library module whose header declares the \c UNCONTROLLED_API domain (see @ref sandbox_module_init) is trusted
       with what uncontrolled APIs reach: its own code uses them also where its own %Program has a restriction class
       (for example one that a @ref module_parse_option_masks "module parse option mask" adds), while the restrictions
-      that its callers impose on it still refuse them; a module that does not declare it is refused them for the
-      classes of its own %Program
+      that its callers impose on it still refuse them, also when the module's header declares the domain of the class
+      (\c FILESYSTEM, \c NETWORK or \c EXTERNAL_PROCESS), which relieves only the module's own builtin calls of that
+      domain; a module that does not declare it is refused them for the classes of its own %Program
     - a module command that runs foreign code (the commands of the \c jni and \c python modules) is refused to an
       issuer restricted from a class that the module does not enforce, as to an issuer with
       @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS": the module sees \c PO_NO_UNCONTROLLED_APIS in

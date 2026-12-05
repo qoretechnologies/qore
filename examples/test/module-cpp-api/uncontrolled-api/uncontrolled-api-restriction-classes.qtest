@@ -610,6 +610,23 @@ auto sub added() { return run(auto sub () { object o = make(); return o.added();
         }
         assertRegex("^\"[A-Z-]+\"$", res."first-load"."library-module-ext-dynamic-sandboxed-refusing",
             mode + ": a refusing sandbox refuses");
+        # a library module that declares EXTERNAL_PROCESS as well as the uncontrolled-API domain, called by a
+        # sandboxed PO_NO_EXTERNAL_PROCESS caller: its declaration does not lift the class that the caller imposes from
+        # the uncontrolled APIs that it calls; each path gives what it gives for the module that declares only the
+        # uncontrolled-API domain
+        foreach string sb in (("trusting", "refusing")) {
+            foreach string path in (("call-function", "fixed")) {
+                assertEq(res."first-load"{"library-module-ext-" + path + "-sandboxed-" + sb},
+                    res."first-load"{"library-module-ext-decl-" + path + "-sandboxed-" + sb},
+                    mode + ": " + sb + " sandbox, " + path + ": a declared restriction class does not lift the "
+                    "caller's");
+            }
+            assertEq(res."first-load"{"library-module-ext-dynamic-sandboxed-" + sb},
+                res."first-load"{"library-module-ext-decl-dynamic-sandboxed-" + sb},
+                mode + ": " + sb + " sandbox, dynamic: a declared restriction class does not lift the caller's");
+        }
+        assertRegex("^\"[A-Z-]+\"$", res."first-load"."library-module-ext-decl-call-function-sandboxed-trusting",
+            mode + ": the class that the caller imposes refuses the uncontrolled API that the declaring module calls");
         assertEq(res."first-load"."undeclared-module-baseline", res."first-load"."undeclared-module-class",
             mode + ": an undeclared library module loaded first by a PO_NO_NETWORK loader is treated as by a "
             "PO_NO_UNCONTROLLED_APIS loader");

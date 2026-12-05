@@ -129,6 +129,15 @@ rest (class domain, builtins) is checked as before.
   and without a sandbox, with source and AOT modules in every execution mode, and the module code that a restricted
   tenant's code calls while it runs in a Program of the host (qore#7202); the caller's own calls stay refused, also
   when the caller gives its code to the module to call, directly and on a thread of the module.
+- **A declared restriction class does not lift the caller's from uncontrolled APIs** (qore#7832): the #8523 relief
+  removes a module's declared `FILESYSTEM`/`NETWORK`/`EXTERNAL_PROCESS` from the options that its own builtin calls of
+  those domains are checked against, but the restriction classes of an uncontrolled API (`qore_uncontrolled_api_implied_denied()`,
+  `qore_builtin_member_uncontrolled_api_denied()`) are checked against the options before that relief, at all four
+  sites in lib/Function.cpp (the member check of the own Program and its caller re-check, the variant check and the
+  entered builtin method): a sandboxed caller's `PO_NO_EXTERNAL_PROCESS` still refuses an uncontrolled API that a module
+  declaring `UNCONTROLLED_API,EXTERNAL_PROCESS` calls, as for a module that declares only `UNCONTROLLED_API`
+  (uncontrolled-api-restriction-classes.qtest, `library-module-ext-decl-*`).  Whether a declared class should lift it
+  is open (qore#8624 part 2); until it is decided the check fails closed.
 - **A module's own code that declares a domain is checked against the calling code when it is entered** (qore#6337,
   David's decision (a): domains are checked against the restricted code that started the call chain, so an
   undeclared function, method or constructor of the module does not reach its declared code for that code; threads

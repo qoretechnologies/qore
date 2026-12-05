@@ -2128,11 +2128,14 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
         // in its own Program, also for a sandboxed caller, whose restrictions the module code runs with, as it may
         // call a builtin method of the class (qore_get_variant_denied_domains_intern(), qore#8523); the uncontrolled
         // APIs of the class are refused for the restriction classes that their runtime does not enforce (qore#7832)
+        // the restriction classes are checked with the options before that relief: a class that the module declares
+        // does not lift the class that its caller imposes from the uncontrolled APIs that it calls (qore#7832)
+        const QoreParseOptions class_po = runtime_get_parse_options();
         const QoreParseOptions po = (code_pgm && code_pgm == pgm)
-            ? qore_relieve_module_declared_domains(runtime_get_parse_options(), code_pgm)
-            : runtime_get_parse_options();
+            ? qore_relieve_module_declared_domains(class_po, code_pgm)
+            : class_po;
         denied = qore_denied_domains(domain, po)
-            | qore_builtin_member_uncontrolled_api_denied(domain, cls, po, code_pgm ? code_pgm : pgm);
+            | qore_builtin_member_uncontrolled_api_denied(domain, cls, class_po, code_pgm ? code_pgm : pgm);
     }
     // a call that entered another Program is also checked against the restrictions of the caller
     // (qore_get_runtime_variant_denied_domains())
@@ -2144,8 +2147,9 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
         if (caller_domain) {
             const QoreParseOptions po = code_pgm ? qore_relieve_module_declared_domains(caller_po, code_pgm)
                 : caller_po;
+            // the restriction classes with the options before the relief, as above (qore#7832)
             denied |= qore_denied_domains(caller_domain, po)
-                | qore_builtin_member_uncontrolled_api_denied(caller_domain, cls, po, code_pgm);
+                | qore_builtin_member_uncontrolled_api_denied(caller_domain, cls, caller_po, code_pgm);
         }
     }
     if (denied) {
@@ -5207,6 +5211,9 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     // options of that Program, whose restrictions the module's declaration does not lift.  \a ppo are the options of
     // the code making the call, also for a call through a call reference, so the code making it is tested, not the
     // creator of the reference, whose restrictions are \a user_dom_po
+    // the restriction classes are checked with the options before the relief: a class that the module declares does
+    // not lift the class that its caller imposes from the uncontrolled APIs that it calls (qore#7832)
+    const QoreParseOptions class_po = po;
     if (caller_code_pgm && caller_code_pgm == run_pgm) {
         po = qore_relieve_module_declared_domains(po, caller_code_pgm);
     }
@@ -5214,8 +5221,8 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     // an uncontrolled API is refused for the restriction classes that its runtime does not enforce, as for
     // PO_NO_UNCONTROLLED_APIS; the code of a library module trusted with uncontrolled APIs is trusted with what they
     // reach (qore#7832)
-    if ((vflags & QDOM_UNCONTROLLED_API) && (po.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
-        rv |= qore_uncontrolled_api_implied_denied(variant, po,
+    if ((vflags & QDOM_UNCONTROLLED_API) && (class_po.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
+        rv |= qore_uncontrolled_api_implied_denied(variant, class_po,
             user_dom_code_pgm ? user_dom_code_pgm : ::getProgram());
     }
     return rv;
@@ -5302,9 +5309,11 @@ static QORE_INTERN_NOINLINE int64 qore_get_entered_builtin_method_denied_domains
     const QoreParseOptions po = user_dom_code_pgm
         ? qore_relieve_module_declared_domains(user_dom_po, user_dom_code_pgm) : user_dom_po;
     int64 denied = qore_denied_domains(vflags, po);
-    // the restriction classes that the method's runtime does not enforce, as for PO_NO_UNCONTROLLED_APIS (qore#7832)
-    if ((vflags & QDOM_UNCONTROLLED_API) && (po.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
-        denied |= qore_uncontrolled_api_implied_denied(variant, po, user_dom_code_pgm);
+    // the restriction classes that the method's runtime does not enforce, as for PO_NO_UNCONTROLLED_APIS, with the
+    // options before the relief: a class that the module declares does not lift the class that its caller imposes
+    // (qore#7832)
+    if ((vflags & QDOM_UNCONTROLLED_API) && (user_dom_po.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
+        denied |= qore_uncontrolled_api_implied_denied(variant, user_dom_po, user_dom_code_pgm);
     }
     return denied;
 }
