@@ -1832,6 +1832,38 @@ bool QoreIRLowering::tryEmitFusedBranchIfLtLocalInt(const QoreValue& cond,
     return true;
 }
 
+void QoreIRLowering::startStackStats() {
+#ifdef HAVE_CHECK_STACK_POS
+    stack_stats_start = stack_stats_deepest = get_stack_pos();
+#endif
+}
+
+void QoreIRLowering::recordStackStats() {
+#ifdef HAVE_CHECK_STACK_POS
+    size_t pos = get_stack_pos();
+#ifdef STACK_DIRECTION_DOWN
+    if (pos < stack_stats_deepest) {
+        stack_stats_deepest = pos;
+    }
+#else
+    if (pos > stack_stats_deepest) {
+        stack_stats_deepest = pos;
+    }
+#endif
+#endif
+}
+
+size_t QoreIRLowering::getStackStatsUse() const {
+    if (!stack_stats_start) {
+        return 0;
+    }
+#ifdef STACK_DIRECTION_DOWN
+    return stack_stats_start - stack_stats_deepest;
+#else
+    return stack_stats_deepest - stack_stats_start;
+#endif
+}
+
 bool QoreIRLowering::stackReserveReached(std::string& error) {
     // Lowering recurses with the nesting of the code, and a thread's stack can be smaller than the nesting the parser
     // accepts requires; lowering stops while enough stack remains for the next steps, and the function runs on the
@@ -2100,6 +2132,9 @@ bool QoreIRLowering::lowerStatement(const AbstractStatement* stmt, std::string& 
     }
     if (stackReserveReached(error)) {
         return false;
+    }
+    if (stack_stats_start) {
+        recordStackStats();
     }
     if (!ensureBuilderContext(error)) {
         return false;

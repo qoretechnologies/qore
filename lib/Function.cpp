@@ -9864,6 +9864,12 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     QoreIRLowering lowering(builder, &parse_context);
     // the object of the calls through self (issue #5823)
     lowering.setSelfLocal(signature.selfid);
+    // the stack that the lowering of the function's statements uses, reported after a successful lowering
+    // (qore#8621)
+    const bool stack_stats = QORE_ENV_IS_SET("QORE_IR_LOWERING_STACK_STATS");
+    if (stack_stats) {
+        lowering.startStackStats();
+    }
     std::string error;
     if (!lowering.lowerStatementBlock(statements, error)) {
         delete func;
@@ -9885,6 +9891,9 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
                 name ? name : "<fn>", error.c_str());
         }
         return nullptr;
+    }
+    if (stack_stats) {
+        fprintf(stderr, "IR-LOWERING-STACK: %s: %zu\n", name ? name : "<fn>", lowering.getStackStatsUse());
     }
     if (!irBlockHasTerminatorFunc(builder.getBlock())) {
         builder.createReturnNothing();

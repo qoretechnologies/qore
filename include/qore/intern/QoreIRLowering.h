@@ -175,6 +175,17 @@ public:
     QoreIRValue lowerExpression(const QoreValue& expr, std::string& error);
     bool lowerStatement(const AbstractStatement* stmt, std::string& error);
     bool lowerStatementBlock(const StatementBlock* block, std::string& error, LocalVar* debug_catch_var = nullptr);
+
+    //! Starts recording the stack that this lowering uses (QORE_IR_LOWERING_STACK_STATS, qore#8621)
+    /** From the current stack position to the deepest position at which lowerStatement() checks the stack: the stack
+        that the lowering of the code needs for the nesting of its statements; see getStackStatsUse().  Records nothing
+        where the stack position cannot be read (HAVE_CHECK_STACK_POS)
+    */
+    void startStackStats();
+
+    //! Returns the stack in bytes that this lowering used since startStackStats(), or 0 if it records none
+    size_t getStackStatsUse() const;
+
     void setParseContext(QoreParseContext* parse_context);
 
     //! Closes the innermost temp scope with a DiscardTemps instruction that has the active exception handler
@@ -509,6 +520,14 @@ private:
 
     //! Returns true and sets the lowering error if the thread's stack has reached the lowering reserve
     bool stackReserveReached(std::string& error);
+
+    //! the stack position at which startStackStats() started recording the stack of this lowering, 0 if not recording
+    size_t stack_stats_start = 0;
+    //! the deepest stack position at a stack check of lowerStatement() since startStackStats()
+    size_t stack_stats_deepest = 0;
+
+    //! Records the current stack position if it is the deepest so far (see startStackStats())
+    void recordStackStats();
 
     //! Native IR lowering for map operator with implicit argument context
     QoreIRValue lowerMapNative(const QoreMapOperatorNode* map, const QoreValue& expr, std::string& error);
