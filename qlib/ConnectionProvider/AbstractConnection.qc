@@ -285,14 +285,14 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             "x-key": True,
         };
 
-        #! Header names matching this case-insensitive pattern are redacted in connection information
+        #! Text of the case-insensitive regex literal used by @ref isSensitiveHeader()
         /** @since ConnectionProvider 3.1
         */
         const string SensitiveHeaderPattern = "token|secret|api-?key|password|auth";
     }
 
     private:internal {
-        #! Shortest sensitive value matched at token boundaries inside a header value
+        #! Shortest sensitive value (in bytes) matched as a substring inside a header value
         const int MinimumRedactedSecretLength = 4;
 
         #! Connection option names that carry outgoing HTTP headers
@@ -1007,12 +1007,6 @@ class MyDataProvider inherits AbstractDataProvider {
         return SensitiveHeaders{lname} || extra{lname} || (lname =~ /token|secret|api-?key|password|auth/);
     }
 
-    #! Returns @ref True if a character is an ASCII alphanumeric token character
-    private:internal static bool isSecretTokenChar(string ch) {
-        int o = ord(ch);
-        return (o >= 0x30 && o <= 0x39) || (o >= 0x41 && o <= 0x5A) || (o >= 0x61 && o <= 0x7A);
-    }
-
     #! Best-effort percent-decoding of a URL userinfo component; never throws
     /** Returns a hash with optional \c decoded (string, when different from \a s) and \c raw_bin
         (binary, when \c decode_url() failed due to invalid UTF-8 percent-encoding so binary/Latin-1
@@ -1067,7 +1061,7 @@ class MyDataProvider inherits AbstractDataProvider {
         return rv;
     }
 
-    #! Returns @ref True if a header value matches or contains any sensitive value at token boundaries
+    #! Returns @ref True if a header value equals or contains any sensitive value
     private:internal static bool headerValueContainsSecret(auto val, *list<string> sensitive_values) {
         if (!sensitive_values) {
             return False;
@@ -1083,30 +1077,18 @@ class MyDataProvider inherits AbstractDataProvider {
         if (val.typeCode() != NT_STRING || !val.val()) {
             return False;
         }
-        int val_len = val.length();
         foreach string sv in (sensitive_values) {
             if (val == sv) {
                 return True;
             }
-            int sv_len = sv.length();
-            if (sv_len < MinimumRedactedSecretLength || sv_len > val_len) {
-                continue;
-            }
-            int pos = val.find(sv);
-            while (pos >= 0) {
-                int end = pos + sv_len;
-                bool left_ok = (pos == 0) || !isSecretTokenChar(val[pos - 1]);
-                bool right_ok = (end == val_len) || !isSecretTokenChar(val[end]);
-                if (left_ok && right_ok) {
-                    return True;
-                }
-                pos = val.find(sv, pos + 1);
+            if (sv.size() >= MinimumRedactedSecretLength && val.find(sv) >= 0) {
+                return True;
             }
         }
         return False;
     }
 
-    #! Collects sensitive option values (including derived base64/decoded forms) and extra sensitive header names
+    #! Collects sensitive option values (including derived base64/percent-encoded/decoded forms) and extra sensitive header names
     private:internal static hash<auto> collectHeaderRedactionContext(hash<ConnectionSchemeInfo> scheme,
             *hash<auto> opts, *hash<auto> self_opts, *hash<auto> orig_opts, *hash<auto> urlh) {
         list<string> sensitive_values = ();
@@ -1121,6 +1103,14 @@ class MyDataProvider inherits AbstractDataProvider {
             if (v.typeCode() == NT_STRING && v.val()) {
                 add_val(v);
                 add_val(make_base64_string(v));
+                try {
+                    string enc = encode_url(v, True);
+                    if (enc != v) {
+                        add_val(enc);
+                    }
+                } catch () {
+                    # info and redaction paths must never throw
+                }
             }
         };
 

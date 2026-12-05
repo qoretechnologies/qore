@@ -128,7 +128,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
     constructor() : Test("ConnectionHeaderRedactionTest", "1.0") {
         addTestCase("RestConnection standard credential headers redacted",
             \restConnectionStandardCredentialHeadersTest());
-        addTestCase("Sensitive option values, token_api_key_header, boundaries, and short-secret guard",
+        addTestCase("Sensitive option values, token_api_key_header, substring coverage, and byte threshold",
             \sensitiveValuesAndBoundariesTest());
         addTestCase("Derived credential forms redacted (base64 Basic, base64 token, decoded URL user/password)",
             \derivedCredentialFormsTest());
@@ -251,14 +251,16 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         string tok_sec = "abcdefgh12345678";
         string header_only_val = "distinct-shop-session-value-not-matching-token";
         string short_sec = "on";
-        string boundary_sec = "secretword";
+        string edge_sec = "#edgepass99!";
+        string tok_pct = "tok/with@chars=1";
 
         CustomSecretRestConnection rc("custom-sec-test", "test",
-            sprintf("rest://testuser:appl@127.0.0.1:%d", port), {}, {
+            sprintf("rest://testuser:%s@127.0.0.1:%d", encode_url(edge_sec, True), port), {}, {
                 "custom_secret": custom_sec,
                 "short_secret": short_sec,
-                "boundary_secret": boundary_sec,
+                "boundary_secret": tok_pct,
                 "token": tok_sec,
+                "oauth2_client_secret": "abc1234",
                 # header value is distinct from token so only token_api_key_header name matching redacts it
                 "token_api_key_header": "X-Shop-Session",
                 "headers": {
@@ -266,7 +268,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                     "X-Vendor-Prefixed": "CustomScheme " + custom_sec,
                     "X-Vendor-Param": sprintf("sid=%s; Path=/", custom_sec),
                     "X-Vendor-Utf8": "éé " + custom_sec,
-                    # structured separator classes (URL userinfo, query, path, colon, parens, angles, dot, newline)
+                    # structured separator classes
                     "X-Up-Url": sprintf("https://u:%s@host/", tok_sec),
                     "X-Query": sprintf("k=%s&x=1", tok_sec),
                     "X-Path": sprintf("/p/%s/q", tok_sec),
@@ -275,20 +277,39 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                     "X-Angles": "<" + tok_sec + ">",
                     "X-Dot": tok_sec + ".",
                     "X-Newline": "a\n" + tok_sec + "\n",
-                    # first occurrence attached to alphanumeric left neighbor; second at token boundaries
+                    # percent-escaped and JSON-escaped contexts (must be redacted)
+                    "X-Pct-3D": "k%3D" + tok_sec,
+                    "X-Pct-20": "Bearer%20" + tok_sec,
+                    "X-Pct-2F": "%2Fp%2F" + tok_sec,
+                    "X-Url-Enc-Url": "https%3A%2F%2Fhost%2Fcb%3Ftoken%3D" + tok_sec + "%26x%3D1",
+                    "X-Json-Esc-N": "\\n" + tok_sec,
+                    "X-Json-Esc-U": "\\u0022" + tok_sec,
+                    # alphanumeric-adjacent, digit-adjacent, prefixed, hex-ish, and repeated attached occurrences
+                    "X-Alnum-Left": "prefix" + tok_sec,
+                    "X-Alnum-Right": tok_sec + "suffix",
+                    "X-Alnum-Both": "prefix" + tok_sec + "suffix",
+                    "X-Digit-Adj-9": "9" + tok_sec + "9",
+                    "X-Digit-Adj-0": "0" + tok_sec + "0",
+                    "X-Prefixed-Key": "Bearer" + tok_sec,
+                    "X-Hex-Ish": "0xdeadbeef" + tok_sec,
+                    "X-Repeat-Attached": "a" + tok_sec + "b c" + tok_sec + "d",
                     "X-Second-Match": "prefix" + custom_sec + " Bearer " + custom_sec,
+                    # 7-char secret attached to alphanumeric characters
+                    "X-T7-Attached": "Bearerabc1234",
+                    # secret whose own edge characters are non-alphanumeric (#edgepass99!)
+                    "X-TE-Exact": edge_sec,
+                    "X-TE-Alnum-Left": "a" + edge_sec,
+                    "X-TE-Alnum-Right": edge_sec + "b",
+                    "X-TE-Between-Alnum": "a" + edge_sec + "b",
+                    # percent-encoded copy of an option secret
+                    "X-Pct-Option-Sec": "k=" + encode_url(tok_pct, True),
+                    # exact match at any length (< 4 bytes) is redacted, substring match (< 4 bytes) is not
                     "X-Short-Exact": short_sec,
-                    # contains short_sec ("on") at token boundaries: must NOT be redacted (< 4 chars)
                     "X-Turn-On": "turn on debug",
-                    # contains 4-char URL password "appl" as alphanumeric prefix inside "application/json":
-                    # must NOT be over-redacted
+                    # non-secret partial prefix and benign values remain visible
+                    "X-Partial-Prefix": "abcdefgh",
                     "Accept": "application/json",
                     "Content-Type": "application/json",
-                    # non-boundary matches on left and right separately: must NOT be redacted
-                    "X-Left-Attached": "prefix" + boundary_sec,
-                    "X-Right-Attached": boundary_sec + "suffix",
-                    # contains boundary_sec ("application") at token boundaries: MUST be redacted
-                    "X-Boundary-Match": "Bearer " + boundary_sec,
                     # redacted solely via token_api_key_header (value is distinct from token)
                     "X-Shop-Session": header_only_val,
                 },
@@ -306,36 +327,27 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             assertFalse(h.opts.hasKey("short_secret"), "short sensitive option removed");
             assertFalse(h.opts.hasKey("boundary_secret"), "boundary sensitive option removed");
             assertFalse(h.opts.hasKey("token"), "token option removed");
+            assertFalse(h.opts.hasKey("oauth2_client_secret"), "oauth2_client_secret option removed");
 
-            assertEq("<redacted>", h.opts.headers."X-Vendor-Exact");
-            assertEq("<redacted>", h.opts.headers."X-Vendor-Prefixed");
-            assertEq("<redacted>", h.opts.headers."X-Vendor-Param");
-            assertEq("<redacted>", h.opts.headers."X-Vendor-Utf8");
-            assertEq("<redacted>", h.opts.headers."X-Up-Url", "URL userinfo secret redacted");
-            assertEq("<redacted>", h.opts.headers."X-Query", "query parameter secret redacted");
-            assertEq("<redacted>", h.opts.headers."X-Path", "path segment secret redacted");
-            assertEq("<redacted>", h.opts.headers."X-Colon-Right", "colon-delimited secret redacted");
-            assertEq("<redacted>", h.opts.headers."X-Parens", "parenthesized secret redacted");
-            assertEq("<redacted>", h.opts.headers."X-Angles", "angle-bracketed secret redacted");
-            assertEq("<redacted>", h.opts.headers."X-Dot", "dot-followed secret redacted");
-            assertEq("<redacted>", h.opts.headers."X-Newline", "newline-delimited secret redacted");
-            assertEq("<redacted>", h.opts.headers."X-Second-Match",
-                "later token-boundary occurrence redacted even when earlier occurrence is attached");
-            assertEq("<redacted>", h.opts.headers."X-Short-Exact");
-            assertEq("<redacted>", h.opts.headers."X-Boundary-Match");
-            assertEq("<redacted>", h.opts.headers."X-Shop-Session",
-                "token_api_key_header must be redacted even when its value differs from token");
+            foreach string hdr_name in ((
+                "X-Vendor-Exact", "X-Vendor-Prefixed", "X-Vendor-Param", "X-Vendor-Utf8",
+                "X-Up-Url", "X-Query", "X-Path", "X-Colon-Right", "X-Parens", "X-Angles", "X-Dot", "X-Newline",
+                "X-Pct-3D", "X-Pct-20", "X-Pct-2F", "X-Url-Enc-Url", "X-Json-Esc-N", "X-Json-Esc-U",
+                "X-Alnum-Left", "X-Alnum-Right", "X-Alnum-Both", "X-Digit-Adj-9", "X-Digit-Adj-0",
+                "X-Prefixed-Key", "X-Hex-Ish", "X-Repeat-Attached", "X-Second-Match",
+                "X-T7-Attached", "X-TE-Exact", "X-TE-Alnum-Left", "X-TE-Alnum-Right", "X-TE-Between-Alnum",
+                "X-Pct-Option-Sec", "X-Short-Exact", "X-Shop-Session",
+            )) {
+                assertEq("<redacted>", h.opts.headers{hdr_name},
+                    sprintf("header %y must be redacted", hdr_name));
+            }
 
             assertEq("turn on debug", h.opts.headers."X-Turn-On",
-                "short secret (< 4 chars) must not redact headers via substring or token matching");
-            assertEq("application/json", h.opts.headers.Accept,
-                "4-char URL password embedded inside alphanumeric word must not over-redact Accept");
-            assertEq("application/json", h.opts.headers."Content-Type",
-                "4-char URL password embedded inside alphanumeric word must not over-redact Content-Type");
-            assertEq("prefix" + boundary_sec, h.opts.headers."X-Left-Attached",
-                "secret attached to alphanumeric left neighbor must not be redacted");
-            assertEq(boundary_sec + "suffix", h.opts.headers."X-Right-Attached",
-                "secret attached to alphanumeric right neighbor must not be redacted");
+                "short secret (< 4 bytes) must not redact headers via substring matching");
+            assertEq("abcdefgh", h.opts.headers."X-Partial-Prefix",
+                "non-secret prefix must remain visible");
+            assertEq("application/json", h.opts.headers.Accept);
+            assertEq("application/json", h.opts.headers."Content-Type");
 
             assertEq("<redacted>", h.opts.ping_headers."X-Vendor-Ping");
             assertEq("fast", h.opts.ping_headers."X-Ping-Mode");
@@ -343,26 +355,72 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             string serialized = sprintf("%y", h);
             assertEq(-1, serialized.find(custom_sec), "custom_secret must not appear in info");
             assertEq(-1, serialized.find(tok_sec), "token must not appear in info");
+            assertEq(-1, serialized.find(edge_sec), "edge_sec must not appear in info");
             assertEq(-1, serialized.find(header_only_val), "token_api_key_header value must not appear in info");
         }
 
-        # 4-7 character secrets at token boundaries are redacted, while alphanumeric substrings are not
-        RestConnection rc_mid("mid-len-sec-test", "test",
-            sprintf("rest://u:pass12@127.0.0.1:%d", port), {}, {
-                "token": "abc1234",
+        # Overlapping secrets (one secret is a prefix of another) + attached occurrences
+        RestConnection rc_ov("overlap-sec-test", "test",
+            sprintf("rest://u:abcd1234@127.0.0.1:%d", port), {}, {
+                "token": "abcd1234efgh5678",
                 "headers": {
-                    "X-Tok-7": "Bearer abc1234",
-                    "X-Pw-6": "Key pass12",
-                    "X-Pw-Attached": "bypass123",
+                    "X-Ov-Short-Boundary": "Bearer abcd1234",
+                    "X-Ov-Long-Boundary": "Bearer abcd1234efgh5678",
+                    "X-Ov-Long-Attached": "prefixabcd1234efgh5678suffix",
+                    "X-Ov-Short-In-Long": "zzabcd1234yy",
                     "X-Safe": "visible",
                 },
             });
-        hash<ConnectionInfo> mid_info = rc_mid.getInfo();
-        assertEq("<redacted>", mid_info.opts.headers."X-Tok-7", "7-char token at boundary redacted");
-        assertEq("<redacted>", mid_info.opts.headers."X-Pw-6", "6-char URL password at boundary redacted");
-        assertEq("bypass123", mid_info.opts.headers."X-Pw-Attached",
-            "6-char URL password embedded inside alphanumeric word not redacted");
-        assertEq("visible", mid_info.opts.headers."X-Safe");
+        hash<ConnectionInfo> ov_info = rc_ov.getInfo();
+        assertEq("<redacted>", ov_info.opts.headers."X-Ov-Short-Boundary");
+        assertEq("<redacted>", ov_info.opts.headers."X-Ov-Long-Boundary");
+        assertEq("<redacted>", ov_info.opts.headers."X-Ov-Long-Attached");
+        assertEq("<redacted>", ov_info.opts.headers."X-Ov-Short-In-Long");
+        assertEq("visible", ov_info.opts.headers."X-Safe");
+
+        # Exact 4-byte ASCII threshold (kills 4->5 mutant), 3-byte guard, and multibyte byte-count threshold
+        RestConnection rc_thresh("byte-threshold-test", "test",
+            sprintf("rest://u:abcd@127.0.0.1:%d", port), {}, {
+                "token": "abc",
+                "oauth2_client_secret": "éé",
+                "headers": {
+                    # 4-byte ASCII secret at boundary and digit-adjacent -> MUST be redacted
+                    "X-Four-Bytes": "Bearer abcd",
+                    "X-Four-Bytes-Digit": "9abcd9",
+                    # 3-byte ASCII secret: exact match redacted, substring match NOT redacted
+                    "X-Three-Bytes-Exact": "abc",
+                    "X-Three-Bytes-Sub": "Bearer abc",
+                    # 2-char 4-byte UTF-8 secret ("éé", size() == 4, length() == 2) -> MUST be redacted
+                    "X-Utf8-4Bytes": "Bearer éé",
+                    "X-Safe": "visible",
+                },
+            });
+        hash<ConnectionInfo> th_info = rc_thresh.getInfo();
+        assertEq("<redacted>", th_info.opts.headers."X-Four-Bytes",
+            "4-byte secret must be redacted as substring");
+        assertEq("<redacted>", th_info.opts.headers."X-Four-Bytes-Digit",
+            "4-byte secret adjacent to digits must be redacted");
+        assertEq("<redacted>", th_info.opts.headers."X-Three-Bytes-Exact",
+            "3-byte secret exact match must be redacted");
+        assertEq("Bearer abc", th_info.opts.headers."X-Three-Bytes-Sub",
+            "3-byte secret (< 4 bytes) must not redact via substring");
+        assertEq("<redacted>", th_info.opts.headers."X-Utf8-4Bytes",
+            "2-char 4-byte UTF-8 secret must be redacted using byte threshold");
+        assertEq("visible", th_info.opts.headers."X-Safe");
+
+        # 3-char 6-byte UTF-8 secret ("ééé", size() == 6, length() == 3) -> MUST be redacted
+        RestConnection rc_utf8_3("utf8-3char-test", "test",
+            sprintf("rest://u:pass1234@127.0.0.1:%d", port), {}, {
+                "token": "ééé",
+                "headers": {
+                    "X-Utf8-6Bytes": "Bearer ééé",
+                    "X-Safe": "visible",
+                },
+            });
+        hash<ConnectionInfo> u3_info = rc_utf8_3.getInfo();
+        assertEq("<redacted>", u3_info.opts.headers."X-Utf8-6Bytes",
+            "3-char 6-byte UTF-8 secret must be redacted using byte threshold");
+        assertEq("visible", u3_info.opts.headers."X-Safe");
 
         # with_passwords: True still returns unredacted values
         hash<ConnectionInfo> full = rc.getInfo({"with_passwords": True});
