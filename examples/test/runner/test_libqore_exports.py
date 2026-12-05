@@ -167,6 +167,35 @@ class ExportListTest(unittest.TestCase):
                     "QoreRuntime::use(QoreDbgScanSlot&)"):
             self.assertIsNone(checker.hook_name(sig), sig)
 
+    def test_template_arguments_in_foreign_namespaces(self):
+        # qore#8563 fu2: a template argument from llvm, std or __gnu_cxx is not ours, whatever it is called: the
+        # library instantiates such templates for its own use (the LLVM debug records of the JIT)
+        for sig in ("std::vector<llvm::DbgVariableRecord*, std::allocator<llvm::DbgVariableRecord*> >::push_back"
+                    "(llvm::DbgVariableRecord* const&)",
+                    "llvm::SmallVectorImpl<llvm::DbgVariableIntrinsic*>::clear()",
+                    "bool llvm::isa_impl_cl<llvm::DbgDeclareInst, llvm::Instruction const*>::doit(llvm::Instruction "
+                    "const*)",
+                    "std::vector<std::dbgX, std::allocator<std::dbgX> >::size() const",
+                    "__gnu_cxx::__normal_iterator<llvm::DbgLabelInst*, std::vector<llvm::DbgLabelInst*, "
+                    "std::allocator<llvm::DbgLabelInst*> > >::operator++()"):
+            self.assertIsNone(checker.template_hook(sig), sig)
+            self.assertIsNone(checker.hook_name(sig), sig)
+        # a debug-only class of ours next to a foreign argument is still found
+        sig = "std::map<llvm::DbgVariableRecord*, QoreDbgSlot, std::less<llvm::DbgVariableRecord*> >::clear()"
+        self.assertEqual("QoreDbgSlot", checker.template_hook(sig), sig)
+        self.assertEqual("std::map::clear<QoreDbgSlot>", checker.hook_name(sig), sig)
+        # a real instance for a debug-only type of Qore is still reported
+        sig = ("std::vector<ThreadLocalProgramData::DbgAttachFrame, std::allocator<ThreadLocalProgramData::"
+               "DbgAttachFrame> >::push_back(ThreadLocalProgramData::DbgAttachFrame const&)")
+        self.assertEqual("ThreadLocalProgramData::DbgAttachFrame", checker.template_hook(sig), sig)
+        self.assertEqual("std::vector::push_back<ThreadLocalProgramData::DbgAttachFrame>", checker.hook_name(sig), sig)
+
+    def test_is_foreign(self):
+        for name in ("llvm::DbgVariableRecord", "std::dbgX", "__gnu_cxx::dbg_x", "std"):
+            self.assertTrue(checker.is_foreign(name), name)
+        for name in ("QoreDbgX", "ns::std::x", "stdx::Y", "llvmx::Dbg", "C::llvm"):
+            self.assertFalse(checker.is_foreign(name), name)
+
     @unittest.skipUnless(shutil.which("c++filt"), "no c++filt")
     def test_demangled_hooks(self):
         names = checker.demangle(checker.parse_nm(ELF_NM, "elf"))

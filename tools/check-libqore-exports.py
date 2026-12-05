@@ -40,8 +40,9 @@ DEFAULT_ALLOWLIST = os.path.join(ROOT, "examples", "test", "runner", "libqore-ex
 HOOK_NAME = re.compile(r"^(?:(?:qore_dbg_|qore_rt_dbg_|qore_intern_dbg_|dbg_|f_dbg_|dbg[A-Z])|\w*[a-z]ForTest$)")
 
 #: the names of classes and structs of debug hooks: any name with a "Dbg" word (QoreDbgX, DbgX, QoreAOTDbgX,
-#: QoreSocketDbgX, QoreSandboxDbgX, QoreCallDispatcherDbgUse), which a member of exports; the debugger's own classes
-#: (QoreDebugProgram, ...) are not debug hooks
+#: QoreSocketDbgX, QoreSandboxDbgX, QoreCallDispatcherDbgUse), which a member of exports.  The word is the debug-only
+#: spelling, and it matches the debug-only types of the debugger too (DbgAttachFrameTable): those are hooks.  The
+#: classes of the debugger that spell the word out (QoreDebugProgram, ...) are not debug hooks
 HOOK_CLASS = re.compile(r"^[A-Za-z0-9]*?Dbg[A-Z]")
 
 #: a qualified identifier of a demangled name (a lambda of a function is "Class::dbgFunction(int)::{lambda()#1}": the
@@ -164,11 +165,20 @@ def template_arguments(sig):
     return "".join(out).strip()
 
 
+def is_foreign(qname):
+    """Returns true for a qualified name in a namespace of a library that libqore links in (llvm, std, __gnu_cxx): its
+    names are not ours, whatever they are called (llvm::DbgVariableRecord, std::dbgX)"""
+    return qname.split("::", 1)[0] in FOREIGN_NAMESPACES
+
+
 def template_hook(sig):
     """Returns the qualified name of the first debug hook that a template argument of the symbol names (a debug-only
     class, or a lambda in a debug-only function), or None: an instance of a std template for such a type or lambda is
-    exported by the library as the type is, although it is not named like a hook (std::vector<QoreDbgX>::resize)"""
+    exported by the library as the type is, although it is not named like a hook (std::vector<QoreDbgX>::resize).  An
+    argument in a foreign namespace is not a hook (std::vector<llvm::DbgVariableRecord*>)"""
     for ident in IDENTIFIER.findall(template_arguments(sig)):
+        if is_foreign(ident):
+            continue
         parts = ident.split("::")
         if any(HOOK_CLASS.match(part) or HOOK_NAME.match(part) for part in parts):
             return ident
@@ -190,9 +200,9 @@ def hook_name(sig):
 def is_hook(qname):
     """Returns true for the qualified name of a debug hook: a function or variable of a hook name, or a member of a
     class of a debug hook"""
-    parts = qname.split("::")
-    if parts[0] in FOREIGN_NAMESPACES:
+    if is_foreign(qname):
         return False
+    parts = qname.split("::")
     return bool(HOOK_NAME.match(parts[-1])) or any(HOOK_CLASS.match(part) for part in parts[:-1]) \
         or (len(parts) == 1 and bool(HOOK_CLASS.match(parts[0])))
 
@@ -203,7 +213,8 @@ def is_allowlist_entry(name):
     if is_hook(name):
         return True
     m = re.fullmatch(r"([^<>\s]+)<([^<>\s]+)>", name)
-    return bool(m) and any(HOOK_CLASS.match(part) or HOOK_NAME.match(part) for part in m.group(2).split("::"))
+    return bool(m) and not is_foreign(m.group(2)) \
+        and any(HOOK_CLASS.match(part) or HOOK_NAME.match(part) for part in m.group(2).split("::"))
 
 
 def read_allowlist(path):
