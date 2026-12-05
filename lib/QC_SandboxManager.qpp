@@ -3081,11 +3081,12 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
       as shared, as shareObject() marks it: code that is restricted or acts for restricted code then cannot change,
       delete, copy or serialize it (see @ref sandbox_shared_objects); code that no sandbox governs changes it as
       before.  An object of any other class (a logger, a controller, a client) is registered, but not marked as shared.
-      Code that a trusted (governed) sandbox governs freezes only the objects created in callDetached(): an object of
-      the host that its value reaches is registered, but not frozen, so that such code cannot take away the changes
-      that other code makes to an object that the host gave it.  The contents of a @ref Qore::Thread::Queue "Queue"
-      are channel data, not part of the published graph: they are neither registered nor frozen (code that a sandbox
-      governs has them checked as checkProcessWideRegistrationOf() checks them)
+      Code that a trusted (governed) sandbox governs freezes only the objects that its own sandbox created in
+      callDetached() (or a copy that its code made of an object): an object of the host, or one that another tenant's
+      sandbox created, that its value reaches is registered, but not frozen, so that such code cannot take away the
+      changes that other code makes to an object that the host or another tenant gave it.  The contents of a
+      @ref Qore::Thread::Queue "Queue" are channel data, not part of the published graph: they are neither registered
+      nor frozen (code that a sandbox governs has them checked as checkProcessWideRegistrationOf() checks them)
 
     An object is of a selected class if its class or one of its base classes (at any access level) is a class that
     \a class_paths names: the
@@ -3155,7 +3156,7 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
     if (qore_resolve_publication_classes(class_paths, cids, xsink)) {
         return QoreValue();
     }
-    qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, false, xsink);
+    qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, false, nullptr, xsink);
     return QoreValue();
 }
 

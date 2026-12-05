@@ -275,6 +275,26 @@ string sub publish_given() {
     });
 }
 
+# publishes a copy that the tenant makes of the object that the host gives
+string sub publish_given_copy() {
+    return run(sub () {
+        object c = get_given().copy();
+        keep(c);
+        SandboxManager::freezePublishedObjects(c, ('Model',));
+        return 'published';
+    });
+}
+
+# publishes the value that the host gives with a model object that the tenant creates detached, in one publication
+string sub publish_given_with_own() {
+    return run(sub () {
+        list<auto> l = (get_given(), SandboxManager::callDetached(sub () { return host_model(); }));
+        keep(l);
+        SandboxManager::freezePublishedObjects(l, ('Model',));
+        return 'published';
+    });
+}
+
 # creates a model object, and an object of a subclass that the tenant declares
 class TModel inherits Model {
     code callback() {
@@ -289,6 +309,11 @@ object sub make_model() {
 # a model object that host code creates in a detached call
 object sub make_detached_model() {
     return SandboxManager::callDetached(sub () { return host_model(); });
+}
+
+# a model object that the tenant's own code creates in a detached call: its sandbox owns it
+object sub make_detached_own_model() {
+    return SandboxManager::callDetached(sub () { return new Model(); });
 }
 
 object sub make_sub() {
@@ -393,6 +418,11 @@ string sub get_lazy(LazySharedValue v) {
         addTestCase("governed: a class that the tenant declared", \governedOwnClassTest());
         addTestCase("lazy: the classes of a governed creator's value", \lazyCreatorTest());
         addTestCase("lazy: the host's value with a governed builder", \lazyGovernedBuilderTest());
+        addTestCase("governed: another tenant's detached objects", \crossTenantTest());
+        addTestCase("lazy: another tenant's detached objects in a governed creator's value",
+            \crossTenantLazyCreatorTest());
+        addTestCase("lazy: another tenant's detached objects with a governed builder", \crossTenantLazyBuilderTest());
+        addTestCase("governed: copies of another tenant's detached objects", \crossTenantCopyTest());
         addTestCase("class paths", \classPathTest());
         set_return_value(main());
     }
@@ -1087,6 +1117,153 @@ string sub get_lazy(LazySharedValue v) {
         LazySharedValue hv(auto sub () { return get_given(); });
         hv.setPublicationClasses(Classes);
         assertTrue(SandboxManager::isSharedObject(hv.get()), "host builder: frozen");
+    }
+
+    #! a governed publication freezes only the objects that the publisher's own sandbox created detached
+    #! (qore#8574): another tenant's registered detached objects that a publication reaches stay registered and are not
+    #! frozen, for a direct publication, for the commit of a lazy value that governed code created and for one that
+    #! the host created with a governed builder; the owner's own publication freezes them (the control)
+    crossTenantTest() {
+        Program a = tenant(manager("trusted"));
+        Program b = tenant(manager("trusted"));
+
+        # a direct publication by B of the value that A created detached, registered by the host first
+        list<object> a_models = (a.callFunction("make_detached_model"), a.callFunction("make_detached_model"));
+        SandboxManager::checkProcessWideRegistrationOf("q8574-a", a_models);
+        given = a_models;
+        assertEq("\"published\"", b.callFunction("publish_given"));
+        foreach object o in (a_models) {
+            assertTrue(SandboxManager::isRegisteredObject(o), "direct: registered: " + $#);
+            assertFalse(SandboxManager::isSharedObject(o), "direct: not frozen: " + $#);
+        }
+        # still not shared: B's code changes them as before
+        assertEq("\"written\"", b.callFunction("write", a_models[0]));
+        assertEq("tenant", a_models[0].v);
+        # A's own publication of the same value freezes them (the control)
+        assertEq("\"published\"", a.callFunction("publish_given"));
+        assertAllShared(a_models, "direct: the owner's publication");
+
+        # one publication of B that reaches A's detached object and B's own: B's is frozen, A's is not
+        remove kept;
+        object a_model = a.callFunction("make_detached_model");
+        given = a_model;
+        assertEq("\"published\"", b.callFunction("publish_given_with_own"));
+        assertEq(a_model, kept[0]);
+        assertTrue(SandboxManager::isSharedObject(kept[1]), "mixed: B's frozen");
+        assertTrue(SandboxManager::isRegisteredObject(a_model), "mixed: A's registered");
+        assertFalse(SandboxManager::isSharedObject(a_model), "mixed: A's not frozen");
+
+        # a publisher that only a code-safety sandbox governs owns every object, as for the owner rules: it freezes
+        # A's detached object
+        SandboxManager safety_sm = manager("trusted");
+        safety_sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        Program c = tenant(safety_sm);
+        a_model = a.callFunction("make_detached_model");
+        given = a_model;
+        assertEq("\"published\"", c.callFunction("publish_given"));
+        assertTrue(SandboxManager::isSharedObject(a_model), "code safety: frozen");
+    }
+
+    #! the commit of a lazy value that tenant B created freezes what its detached build created, not tenant A's
+    #! detached object that the value holds (qore#8574)
+    crossTenantLazyCreatorTest() {
+        Program a = tenant(manager("trusted"));
+        Program b = tenant(manager("trusted"));
+        # the commit of a lazy value that B created: the object that its build created is frozen, A's is not
+        object a_model = a.callFunction("make_detached_model");
+        given = a_model;
+        LazySharedValue mixed = b.callFunction("make_lazy_mixed");
+        list<auto> l = mixed.get();
+        assertEq(a_model, l[0], "lazy: A's object");
+        assertTrue(SandboxManager::isRegisteredObject(l[0]), "lazy: A's registered");
+        assertFalse(SandboxManager::isSharedObject(l[0]), "lazy: A's not frozen");
+        assertTrue(SandboxManager::isSharedObject(l[1]), "lazy: built object frozen");
+    }
+
+    #! a lazy value that the host created with tenant B's builder registers tenant A's detached object that the build
+    #! returns, and does not freeze it; with A's builder, it freezes it (qore#8574)
+    crossTenantLazyBuilderTest() {
+        Program a = tenant(manager("trusted"));
+        Program b = tenant(manager("trusted"));
+        object a_model = a.callFunction("make_detached_model");
+        given = a_model;
+        {
+            LazySharedValue v(b.callFunction("make_given_builder"));
+            v.setPublicationClasses(Classes);
+            object o = v.get();
+            assertEq(a_model, o, "B's builder: A's object");
+            assertTrue(SandboxManager::isRegisteredObject(o), "B's builder: registered");
+            assertFalse(SandboxManager::isSharedObject(o), "B's builder: not frozen");
+        }
+        # with A's builder, A's object is frozen (the control)
+        {
+            LazySharedValue v(a.callFunction("make_given_builder"));
+            v.setPublicationClasses(Classes);
+            object o = v.get();
+            assertEq(a_model, o, "A's builder: A's object");
+            assertTrue(SandboxManager::isSharedObject(o), "A's builder: frozen");
+        }
+
+        # a call reference that the host takes to A's function records A's sandbox: A's object is frozen, B's call
+        # reference does not freeze it
+        a_model = a.callFunction("make_detached_model");
+        given = a_model;
+        {
+            LazySharedValue v(b.getCallReference("tenant_given"));
+            v.setPublicationClasses(Classes);
+            object o = v.get();
+            assertEq(a_model, o, "B's call reference: A's object");
+            assertTrue(SandboxManager::isRegisteredObject(o), "B's call reference: registered");
+            assertFalse(SandboxManager::isSharedObject(o), "B's call reference: not frozen");
+        }
+        {
+            LazySharedValue v(a.getCallReference("tenant_given"));
+            v.setPublicationClasses(Classes);
+            assertTrue(SandboxManager::isSharedObject(v.get()), "A's call reference: frozen");
+        }
+
+        # a builder that A created in a detached call records no sandbox, so its commit cannot tell A's detached objects
+        # from another tenant's: A's own is registered, not frozen (fails toward registering without freezing)
+        a_model = a.callFunction("make_detached_model");
+        given = a_model;
+        {
+            LazySharedValue v(a.callFunction("detached_given_builder"));
+            assertTrue(v.isProcessShared(), "detached builder: process-shared");
+            v.setPublicationClasses(Classes);
+            object o = v.get();
+            assertEq(a_model, o, "detached builder: A's object");
+            assertTrue(SandboxManager::isRegisteredObject(o), "detached builder: registered");
+            assertFalse(SandboxManager::isSharedObject(o), "detached builder: not frozen");
+        }
+    }
+
+    #! a copy that the host makes of tenant A's detached object was created detached by A; a copy that tenant B makes
+    #! is B's (qore#8574)
+    crossTenantCopyTest() {
+        Program a = tenant(manager("trusted"));
+        Program b = tenant(manager("trusted"));
+        # a copy that the host makes of A's detached object was created detached by A: B's publication registers it,
+        # A's freezes it
+        object host_copy = a.callFunction("make_detached_model").copy();
+        given = host_copy;
+        assertEq("\"published\"", b.callFunction("publish_given"));
+        assertTrue(SandboxManager::isRegisteredObject(host_copy), "host copy: registered");
+        assertFalse(SandboxManager::isSharedObject(host_copy), "host copy: not frozen by B");
+        assertEq("\"published\"", a.callFunction("publish_given"));
+        assertTrue(SandboxManager::isSharedObject(host_copy), "host copy: frozen by A");
+
+        # a copy that B makes of A's detached object is B's: B's publication freezes it
+        given = a.callFunction("make_detached_model");
+        remove kept;
+        assertEq("\"published\"", b.callFunction("publish_given_copy"));
+        assertTrue(SandboxManager::isSharedObject(kept), "B's copy: frozen by B");
+
+        # but a copy that B makes of an object that A's sandbox owns records the provenance of a sandbox: B's
+        # publication of it is refused, and nothing is frozen
+        given = a.callFunction("make_detached_own_model");
+        remove kept;
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", b.callFunction("publish_given_copy"));
+        assertFalse(SandboxManager::isSharedObject(kept), "B's copy of A's owned object: not frozen");
     }
 
     classPathTest() {

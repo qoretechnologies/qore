@@ -672,6 +672,14 @@ public:
     //! its bound object for it (see
     //! QoreRegisteredGraphMarker::skipsBoundObject()); immutable after the construction
     bool created_detached = false;
+    //! The sandboxes that governed the code that created the object in a detached call (the context that its creation
+    //! would have recorded without it), or for a copy that \c created_detached marks: those of the copying code if a
+    //! sandbox governs it, else those of the source; referenced, or nullptr (qore#8574)
+    /** Not the owner: host code that sandboxed code calls in a detached call creates objects that no sandbox owns;
+        only a governed publication reads it, to freeze only the objects that the publisher's own sandbox created
+        detached (see QorePublication); immutable after the construction
+    */
+    QoreSandboxContext* detached_creator = nullptr;
     //! the private:internal members by class context, or nullptr if the object has none (qore#6929); a set that the
     //! object holds is never empty
     QoreInternalDataSet* internal_data = nullptr;
@@ -1949,6 +1957,11 @@ public:
     //! Returns true if the object was created in a detached call (see created_detached)
     DLLLOCAL bool createdDetached() const {
         return created_detached;
+    }
+
+    //! Returns the sandboxes that governed the detached creation of the object, or nullptr (see detached_creator)
+    DLLLOCAL const QoreSandboxContext* getDetachedCreator() const {
+        return detached_creator;
     }
 
     //! Marks a new object owned by a sandbox if the code that creates it makes it owned (qore#6842)

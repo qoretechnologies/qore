@@ -179,8 +179,12 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
                     || creation->provenance_policy_manager || creation->origin_sandboxed
                     || creation->capturer_sandboxed) {
                 deep_publish = true;
+                // its sandboxes decide which objects the commit freezes, unless sandboxed code creates the value
+                // (below; qore#8574): the reference is kept
+                publisher_ctx = creation;
+            } else {
+                creation->deref();
             }
-            creation->deref();
         }
         // and a builder whose code is the code of a sandboxed Program, which that Program's sandbox governs whoever
         // calls it (qore#7838)
@@ -219,6 +223,13 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
             // checked in depth when it is published, whether or not the build is detached (fails closed: also if
             // the sandbox cannot be resolved)
             deep_publish = true;
+            // the sandboxes of the creating code decide which objects the commit freezes (qore#8574): those that the
+            // build is detached from (below); none if it is not detached (nothing that it creates is published then),
+            // not those of the builder's provenance
+            if (publisher_ctx) {
+                publisher_ctx->deref();
+                publisher_ctx = nullptr;
+            }
             try {
                 std::string domain = qore_caller_isolation_domain();
                 if (domain.empty()) {
@@ -236,6 +247,10 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
                     } else {
                         detach_ctx = ctx;
                     }
+                }
+                if (detach_ctx) {
+                    detach_ctx->ref();
+                    publisher_ctx = detach_ctx;
                 }
             } catch (std::bad_alloc&) {
                 // nothing is detached: what the builder creates keeps its provenance and is not published
@@ -262,6 +277,10 @@ void QoreLazySharedBase::cleanup(ExceptionSink* xsink) {
     if (detach_ctx) {
         detach_ctx->deref();
         detach_ctx = nullptr;
+    }
+    if (publisher_ctx) {
+        publisher_ctx->deref();
+        publisher_ctx = nullptr;
     }
 }
 
@@ -360,7 +379,7 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         // lock: they are set only while no build runs (see setPublicationClasses())
         if (!*xsink && !publication_cids.empty()) {
             qore_freeze_published_objects_intern(*value, publication_cids.data(), publication_cids.size(), true,
-                deep_publish, xsink);
+                deep_publish, publisher_ctx, xsink);
         }
     }
     // a value that is not published is released before the lock is taken again: no value is released, and so no

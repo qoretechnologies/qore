@@ -72,8 +72,21 @@ Publication mode of `QoreDetachedValueCheck`:
   `QoreDetachedValueCheck::seen()`), so the order of the edges does not decide what is frozen
 - governed selection: code that a sandbox governs (and the commit of a lazy value that such code created,
   `governed_creator`) freezes only the objects created detached (`qore_object_private::createdDetached()`, created in
-  `SandboxManager::callDetached()` or the detached build); an object of the host that the value reaches is registered
-  but not frozen, so that governed code cannot permanently take the changes of every other user of a host object away.
+  `SandboxManager::callDetached()` or the detached build) by its own sandbox (qore#8574); an object of the host, or one
+  that another tenant created detached, that the value reaches is registered but not frozen, so that governed code
+  cannot permanently take the changes of every other user of such an object away. The creator is
+  `qore_object_private::detached_creator`, not the owner: host code that a detached call runs creates objects that no
+  sandbox owns. It is the context that the creation would have recorded without the detached call (the sandboxes of
+  the call's caller); a copy marked as created detached takes the copying code's sandboxes if a sandbox governs it,
+  else the source's. `QorePublication::publisherCreated()` compares it with the publisher's sandboxes
+  (`QoreSandboxCreatorMatcher`, which resolves the publisher's managers once per publication and compares as
+  `qore_sandbox_current_code_created()` compares an owner): those of the calling code, captured once per publication,
+  or for a lazy value's commit (run in the `get()` of any caller) the `publisher_ctx` of `QoreLazySharedBase` (the
+  creator's `detach_ctx`, else the builder's provenance). An object that a sandbox owns must also be owned by the
+  publisher's (a copy that the publisher made of another tenant's object keeps that tenant as its owner). Only managers
+  at `QSEL_TENANT_ISOLATION` decide, as for the owner rules: a publisher that only code-safety sandboxes govern freezes
+  every detached object that it reaches, and tenants that share one `SandboxManager` are one tenant. A missing creator
+  or publisher, or a failed allocation, registers without freezing.
   The selection of a lazy value is governed whenever its builder is governed code's (`deep_publish` in
   `QoreLazyShared`: a closure or call reference with the provenance of a sandbox, or a function of a sandboxed
   Program), not only when governed code created the value: the builder decides what the value holds. A value that

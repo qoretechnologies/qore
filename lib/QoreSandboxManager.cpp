@@ -6203,13 +6203,64 @@ struct QorePublication {
     //! not apply (the get() of any caller commits it)
     bool trusted_build;
     //! true if code that a sandbox governs publishes the value (or created the lazy value that is committed): only
-    //! the objects created in SandboxManager::callDetached() (or in the detached build) are frozen (see select())
+    //! the objects that its own sandbox created detached are frozen (see select())
     bool governed_creator;
+    //! with governed_creator: the sandboxes whose detached creations are frozen (qore#8574), referenced,
+    //! or nullptr (no object is frozen then): those of the calling code, captured once when the publication starts,
+    //! or for the commit of a lazy value (trusted_build), those of its creator (the get() of any caller commits it)
+    QoreSandboxContext* publisher = nullptr;
+    //! the managers of publisher, resolved once for every object of the publication; publisher keeps them alive
+    QoreSandboxCreatorMatcher matcher{nullptr};
     //! the objects of the selected classes, referenced; shared-marked once everything else has succeeded
     QoreRegisteredObjectList selected;
 
-    QorePublication(const qore_classid_t* cids, size_t cid_count, bool trusted_build, bool governed_creator)
+    //! \a creator: with \a trusted_build and \a governed_creator, the sandboxes of the lazy value's creator
+    QorePublication(const qore_classid_t* cids, size_t cid_count, bool trusted_build, bool governed_creator,
+            const QoreSandboxContext* creator)
             : cids(cids), cid_count(cid_count), trusted_build(trusted_build), governed_creator(governed_creator) {
+        if (!governed_creator) {
+            return;
+        }
+        if (trusted_build) {
+            if (creator) {
+                publisher = const_cast<QoreSandboxContext*>(creator);
+                publisher->ref();
+            }
+        } else {
+            // the sandboxes of the calling code, as an object that it created now would record them
+            try {
+                publisher = new QoreSandboxContext(false);
+            } catch (std::bad_alloc&) {
+                // the creators cannot be compared: no object is frozen (fails toward registering without freezing)
+            }
+        }
+        matcher = QoreSandboxCreatorMatcher(publisher);
+    }
+
+    ~QorePublication() {
+        if (publisher) {
+            publisher->deref();
+        }
+    }
+
+    QorePublication(const QorePublication&) = delete;
+    QorePublication& operator=(const QorePublication&) = delete;
+
+    //! true if the publisher's sandbox created \a o, which was created detached (qore#8574): every sandbox at the
+    //! enforcement level of tenant isolation that governs the publisher governed the detached creation (see
+    //! qore_object_private::detached_creator; not the owner: host code that a detached call runs creates objects that
+    //! no sandbox owns), and owns \a o if a sandbox owns it (a copy that the publisher made of another sandbox's
+    //! object takes that sandbox as its owner; such a copy also records a sandbox's provenance, which the check of the
+    //! value refuses before the selection, so this test is a second line that fails closed); an object that another
+    //! sandbox created detached or owns, one with no recorded creator, or one whose creator cannot be compared is not
+    //! (fails toward registering without freezing)
+    bool publisherCreated(const QoreObject& o) const {
+        const qore_object_private* opriv = qore_object_private::get(o);
+        const QoreSandboxContext* owner = opriv->getSandboxOwner();
+        if (owner && !matcher.created(owner)) {
+            return false;
+        }
+        return matcher.created(opriv->getDetachedCreator());
     }
 
     //! true if the object is of a selected class: its class, or a base class, has the ID of a selected class (never
@@ -6228,13 +6279,15 @@ struct QorePublication {
 
     //! adds the objects of the selected classes among \a objs to selected; may throw std::bad_alloc
     /** @param governed true for the publication of code that a sandbox governs (or of a lazy value that such code
-        created), which freezes only the objects created detached (in SandboxManager::callDetached() or in the
-        detached build): an object of the host that such code can reach is registered, but not frozen, so that such
-        code cannot take the changes of every other user of the object away
+        created), which freezes only the objects that its own sandbox created detached (in
+        SandboxManager::callDetached() or in the detached build; qore#8574): an object of the host, or of another
+        sandbox, that such code can reach is registered, but not frozen, so that such code cannot take the changes of
+        every other user of the object away
     */
     void select(const std::vector<QoreObject*>& objs, bool governed) {
         for (QoreObject* o : objs) {
-            if (selects(o) && (!governed || qore_object_private::get(*o)->createdDetached())) {
+            if (selects(o) && (!governed
+                    || (qore_object_private::get(*o)->createdDetached() && publisherCreated(*o)))) {
                 // the entry first, so that a failed allocation leaves no reference behind
                 selected.objects.push_back(nullptr);
                 o->ref();
@@ -6548,14 +6601,15 @@ struct DbgPublicationScope {
 #endif
 
 int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
-        bool trusted_build, bool governed_creator, ExceptionSink* xsink) {
+        bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, ExceptionSink* xsink) {
     assert(xsink);
     assert(cids || !count);
 #ifdef DEBUG
     DbgPublicationScope dbg_scope;
 #endif
     // code that a sandbox governs, unless this is the trusted commit of a lazy value, whose creator decides
-    QorePublication pub(cids, count, trusted_build, trusted_build ? governed_creator : qore_caller_is_sandboxed());
+    QorePublication pub(cids, count, trusted_build, trusted_build ? governed_creator : qore_caller_is_sandboxed(),
+        trusted_build ? creator : nullptr);
     if (qore_process_wide_registration_of_intern("publish a value", &value, 1, xsink, &pub)) {
         return -1;
     }
@@ -6608,7 +6662,7 @@ int qore_freeze_published_objects(const QoreValue value, const QoreClass** class
         xsink->outOfMemory();
         return -1;
     }
-    return qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, false, xsink);
+    return qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, false, nullptr, xsink);
 }
 
 int qore_resolve_publication_classes(const QoreListNode* paths, std::vector<qore_classid_t>& cids,

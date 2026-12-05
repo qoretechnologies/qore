@@ -226,6 +226,12 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     builtin_origin = builtin_origin_ctx.release();
     // a creation that a detached call left without the provenance that it would have recorded (qore#7882)
     created_detached = undetached != nullptr;
+    // the sandboxes of the detached call's caller, kept for the selection of a governed publication whether or not
+    // they own the object (qore#8574)
+    if (undetached) {
+        undetached->ref();
+        detached_creator = undetached;
+    }
     // a sandbox owns the object if sandboxed code executes the expression that creates it (qore#6842)
     if ((sandbox_provenance || undetached) && qore_sandbox_owner_rules_active()) {
         setCreatorOwnership(undetached);
@@ -403,6 +409,9 @@ qore_object_private::~qore_object_private() {
     }
     if (builtin_origin) {
         builtin_origin->deref();
+    }
+    if (detached_creator) {
+        detached_creator->deref();
     }
     //printd(5, "qore_object_private::~qore_object_private() this: %p obj: %p '%s' pgm: %p\n", this, obj, theclass ? theclass->getName() : "<n/a>", pgm);
     assert(!internal_data);
@@ -4126,6 +4135,20 @@ void qore_object_private::setCopyProvenance(const qore_object_private& source) {
     // which the source's replace below; it is marked as an object created in a detached call (qore#7882)
     if (source.created_detached || sandbox_provenance || getSandboxOwner()) {
         created_detached = true;
+        // the sandboxes that created the copy detached, for the selection of a governed publication (qore#8574): a
+        // copy that a detached call created keeps its own; else those of the copying code, if a sandbox governs it,
+        // before the source's provenance replaces its own below; else the source's (none: no governed publication
+        // freezes the copy)
+        if (!detached_creator) {
+            QoreSandboxContext* creator = sandbox_provenance ? sandbox_provenance : getSandboxOwner();
+            if (!creator) {
+                creator = source.detached_creator;
+            }
+            if (creator) {
+                creator->ref();
+                detached_creator = creator;
+            }
+        }
     }
     QoreSandboxContext* src = source.sandbox_provenance;
     QoreSandboxContext* src_owner = source.getSandboxOwner();

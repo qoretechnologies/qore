@@ -15267,6 +15267,56 @@ bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool 
     }
 }
 
+QoreSandboxCreatorMatcher::QoreSandboxCreatorMatcher(const QoreSandboxContext* code) {
+    if (!code) {
+        return;
+    }
+    try {
+        qore_add_sandbox_context_managers(*code, managers);
+        // sandboxed code that no manager governs: fails closed
+        if (managers.empty()) {
+            return;
+        }
+        // only the managers at the enforcement level of tenant isolation decide; code that only code-safety sandboxes
+        // govern owns every object, as trusted code does (see qore_sandbox_current_code_created())
+        managers.erase(std::remove_if(managers.begin(), managers.end(),
+            [](const QoreSandboxManager* sm) { return !qore_sandbox_owner_rules_apply(*sm); }), managers.end());
+        mode = managers.empty() ? MATCH_ALL : MATCH_MANAGERS;
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be resolved: matches nothing (fails closed)
+        managers.clear();
+        mode = MATCH_NONE;
+    }
+}
+
+bool QoreSandboxCreatorMatcher::created(const QoreSandboxContext* creation) const {
+    switch (mode) {
+        case MATCH_NONE:
+            return false;
+        case MATCH_ALL:
+            return true;
+        case MATCH_MANAGERS:
+            break;
+    }
+    // an object that no sandbox created
+    if (!creation) {
+        return false;
+    }
+    try {
+        scratch.clear();
+        qore_add_sandbox_context_managers(*creation, scratch);
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be compared: fails closed
+        return false;
+    }
+    for (const QoreSandboxManager* sm : managers) {
+        if (std::find(scratch.begin(), scratch.end(), sm) == scratch.end()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool qore_caller_created_object(const QoreObject& obj) {
     if (!qore_caller_is_sandboxed()) {
         return true;

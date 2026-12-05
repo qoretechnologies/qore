@@ -180,10 +180,14 @@ DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* des
     whose build is trusted: the calling code's admission does not apply (the get() of any caller commits it), and the
     value is published as by code that no sandbox governs
     @param governed_creator with \a trusted_build: true if code that a sandbox governs created the lazy value; then
-    only the objects that its detached build created are frozen, not an object of the host that the value holds
+    only the objects that its sandbox created detached are frozen (qore#8574), not an object of the host or of
+    another sandbox that the value holds
+    @param creator with \a governed_creator: the sandboxes that governed the creation of the lazy value (the context
+    that its build is detached from), which decide which detached creations are its sandbox's; nullptr: no object is
+    frozen (fails toward registering without freezing)
 */
 DLLLOCAL int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
-        bool trusted_build, bool governed_creator, ExceptionSink* xsink);
+        bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, ExceptionSink* xsink);
 
 //! The check of a publication that marks nothing (SandboxManager::checkPublication(); qore#6945, qore#6947)
 /** Makes the admission of the calling code and the walk of \a value that a publication of it
@@ -215,6 +219,38 @@ DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values,
     code is sandboxed.
 */
 DLLLOCAL bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool owned);
+//! Decides for many objects whether the code that the sandboxes recorded in a context govern created them, as
+//! qore_sandbox_current_code_created() decides it for the current code (qore#8574)
+/** For a context captured earlier: the publisher of a governed publication (its detached creations, see
+    qore_object_private::detached_creator), or the creator of a process-shared lazy value, whose value is published in
+    the get() of any caller.  The managers of the context at the enforcement level of tenant isolation are resolved
+    once; the caller keeps the context referenced while the matcher is used, which keeps them alive.  Fails closed:
+    no context, a context that no manager governs, or a failed allocation matches nothing; a context that only
+    code-safety sandboxes govern matches every creation (such code owns every object, as for the owner rules).  Not
+    thread-safe: used by one thread at a time.
+*/
+class QoreSandboxCreatorMatcher {
+public:
+    //! Resolves the managers of \a code (nullptr: matches nothing); never throws
+    DLLLOCAL explicit QoreSandboxCreatorMatcher(const QoreSandboxContext* code);
+
+    //! Returns true if the code that the context governs created an object whose recorded creation context is
+    //! \a creation (nullptr: an object that no sandbox created, matched only by a context that matches every
+    //! creation); never throws (a failed allocation does not match)
+    DLLLOCAL bool created(const QoreSandboxContext* creation) const;
+
+private:
+    //! no match, every creation, or the creations whose managers include all of \c managers
+    enum Mode : unsigned char {
+        MATCH_NONE,
+        MATCH_ALL,
+        MATCH_MANAGERS,
+    } mode = MATCH_NONE;
+    //! the managers of the context at the enforcement level of tenant isolation (MATCH_MANAGERS)
+    std::vector<const QoreSandboxManager*> managers;
+    //! the managers of the creation context being compared, reused for every object
+    mutable std::vector<const QoreSandboxManager*> scratch;
+};
 //! Returns true if the owner rules apply to the code that \a sm governs: its enforcement level is tenant isolation
 /** The owner rules are the rules that keep the objects that a sandbox's code created apart from the code of other
     sandboxes: the sandboxed write and read rules of non-public members and the owner checks of

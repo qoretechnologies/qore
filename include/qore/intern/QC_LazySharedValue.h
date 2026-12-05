@@ -133,6 +133,14 @@ protected:
         sandbox governed the creating code, or one with an isolation domain did (nothing is detached then)
     */
     QoreSandboxContext* detach_ctx = nullptr;
+    //! the sandboxes whose detached creations the process-shared commit freezes when code that a sandbox
+    //! governs is behind the value (deep_publish; qore#8574), referenced, or nullptr
+    /** The sandboxes that governed the creating code (detach_ctx) if such code created the value, otherwise those that
+        the builder's provenance records; only the objects that they created detached are frozen.  nullptr if
+        neither is known (a builder whose code is a sandboxed Program's, with no provenance, or no detached build):
+        then no object is frozen, the value is only registered (fails toward registering without freezing)
+    */
+    QoreSandboxContext* publisher_ctx = nullptr;
     //! true if code that a sandbox governs created a process-shared value: the value is checked in depth when it is
     //! published (members, captured values, builtin private data), also when the build is not detached (qore#7745);
     //! also for a builder whose provenance records a sandbox or whose code is of a sandboxed Program (qore#7838)
