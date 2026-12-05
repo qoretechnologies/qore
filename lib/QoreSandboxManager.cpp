@@ -4815,10 +4815,13 @@ bool qore_program_trusts_uncontrolled_apis(const QoreProgram* pgm) {
 
 std::string qore_uncontrolled_api_class_desc(int64 classes) {
     std::string rv;
-    static const struct {
+    struct QoreUncontrolledApiClassDesc {
         int64 dom;
         const char* desc;
-    } class_list[] = {
+    };
+    static_assert(std::is_trivially_destructible_v<QoreUncontrolledApiClassDesc>,
+        "the table of the restriction classes is constant data without a destructor (qore#8450)");
+    static const QoreUncontrolledApiClassDesc class_list[] = {
         {QDOM_FILESYSTEM, "FILESYSTEM (PO_NO_FILESYSTEM)"},
         {QDOM_NETWORK, "NETWORK (PO_NO_NETWORK)"},
         {QDOM_EXTERNAL_PROCESS, "EXTERNAL_PROCESS (PO_NO_EXTERNAL_PROCESS)"},

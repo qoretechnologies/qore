@@ -3300,8 +3300,9 @@ struct QoreModuleEnforcementRegistry {
 };
 
 QoreModuleEnforcementRegistry& qore_module_enforcement_registry() {
-    static QoreModuleEnforcementRegistry reg;
-    return reg;
+    // never destroyed: a module can be loaded or its enforcement looked up by code that runs at exit (qore#8450)
+    static QoreNeverDestroyed<QoreModuleEnforcementRegistry> reg;
+    return reg.value;
 }
 }
 
