@@ -570,6 +570,9 @@ public:
     DLLLOCAL void getRollbackTypeOwners(std::vector<QoreTypeOwner*>& owners);
     //! marks the class lists of the namespace tree as owned by a Program releasing its values; see QoreClassList::setVarsReleased()
     DLLLOCAL void setVarsReleased();
+    //! marks the classes of the namespace tree whose source Program is \a pgm as closed by its teardown; see
+    //! qore_class_private::source_closed
+    DLLLOCAL void markSourceClosed(const QoreProgram* pgm);
     //DLLLOCAL void deleteClearData(ExceptionSink* xsink);
 
     DLLLOCAL void parseAssimilate(QoreNamespace* ns);

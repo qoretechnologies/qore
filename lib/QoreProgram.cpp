@@ -3265,6 +3265,14 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
     }
 
     if (need_cleanup) {
+        // the classes of the Program are marked before the Program, whose mark refuses the lookups of their methods
+        // made by other threads: the IR inline method cache leaves such calls to the lookup (qore#8466); the
+        // namespace tree is intact until the threads in the Program have left it
+        if (RootNS) {
+            // classes can be added to the committed namespaces at run time (by modules), under their write lock
+            qore_root_ns_private::RuntimeNamespaceReadLocker rnl(qore_root_ns_private::get(*RootNS));
+            qore_ns_private::get(*RootNS)->markSourceClosed(pgm);
+        }
         AutoLocker al(plock);
         // no fast entry is made into the Program from now on: new ones take the locked path, which refuses them once
         // the Program is marked, and the wait below waits for those made before (see fastEnter())

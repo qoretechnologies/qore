@@ -2038,6 +2038,12 @@ void QoreNamespaceList::setVarsReleased() {
     }
 }
 
+void QoreNamespaceList::markSourceClosed(const QoreProgram* pgm) {
+    for (auto& i : nsmap) {
+        i.second->priv->markSourceClosed(pgm);
+    }
+}
+
 void QoreNamespaceList::deleteData(ExceptionSink* xsink) {
     for (nsmap_t::iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i)
         i->second->priv->deleteData(xsink);
@@ -4311,6 +4317,14 @@ void qore_ns_private::setVarsReleased() {
     nsl.setVarsReleased();
     for (QoreNamespace* rns : retained_ns) {
         rns->priv->setVarsReleased();
+    }
+}
+
+void qore_ns_private::markSourceClosed(const QoreProgram* pgm) {
+    classList.markSourceClosed(pgm);
+    nsl.markSourceClosed(pgm);
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->markSourceClosed(pgm);
     }
 }
 
