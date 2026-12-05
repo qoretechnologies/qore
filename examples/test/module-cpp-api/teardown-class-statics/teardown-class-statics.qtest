@@ -38,7 +38,7 @@ class TeardownClassStaticsTest inherits QUnit::Test {
         probe_lib = build_dir + "/modules/teardownclassstatics/libteardownclassstaticsprobe" + ext;
 
         addTestCase("class static data members remain usable after libqore static destructors", \atexitTest());
-        addTestCase("QORE_TEARDOWN_ONLY_SECTION accepts 1-4, rejects invalid values, and is cleared on normal run",
+        addTestCase("QORE_TEARDOWN_ONLY_SECTION accepts 1-5, rejects invalid values, and is cleared on normal run",
             \sectionEnvTest());
         addTestCase("the checks at exit read no freed memory (valgrind)", \valgrindTest());
         set_return_value(main());
@@ -86,7 +86,12 @@ class TeardownClassStaticsTest inherits QUnit::Test {
 
     #! returns the path of valgrind, if it is installed
     private static *string get_valgrind() {
-        foreach string dir in (ENV.PATH.split(":")) {
+        # PATH can be unset
+        *string path = ENV.PATH;
+        if (!path) {
+            return;
+        }
+        foreach string dir in (path.split(":")) {
             if (dir && is_executable(dir + "/valgrind")) {
                 return dir + "/valgrind";
             }
@@ -108,8 +113,8 @@ class TeardownClassStaticsTest inherits QUnit::Test {
     }
 
     sectionEnvTest() {
-        # Valid single-section values 1-4 must all pass.
-        foreach string sec in ("1", "2", "3", "4") {
+        # Valid single-section values 1-5 must all pass.
+        foreach string sec in ("1", "2", "3", "4", "5") {
             hash<HostRunResult> res = runHost(sec);
             assertEq(0, res.rc, sprintf("valid QORE_TEARDOWN_ONLY_SECTION=%y passes (output: %s)", sec, res.output));
             assertRegex("teardown-class-statics: all checks passed", res.output,
@@ -117,7 +122,7 @@ class TeardownClassStaticsTest inherits QUnit::Test {
         }
 
         # Invalid QORE_TEARDOWN_ONLY_SECTION values must fail rather than silently disabling every section.
-        foreach string bad in ("0", "5", "99", "abc", "1x") {
+        foreach string bad in ("0", "6", "99", "abc", "1x") {
             hash<HostRunResult> res = runHost(bad);
             assertNeq(0, res.rc, sprintf("invalid QORE_TEARDOWN_ONLY_SECTION=%y must fail", bad));
             assertRegex("invalid QORE_TEARDOWN_ONLY_SECTION", res.output,

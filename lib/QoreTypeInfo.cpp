@@ -4596,6 +4596,15 @@ void delete_qore_types() {
 
     // delete stored type information; each cache is emptied, so that a type looked up after the cleanup (by code that
     // runs at exit, such as an atexit() handler of a host or a module) is made again instead of being returned freed
+    //
+    // a key of cr_map keeps its reference type in its own cache, which qore_get_complex_reference_type() returns
+    // without a lookup, and a builtin key (ex: bigIntTypeInfo) outlives the type: each cache is cleared first, while
+    // every key is still live, as some keys are derived types that the loops below delete
+    for (auto& i : cr_map) {
+        if (i.first) {
+            i.first->setComplexReferenceTypeCache(nullptr);
+        }
+    }
     for (auto& i : ch_map)
         delete i.second;
     ch_map.clear();
@@ -4657,8 +4666,11 @@ void delete_qore_types() {
         delete i;
     retired_derived_types.clear();
     retired_derived_type_epochs.clear();
-    // the types that keyed the derived types of the emptied caches
+    // the types that keyed the derived types of the emptied caches, and the type parameter cache
     derived_type_keys.clear();
+    type_param_owner_keys.clear();
+    // the derived types named by declarations, which the loops above deleted
+    retired_derived_naming.clear();
 }
 
 void add_to_type_map(qore_type_t t, const QoreTypeInfo* typeInfo) {
