@@ -3175,6 +3175,8 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - added @ref Util::format_url_host() "format_url_host()", which gives an IPv6 address literal in brackets for
+        the authority of a URL (see @ref util_3_0)
       - a %Program restricted from the network, the file system, external information, embedded logic or reflection
         can load the module first, as it declares those functional domains (see @ref util_3_0)
       - @ref Util::serialize_to_string() "serialize_to_string()" quotes the strings and hash keys that
@@ -5699,6 +5701,10 @@
     - when the OpenSSL legacy provider could not be loaded, the next OpenSSL error that the main thread reported was
       that of the failed load (see @ref openssl_legacy_provider)
       (<a href="https://github.com/qoretechnologies/qore/issues/8222">issue 8222</a>)
+    - the HTTP clients give an IPv6 address literal in brackets in the \c Host header, the HTTP/2 and HTTP/3
+      \c :authority, the \c CONNECT target and the request target sent to a proxy, and the user modules in the URLs
+      that they rebuild from @ref Qore::parse_url() "parse_url()", such as the safe URL of a connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/8645">issue 8645</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 

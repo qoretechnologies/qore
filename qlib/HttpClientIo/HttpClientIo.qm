@@ -28,6 +28,7 @@
 %requires AsyncSocketIo
 %requires HttpUtil
 %requires Mime
+%requires Util
 
 module HttpClientIo {
     version = "1.0";
