@@ -26,7 +26,7 @@ public hashdecl ChildResult {
     #! True if the child process ended within the time limit; False if it was killed
     bool done = False;
     #! the exit status of the command as system() gives it (128 + the signal for a command that a signal ended); -1
-    #! if it was killed at the time limit
+    #! if it was killed at the time limit, or if the launcher was killed (by the command) before it sent the status
     int rc = -1;
 }
 
@@ -54,8 +54,10 @@ public hashdecl ChildResult {
     When the command does not end within the time limit, the process group of the PID is killed with \c SIGKILL.
     When the PID was not received within the limit, no process is killed by PID: the function closes the listening
     socket, so that a launcher that connects later is refused and ends before it runs anything, and one whose
-    connection was not accepted yet sees it reset and kills its group, as when its parent ends.  Then the function
-    throws an exception.
+    connection was not accepted yet sees it reset and kills its group, as when its parent ends.  (If another process
+    has meanwhile taken the port, the late launcher's connection is closed there, as its token does not match, and the
+    launcher kills its group, which may have started the setup commands by then.)  Then the function throws an
+    exception.
 
     @par Death of the parent
     The launcher keeps its connection to the caller open while the command runs, and a thread of it reads it; the
@@ -66,9 +68,11 @@ public hashdecl ChildResult {
 
     @par Threads
     The thread of backquote() returns when every process that holds the output pipe has ended, which the kill of the
-    group ensures (a process that made a session of its own is out of reach); it is joined with a time limit in every
-    case before the function returns or throws an exception.  The function writes no file, and does not depend on a
-    module (such as \c process) that a build may not have.
+    group ensures; it is joined with a time limit in every case before the function returns or throws an exception.
+    A process that made a session of its own and holds the pipe is out of reach of the kill: if the thread does not
+    end within the limit, it is cancelled, which makes backquote() kill its child and return, so that the thread
+    ends and the calling process can exit (it waits for its threads).  The function writes no file, and does not
+    depend on a module (such as \c process) that a build may not have.
 
     @param setup shell commands to run before the command, joined with \c &&, ex: \c "ulimit -f 64 && trap '' XFSZ";
     may be empty
@@ -106,7 +110,7 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
 
     Queue result();
     Counter running(1);
-    background sub () {
+    int tid = background sub () {
         on_exit running.dec();
         try {
             result.push(backquote(shell_cmd));
@@ -138,7 +142,18 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
             if (!s) {
                 break;
             }
-            *string line = read_line(s, deadline);
+            *string line;
+            try {
+                line = read_line(s, deadline);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-TIMEOUT") {
+                    rethrow;
+                }
+                # the line did not arrive within the time limit: the PID is not known; the launcher, if this is its
+                # connection, kills its group when the connection is closed
+                s.close();
+                break;
+            }
             if (*list<*string> m = (line =~ x/^(\S+) (pid=([0-9]+)|end)$/)) {
                 if (m[0] == token) {
                     if (m[1] == "end") {
@@ -161,7 +176,9 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
                 if (ex.err != "QUEUE-TIMEOUT") {
                     rethrow;
                 }
-                # the process group of the launcher, whose ID cannot be reused while a process of it exists
+                # the process group of the launcher, whose ID cannot be reused while a process of it exists; the
+                # group may have ended just now (the launcher reaped), and its ID could only have been reused if
+                # the PIDs of the system wrapped around since then
                 kill(-pid, SIGKILL);
                 try {
                     res = result.get(CleanupTimeout);
@@ -223,7 +240,12 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
     }
     listener.close();
     if (running.waitForZero(CleanupTimeout)) {
+        # a process out of reach holds the output: the cancellation makes backquote() kill its child and return
+        cancel_thread(tid);
         string desc = sprintf("the thread of the child process did not end within %y", milliseconds(CleanupTimeout));
+        if (running.waitForZero(CleanupTimeout)) {
+            desc += " and did not end after it was cancelled";
+        }
         if (error) {
             desc += sprintf(" (%s: %s)", error.err, error.desc);
         }

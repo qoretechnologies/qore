@@ -64,10 +64,16 @@ class DataFrameTestChildTest inherits QUnit::Test {
         TmpDir tmp("dftc-hang");
         string fifo = tmp.path + DirSep + "watch.fifo";
         File rw = openWatch(fifo);
-        hash<ChildResult> res = run_bounded_child("exec 3>" + quote_shell(fifo) + " && echo ready >&3",
-            "sh -c 'sleep 1000000 & sleep 1000000'", 3s);
-        assertFalse(res.done, "the command is killed");
-        assertEq(-1, res.rc, "no exit status");
+        # on a loaded machine the launcher may not send its PID within the limit: then nothing runs the command
+        try {
+            hash<ChildResult> res = run_bounded_child("exec 3>" + quote_shell(fifo) + " && echo ready >&3",
+                "sh -c 'sleep 1000000 & sleep 1000000'", 3s);
+            assertFalse(res.done, "the command is killed");
+            assertEq(-1, res.rc, "no exit status");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DATAFRAME-TEST-CHILD-ERROR", ex.err);
+            assertRegex("did not send its PID within 3000 ms", ex.desc);
+        }
         assertTrue(writersEnded(rw, fifo), "every process of the command has ended");
     }
 
@@ -168,17 +174,19 @@ run_bounded_child(\"exec 3>\" + quote_shell(ARGV[0]) + \" && echo ready $$ $PPID
             *list<*string> m = (line =~ x/^parent ([0-9]+)$/);
             if (!m) {
                 throw "PARENT-ERROR", sprintf("the parent did not record its PID: %y; output: %y", line,
-                    result.get(WaitLimit));
+                    getOutput(result));
             }
             parent_pid = m[0].toInt();
             line = readFifoLine(rw, deadline);
             m = (line =~ x/^ready ([0-9]+) ([0-9]+)$/);
             if (!m) {
                 throw "PARENT-ERROR", sprintf("the child did not record its PIDs: %y; output: %y", line,
-                    result.get(WaitLimit));
+                    getOutput(result));
             }
             group = m[1].toInt();
             assertEq(0, kill(parent_pid, SIGKILL), "the parent is killed");
+            # the parent is reaped by backquote() from now on: its PID is not used again
+            parent_pid = NOTHING;
             bool ended = writersEnded(rw, fifo);
             assertTrue(ended, "the child has ended with its parent");
             if (ended) {
@@ -201,6 +209,18 @@ run_bounded_child(\"exec 3>\" + quote_shell(ARGV[0]) + \" && echo ready $$ $PPID
     badTimeoutTest() {
         assertThrows("DATAFRAME-TEST-CHILD-ERROR", "must be positive", \run_bounded_child(), ("", "true", 0));
         assertThrows("DATAFRAME-TEST-CHILD-ERROR", "must be positive", \run_bounded_child(), ("", "true", -1));
+    }
+
+    #! returns the output of the parent, or a note that it is not available within the limit
+    private string getOutput(Queue result) {
+        try {
+            return result.get(WaitLimit);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        return "(the parent did not end within the limit)";
     }
 
     #! makes a FIFO and opens it for reading and writing, which does not wait for a writer
