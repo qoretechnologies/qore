@@ -142,7 +142,7 @@ When a delta of a row in one mode decides something, check its per-layout values
 
 |Variable|Default|Meaning|
 |---|---|---|
-|`ROWS`|`standard`|the rows as `<script>:<row>` words, or `standard` (the standard rows) or `all` (the standard rows and those of the batch rows: `mse mmse pv pl pt mr mw pr pi`, `bench-cf.q`'s `cf cfa` and `bench-implicit.q`'s `mi ms si`)|
+|`ROWS`|`standard`|the rows as `<script>:<row>` words, or `standard` (the standard rows) or `all` (the standard rows and those of the batch rows: `mse mmse pv pl pt mr mw pr pi`, `bench-cf.q`'s `cf cfa`, `bench-implicit.q`'s `mi ms si` and `bench.q`'s `fp ff`)|
 |`MODES`|`ast ir jit`|the modes|
 |`P`|4|the number of cells run at a time|
 |`CGROW_WRAP`|unset|a command prefix for each `cgmin.sh` run, ex: `qbuild --count --`|
@@ -180,6 +180,8 @@ A row is named by its script and loop (`bench-func.q:fc`); names repeat between 
 | `bench-intlistpush.q` | `ip` `iw` `ib` | an int pushed to a fresh `list<int>` local in place: a small native int, a native int wider than 48 bits, a wide int read from a list element (qore#5578) |
 | `bench-generic-dot.q` | `gd` | a generic method called with explicit type arguments (`o.echo<int>(i)`) through a dot-eval site, whose explicit type arguments AOT code finds on every call (qore#5578) |
 | `bench-args.q` | `one` `eight` `sixteen` `seventeen` `thirtytwo` | a call of a function of 1, 8, 16, 17 and 32 int parameters: the IR interpreter passes up to 8 arguments in its C++ frame and counts the slots of up to 16 by a scan, more in the thread's scratch storage (qore#5728) |
+| `bench-objpseudo.q` | `ou` `oc` `ot` | pseudo-methods of objects whose class has no method of the name (qore#8144): `uniqueHash()` of a `Socket` local, `className()` of an object of a user class, `typeCode()` of an object in an untyped local |
+| `bench-objmethod.q` | `om` `sm` `dm` `pm` `mm` `gm` | calls at a pseudo-method call site of objects whose class defines a method of the name (qore#8160): `className()` of an `object` local of a class that defines it, `uniqueHash()` of a `Socket` local holding an object of a subclass that defines it; an ordinary method of an object in an untyped local (a call by a name that is not that of a pseudo-method); the same call of objects of 3 classes (a polymorphic site that the site's cache holds) and of 6 classes (a megamorphic site, more than it holds); a call of a name that the class has no method of, which its `methodGate()` handles (qore#8163) |
 | `bench-floatacc.q` | `fl` `fi` `fd` `fs` `fr` | `+=` on a `float` local (qore#5578) with a `float` local, an `int`, a `float` function's call and a `float` static method's call as operand, which native code adds natively, and a `code<float()>` call reference's result, which takes the lvalue path |
 | `bench-scalar-return.q` | `ri` `rf` `rb` | a function of an `int`, `float` and `bool` return type returning an untyped list element that is an immediate of exactly its type, which AOT code returns without the return filter (qore#5578) |
 | `bench-scalar-assign.q` | `af` `ab` `ti` | a `float` and a `bool` local assigned the untyped result of a call that is an immediate of exactly its type, which native code stores without the assignment's check, and the checked `int()` of an untyped parameter that is a float, which native code converts inline (qore#5578) |

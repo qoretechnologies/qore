@@ -492,13 +492,30 @@ public:
     /** Code that a sandbox governs cannot then change the object's members or delete it, except for the code of a
         class of the object that runs in an update scope for it (see SandboxManager::updateSharedObject()); see
         checkSharedChange().  Set before the object is published to other Programs, and read with relaxed ordering on
-        every member write.  Declared with the other flags, in the padding before the next pointer, so that it does
-        not make the object larger: every Qore object has one, and 8 more bytes take it to the next size class of the
-        allocator (16 more bytes for each object; sizeof(qore_object_private) is 520 in an x86_64 Linux release
-        build, with or without this flag).  The flags around it are plain members, not bit-fields, so it is a memory
-        location of its own.
+        every member write.
+
+        The byte also holds the bit of an object whose members a data breakpoint of a debugger watches
+        (\c WG_WATCHED, qore#5565), and the bit of a constant of the whole process (\c WG_PROCESS_CONSTANT, a copy
+        of process_constant): the member writes test the byte once, as they tested the flag of a shared object before,
+        and only when a bit is set do they continue in the out-of-line checkSharedChangeIntern() (or the cold branch
+        of setValueIntern()), so a write of an object that is neither shared nor watched runs the instructions that it
+        ran before.  See design/debugger-data-breakpoints.md.
+
+        Declared with the other flags, in the padding before the next pointer, so that it does not make the object
+        larger: every Qore object has one, and 8 more bytes take it to the next size class of the allocator (16 more
+        bytes for each object; sizeof(qore_object_private) is 520 in an x86_64 Linux release build, with or without
+        this byte).  The flags around it are plain members, not bit-fields, so it is a memory location of its own.
     */
-    std::atomic<bool> shared_object{false};
+    std::atomic<uint8_t> write_gate{0};
+
+    //! write_gate: the object is shared by every Program of the process; set once, never cleared (qore#6843)
+    static constexpr uint8_t WG_SHARED = 1;
+    //! write_gate: a data breakpoint watches a member of the object (qore#5565); counted by the registry of the
+    //! watched objects in lib/QoreDataBreakpoint.cpp, which sets and clears it
+    static constexpr uint8_t WG_WATCHED = 2;
+    //! write_gate: the object is a constant of the whole process (a copy of process_constant, qore#6749); set once,
+    //! never cleared
+    static constexpr uint8_t WG_PROCESS_CONSTANT = 4;
 
     QoreObject* obj;
 
@@ -530,15 +547,51 @@ public:
     mutable std::atomic<QoreStringNode*> unique_hash{nullptr};
 
 
-    //! Marks the object as shared by every Program of the process; see shared_object
+    //! Marks the object as shared by every Program of the process; see write_gate
     DLLLOCAL void setShared() {
-        shared_object.store(true, std::memory_order_release);
+        write_gate.fetch_or(WG_SHARED, std::memory_order_release);
     }
 
-    //! Returns true if the object is marked as shared by every Program of the process; see shared_object
+    //! Returns true if the object is marked as shared by every Program of the process; see write_gate
     DLLLOCAL bool isShared() const {
-        return shared_object.load(std::memory_order_relaxed);
+        return write_gate.load(std::memory_order_relaxed) & WG_SHARED;
     }
+
+    //! Returns true if a member write must take the checked path: the object is shared or watched; see write_gate
+    DLLLOCAL bool hasMemberWriteGate() const {
+        return write_gate.load(std::memory_order_relaxed) & (WG_SHARED | WG_WATCHED);
+    }
+
+    //! Sets or clears the bit of an object whose members a data breakpoint watches (qore#5565)
+    /** Called only by the registry of the watched objects (lib/QoreDataBreakpoint.cpp), which counts the watches of
+        each object; the bit is atomic, so no lock of the object is taken
+    */
+    DLLLOCAL void setWatched(bool watched) {
+        if (watched) {
+            write_gate.fetch_or(WG_WATCHED, std::memory_order_relaxed);
+        } else {
+            write_gate.fetch_and(static_cast<uint8_t>(~WG_WATCHED), std::memory_order_relaxed);
+        }
+    }
+
+    //! Returns the value of a member of the object for a data breakpoint of a debugger (qore#5565)
+    /** Reads the member in the object's own data with its read lock held; no user code runs (no member gate, no
+        accessor)
+
+        @param member the name of the member
+        @param deleted set to true if the object has been deleted
+
+        @return the value, referenced, or no value
+    */
+    DLLLOCAL QoreValue getMemberValueForDataWatch(const char* member, bool& deleted) const;
+
+    //! Checks whether a member of the object can be watched by a data breakpoint of a debugger (qore#5565)
+    /** A member that the object holds in its own data can be watched; one held in external storage (an accessor or a
+        member gate) or only in the private:internal data of a class cannot
+
+        @return 0 if it can be watched, -1 with \c DATA-BREAKPOINT-ERROR raised if not
+    */
+    DLLLOCAL int checkMemberForDataWatch(const char* member, ExceptionSink* xsink) const;
 
     //! Returns true if the calling thread is running the destructor of the object
     DLLLOCAL bool inDestructorOfThisThread() const {
@@ -563,16 +616,34 @@ public:
         @param mem the member to change, or nullptr if the whole object is deleted or its members are changed together
         @param xsink for the exception
         @param del true if the object is deleted
+        @param vl the lock of the lvalue that writes the member, if any: the write of a member of an object that a
+        data breakpoint watches is noted for the writing thread now, and recorded for the other Programs when the lock
+        is released, after the value is stored (qore#5565)
+        @param pending if not null and \a vl is null, set to the record for the other Programs of the write of a
+        member of an object that a data breakpoint watches, which the caller makes after the value is stored
+        (qore_data_watch_publish_object_write()); with neither, the record is made now
     */
-    DLLLOCAL int checkSharedChange(const char* mem, ExceptionSink* xsink, bool del = false) const {
-        if (!shared_object.load(std::memory_order_relaxed)) [[likely]] {
+    DLLLOCAL int checkSharedChange(const char* mem, ExceptionSink* xsink, bool del = false, AutoVLock* vl = nullptr,
+            DataWatchPendingNote* pending = nullptr) const {
+        // one test for both bits: a write of an object that is neither shared nor watched runs the instructions that
+        // it ran before data breakpoints watched objects (qore#5565)
+        if (!(write_gate.load(std::memory_order_relaxed) & (WG_SHARED | WG_WATCHED))) [[likely]] {
             return 0;
         }
-        return checkSharedChangeIntern(mem, xsink, del);
+        return checkSharedChangeIntern(mem, xsink, del, vl, pending);
     }
 
-    //! checkSharedChange() for an object marked as shared
-    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del) const;
+    //! checkSharedChange() for an object marked as shared or watched by a data breakpoint
+    /** A watched object notes the write for the data breakpoints of the debugger (qore#5565), whose record for the
+        other Programs is made after the value is stored where the caller allows it, then a shared object is checked
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del,
+            AutoVLock* vl, DataWatchPendingNote* pending) const;
+
+    //! The shared-object rule for an object marked as shared, without the note of the write for data breakpoints
+    //! (qore#5565): used by checkSharedChangeIntern() after its note, and by checkSandboxedMemberWrite(), which refuses
+    //! the write either way
+    DLLLOCAL int checkSharedRuleIntern(const char* mem, ExceptionSink* xsink, bool del) const;
 
     //! Runs \a update with the object writable for the code of the Program that calls it; see
     //! SandboxManager::updateSharedObject()
@@ -996,6 +1067,15 @@ public:
     DLLLOCAL void setValueIntern(const qore_class_private* class_ctx, const char* key, QoreValue val,
             ExceptionSink* xsink);
 
+    //! the store of setValueIntern(), inline in both of its paths
+    DLLLOCAL void setValueStoreIntern(const qore_class_private* class_ctx, const char* key, QoreValue val,
+            ExceptionSink* xsink);
+
+    //! the removal of takeMemberImpl() once the member is checked, inline in each of its paths
+    DLLLOCAL QoreValue takeMemberStoreIntern(ExceptionSink* xsink, const char* key, bool keep_system_object,
+            bool for_delete, bool* exists, const qore_class_private* cls, const qore_class_private* member_class_ctx,
+            bool declared);
+
     DLLLOCAL int checkMemberAccess(const char* mem, const qore_class_private* class_ctx,
             const qore_class_private*& member_class_ctx) const;
 
@@ -1304,6 +1384,18 @@ public:
     */
     DLLLOCAL QoreValue takeMember(ExceptionSink* xsink, const char* mem, bool check_access = true,
         bool for_delete = false, bool* exists = nullptr, bool keep_system_object = false);
+
+    //! takeMember() for an lvalue that released the object's lock (finishForCallback()): the removal of a member of an
+    //! object that a data breakpoint watches is recorded for the other Programs with the records of the lvalue's
+    //! AutoVLock \a vl, when it is destroyed after the operation, once for all the members that it removes (qore#5565)
+    DLLLOCAL QoreValue takeMemberForLValue(ExceptionSink* xsink, const char* mem, bool for_delete, bool* exists,
+        AutoVLock& vl);
+
+    //! the implementation of takeMember() and takeMemberForLValue(): with \a dw_vl, the record of the removal of a
+    //! member of a watched object for the other Programs is made by \a dw_vl, otherwise when the function returns (a
+    //! member held in the external storage of a member gate, which cannot be watched, makes it at once)
+    DLLLOCAL QoreValue takeMemberImpl(ExceptionSink* xsink, const char* mem, bool check_access, bool for_delete,
+        bool* exists, bool keep_system_object, AutoVLock* dw_vl);
 
     //! Takes the value of a member out of the object's member hash \a odata, which must be locked for writing
     /** A declared member keeps its slot, with no value; the key of a member that the class does not declare is removed,

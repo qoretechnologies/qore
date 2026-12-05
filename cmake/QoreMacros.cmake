@@ -3482,6 +3482,9 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
         ${_qmod_out}
         ${_qmod_source_link_dep}
         ${_qmod_resource_copies})
+    # every target that builds a file that the qmod install component installs is registered in
+    # QORE_QMOD_INSTALL_COMPONENT_TARGETS, on which a target that builds the component depends (qore-qlib-aot, qore#8499)
+    set_property(GLOBAL APPEND PROPERTY QORE_QMOD_INSTALL_COMPONENT_TARGETS ${_name}-qmod)
     # Collect qmod targets so a post-build "ensure symlinks" step can run after
     # all of them and self-heal any source qmod symlink the format-change cleanup
     # removed but a partial/up-to-date build did not recreate.
@@ -3711,6 +3714,8 @@ endif()"
             endforeach()
             add_custom_target(${_name}-qmod-variants ALL DEPENDS ${_qmod_variant_outs})
             add_dependencies(${_name}-qmod-variants ${_name}-qmod)
+            # the variants are installed with the module's .qmod (above)
+            set_property(GLOBAL APPEND PROPERTY QORE_QMOD_INSTALL_COMPONENT_TARGETS ${_name}-qmod-variants)
         endif()
     endif()
 ENDMACRO (QORE_USER_MODULE_AOT_RULES)

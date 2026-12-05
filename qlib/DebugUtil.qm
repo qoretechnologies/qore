@@ -48,6 +48,11 @@ module DebugUtil {
     The %DebugUtil module provides common functionality for implementing debugger utilities
 
     @subsection du_v0_2 v0.2
+    - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::DataBreakpoint", @ref DebugUtil::DebugDataBreakpointChange
+      (with \c changed for the changes made by writers that cannot be stopped, and \c options for the conditions and
+      hit conditions), @ref DebugUtil::DebugDataBreakpointFunc
+      and @ref DebugUtil::DebugDataBreakpointAccess for data breakpoints
+      (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>)
     - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning" for the warnings of the runtime about a debugged
       program (<a href="https://github.com/qoretechnologies/qore/issues/7789">issue 7789</a>)
     - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::Exit" for the end of a program run with its result
@@ -383,7 +388,51 @@ public namespace DebugUtil {
         #! A warning of the runtime about a debugged program (\c "err", \c "desc", \c "info"); see
         #! Qore::DebugProgram::onWarning() (since %Qore 3.0)
         Warning = "warning",
+        #! A data breakpoint was created, deleted, enabled, disabled or removed because it ended, or its value was
+        #! changed by a writer that cannot be stopped (\c "event": a @ref DebugDataBreakpointChange value, \c "info":
+        #! the data breakpoint, \c "reason" and \c "last" for a removal, \c "foreign", \c "writertid", \c "old" and
+        #! \c "new" for a change); see @ref debugging_data_breakpoints (since %Qore 3.0)
+        DataBreakpoint = "databreakpoint",
     }
+
+    #! The changes of data breakpoints in @ref DebugEventCmd "DebugEventCmd::DataBreakpoint" events
+    /** @since DebugUtil 0.2
+    */
+    public enum DebugDataBreakpointChange : string {
+        #! A data breakpoint was created
+        Create = "create",
+        #! A data breakpoint was deleted
+        Delete = "delete",
+        #! A data breakpoint was enabled
+        Enabled = "enabled",
+        #! A data breakpoint was disabled
+        Disabled = "disabled",
+        #! The condition or the hit condition of a data breakpoint was set or removed
+        Options = "options",
+        #! A data breakpoint was removed because it ended (the frame of its local variable ended, the object of its
+        #! member was deleted, no code holds its closure-bound variable any more, or its value got too many
+        #! elements), with the reason in \c "reason" and its last value in \c "last"
+        Removed = "removed",
+        #! The value of a data breakpoint was changed by a writer that cannot be stopped (the code of another program,
+        #! a thread that no debugger debugs, a C++ thread), which a thread of the program found at its next debugger
+        #! event without stopping: \c "foreign" is @ref True, \c "writertid" the thread that wrote the value if known,
+        #! \c "tid" the thread that found the change, and \c "old" and \c "new" the values
+        Changed = "changed",
+    }
+
+    #! The \c func of an interrupt event of a thread that stopped because values watched by data breakpoints changed
+    /** The event gives the data breakpoints in \c "hits"; see @ref debugging_data_breakpoints
+
+        @since DebugUtil 0.2
+    */
+    public const DebugDataBreakpointFunc = "data";
+
+    #! The only access type of data breakpoints: a change of the value
+    /** Reads cannot be watched; see @ref debugging_data_breakpoints
+
+        @since DebugUtil 0.2
+    */
+    public const DebugDataBreakpointAccess = "write";
 
     #! base class for controlling debugging
     public class AbstractDebugControl inherits Logger::LoggerWrapper {

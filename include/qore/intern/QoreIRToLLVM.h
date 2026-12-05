@@ -33,6 +33,7 @@
 #define _QORE_QOREIRTOLLVM_H
 
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -196,6 +197,28 @@ public:
     */
     static size_t sinkFrameSlotAddresses(llvm::Module& module);
 
+    //! Makes the cleanup frame of each function of the optimized module an alloca (qore#8380)
+    /** Called on the optimized module before sinkFrameSlotAddresses() and code generation (JIT and AOT, at every
+        optimization level).  Until then the cleanup frame of a function (see finalizeCleanupFrame()) is the result of
+        a call of \c qore.frame.new, given the number of its 8-byte slots: the optimizer does not see an alloca with a
+        user for each slot address, the memset and each helper call given it, which some function passes walk on every
+        run, at a cost that grew with the size of the function (SROA has no limit on the uses it walks).  Each call
+        becomes an alloca of the slots in the entry block, in its place there (the allocas that the inliner moves
+        there come before it, as they did before the frame), and the tail markers that TailCallElim gave the calls
+        because it did not see an alloca are cleared (the calls given the frame and those that can run after it
+        escapes), so that the code is that of the alloca.  The function is then removed from the module.
+        @return false with \a error set if a use of the function is not a call with a constant size, which cannot
+        be lowered: the module must not be compiled to code
+    */
+    DLLLOCAL static bool lowerCleanupFrames(llvm::Module& module, std::string& error);
+
+    //! Returns true if \a module has no cleanup frame left to lower (lowerCleanupFrames())
+    /** Checked before the code generation of a module: a call of \c qore.frame.new that reached it would be an
+        unresolved symbol when the code is linked.  Asserts in a debug build.
+        @return false with \a error set if the module still declares \c qore.frame.new: the module must be refused
+    */
+    DLLLOCAL static bool checkCleanupFramesLowered(const llvm::Module& module, std::string& error);
+
     //! Expands the scalar llvm.fptosi.sat.i64.f64 calls of createFloatToInt() for an x86-64 target
     /** Called on the optimized module before code generation (JIT and AOT).  On x86-64 the saturating conversion
         costs six instructions more than cvttsd2si, which gives 0x8000000000000000 for every value that does not fit
@@ -357,11 +380,22 @@ public:
         without making more functions compile natively (see qore_jit_reference_instruction_count() in QoreJIT.cpp).
         Every lowering that reduces the size of the code that the JIT generates must emit the form it replaces in
         this mode, and record the reduction otherwise (see getSizeReductions()): the step events of a debugger
-        (emitDebugStepHook()) and the release of the locals and iterators with the cleanup table below
-        getCleanupPhiBudget() (getExitPhiBudget()) do.
+        (emitDebugStepHook()), the release of the locals and iterators with the cleanup table below
+        getCleanupPhiBudget() (getExitPhiBudget()) and the release of temporaries at the exits with the calls that
+        the PHI operand budget makes (getExitCleanupPhiInputBudget()) do.
     */
     void setSizeReferenceMode(bool v) {
         size_reference_mode = v;
+    }
+
+    //! The prefix of the QORE_IR_OPT_STATS lines of the LLVM lowering of a function
+    /** "IR-OPT-LLVM" for the code that compiles, and "IR-OPT-LLVM-REFERENCE" in the size reference mode
+        (setSizeReferenceMode()), whose code is only measured and then discarded: a function with a reduction that the
+        JIT measures on a lowering in that mode is lowered twice in one compile, and the second lowering's lines must
+        not be read as those of the code that compiles (qore#8143)
+    */
+    const char* llvmStatsPrefix() const {
+        return size_reference_mode ? "IR-OPT-LLVM-REFERENCE" : "IR-OPT-LLVM";
     }
 
     //! The reductions of the size of the code that a lowering made (see setSizeReferenceMode())
@@ -370,7 +404,9 @@ public:
         with the cleanup table has no such bound.
     */
     struct SizeReductions {
-        //! the releases of locals or iterators with the cleanup table that the size reference mode makes inline
+        //! the releases of locals or iterators with the cleanup table that the size reference mode makes inline, and
+        //! the functions whose exits release temporaries with calls that the size reference mode releases inline
+        //! (getExitCleanupPhiInputBudget())
         size_t table_exits = 0;
         //! the step events of a debugger made with the step-event helper
         size_t step_events = 0;
@@ -404,6 +440,18 @@ public:
             }
         }
     };
+
+    //! The string attribute of a lowered function with the PHI operands that the inline releases at its exits make
+    //! over getExitCleanupPhiInputBudget() (decimal), which the JIT's size budget adds to its instructions (qore#8143)
+    /** A PHI is one instruction, but the PHI elimination and the register allocation of its operands grow with their
+        number: the exit of a function with deeply nested calls is reached from each call that can raise an
+        exception, and the temporaries, locals and iterators released inline there are merged with thousands of
+        operands each.  The cost model of the budget was fitted on functions with up to about as many operands as
+        the budget of the exits, so the operands over it are added.  The attribute is set by the lowering of every
+        function that has more, in the size reference mode too, so the budget is checked on the operands of the
+        inline form; with no budget of the exits (0), none is.
+    */
+    static constexpr const char* ExitPhiInputsAttr = "qore-exit-phi-inputs";
 
     //! Returns the reductions of the size of the code that this lowering made, those of its nested lowerings included
     const SizeReductions& getSizeReductions() const {
@@ -1049,6 +1097,13 @@ private:
 
     //! Returns the cleanup frame of the function, making it if it has none
     llvm::AllocaInst* getCleanupFrame(llvm::Function* llvm_func);
+    //! Returns the declaration of \c qore.frame.new in \a module, adding it if it has none (qore#8380)
+    /** The function that stands for the cleanup frame of a function from finalizeCleanupFrame() to
+        lowerCleanupFrames(): \c nounwind, \c willreturn, and accessing only memory that the code cannot reach, so that
+        the optimizer keeps its calls and orders nothing around them; never defined, so a call left in the code would
+        be an unresolved symbol (checkCleanupFramesLowered())
+    */
+    DLLLOCAL llvm::Function* getCleanupFrameFunction(llvm::Module& module);
     //! Returns the global that the calls of \a table reference, making it if it has none
     llvm::GlobalVariable* getCleanupFrameTable(llvm::Module& module, CleanupFrameTable& table, const char* name);
     //! Returns true if \a slot can be a slot of the cleanup frame: an alloca of one element of at most 8 bytes in the
@@ -1198,9 +1253,15 @@ private:
         sequence over all of them (qore#8350).  The split is by registration order, the same at every exit, so that a
         slot is either released inline everywhere, and stays an SSA value, or by the calls, which make it a slot of
         the cleanup frame; a temporary or an exit more adds inline releases up to the cap and entries of the tables
-        after it, without a step where the form of the function changes.  gateExitCleanupCalls() removes, guards and
-        narrows the calls that stay, as it does for all the calls of a function that keeps them (gated, budget,
-        big-fn).
+        after it, without a step where the form of the function changes.  A slot released inline is merged at the exit
+        of each call with one PHI operand for each edge into it (the predecessors of exit_cleanup_merge_block(); once at
+        an exit where several calls release it), thousands in a function whose exit is reached from each of its calls
+        that can raise an exception, where the PHI elimination and the register allocation of those operands made the
+        compile time grow with temporaries x edges (qore#8143): the split is also before the first temporary whose
+        inline releases, weighted with those edges, make the PHI operands exceed getExitCleanupPhiInputBudget(), except
+        in the size reference mode, for which the reduction is recorded (SizeReductions::table_exits).
+        gateExitCleanupCalls() removes, guards and narrows the calls that stay, as it does for all the calls of a
+        function that keeps them (gated, budget, big-fn).
 
         The calls stay for all their releases (kept) when the cap is 0 (gated), other code than the calls reads
         invoke_cleanup_table or exit_temp_cleanup_table (other-reads), the inline sequences would exceed
@@ -1214,7 +1275,10 @@ private:
         the number of the temporaries released inline (split), the releases of the release sequences (seq-inline,
         seq-table: emitTempReleaseSequence()), the reason that a function keeps the calls: gated, budget, init,
         other-reads, optnone, big-fn, slot (a slot that is no entry-block alloca of the function) or cancelled, and
-        what the gating did (gated, removed, flagged, narrowed, frame-writes) or why it did not (gate-fail).
+        what the gating did (gated, removed, flagged, narrowed, frame-writes) or why it did not (gate-fail), and on a
+        line of its own (temp-exit-phi) the most edges into the exit of a call (fan-in), the PHI operand budget
+        (phi-budget), the temporaries that it left to the calls (cut) and the PHI operands of the inline releases
+        (phi-inputs); in the size reference mode, with the prefix of that mode (llvmStatsPrefix()).
     */
     void inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func);
 
@@ -1272,6 +1336,13 @@ private:
     //! (QORE_JIT_EXIT_CLEANUP_INLINE_CAP; DefaultExitCleanupInlineCap by default; 0 gates every call); the same in
     //! every mode
     static size_t getExitCleanupInlineCap();
+    //! The default of getExitCleanupPhiInputBudget()
+    static constexpr size_t DefaultExitCleanupPhiInputs = 16384;
+    //! Returns the most PHI operands of the inline releases of the calls of a function that inlineExitCleanupCalls()
+    //! puts in their place, each release weighted with the edges that merge at the exit of its call
+    //! (QORE_JIT_EXIT_CLEANUP_PHI_INPUTS; DefaultExitCleanupPhiInputs by default; 0: no limit); not applied in the
+    //! size reference mode (qore#8143)
+    static size_t getExitCleanupPhiInputBudget();
 
     //! Returns the number of LLVM blocks from which a function is compiled without optimization
     //! (QORE_AOT_BIG_FN_THRESHOLD, which qcc sets from --big-fn-threshold), or 0 if none is
@@ -1304,6 +1375,20 @@ private:
     //! QORE_IR_OPT_STATS
     size_t temp_release_inline_releases = 0;
     size_t temp_release_table_releases = 0;
+    //! the PHI operands that the inline releases at the exits of the function make: the temporaries released inline
+    //! at the exits (inlineExitCleanupCalls()) and the locals and iterators that its exits release inline
+    //! (prepareBoxedExitCleanupArray(), prepareIteratorCleanupArray()), each times the edges into its exit; given to
+    //! the JIT's size budget with the function attribute ExitPhiInputsAttr (qore#8143)
+    size_t exit_phi_inputs = 0;
+    //! adds \a count slots merged from \a edges edges each to exit_phi_inputs, saturating
+    void addExitPhiInputs(size_t count, size_t edges) {
+        if (!count || !edges) {
+            return;
+        }
+        const size_t max = std::numeric_limits<size_t>::max();
+        const size_t product = count > max / edges ? max : count * edges;
+        exit_phi_inputs = product > max - exit_phi_inputs ? max : exit_phi_inputs + product;
+    }
     //! the inline releases that the release sequences of the function made and that tables could make instead (of
     //! temporaries with an entry in invoke_cleanup_table: hasTempReleaseTableEntry()), which count against
     //! getTempCodeBudget() (checkTempReleaseInlineBudget(), qore#8411); a release that the ordered error-return edges
@@ -2530,6 +2615,16 @@ private:
     //! Joins the native call of a continuation (emitAotNameMethodNativeTry()) with the call of the runtime, whose
     //! result is @p call_result, which becomes the result of either
     void finishAotNameMethodNativeTry(const AotNameMethodNativeTry& native_try, llvm::Value*& call_result);
+    //! Returns true if the native parameter of a fast entry has a run-time check of the exact type of a boxed argument
+    //! (emitFastEntryNativeTypeGuard()): an int, float or bool parameter that the fast entry takes unboxed
+    bool fastEntryParamHasNativeTypeGuard(const BatchCalleeInfo& callee_info, unsigned index) const;
+
+    //! Emits the check that a boxed argument has the exact type of the native parameter of a fast entry
+    /** For a parameter for which fastEntryParamHasNativeTypeGuard() is true; a value that does not pass (NOTHING, a
+        value of another type, an int outside of the inline range) takes the runtime path, which binds it (qore#8169)
+    */
+    llvm::Value* emitFastEntryNativeTypeGuard(const BatchCalleeInfo& callee_info, unsigned index,
+        llvm::Value* boxed);
 
     bool fastEntryNativeArgsNeedNothingGuard(const BatchCalleeInfo& info,
             const std::vector<uint32_t>& raw_arg_ids) const;
@@ -3695,7 +3790,47 @@ private:
     llvm::CallInst* emitNativeCall(llvm::FunctionCallee fn, llvm::ArrayRef<llvm::Value*> args,
             const AbstractQoreFunctionVariant* callee, llvm::Module& module, llvm::Function* llvm_func,
             const llvm::Twine& name = "", llvm::Value* arg_cleanups = nullptr, int nargs = 0,
-            const FastEntryTakeOver* take_over = nullptr, bool ref_params_bound = false);
+            const FastEntryTakeOver* take_over = nullptr, bool ref_params_bound = false,
+            bool context_installed = false);
+
+    //! Returns the batch callee that JIT code calls through its fast entry for a call of a method of an object, or
+    //! nullptr if the call is made through the runtime (qore#8154)
+    /** The call (a DotEvalMethodDirect whose operand 0 is the receiver and whose operands from 1 are the arguments) takes
+        the fast entry only if the method is a user method (not static, not copy()) of a batch callee with a fast entry
+        whose arguments need no binding (qore_ir_fast_entry_operands_need_no_binding(): unwidened, as for a function).  An
+        argument whose boxed value can be NOTHING (fastEntryArgumentNeedsNothingGuard()), such as the implicit argument
+        \c $1 of a map, is taken only by an int, float or bool parameter (fastEntryParamHasNativeTypeGuard()), and the
+        call checks it for the exact type of its parameter when it runs, taking the runtime path, which binds it, for a
+        value that does not have it (qore#8169); \a type_guards, if given, receives the arguments to check.  The class
+        of the receiver is checked when the call runs (emitJitMethodFastEntryOrFallback()).  A call of a method of the
+        current object (a CallMethodDirect or an InvokeMethodDirect, qore#8168) has no receiver operand: its arguments
+        are the operands from \a arg_start 0.
+    */
+    const BatchCalleeInfo* jitMethodFastEntry(const QoreIRInstruction* inst, int nargs, const QoreMethod* method,
+            const QoreClass* qc, const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
+            bool call_gives_args, int arg_start = 1, std::vector<bool>* type_guards = nullptr) const;
+
+    //! Emits the call of the fast entry of a method of an object on a receiver of exactly the class of the call, with
+    //! the runtime call as the fallback (qore#8154)
+    /** The call enters the context of the method first (qore_rt_try_enter_native_method_jit_v1()); a receiver for which it
+        refuses (an override or a subclass, a weak reference, an object being destroyed or deleted, a Program that is
+        sandboxed or has a thread entry handler pending, a parameterized class) takes the fallback, which the caller
+        emits with \a emit_fallback after the arguments that the fast entry took without boxing are stored in the array
+        of the call.  The result has the return kind of the fast entry.  \a receiver is nullptr for a call of a method of
+        the current object (qore#8168), which enters it with qore_rt_try_enter_native_method_self_jit_v1().  The
+        arguments set in \a type_guards (from jitMethodFastEntry()) are checked for the exact type of their native
+        parameters before the context is entered, and the call takes the fallback for one that does not have it
+        (emitFastEntryNativeTypeGuard(), qore#8169).  An argument that can be a deleted object, or a list or hash freed
+        under a weak reference, for a parameter that refuses it (fastEntryArgumentNeedsLiveGuard()) is checked there too,
+        and the call takes the fallback, which raises the parameter's error, for one that is not live
+        (emitFastEntryLiveGuards(), qore#7760).
+    */
+    llvm::Value* emitJitMethodFastEntryOrFallback(llvm::Module& module, llvm::Function* llvm_func,
+            const BatchCalleeInfo& callee_info, const AbstractQoreFunctionVariant* variant, const QoreClass* qc,
+            llvm::Value* receiver, llvm::Function* fast_fn, const std::vector<llvm::Value*>& raw_args,
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args,
+            llvm::Value* args_array, llvm::Value* arg_cleanups, int nargs, const std::vector<bool>& type_guards,
+            const std::function<llvm::Value*()>& emit_fallback, std::string& error);
 
     //! Emits a call that AOT-compiled code makes directly to a native entry of user code, with its frame
     /** As emitNativeCall(); the callee is the call target of \a target_slot in this function's context, and the

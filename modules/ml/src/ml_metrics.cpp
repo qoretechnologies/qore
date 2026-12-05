@@ -219,8 +219,9 @@ QoreHashNode* mlClassificationReport(const VectorXd& y_true, const VectorXd& y_p
 
         ReferenceHolder<QoreHashNode> cm(new QoreHashNode(hashdeclClassMetrics, xsink), xsink);
         // Format label as string
+        // as "%g" in the C locale: the decimal point does not depend on the numeric locale (qore#8471)
         QoreStringNode* label_str = new QoreStringNode;
-        label_str->sprintf("%g", labels[c]);
+        q_concat_float_g(*label_str, labels[c], 6);
         cm->setKeyValue("label", label_str, xsink);
         cm->setKeyValue("precision", prec, xsink);
         cm->setKeyValue("recall", rec, xsink);

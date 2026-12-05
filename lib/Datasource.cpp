@@ -32,6 +32,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreBufferNode.h>
 #include "qore/intern/qore_dbi_private.h"
 #include "qore/intern/qore_ds_private.h"
@@ -1908,7 +1909,9 @@ private:
     std::vector<void*>* abandoned = nullptr;
 };
 
-static QoreDbiForkRegistry dbi_fork_registry;
+// never destroyed, like the locks that it handles (qore#8458)
+static QoreNeverDestroyed<QoreDbiForkRegistry> dbi_fork_registry_storage;
+static QoreDbiForkRegistry& dbi_fork_registry = dbi_fork_registry_storage.value;
 
 QoreDbiForkObject::~QoreDbiForkObject() {
     assert(!fork_registered);

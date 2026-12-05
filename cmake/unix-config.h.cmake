@@ -16,6 +16,7 @@
 #cmakedefine HAVE_NETINET_IN_H
 #cmakedefine HAVE_NETINET_TCP_H
 #cmakedefine HAVE_NET_IF_DL_H
+#cmakedefine HAVE_VALGRIND_VALGRIND_H
 #cmakedefine HAVE_POLL_H
 #cmakedefine HAVE_PWD_H
 #cmakedefine HAVE_SPAWN_H

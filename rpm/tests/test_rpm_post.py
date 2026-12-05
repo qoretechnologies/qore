@@ -70,6 +70,7 @@ Summary: RPM post-processing test fixture
 License: MIT
 Source0: probe.c
 %global qore_rpm_helper {ROOT}/preserve-aot-metadata.py
+%global qore_aot_sources_helper {ROOT}/install-aot-sources.py
 %qore_enable_aot_post
 %description
 Test fixture for real ELF, debug-info and metadata processing.

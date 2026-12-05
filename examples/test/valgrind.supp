@@ -7,6 +7,12 @@
 # was never written and a use-after-free in Qore's code, and a value that was never written that Qore's code passes to
 # an LLVM call, are still reported).
 # examples/test/cmake/test_valgrind_suppression_symbols.py checks the libqore fun: frames against the debug build.
+# The libqore frames are those of a debug build, which the CI test jobs run under valgrind; they do not apply to a
+# release build by design (qore#8425): GCC's LTO (the -flto=auto of distribution package flags) renames a file-local
+# function such as optimizeModule() to <name>.lto_priv.<n>, and valgrind (3.28.0) reports and matches the frame with
+# that suffix; a stripped package library without its debug information has no names for such functions at all (its
+# frames are obj: lines); and the entries below that name libqore frames match only Ubuntu's aarch64 libLLVM.so.21.1,
+# which no RPM build links.  This file is not installed, and the package checks run no valgrind.
 #
 # LLVM 21 (libLLVM.so.21.1, Ubuntu's build, arm64), with valgrind 3.22.0 (also with --expensive-definedness-checks=yes):
 # every optimized JIT compile reports "Conditional jump or move depends on uninitialised value(s)" in the two frames

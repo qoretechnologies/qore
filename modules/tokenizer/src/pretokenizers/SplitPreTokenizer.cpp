@@ -111,8 +111,9 @@ SplitPreTokenizer::SplitPreTokenizer(const QoreHashNode* config, ExceptionSink* 
     // which an unanchored pattern is retried at every offset -- quadratic in the text length.  The
     // JIT has no such cutoff.  pcre2_jit_compile() modifies the pcre2_code block, so it must run
     // here, before the pretokenizer is visible to other threads.  No JIT code is made when PCRE2 JIT is disabled
-    // for the process (QORE_PCRE2_NO_JIT=1, ex: for a memory checker, which cannot follow JIT code); the
-    // interpreter is then used, with the cost above on very large texts.
+    // for the process (automatically under any Valgrind tool, or explicitly with QORE_PCRE2_NO_JIT=1; set
+    // QORE_PCRE2_NO_JIT=0 to force JIT on under Valgrind); the interpreter is then used, with the cost above on very
+    // large texts.
     if (qore_pcre2_jit_enabled()) {
         pcre2_jit_compile(re, PCRE2_JIT_COMPLETE);
     }

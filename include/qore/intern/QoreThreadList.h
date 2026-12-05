@@ -1039,7 +1039,7 @@ protected:
     }
 };
 
-DLLLOCAL extern QoreThreadList thread_list;
+DLLLOCAL extern QoreThreadList& thread_list;
 
 //! Iterates the TIDs in use, which are the TIDs that QoreThreadList::getNumThreads() counts, with the list locked
 /** Every TID that is not available is given, except TID 0 (the signal thread): an active thread, a thread that has been

@@ -16,17 +16,23 @@ on that thread must not use a thread-local object with a destructor either.
 
 These tests scan the sources of the code that Qore code runs (FILES: function and method calls, call references, IR
 lowering, verification, analysis and interpretation, JIT and AOT compilation and their run time, type matching, lazy
-shared values, statement blocks) for function-local statics and for thread-local objects in any scope, and fail for
-each one that is not trivially destructible: a static object that code can use at exit is bound to an object that is
-never destroyed (static T& x = *new T(...); or a pointer), a thread-local one is a pointer to an object that a scope
-owns (an intrusive stack of RAII helpers), and constant data has a type without a destructor (constexpr, scalars,
-arrays of them, std::atomic).  An object whose type the scan cannot judge, but that has no destructor, is listed in
+shared values, statement blocks) for function-local statics, for objects at namespace scope and for thread-local
+objects in any scope, and the other sources of the library (LOCAL_FILES: any of its code can run at exit) for
+function-local statics (qore#8450), and fail for each one that is not trivially destructible: a static object that
+code can use at exit is bound to an object that is never destroyed (QoreNeverDestroyed<T>, whose object is not
+destroyed and is accessed with no load, or static T& x = *new T(...); or a pointer), a thread-local one is a pointer
+to an object that a scope owns (an intrusive stack of RAII helpers) or is held by QoreTeardownSafeTls
+(include/qore/intern/QoreTeardownSafeTls.h, qore#8448), and constant data has a type without a destructor
+(constexpr, scalars, arrays of them, std::atomic).  An object of a type that the scan cannot judge, but that has no
+destructor, is accepted when its file asserts it (static_assert(std::is_trivially_destructible_v<T>), which the
+compiler checks), or is listed in
 teardown-statics-allowlist.txt next to this file with the reason, as is a known case with the issue that tracks it.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
 from pathlib import Path
+import functools
 import re
 import unittest
 
@@ -48,6 +54,21 @@ FILES = (
     "lib/QoreModuleIsolation.cpp",
 )
 
+#! the other sources of the library, whose function-local statics are scanned too (qore#8450): the code of FILES calls
+#! the rest of the library
+LOCAL_FILES = (
+    "lib/*.cpp",
+    "lib/*.qpp",
+    "lib/*.h",
+    "include/qore/*.h",
+    "include/qore/intern/*.h",
+)
+
+#! the sources matched by LOCAL_FILES that are not part of the library (the code generator)
+NOT_LIBRARY = (
+    "lib/qpp.cpp",
+)
+
 #! the types of statics that have no destructor
 TRIVIAL_TYPE = re.compile(
     r"^(?:const\s+)?(?:volatile\s+)?"
@@ -55,45 +76,106 @@ TRIVIAL_TYPE = re.compile(
     # the standard integer typedefs, also with std::
     r"|(?:std::)?(?:size_t|ptrdiff_t|u?intptr_t|u?intmax_t|u?int(?:_least|_fast)?(?:8|16|32|64)_t)"
     # Qore's scalar typedefs (include/qore/common.h)
-    r"|qore_(?:type|size|offset|classid|program_id)_t|std::atomic<[^;=]*>|QoreEnvFlag|QoreLazyValue\w*)(?![\w:])")
+    r"|qore_(?:type|size|offset|classid|program_id)_t|std::atomic<[^;=]*>|QoreEnvFlag|QoreLazyValue\w*"
+    # an object that is never destroyed (include/qore/intern/QoreNeverDestroyed.h, qore#8450)
+    r"|QoreNeverDestroyed<[^;=]*>)(?![\w:])")
 
 #! a declaration whose name is a pointer or a reference: what it points to is not destroyed by its end
 POINTER_OR_REFERENCE = re.compile(r"[*&]\s*(?:const\s+)?[A-Za-z_]\w*\s*(?:=|\(|\{|$)")
+
+#! an assertion that a type has no destructor: static_assert(std::is_trivially_destructible_v<T>, ...) or
+#! static_assert(std::is_trivially_destructible<T>::value, ...)
+TRIVIALLY_DESTRUCTIBLE_ASSERT = re.compile(
+    r"\bstatic_assert\s*\(\s*std::is_trivially_destructible"
+    r"(?:_v\s*<\s*([A-Za-z_][\w:]*)\s*>|\s*<\s*([A-Za-z_][\w:]*)\s*>\s*::\s*value)")
 
 #! scopes that are not function bodies
 NON_FUNCTION_SCOPE = re.compile(r"\b(?:class|struct|union|namespace|enum)\b")
 
 
+#! a comment, or a string or character literal (a quote after a letter, a digit or '_' separates digits)
+COMMENT_OR_LITERAL = re.compile(
+    r"//[^\n]*|/\*.*?(?:\*/|\Z)|\"(?:\\.|[^\"\\\n])*\"?|(?<![\w])'(?:\\.|[^'\\\n])*'?", re.S)
+
+
+def blank_literal(m):
+    """Returns a comment replaced by spaces, or a literal with its contents replaced by spaces; line breaks are kept"""
+    tok = m.group(0)
+    if tok[0] == "/":
+        return re.sub(r"[^\n]", " ", tok)
+    end = tok[-1] if len(tok) > 1 and tok[-1] == tok[0] and not re.search(r"(?<!\\)(?:\\\\)*\\.$", tok) else ""
+    return tok[0] + re.sub(r"[^\n]", " ", tok[1:len(tok) - len(end)]) + end
+
+
+@functools.lru_cache(maxsize=None)
 def strip_comments_and_strings(text):
     """Returns the C/C++ source with its comments and the contents of its string and character literals replaced by
     spaces; line breaks are kept, so that line numbers stay the same"""
-    out = []
-    i = 0
-    n = len(text)
-    while i < n:
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            out.append(" " * (j - i))
-            i = j
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            out.append(re.sub(r"[^\n]", " ", text[i:j]))
-            i = j
-        elif text[i] in "\"'" and not (i and (text[i - 1].isalnum() or text[i - 1] == "_") and text[i] == "'"):
-            q = text[i]
-            j = i + 1
-            while j < n and text[j] != q and text[j] != "\n":
-                j += 2 if text[j] == "\\" else 1
-            j = min(j + 1, n)
-            out.append(q + re.sub(r"[^\n]", " ", text[i + 1:j - 1]) + (q if j - i > 1 else ""))
-            i = j
-        else:
-            out.append(text[i])
-            i += 1
-    # preprocessor directives (with their continuation lines) are not part of declarations
-    return re.sub(r"(?m)^[ \t]*#(?:[^\n]*\\\n)*[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), "".join(out))
+    return COMMENT_OR_LITERAL.sub(blank_literal, text)
+
+
+def blank_directives(text):
+    """Returns the source with its preprocessor directives (with their continuation lines) replaced by spaces: they are
+    not part of declarations"""
+    return re.sub(r"(?m)^[ \t]*#(?:[^\n]*\\\n)*[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+#! a directive of a preprocessor conditional
+CONDITIONAL_DIRECTIVE = re.compile(r"[ \t]*#[ \t]*(if|ifdef|ifndef|elif|else|endif)\b")
+
+#! a directive that starts another branch of a preprocessor conditional
+OTHER_BRANCH = re.compile(r"(?m)^[ \t]*#[ \t]*(?:elif|else)\b")
+
+
+def branches(text):
+    """Returns the variants of the source (without comments and strings) to scan, without directives: the first and
+    the last branch of each of its preprocessor conditionals (see one_branch()), or the source if it has no
+    conditional with more than one branch"""
+    if not OTHER_BRANCH.search(text):
+        return [blank_directives(text)]
+    return [blank_directives(one_branch(text, False)), blank_directives(one_branch(text, True))]
+
+
+def one_branch(text, last):
+    """Returns the source (without comments and strings, with its directives) with all but one branch of each of its
+    preprocessor conditionals replaced by spaces, line breaks kept: the first branch, or the last one if last is True
+
+    The branches of a conditional may each open a block (if (a) { #else if (b) { #endif), so the braces of only one
+    of them can be read; a static declared in another branch is found when that branch is the one kept
+    """
+    lines = text.split("\n")
+    # for each open conditional: [index of its current branch, index of the kept branch or None if unknown yet]
+    cond = []
+    if last:
+        # the number of branches of each conditional, by the line of its #if
+        count = {}
+        stack = []
+        for i, line in enumerate(lines):
+            m = "#" in line and CONDITIONAL_DIRECTIVE.match(line)
+            if not m:
+                continue
+            d = m.group(1)
+            if d.startswith("if"):
+                stack.append(i)
+                count[i] = 1
+            elif d in ("elif", "else") and stack:
+                count[stack[-1]] += 1
+            elif d == "endif" and stack:
+                stack.pop()
+    for i, line in enumerate(lines):
+        m = "#" in line and CONDITIONAL_DIRECTIVE.match(line)
+        if m:
+            d = m.group(1)
+            if d.startswith("if"):
+                cond.append([0, (count.get(i, 1) - 1) if last else 0])
+            elif d in ("elif", "else") and cond:
+                cond[-1][0] += 1
+            elif d == "endif" and cond:
+                cond.pop()
+            continue
+        if any(c[0] != c[1] for c in cond):
+            lines[i] = " " * len(line)
+    return "\n".join(lines)
 
 
 def opens_function_body(head):
@@ -113,9 +195,22 @@ def opens_function_body(head):
         or bool(re.search(r"\)\s*:\s*[^{}]*$", head)))
 
 
+@functools.lru_cache(maxsize=None)
 def function_local_statics(text):
-    """Returns (line, declaration) for each static declared in a function body of the source"""
-    s = strip_comments_and_strings(text)
+    """Returns (line, declaration) for each static declared in a function body of the source, in any branch of its
+    preprocessor conditionals"""
+    stripped = strip_comments_and_strings(text)
+    if not re.search(r"\bstatic\b", stripped):
+        return []
+    found = []
+    for s in branches(stripped):
+        found += [f for f in function_local_statics_in(text, s) if f not in found]
+    return sorted(found)
+
+
+def function_local_statics_in(text, s):
+    """Returns (line, declaration) for each static declared in a function body of the source s (text without comments,
+    strings, directives and the other branches of its conditionals); line numbers are those of text"""
     stack = []
     start = 0
     found = []
@@ -143,9 +238,84 @@ def function_local_statics(text):
     return found
 
 
+#! a declaration at namespace scope that is not an object: a type, an alias, a template, a declaration of an object
+#! defined elsewhere
+NOT_AN_OBJECT = re.compile(r"^(?:typedef|using|template|class|struct|enum|union|friend|static_assert|namespace|extern"
+    r"|asm)\b")
+
+#! the start of an object declaration: specifiers, a type, and the name of the first object
+OBJECT_DECLARATION = re.compile(r"^(?:(?:static|const|constinit|inline|volatile|DLLLOCAL|DLLEXPORT)\s+)*[A-Za-z_][\w:]*"
+    r"(?:\s*<.*>)?(?:\s*(?:const\s*)?[*&])*\s*[A-Za-z_]\w*\s*(?:\[[^]]*\]\s*)*(?:=|\(|\{|,|$)", re.S)
+
+#! a parameter of a function declaration: a type and a name
+PARAMETER = re.compile(r"(?:^|,)\s*(?:const\s+)?[A-Za-z_][\w:]*(?:<[^()]*>)?\s*[*&]*\s+[*&]*[A-Za-z_]\w*\s*(?:=[^,]*)?"
+    r"(?=,|$)")
+
+
+@functools.lru_cache(maxsize=None)
+def namespace_scope_objects(text):
+    """Returns (line, declaration) for each object declared at namespace scope in the source (not in a function or a
+    class), in any branch of its preprocessor conditionals; thread-local objects are left to thread_locals()"""
+    found = []
+    for s in branches(strip_comments_and_strings(text)):
+        found += [f for f in namespace_scope_objects_in(text, s) if f not in found]
+    return sorted(found)
+
+
+def namespace_scope_objects_in(text, s):
+    """Returns (line, declaration) for each object declared at namespace scope in the source s (text without comments,
+    strings, directives and the other branches of its conditionals); line numbers are those of text"""
+    # the kinds of the open blocks: "namespace", "init" (the initializer of a declaration at namespace scope) or
+    # another block
+    stack = []
+    start = 0
+    found = []
+    for m in re.finditer(r"[{};]", s):
+        tok = m.group(0)
+        at_ns = all(k == "namespace" for k in stack)
+        if tok == "{":
+            head = s[start:m.start()]
+            if stack and stack[-1] == "init":
+                stack.append("init")
+            elif re.search(r"\bnamespace\b[^;{}]*$|\bextern\s*\"\s*\"\s*$", head):
+                stack.append("namespace")
+                start = m.end()
+            elif at_ns and re.search(r"=\s*$", head):
+                # the declaration goes on after its initializer
+                stack.append("init")
+            else:
+                stack.append("other")
+                start = m.end()
+        elif tok == "}":
+            if (stack.pop() if stack else None) != "init":
+                start = m.end()
+        elif stack and stack[-1] == "init":
+            # a ';' in an initializer (a lambda)
+            continue
+        else:
+            # without the invocations of macros before it (they need no ';')
+            head = s[start:m.start()]
+            macros = re.match(r"\s*(?:[A-Z_][A-Z0-9_]*\s*\([^()]*\)\s*)*", head)
+            first = start + macros.end()
+            decl = " ".join(head[macros.end():].split())
+            start = m.end()
+            if not at_ns or not decl or NOT_AN_OBJECT.match(decl) or re.search(r"\bthread_local\b", decl):
+                continue
+            if not OBJECT_DECLARATION.match(decl):
+                continue
+            if re.search(r"=\s*(?:default|delete)$", decl):
+                continue
+            params = re.match(r"[^=(]*\((.*)\)\s*(?:const\s*)?(?:noexcept\s*)?$", decl)
+            if params and (not params.group(1).strip() or PARAMETER.search(params.group(1))):
+                # a function declaration
+                continue
+            found.append((text.count("\n", 0, first) + 1, decl))
+    return found
+
+
 def thread_locals(text):
     """Returns (line, declaration) for each thread-local object defined in the source, in any scope"""
-    s = strip_comments_and_strings(text)
+    s = blank_directives(strip_comments_and_strings(text))
     found = []
     for m in re.finditer(r"\bthread_local\b", s):
         start = max(s.rfind(";", 0, m.start()), s.rfind("{", 0, m.start()), s.rfind("}", 0, m.start())) + 1
@@ -160,8 +330,17 @@ def thread_locals(text):
     return found
 
 
-def needs_review(decl):
-    """Returns True if the static declaration may have a destructor"""
+def trivially_destructible_types(text):
+    """Returns the names of the types that the source asserts to have no destructor (outside comments)
+
+    A name is taken for the whole file: two types of the same name in one file (local classes of two functions) where
+    only one is asserted would both pass; give such types names of their own"""
+    return frozenset(a or b for a, b in TRIVIALLY_DESTRUCTIBLE_ASSERT.findall(strip_comments_and_strings(text)))
+
+
+def needs_review(decl, trivial_types=frozenset()):
+    """Returns True if the static declaration may have a destructor; trivial_types: the names of the types that the
+    source asserts to have none (trivially_destructible_types())"""
     rest = re.sub(r"^(?:(?:static|inline|constinit|thread_local)\s+)*", "", decl)
     if re.match(r"constexpr\b", rest) or re.search(r"\bconstexpr\b", decl.split("=")[0]):
         # constant data: the compiler checks that it has no destructor
@@ -177,10 +356,47 @@ def needs_review(decl):
         return False
     if TRIVIAL_TYPE.match(rest):
         return False
+    # an object (or an array of objects) of a type that the source asserts to have no destructor
+    m = re.match(r"(?:const\s+)?(?:volatile\s+)?([A-Za-z_][\w:]*)\s+[A-Za-z_]", rest)
+    if m and m.group(1) in trivial_types:
+        return False
     if re.match(r"auto\s+\w+\s*=\s*\[", rest):
         # a lambda without captures
         return False
     return True
+
+
+def scan_local_files():
+    """Returns (path, line, declaration) for each function-local static of LOCAL_FILES (but those of FILES, which
+    scan() returns) that may have a destructor (qore#8450)"""
+    scanned = {path for pattern in FILES for path in ROOT.glob(pattern)}
+    found = []
+    for pattern in LOCAL_FILES:
+        for path in sorted(ROOT.glob(pattern)):
+            rel = path.relative_to(ROOT).as_posix()
+            if path in scanned or rel in NOT_LIBRARY:
+                continue
+            text = path.read_text(errors="replace")
+            trivial_types = trivially_destructible_types(text)
+            for line, decl in function_local_statics(text):
+                if needs_review(decl, trivial_types):
+                    found.append((rel, line, decl))
+    return found
+
+
+def scan_namespace_scope():
+    """Returns (path, line, declaration) for each object at namespace scope of FILES that may have a destructor
+    (qore#8450)"""
+    found = []
+    for pattern in FILES:
+        for path in sorted(ROOT.glob(pattern)):
+            rel = path.relative_to(ROOT).as_posix()
+            text = path.read_text(errors="replace")
+            trivial_types = trivially_destructible_types(text)
+            for line, decl in namespace_scope_objects(text):
+                if needs_review(decl, trivial_types):
+                    found.append((rel, line, decl))
+    return found
 
 
 def load_allowlist():
@@ -202,8 +418,9 @@ def scan():
         for path in sorted(ROOT.glob(pattern)):
             rel = path.relative_to(ROOT).as_posix()
             text = path.read_text(errors="replace")
+            trivial_types = trivially_destructible_types(text)
             for line, decl in function_local_statics(text) + thread_locals(text):
-                if needs_review(decl):
+                if needs_review(decl, trivial_types):
                     found.append((rel, line, decl))
     return found
 
@@ -217,12 +434,28 @@ class TeardownStaticsTest(unittest.TestCase):
         allowlist = load_allowlist()
         bad = [f"{path}:{line}: {decl[:120]}" for path, line, decl in scan()
             if not any(path == p and decl.startswith(prefix) for (p, prefix) in allowlist)]
-        self.assertEqual([], bad, "function-local statics that code run at exit can use after their destruction; "
-            "bind them to an object that is never destroyed (static T& x = *new T(...);) or make them constant data "
-            "without a destructor (qore#8424)")
+        self.assertEqual([], bad, "function-local statics and thread-local objects that code run at exit can use "
+            "after their destruction; bind a static to an object that is never destroyed (static T& x = *new T(...);) "
+            "or make it constant data without a destructor (qore#8424); hold a thread-local object with "
+            "QoreTeardownSafeTls or make it a pointer to an object that a scope owns (qore#8448)")
+
+    def test_no_destructible_function_local_static_in_library(self):
+        allowlist = load_allowlist()
+        bad = [f"{path}:{line}: {decl[:120]}" for path, line, decl in scan_local_files()
+            if not any(path == p and decl.startswith(prefix) for (p, prefix) in allowlist)]
+        self.assertEqual([], bad, "function-local statics of the library that code run at exit can use after their "
+            "destruction; make them QoreNeverDestroyed<T> or constant data without a destructor (qore#8450)")
+
+    def test_no_destructible_namespace_scope_object(self):
+        allowlist = load_allowlist()
+        bad = [f"{path}:{line}: {decl[:120]}" for path, line, decl in scan_namespace_scope()
+            if not any(path == p and decl.startswith(prefix) for (p, prefix) in allowlist)]
+        self.assertEqual([], bad, "objects at namespace scope that code run at exit can use after their destruction; "
+            "make them QoreNeverDestroyed<T> (and bind the name to the object with a reference) or constant data "
+            "without a destructor (qore#8450)")
 
     def test_allowlist_entries_exist(self):
-        found = scan()
+        found = scan() + scan_local_files() + scan_namespace_scope()
         for (path, prefix), reason in load_allowlist().items():
             self.assertTrue(reason, (path, prefix))
             self.assertTrue(any(p == path and d.startswith(prefix) for p, _, d in found),
@@ -274,7 +507,30 @@ class ScannerTest(unittest.TestCase):
             "        default: {\n            static std::string d;\n        }\n    }\n}\n"
         self.assertEqual(["static std::string s", "static std::string d"], self.statics(code))
 
+    def test_preprocessor_branches(self):
+        # each branch opens a block: only one of them is read at a time
+        code = ("void f(int a) {\n#ifdef X\n    if (a) {\n#else\n    if (!a) {\n#endif\n        static std::string s;\n"
+            "    }\n}\nvoid g() {\n#if defined(X)\n    static std::string x;\n#elif Y\n    static std::string y;\n"
+            "#else\n    static std::string z;\n#endif\n}\nstatic std::string n;\n")
+        self.assertEqual(["static std::string s", "static std::string x", "static std::string z"], self.statics(code))
+        self.assertEqual([(19, "static std::string n")], namespace_scope_objects(code))
+
+    def test_namespace_scope_objects(self):
+        code = ("namespace {\nstd::mutex m;\n}\nstatic std::map<int, int> a, // first\n    b;\nint f(int x);\n"
+            "static void g(A* p, bool b = true);\nvoid h() {\n    static std::string s;\n}\nclass C {\n"
+            "    static std::string t;\n};\nstatic QoreNeverDestroyed<std::mutex> n;\nMACRO(x)\n"
+            "const T table[] = {{1, 2}, {3, [] () { return 4; }()}};\nvoid k();\nA::A() = default;\n"
+            "static QoreForkStdMutex h(m, QFLR_LEAF, \"m\");\nthread_local std::string tls;\n"
+            "extern std::string e;\nusing T = std::string;\n")
+        self.assertEqual([(2, "std::mutex m"), (4, "static std::map<int, int> a, b"),
+            (14, "static QoreNeverDestroyed<std::mutex> n"),
+            (16, "const T table[] = {{1, 2}, {3, [] () { return 4; }()}}"),
+            (19, "static QoreForkStdMutex h(m, QFLR_LEAF, \" \")")], namespace_scope_objects(code))
+
     def test_never_destroyed(self):
+        self.assertFalse(needs_review("static QoreNeverDestroyed<std::mutex> m"))
+        self.assertFalse(needs_review("static const QoreNeverDestroyed<std::unordered_set<std::string>> headers("
+            "std::initializer_list<std::string>{\" \"})"))
         self.assertFalse(needs_review("static std::string& s = *new std::string(\"x\")"))
         self.assertFalse(needs_review("static const std::vector<int>& v = *new std::vector<int>{1, 2}"))
         self.assertFalse(needs_review("static std::set<name_vec_t>* lists = new std::set<name_vec_t>"))
@@ -289,6 +545,24 @@ class ScannerTest(unittest.TestCase):
         self.assertFalse(needs_review("static auto fn = [] () -> uint64_t { return 0; }"))
         self.assertFalse(needs_review("constinit thread_local ParseStatementBlockScopeHelper* top = nullptr"))
         self.assertFalse(needs_review("static thread_local int64 count = 0"))
+
+    def test_asserted_trivially_destructible(self):
+        code = ("struct Entry { const char* p; int n; };\n"
+            "static_assert(std::is_trivially_destructible_v<Entry>, \"no destructor\");\n"
+            "static_assert(std::is_trivially_destructible<ns::Kind>::value);\n"
+            "// static_assert(std::is_trivially_destructible_v<Commented>);\n"
+            "const char* s = \"static_assert(std::is_trivially_destructible_v<Quoted>)\";\n")
+        types = trivially_destructible_types(code)
+        self.assertEqual(frozenset({"Entry", "ns::Kind"}), types)
+        self.assertFalse(needs_review("static thread_local Entry cache", types))
+        self.assertFalse(needs_review("thread_local Entry cache[4][2]", types))
+        self.assertFalse(needs_review("static const ns::Kind k = ns::Kind::A", types))
+        # only the type asserted, not a template of it or another type
+        self.assertTrue(needs_review("static thread_local Entry cache"))
+        self.assertTrue(needs_review("static thread_local std::vector<Entry> v", types))
+        self.assertTrue(needs_review("static thread_local Commented c", types))
+        self.assertTrue(needs_review("static thread_local Quoted q", types))
+        self.assertTrue(needs_review("static thread_local EntryList l", types))
 
     def test_standard_integer_typedefs(self):
         # no destructor (qore#8424: a thread_local ptrdiff_t was flagged)

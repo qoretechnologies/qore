@@ -143,11 +143,19 @@ class ServerStream {
     #! Waits until the client has acknowledged everything that the server sent on the stream's connection (HTTP/3)
     /** @return False if the wait timed out
     */
-    bool waitIdle() {
-        return call_function("dbg_quic_wait_idle", st.session_id, HangGuard.durationMilliseconds());
+    bool waitIdle(int timeout_ms = HangGuard.durationMilliseconds()) {
+        return call_function("dbg_quic_wait_idle", st.session_id, timeout_ms);
     }
 
-    private wake() {
+    int sessionId() {
+        return st.session_id;
+    }
+
+    int streamId() {
+        return st.stream_id;
+    }
+
+    wake() {
         if (st.wake) {
             st.wake();
         }
@@ -199,6 +207,11 @@ public class SseStreamTruncationTest inherits QUnit::Test {
             \h3ResetWithDataTest(), ("sse",));
         addTestCase("h3: HttpServer: the header, the body and the reset received together: the header and the body "
             "precede the error (raw)", \h3ResetWithDataTest(), ("raw",));
+        # qore#8513: reset arriving on I/O thread while registering thread is about to dispatch buffered events
+        addTestCase("h3: HttpServer: reset during buffered-response registration preserves event-before-error order",
+            \h3BufferedResetOrderTest());
+        addTestCase("h3: HttpServer: dbg_quic_wait_idle returns False while staged stream data is unsent",
+            \h3WaitIdleStagedDataTest());
         # HTTP/1.1
         addTestCase("h1: the last chunk ends the queue with NOTHING", \h1ChunkedCompleteTest());
         addTestCase("h1: a connection closed between chunks ends the queue with an error",
@@ -737,6 +750,128 @@ public class SseStreamTruncationTest inherits QUnit::Test {
         }
         assertEq("QUIC-STREAM-RESET", err.err);
         assertRegex("peer reset stream", err.desc);
+    }
+
+    #! Forces the I/O thread to receive a stream reset while the registering thread is about to dispatch buffered
+    #! responses for the same stream: every buffered event must still precede the reset error (qore#8513)
+    h3BufferedResetOrderTest() {
+        # the debug hooks are registered only in debug builds
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_hold_at()");
+        }
+        string url = sprintf("https://127.0.0.1:%d/", tls_port);
+        HttpClientConnectionManager mgr = getServerManager("h3");
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+
+        Counter reg_held(1);
+        Counter reg_release(1);
+        Counter resp_buf(1);
+        Counter disp_held(1);
+        Counter disp_release(1);
+        on_exit {
+            if (reg_release.getCount()) {
+                reg_release.dec();
+            }
+            if (disp_release.getCount()) {
+                disp_release.dec();
+            }
+            call_function("dbg_http_hold_clear");
+        }
+
+        call_function("dbg_http_hold_at", "h3-register", reg_held, reg_release);
+        call_function("dbg_http_hold_at", "h3-response-buffered", resp_buf, new Counter(0));
+
+        Queue q_handoff();
+        background sub () {
+            try {
+                q_handoff.push(stream.startSseStreaming("GET", "/", {"Accept": MimeTypeSse}));
+            } catch (hash<ExceptionInfo> ex) {
+                q_handoff.push(ex);
+            }
+        }();
+
+        # Wait until the client has submitted the request and is held just before registerStream()
+        assertEq(0, reg_held.waitForZero(HangGuard), "client held at h3-register");
+
+        # Server receives the request (sending 200 OK headers) and writes the first event so it is buffered
+        ServerStream ss(handler.streams.get(HangGuard));
+        ss.write(Events[0]);
+        assertEq(0, resp_buf.waitForZero(HangGuard), "first event buffered before registration");
+
+        # Now hold the registering thread right before it dispatches the buffered responses
+        call_function("dbg_http_hold_at", "h3-buffered-dispatch", disp_held, disp_release);
+        reg_release.dec();
+        assertEq(0, disp_held.waitForZero(HangGuard), "registering thread held at h3-buffered-dispatch");
+
+        # While the registering thread is paused before dispatching Events[0], send Events[1] and reset the stream,
+        # and synchronize via /ping so the client I/O thread processes the reset before we release the hold
+        ss.write(Events[1]);
+        assertTrue(ss.waitIdle(), "the client received the second event");
+        ss.reset();
+        assertTrue(ss.waitIdle(), "the client received the reset");
+        hash<auto> resp = mgr.requestAsync(url, "GET", "/ping").get(HangGuard);
+        assertEq(200, resp.status_code, "the /ping response synchronized the client I/O thread");
+
+        # Release the registering thread and verify strict FIFO ordering: Events[0], Events[1], error, NOTHING
+        disp_release.dec();
+        auto q_or_ex = q_handoff.get(HangGuard);
+        if (q_or_ex.fullType() == "hash<ExceptionInfo>") {
+            throw q_or_ex.err, q_or_ex.desc, q_or_ex.arg;
+        }
+        Queue q = q_or_ex;
+        readEvents(q);
+        *hash<auto> err = readEnd(q);
+        assertEq("QUIC-STREAM-RESET", err.err);
+        assertRegex("peer reset stream", err.desc);
+    }
+
+    #! Verifies that dbg_quic_wait_idle() returns False while staged stream data has not yet been transmitted
+    #! even when bytes_in_flight == 0 (qore#8513 cause #2)
+    h3WaitIdleStagedDataTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_quic_hold_stream_data()");
+        }
+        string url = sprintf("https://127.0.0.1:%d/", tls_port);
+        HttpClientConnectionManager mgr = getServerManager("h3");
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+
+        Queue q = stream.startSseStreaming("GET", "/", {"Accept": MimeTypeSse});
+        ServerStream ss(handler.streams.get(HangGuard));
+        # Wait until response headers are acknowledged (bytes_in_flight == 0)
+        assertTrue(ss.waitIdle(), "response headers acknowledged before staging data");
+
+        on_exit {
+            call_function("dbg_quic_release_stream_data");
+            ss.wake();
+        }
+        call_function("dbg_quic_hold_stream_data", ss.sessionId(), ss.streamId());
+        ss.write(Events[0]);
+        # Staged data is held in streaming_body_data_ while bytes_in_flight == 0: waitIdle() must return False
+        assertFalse(ss.waitIdle(50), "dbg_quic_wait_idle() returns False while staged stream data is unsent");
+
+        call_function("dbg_quic_release_stream_data");
+        ss.wake();
+        assertTrue(ss.waitIdle(), "dbg_quic_wait_idle() returns True once staged data is sent and acknowledged");
+
+        ss.end();
+        auto e = q.get(HangGuard);
+        assertEq(NT_HASH, e.typeCode(), "staged event arrives after release");
+        assertEq(EventData[0], e.data);
+        assertNothing(q.get(HangGuard), "clean end of stream");
     }
 
     #! Runs an HTTP/1.1 case with a server on a plain socket

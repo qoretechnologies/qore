@@ -1174,16 +1174,38 @@ public:
     DLLEXPORT bool checkAllowDebugging(ExceptionSink* xsink);
 
     //! sets the sandbox manager for this program
-    /** @param sm the sandbox manager to set; the program takes a strong reference
+    /** Each of the standard descriptors 0, 1 and 2 that the process has closed is reopened on the null device before
+        \a sm is set, so that no descriptor that sandboxed code creates takes the number of a standard stream.  This
+        variant reports no error for a descriptor that cannot be reopened: the Program's code is then also governed by
+        a manager that denies every filesystem, network and uncontrolled API access, so that it cannot create the
+        descriptors that a policy governs.  Use setSandboxManager(QoreSandboxManager*, ExceptionSink*) to get the
+        error instead.
+
+        @param sm the sandbox manager to set; the program takes a strong reference
         (calls ref()), and releases it when the program is destroyed or a new
         sandbox manager is set
 
         @throw std::bad_alloc the manager that the library uses for code whose policy cannot be resolved could not be
-        created when the first Program in the process is sandboxed; nothing is changed
+        created when the first Program in the process is sandboxed, or could not be combined with \a sm; nothing is
+        changed
 
         @since %Qore 3.0
     */
     DLLEXPORT void setSandboxManager(QoreSandboxManager* sm);
+
+    //! sets the sandbox manager for this program, reporting errors in an ExceptionSink
+    /** As setSandboxManager(QoreSandboxManager*), except that a standard descriptor (0, 1 or 2) that the process has
+        closed and that cannot be reopened on the null device is reported (\c SANDBOX-STANDARD-DESCRIPTOR-ERROR), as is
+        a failure to allocate memory; the Program then gets no manager.  Throws no C++ exception
+
+        @param sm the sandbox manager to set (the program takes a strong reference), or nullptr to remove it
+        @param xsink an error is raised here
+
+        @return 0 if the manager was set, -1 if not (with an exception raised in \a xsink)
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int setSandboxManager(QoreSandboxManager* sm, ExceptionSink* xsink);
 
 protected:
     //! the destructor is private in order to prohibit the object from being allocated on the stack

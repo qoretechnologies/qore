@@ -334,7 +334,7 @@ int qore_gvar_ref_u::write(ExceptionSink* xsink) const {
 Var::Var(Var* ref, bool ro, bool is_thread_local, const char* import_as) : loc(ref->loc), val(QV_Ref),
         is_ref(true),
         name(import_as ? import_as : ref->name),
-        typeInfo(ref->typeInfo), pub(false), finalized(false), is_thread_local(false) {
+        typeInfo(ref->typeInfo), pub(false), is_thread_local(false) {
     ref->ROreference();
     // set local reference
     val.v.setPtr(ref, ro);
@@ -492,8 +492,12 @@ const char* Var::getClassName() const {
 //! Returns the lvalue type of a variable declared with auto!, which LValueHelper::assign() needs to see
 /** A variable declared as \c hash<auto!> or \c list<auto!> stores the plain auto container type; its lvalue must
     have the no-narrow version of the type so that an assignment drops the narrowed type of the value assigned.
+
+    Inlined explicitly: Var::getLValueIntern() and Var::getLValueFlagged() both call it, and with the second caller
+    GCC called it out of line in getLValueIntern(), where the LValueHelper is live after the call, which made
+    getLValueIntern() save a callee-saved register in its prologue on every path (qore#5565; tools/hot-inlining.txt)
 */
-static const QoreTypeInfo* get_no_narrow_lvalue_type(const QoreTypeInfo* ti) {
+static QORE_INTERN_ALWAYS_INLINE const QoreTypeInfo* get_no_narrow_lvalue_type(const QoreTypeInfo* ti) {
     if (ti == autoHashTypeInfo) {
         return autoNoNarrowHashTypeInfo;
     }
@@ -586,6 +590,23 @@ int Var::checkModuleVarWrite(ExceptionSink* xsink) const {
     return -1;
 }
 
+int Var::getLValueFlagged(LValueHelper& lvh, QoreLValue<qore_gvar_ref_u>& val) const {
+    // a thread_local variable is also finalized in a thread that is ending, for that thread only
+    uint8_t flags = write_flags;
+    if ((flags & VAR_FINALIZED) || (is_thread_local && thread_local_vars_finalizing())) {
+        lvh.vl.xsink->raiseException("DESTRUCTOR-ERROR", "illegal variable assignment after second phase of " \
+            "variable destruction");
+        return -1;
+    }
+    // the thread compares the watches of the variable at its next debugger event (qore#5565)
+    if (flags & VAR_WATCHED) {
+        qore_data_watch_note_write(this);
+    }
+    // see getLValueIntern()
+    lvh.setValue((QoreLValueGeneric&)val, no_narrowing ? get_no_narrow_lvalue_type(typeInfo) : typeInfo);
+    return 0;
+}
+
 int Var::getLValue(LValueHelper& lvh, bool for_remove) const {
     return getLValueIntern(lvh, for_remove, true);
 }
@@ -627,8 +648,10 @@ int Var::getLValueIntern(LValueHelper& lvh, bool for_remove, bool check_import) 
         lvh.setAndLock(rwl);
     }
 
-    if (checkFinalized(lvh.vl.xsink))
-        return -1;
+    // a variable that is finalized or watched is written by a tail call, which keeps nothing live here (qore#5565)
+    if (hasWriteFlags()) {
+        return getLValueFlagged(lvh, val);
+    }
 
     // a global declared with auto! drops the narrowed type of the values assigned to it, as a local does
     lvh.setValue((QoreLValueGeneric&)val, no_narrowing ? get_no_narrow_lvalue_type(typeInfo) : typeInfo);
@@ -658,6 +681,11 @@ void Var::removeIntern(LValueRemoveHelper& lvrh, bool check_import) {
         lvrh.doRemove((QoreLValueGeneric&)val, typeInfo);
     } else {
         QoreAutoVarRWWriteLocker al(rwl);
+        // the thread compares the watches of the variable at its next debugger event (qore#5565); a thread_local
+        // variable is never watched
+        if (write_flags & VAR_WATCHED) {
+            qore_data_watch_note_write(this);
+        }
         lvrh.doRemove((QoreLValueGeneric&)val, typeInfo);
     }
 }
@@ -1513,6 +1541,31 @@ LValueHelper::LValueHelper(QoreObject& self, ExceptionSink* xsink, ObjectScan) :
 
 LValueHelper::LValueHelper(ExceptionSink* xsink, bool for_assignment) : vl(xsink), assignment_only(for_assignment) {
 }
+
+constinit thread_local void* qore_objcount_rec_block = nullptr;
+
+void qore_free_objcount_rec_block() {
+    if (reinterpret_cast<uintptr_t>(qore_objcount_rec_block) > 1) {
+        std::allocator<ObjCountRec>().deallocate(static_cast<ObjCountRec*>(qore_objcount_rec_block), 1);
+    }
+    qore_objcount_rec_block = QORE_OBJCOUNT_REC_BLOCK_CLOSED;
+}
+
+void qore_open_objcount_rec_block() {
+    if (qore_objcount_rec_block == QORE_OBJCOUNT_REC_BLOCK_CLOSED) {
+        qore_objcount_rec_block = nullptr;
+    }
+}
+
+#ifdef DEBUG
+bool qore_dbg_objcount_rec_release(const QoreListNode* l) {
+    {
+        ocvec_t recs;
+        recs.emplace_back(l);
+    }
+    return reinterpret_cast<uintptr_t>(qore_objcount_rec_block) > 1;
+}
+#endif
 
 LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::move(o.tvec)), lvid_set(o.lvid_set),
         ref_pgms(std::move(o.ref_pgms)), ocvec(std::move(o.ocvec)), path_has_weak_step(o.path_has_weak_step),

@@ -68,7 +68,7 @@ protected:
     const QoreTypeInfo* elementTypeInfo = nullptr;
     const QoreTypeInfo* returnTypeInfo = nullptr;
 
-    DLLLOCAL static QoreString iterate_str;
+    DLLLOCAL static QoreString& iterate_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
     DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);

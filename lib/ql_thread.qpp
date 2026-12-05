@@ -2983,6 +2983,13 @@ int qore_test_local_var_stack_size() {
     return thread_get_local_var_count(xsink);
 }
 
+//! Returns the number of closure-bound variables on the runtime stack of the current thread for the current Program
+/** Test support for the runtime closure variable stack (not documented as API), as qore_test_local_var_stack_size()
+*/
+int qore_test_closure_var_stack_size() {
+    return thread_get_closure_var_count(xsink);
+}
+
 //! Moves the clock that FastCell and FastResponseSlot ages are measured by forward, so that a test need not wait
 /** @param ms the time to move the clock forward by, in milliseconds
 

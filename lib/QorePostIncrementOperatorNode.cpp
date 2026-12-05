@@ -29,8 +29,12 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QorePostIncrementOperatorNode::op_str("++ (post-increment) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QorePostIncrementOperatorNode_op_str_storage(
+    "++ (post-increment) operator expression");
+QoreString& QorePostIncrementOperatorNode::op_str = QorePostIncrementOperatorNode_op_str_storage.value;
 
 int QorePostIncrementOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     int err = parseInitIntern("++ (post-increment)", parse_context);

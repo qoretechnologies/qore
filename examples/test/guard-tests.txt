@@ -1,0 +1,10 @@
+# Guard tests run by build-tools targeted-gate.sh -g.
+# List one repository-relative .qtest path per line. Update this list when a guard is renamed or split.
+examples/test/qore/misc/TestListenerAddresses-1.qtest
+examples/test/qore/misc/TestListenerAddresses-2.qtest
+examples/test/qore/misc/TestListenerAddresses-3.qtest
+examples/test/qore/misc/TestListenerAddresses-4.qtest
+examples/test/qore/misc/TestListenerAddresses-5.qtest
+examples/test/qore/misc/live-provider-optin.qtest
+examples/test/qlib/RestSchemaActions/RestSchemaTypeDigests.qtest
+examples/test/qore/misc/debug-builtin-guards.qtest

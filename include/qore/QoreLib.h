@@ -1135,6 +1135,30 @@ DLLEXPORT int q_env_subst(QoreString& str);
  */
 DLLEXPORT double q_strtod(const char* str);
 
+//! appends a floating-point value to a string as \c printf() formats it with \c "%.*g" in the C locale
+/** The decimal point is always \c '.', whatever locale an embedding application or a module has installed with
+    \c setlocale(), so the result can be written to a wire format such as JSON, YAML or XML (qore#8421); the value is
+    formatted with \c std::to_chars(), which does not depend on the locale, and no locale is changed.
+
+    A NaN is written as \c "nan" or \c "-nan" by its sign bit and an infinity as \c "inf" or \c "-inf", as
+    \c printf() writes them in the C locale of glibc.
+
+    @param str the string to append to
+    @param f the value to format
+    @param precision the most significant digits, as the precision of \c "%.*g": 0 means 1, and a negative value
+    means 6
+
+    @return \a str
+
+    @see QORE_HAS_CONCAT_FLOAT_G
+
+    @since %Qore 3.0
+ */
+DLLEXPORT QoreString& q_concat_float_g(QoreString& str, double f, int precision);
+
+//! defined if q_concat_float_g() is available
+#define QORE_HAS_CONCAT_FLOAT_G 1
+
 //! returns true if the Qore library has been initialized
 /** @since %Qore 0.9.5
  */

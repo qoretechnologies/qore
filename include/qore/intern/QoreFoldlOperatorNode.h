@@ -62,7 +62,7 @@ protected:
     FunctionalOperator* iterator_func;
     bool string_join = false;
 
-    DLLLOCAL static QoreString foldl_str;
+    DLLLOCAL static QoreString& foldl_str;
 
     DLLLOCAL QoreValue doFold(bool fwd, bool& needs_deref, ExceptionSink* xsink) const;
 
@@ -118,7 +118,7 @@ public:
 
 class QoreFoldrOperatorNode : public QoreFoldlOperatorNode {
 protected:
-    DLLLOCAL static QoreString foldr_str;
+    DLLLOCAL static QoreString& foldr_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

@@ -557,6 +557,14 @@ public:
         __atomic_store_n(&u.qc, tombstone, __ATOMIC_RELEASE);
     }
 
+    //! Binds a class spec that names the placeholder class of a pending class to the class (qore#7703)
+    /** See qore/intern/QorePendingClassIntern.h; readers read the class with uQc(), as for an orphaned spec
+    */
+    DLLLOCAL void bindPendingClass(const QoreClass* qc) const {
+        assert(typespec == QTS_CLASS);
+        __atomic_store_n(&u.qc, qc, __ATOMIC_RELEASE);
+    }
+
     DLLLOCAL void orphanHashDecl(const TypedHashDecl* tombstone) const {
         __atomic_store_n(&u.hd, tombstone, __ATOMIC_RELEASE);
     }

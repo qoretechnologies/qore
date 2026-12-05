@@ -152,15 +152,15 @@ binary frame = ws_encode_frame(message: payload, opcode: WSOP_Text, masked: Fals
       (\c NAMED-CALL-NOT-SUPPORTED) if another variant that the run-time search can select has other parameter names
       at the positions of its arguments
     - <b>the check</b>: it is called from any thread, concurrently, without any lock held, so it must be thread safe and
-      cheap (such as a read of a cached flag); it must not call %Qore code, and it must not raise an exception (one
-      that escapes a check without an exception specification is caught, and the variant is then taken as one that
-      cannot be called now; a check declared \c noexcept that throws terminates the process).  Only the variants with
-      the flag are checked, so the calls of a function or method without such a variant pay nothing for it; a
-      run-time search that considers a variant with the flag is not cached by call sites, also when another variant
-      is selected.  A variant is checked with the check of the class that it was added to: the variants of a subclass
-      with the subclass's check, and the variants that a copy of the class shares with the class with the class's
-      check; a variant with the flag of a class without a check, or one that is not an external variant, can always
-      be called
+      cheap (such as a read of a cached flag); it must not call %Qore code, and it must not raise an exception (one that
+      escapes a check without an exception specification is caught, and the variant is then taken as one that cannot be
+      called now, and a debug build of %Qore reports the first one of the process on stderr; a check declared
+      \c noexcept that throws terminates the process).  Only the variants with the flag are checked, so the calls of a
+      function or method without such a variant pay nothing for it; a run-time search that considers a variant with the
+      flag is not cached by call sites, also when another variant is selected.  A variant is checked with the check of
+      the class that it was added to: the variants of a subclass with the subclass's check, and the variants that a copy
+      of the class shares with the class with the class's check; a variant with the flag of a class without a check, or
+      one that is not an external variant, can always be called
     - <b>variants chosen explicitly</b> (reflection, the explicit-variant calls of the C++ API) and the lookups of
       variants by type are not checked: the variant is called, and its module decides
     - <b>class signatures and AOT</b>: the flag is not part of the signature of the class, and AOT files do not store

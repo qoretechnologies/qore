@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_list_private.h"
@@ -54,7 +55,9 @@ QoreExtractOperatorNode* QoreExtractOperatorNode::create(LexicalSemanticPolicy p
     return node;
 }
 
-QoreString QoreExtractOperatorNode::extract_str("extract operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreExtractOperatorNode_extract_str_storage("extract operator expression");
+QoreString& QoreExtractOperatorNode::extract_str = QoreExtractOperatorNode_extract_str_storage.value;
 
 // if del is true, then the returned QoreString * should be extractd, if false, then it must not be
 QoreString *QoreExtractOperatorNode::getAsString(bool &del, int foff, ExceptionSink *xsink) const {

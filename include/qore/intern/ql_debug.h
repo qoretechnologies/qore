@@ -165,6 +165,18 @@ DLLLOCAL extern std::atomic<qore_dbg_deref_wait_hook_t> qore_dbg_deref_wait_hook
 typedef void (*qore_dbg_fd_wait_hook_t)(int fd);
 DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hook;
 
+//! called by qore_dbg_file_read_wait(), qore_dbg_file_read_no_data() and qore_dbg_file_read_end() only: right before
+//! a read of a File waits for its descriptor (after a wait for a named pipe has been registered on Darwin; see
+//! qore_fifo_wait_register()), right after a read of a nonblocking descriptor found no data, and right after a read
+//! of a named pipe returned the end, before the end is recorded, not by the other waits that qore_dbg_fd_wait()
+//! reports; it can block the waiting thread, which can hold the File's lock; set by dbg_hold_fd_wait()
+DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hold_hook;
+
+//! called by qore_dbg_file_read_start(): right before a read of lines, characters or binary integers of a File reads
+//! its descriptor, after it noted the sequence of the ends of named pipes; it can block the reading thread, which holds
+//! the File's lock; set by dbg_hold_file_read_start()
+DLLLOCAL extern std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_file_read_start_hook;
+
 //! called by a read of a File that waited for its descriptor and found it readable, right before the read, with the
 //! File's lock held; set by dbg_hold_file_read_ready()
 typedef void (*qore_dbg_file_read_ready_hook_t)(int fd);
@@ -585,6 +597,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/3 client poll operation received the response of a request that is not registered yet and kept it for
     //! the registration (the I/O thread; armed with a release Counter of 0, the point only reports it)
     Http3ResponseBuffered,
+    //! an HTTP/3 client poll operation took buffered responses for a stream being registered and is about to
+    //! dispatch them on the registering thread (qore#8513)
+    Http3BufferedDispatch,
     //! the address family race of an HTTP/3 client connection found the connection attempt that wins, before the
     //! operation's socket takes it over (the I/O thread)
     Http3RaceWinner,
@@ -627,6 +642,24 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! is about to wait for the client's acknowledgements (the I/O thread; armed with a release Counter of 0, the point
     //! only reports it; qore#8432)
     QuicStreamingResponseFull,
+    //! an advance of the QUIC test clock waited for the worker threads and the I/O threads of the asynchronous I/O
+    //! controller and is about to park the I/O threads (the advancing thread; qore#8472)
+    QuicClockBeforePark,
+    //! an advance of the QUIC test clock parked the I/O threads and is about to check that they are quiet (the
+    //! advancing thread; qore#8472)
+    QuicClockParked,
+    //! an HTTP/2 or HTTP/3 server poll operation's abort() closed the operation, took its inner operations and
+    //! released its lock, and is about to abort them, which waits for the I/O thread of the socket (the aborting
+    //! thread; armed for the server operation's object; qore#8496)
+    ServerAbortInner,
+    //! an abort() of an HTTP/2 or HTTP/3 server poll operation found the inner operations taken by another abort
+    //! that aborts them, and is about to wait for it (the waiting thread, without the operation's lock; armed for
+    //! the server operation's object; qore#8496)
+    ServerAbortWait,
+    //! Http3ServerPollOperation::shutdown() submitted the shutdown notice of a session and is about to record its
+    //! outcome (the shutting-down thread, without the operation's lock; armed for the server operation's object;
+    //! qore#8496)
+    ServerShutdownNotice,
     //! the number of hold points
     Count,
 };

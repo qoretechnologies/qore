@@ -71,7 +71,7 @@ class DefaultArgContextTest inherits QUnit::Test {
 
     #! compiles the module and the fixture with qcc and checks the output of the program and of the fixture
     private checkQcc(int opt) {
-        string qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string tmp = make_tmp_dir();
         on_exit remove_tree(tmp);
         string mod_dir = tmp + "/modules";

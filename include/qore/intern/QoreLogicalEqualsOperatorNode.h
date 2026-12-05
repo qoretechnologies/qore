@@ -113,7 +113,7 @@ protected:
     eval_t pfunc;
     const QoreTypeInfo* typeInfo = boolTypeInfo;
 
-    DLLLOCAL static QoreString logical_equals_str;
+    DLLLOCAL static QoreString& logical_equals_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool &needs_deref, ExceptionSink *xsink) const;
 

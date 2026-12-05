@@ -46,6 +46,7 @@
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/xxhash.h"
 
+#include <type_traits>
 #include <qore/QorePluginLLVM.h>
 
 // Compile-time guard: forces review of LLVM lowering when opcodes change.
@@ -1045,6 +1046,223 @@ size_t QoreIRToLLVM::sinkFrameSlotAddresses(llvm::Module& module) {
     return copies;
 }
 
+//! the function whose calls stand for the cleanup frames of the functions until lowerCleanupFrames() (qore#8380)
+static constexpr const char* QORE_CLEANUP_FRAME_FUNCTION = "qore.frame.new";
+
+// documented in QoreIRToLLVM.h
+llvm::Function* QoreIRToLLVM::getCleanupFrameFunction(llvm::Module& module) {
+    if (llvm::Function* fn = module.getFunction(QORE_CLEANUP_FRAME_FUNCTION)) {
+        return fn;
+    }
+    llvm::Function* fn = llvm::Function::Create(llvm::FunctionType::get(ptr_type, {i64_type}, false),
+        llvm::GlobalValue::ExternalLinkage, QORE_CLEANUP_FRAME_FUNCTION, module);
+    // it cannot throw and it returns, and it changes no memory that the code can reach: the optimizer keeps the call,
+    // which makes the frame, and orders nothing else around it
+    fn->addFnAttr(llvm::Attribute::NoUnwind);
+    fn->addFnAttr(llvm::Attribute::WillReturn);
+    // two calls are never merged into one (SimplifyCFG sinks the calls of two blocks into one call that takes a phi of
+    // their arguments): the size of each frame stays a constant, which the lowering requires
+    fn->addFnAttr(llvm::Attribute::NoMerge);
+    fn->setMemoryEffects(llvm::MemoryEffects::inaccessibleMemOnly());
+    return fn;
+}
+
+namespace {
+//! Clears the tail markers of the calls that TailCallElim gave a function because it did not see its cleanup frame
+/** TailCallElim (markTails() in TailRecursionElimination.cpp) marks a call \c tail only when it cannot reach an alloca
+    of its caller: it walks the users of each alloca for the calls given its address and for the places where it
+    escapes, and marks the calls that use no alloca and that no escape reaches.  A call of qore.frame.new is not an
+    alloca, so the calls given the frame, and the calls that run after it escapes into one of them, can be marked as
+    well.  A \c tail call must not read the allocas of its caller, and a sibling call in a tail position is made after
+    the stack frame of the caller is released: those markers are cleared here, with the same walk of the users of the
+    alloca that lowerCleanupFrames() made, so that the function has the markers that it would have had with the
+    alloca (qore#8380).
+
+    @return the number of markers cleared
+*/
+static size_t clearCleanupFrameTailMarkers(llvm::Function& fn, llvm::AllocaInst* frame) {
+    // the walk is needed only if the function has a call that can lose its marker
+    bool any = false;
+    for (llvm::BasicBlock& block : fn) {
+        for (llvm::Instruction& inst : block) {
+            auto* call = llvm::dyn_cast<llvm::CallInst>(&inst);
+            if (call && call->isTailCall() && !call->isMustTailCall()) {
+                any = true;
+                break;
+            }
+        }
+        if (any) {
+            break;
+        }
+    }
+    if (!any) {
+        return 0;
+    }
+    // the calls given the frame or an address derived from it, and the places where it escapes, as
+    // AllocaDerivedValueTracker::walk() finds them
+    llvm::SmallPtrSet<const llvm::Instruction*, 32> frame_users;
+    llvm::SmallPtrSet<const llvm::Instruction*, 32> escapes;
+    std::vector<const llvm::Use*> work;
+    llvm::SmallPtrSet<const llvm::Use*, 32> visited;
+    auto add_uses = [&work, &visited](const llvm::Value* value) {
+        for (const llvm::Use& use : value->uses()) {
+            if (visited.insert(&use).second) {
+                work.push_back(&use);
+            }
+        }
+    };
+    add_uses(frame);
+    while (!work.empty()) {
+        const llvm::Use* use = work.back();
+        work.pop_back();
+        auto* inst = llvm::cast<llvm::Instruction>(use->getUser());
+        switch (inst->getOpcode()) {
+            case llvm::Instruction::Call:
+            case llvm::Instruction::Invoke: {
+                auto* call = llvm::cast<llvm::CallBase>(inst);
+                if (call->isArgOperand(use) && call->isByValArgument(call->getArgOperandNo(use))) {
+                    continue;
+                }
+                frame_users.insert(call);
+                if (call->isDataOperand(use) && call->doesNotCapture(call->getDataOperandNo(use))) {
+                    continue;
+                }
+                if (!call->onlyReadsMemory()) {
+                    escapes.insert(call);
+                }
+                break;
+            }
+            case llvm::Instruction::Load:
+                continue;
+            case llvm::Instruction::Store:
+                if (use->getOperandNo() == 0) {
+                    escapes.insert(inst);
+                }
+                continue;
+            case llvm::Instruction::BitCast:
+            case llvm::Instruction::GetElementPtr:
+            case llvm::Instruction::PHI:
+            case llvm::Instruction::Select:
+            case llvm::Instruction::AddrSpaceCast:
+                break;
+            default:
+                escapes.insert(inst);
+                break;
+        }
+        add_uses(inst);
+    }
+    // the blocks that an escape reaches through an edge: everything in them can run after the escape
+    llvm::SmallPtrSet<const llvm::BasicBlock*, 32> escaped;
+    std::vector<const llvm::BasicBlock*> blocks;
+    for (const llvm::Instruction* inst : escapes) {
+        blocks.push_back(inst->getParent());
+    }
+    while (!blocks.empty()) {
+        const llvm::BasicBlock* block = blocks.back();
+        blocks.pop_back();
+        qoreForEachSuccessor(block, [&](const llvm::BasicBlock* succ) {
+            if (escaped.insert(succ).second) {
+                blocks.push_back(succ);
+            }
+        });
+    }
+    size_t cleared = 0;
+    for (llvm::BasicBlock& block : fn) {
+        bool after_escape = escaped.count(&block);
+        for (llvm::Instruction& inst : block) {
+            if (escapes.count(&inst)) {
+                after_escape = true;
+            }
+            auto* call = llvm::dyn_cast<llvm::CallInst>(&inst);
+            if (!call || !call->isTailCall() || call->isMustTailCall()) {
+                continue;
+            }
+            bool clear = frame_users.count(call);
+            if (!clear && after_escape) {
+                // TailCallElim marks a call that accesses no memory and is given only constants and arguments
+                // (not byval) whatever has escaped
+                bool safe = call->doesNotAccessMemory();
+                for (const llvm::Use& arg : call->args()) {
+                    if (!safe) {
+                        break;
+                    }
+                    if (llvm::isa<llvm::Constant>(arg.get())) {
+                        continue;
+                    }
+                    auto* a = llvm::dyn_cast<llvm::Argument>(arg.get());
+                    safe = a && !a->hasByValAttr();
+                }
+                clear = !safe;
+            }
+            if (clear) {
+                call->setTailCallKind(llvm::CallInst::TCK_None);
+                ++cleared;
+            }
+        }
+    }
+    return cleared;
+}
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::lowerCleanupFrames(llvm::Module& module, std::string& error) {
+    llvm::Function* frame_fn = module.getFunction(QORE_CLEANUP_FRAME_FUNCTION);
+    if (!frame_fn) {
+        return true;
+    }
+    std::vector<llvm::CallInst*> calls;
+    for (llvm::User* user : frame_fn->users()) {
+        auto* call = llvm::dyn_cast<llvm::CallInst>(user);
+        if (!call || call->getCalledOperand() != frame_fn || call->arg_size() != 1
+                || !llvm::isa<llvm::ConstantInt>(call->getArgOperand(0))) {
+            assert(false && "a use of qore.frame.new that is not a call with a constant size");
+            error = "internal error: a use of the cleanup frame function is not a call with a constant size";
+            return false;
+        }
+        calls.push_back(call);
+    }
+    bool stats = QORE_ENV_IS_SET("QORE_IR_OPT_STATS");
+    for (llvm::CallInst* call : calls) {
+        llvm::Function& fn = *call->getFunction();
+        llvm::BasicBlock& entry = fn.getEntryBlock();
+        llvm::Value* size = call->getArgOperand(0);
+        auto* alloca = new llvm::AllocaInst(llvm::Type::getInt64Ty(module.getContext()),
+            module.getDataLayout().getAllocaAddrSpace(), size, llvm::Align(8));
+        // in place in the entry block, where the alloca was before qore#8380: the inliner puts the allocas of the
+        // functions that it inlines first in the entry block, before the frame, and the order of the allocas is that of
+        // the objects of the stack frame; elsewhere (the call of a function inlined into another block) first in the
+        // entry block, where the inliner moves an alloca
+#if LLVM_VERSION_MAJOR >= 19
+        alloca->insertBefore(call->getParent() == &entry ? call->getIterator() : entry.begin());
+#else
+        alloca->insertBefore(call->getParent() == &entry ? call : &entry.front());
+#endif
+        alloca->takeName(call);
+        call->replaceAllUsesWith(alloca);
+        call->eraseFromParent();
+        size_t untailed = clearCleanupFrameTailMarkers(fn, alloca);
+        if (stats) {
+            // static: it lowers the module that compiles, after the optimization; a module of the size reference
+            // mode (setSizeReferenceMode()) is discarded before, so its lines always have the prefix of that code
+            fprintf(stderr, "IR-OPT-LLVM: cleanup-frame-lowered function=%s slots=%llu untailed=%zu\n",
+                fn.getName().str().c_str(),
+                static_cast<unsigned long long>(llvm::cast<llvm::ConstantInt>(size)->getZExtValue()), untailed);
+        }
+    }
+    frame_fn->eraseFromParent();
+    return true;
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::checkCleanupFramesLowered(const llvm::Module& module, std::string& error) {
+    if (!module.getFunction(QORE_CLEANUP_FRAME_FUNCTION)) {
+        return true;
+    }
+    assert(false && "the cleanup frames of a module were not lowered before its code generation");
+    error = "internal error: the cleanup frames of a module were not lowered before its code generation";
+    return false;
+}
+
 size_t QoreIRToLLVM::pruneNoopDecrefs(llvm::Module& module) {
     if (QORE_ENV_IS_SET("QORE_DISABLE_IR_NOOP_DECREF_PRUNE")) {
         return 0;
@@ -1447,10 +1665,20 @@ static bool qore_ir_fast_entry_args_allow_optional_scalar_guard(bool call_gives_
     return needs_guard;
 }
 
+//! Returns true if a call can pass its operands to the fast entry of \a variant without binding them
+/** With \a native_guard_args (a JIT method call, qore#8255), an operand whose type does not fit an int, float or bool
+    parameter that rejects NOTHING is accepted and set there: the call checks it for the exact type of its native
+    parameter when it runs (emitFastEntryNativeTypeGuard()) and takes the runtime path, which binds it, for a value that
+    does not have it; the parsed types of the arguments then do not refuse the call, as every operand is checked here
+*/
 static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
         const QoreIRFunction* ir_func, const std::vector<QoreIRValue>& operands,
-        int arg_start, int nargs, bool allow_relaxed_binding = false) {
+        int arg_start, int nargs, bool allow_relaxed_binding = false,
+        std::vector<bool>* native_guard_args = nullptr) {
+    if (native_guard_args) {
+        native_guard_args->assign(nargs > 0 ? nargs : 0, false);
+    }
     if (qore_ir_fast_entry_refuses_given_args(call_gives_args, variant)) {
         return false;
     }
@@ -1482,7 +1710,7 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
     const QoreListNode* args = nullptr;
     const type_vec_t* arg_types =
         qore_ir_get_call_parsed_arg_types(expr, parse_args, args);
-    if ((!allow_relaxed_binding && arg_types)
+    if ((!allow_relaxed_binding && !native_guard_args && arg_types)
             || (parse_args
                 && (parse_args->hasNamedArgs()
                     || parse_args->isVariableList()))) {
@@ -1497,6 +1725,10 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
 
     bool relaxed_binding = false;
     bool relaxed_parsed_types = allow_relaxed_binding && arg_types;
+    // the parsed types of the arguments refuse the call without native_guard_args: with them, the facts of an operand
+    // do not prove that it fits its parameter (its representation can differ), and every operand of a typed parameter
+    // is checked for the exact type of its native parameter when the call runs (qore#8255)
+    bool guard_parsed_types = native_guard_args && arg_types && !allow_relaxed_binding;
     for (int i = 0; i < nargs; ++i) {
         if (i && !(i % 100)
                 && qore_check_cancel(nullptr,
@@ -1516,7 +1748,16 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
             continue;
         }
         const QoreIRValueFacts* facts = ir_func->getValueFacts(operands[arg_start + i]);
-        if (!facts || !facts->type_info) {
+        // an int, float or bool parameter that rejects NOTHING takes an operand of any other type with the check of
+        // its exact type when the call runs (qore#8255)
+        bool native_guardable = native_guard_args && !QoreTypeInfo::parseAcceptsReturns(param_ti, NT_NOTHING)
+            && (QoreTypeInfo::isType(param_ti, NT_INT) || QoreTypeInfo::isType(param_ti, NT_FLOAT)
+                || QoreTypeInfo::isType(param_ti, NT_BOOLEAN));
+        if (!facts || !facts->type_info || guard_parsed_types) {
+            if (native_guardable) {
+                (*native_guard_args)[i] = true;
+                continue;
+            }
             return false;
         }
         if (QoreTypeInfo::acceptsInputUnchecked(param_ti, facts->type_info)) {
@@ -1525,6 +1766,10 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
                         param_ti, NT_NOTHING)) {
                 relaxed_binding = true;
             }
+            continue;
+        }
+        if (native_guardable) {
+            (*native_guard_args)[i] = true;
             continue;
         }
         if (!allow_relaxed_binding) {
@@ -2947,6 +3192,10 @@ llvm::Value* QoreIRToLLVM::emitCallTargetCacheHitInline(const QoreCallTargetChec
         llvm::AtomicOrdering::Monotonic, "cache.ctx");
     llvm::Value* entry_epoch = atomic_load(i64_type, field(QoreCallTargetCheckCache::getEpochOffset()), 8,
         llvm::AtomicOrdering::Monotonic, "cache.epoch");
+    // an entry for a class of another Program is found only with conditions that this test does not test
+    // (qore_class_private::runtimeMethodCheckCacheable()): it is a miss here, and the check finds it (qore#8451)
+    llvm::Value* entry_foreign = atomic_load(i32_type, field(QoreCallTargetCheckCache::getForeignOffset()), 4,
+        llvm::AtomicOrdering::Monotonic, "cache.foreign");
     llvm::Value* epoch = atomic_load(i64_type, const_ptr(qore_get_method_dispatch_epoch_addr()), 8,
         llvm::AtomicOrdering::Monotonic, "dispatch.epoch");
     builder->CreateFence(llvm::AtomicOrdering::Acquire);
@@ -2955,6 +3204,7 @@ llvm::Value* QoreIRToLLVM::emitCallTargetCacheHitInline(const QoreCallTargetChec
     llvm::Value* hit = builder->CreateAnd(even, builder->CreateICmpEQ(entry_class, obj_class));
     hit = builder->CreateAnd(hit, builder->CreateICmpEQ(entry_ctx, const_ptr(class_ctx)));
     hit = builder->CreateAnd(hit, builder->CreateICmpEQ(entry_epoch, epoch));
+    hit = builder->CreateAnd(hit, builder->CreateICmpEQ(entry_foreign, llvm::ConstantInt::get(i32_type, 0)));
     hit = builder->CreateAnd(hit, builder->CreateICmpEQ(seq2, seq), "cache.hit");
     builder->CreateBr(done_block);
     builder->SetInsertPoint(done_block);
@@ -3239,6 +3489,8 @@ llvm::Value* QoreIRToLLVM::emitWithValueLayout(llvm::Module& module, llvm::Funct
         const std::function<llvm::Value*(const QoreValueLayout&)>& inline_test,
         const std::function<llvm::Value*()>& helper) {
     // JIT code: the layout of the running libqore, or the helper
+    static_assert(std::is_trivially_destructible_v<QoreValueLayout>,
+        "code run at exit can use the object: it must have no destructor (qore#8448)");
     static const QoreValueLayout unknown = {};
     const QoreValueLayout* jit_layout = aot_mode ? nullptr : qore_jit_value_layout();
     if (!aot_mode) {
@@ -5209,15 +5461,20 @@ bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t
     iterator_cleanup_unpositioned_table.clear();
     const size_t count = iterator_cleanup_allocas.size();
     const size_t budget = getExitPhiBudget();
-    if (!llvm_func || !budget || !count || !exits) {
+    // the inline form: one PHI operand for each iterator and exit edge, which the JIT's size budget counts
+    auto inline_form = [this, count, exits]() -> bool {
+        addExitPhiInputs(count, exits);
+        return false;
+    };
+    if (!llvm_func || !count || !exits) {
         return false;
     }
-    if (count > static_cast<size_t>(std::numeric_limits<unsigned>::max())) {
-        return false;
+    if (!budget || count > static_cast<size_t>(std::numeric_limits<unsigned>::max())) {
+        return inline_form();
     }
     if (exits <= budget / count) {
         // overflow-safe form of (count * exits <= budget)
-        return false;
+        return inline_form();
     }
     // qore_rt_iterator_cleanup_frame() walks the table forwards, matching the order of the inline sequence it
     // replaces: the iterators last created first (see emitIteratorCleanup())
@@ -5226,11 +5483,11 @@ bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t
                 && qore_check_cancel(nullptr, "JIT iterator cleanup slot registration")) {
             // nothing reads the table yet: the inline form stays
             iterator_cleanup_table.clear();
-            return false;
+            return inline_form();
         }
         if (!isCleanupFrameSlotCandidate(iterator_cleanup_allocas[i - 1])) {
             iterator_cleanup_table.clear();
-            return false;
+            return inline_form();
         }
         iterator_cleanup_table.add(iterator_cleanup_allocas[i - 1], 0);
     }
@@ -5250,7 +5507,7 @@ bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t
         ++size_reductions.table_exits;
     }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "IR-OPT-LLVM: array-iterator-cleanup iterators=%zu exits=%zu\n",
+        fprintf(stderr, "%s: array-iterator-cleanup iterators=%zu exits=%zu\n", llvmStatsPrefix(),
             count, exits);
     }
     return true;
@@ -5539,11 +5796,16 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
     const std::vector<ExitReleaseEntry> slots = getExitReleaseSequence(true, true);
     const size_t count = slots.size();
     const size_t budget = getExitPhiBudget();
-    if (!llvm_func || !budget || !count || !exit_edges) {
+    // the inline form: one PHI operand for each local and exit edge, which the JIT's size budget counts
+    auto inline_form = [this, count, exit_edges]() -> bool {
+        addExitPhiInputs(count, exit_edges);
+        return false;
+    };
+    if (!llvm_func || !count || !exit_edges) {
         return false;
     }
-    if (count > static_cast<size_t>(std::numeric_limits<unsigned>::max())) {
-        return false;
+    if (!budget || count > static_cast<size_t>(std::numeric_limits<unsigned>::max())) {
+        return inline_form();
     }
     // The inline form costs one PHI per local for every edge reaching the shared
     // cleanup block once SROA promotes the slots, so that product -- not either
@@ -5551,7 +5813,7 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
     // budget the locals keep full SSA promotion.
     if (exit_edges <= budget / count) {
         // overflow-safe form of (count * exit_edges <= budget)
-        return false;
+        return inline_form();
     }
     // qore_rt_cleanup_run_frame() releases the entries in LIFO order, last local first, as the inline sequence
     // releases them; a local on the runtime stack is given by its LocalVar (by its slot in AOT code) tagged with
@@ -5561,7 +5823,7 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
                 && qore_check_cancel(nullptr, "JIT local cleanup slot registration")) {
             // nothing reads the table yet, so dropping it here leaves the inline per-local cleanup intact
             boxed_exit_cleanup_table.clear();
-            return false;
+            return inline_form();
         }
         // a closure-bound variable that is popped is tagged with QORE_FRAME_ENTRY_OBJECT as well (see
         // qore_rt_cleanup_run_frame())
@@ -5581,7 +5843,7 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
         }
         if (!isCleanupFrameSlotCandidate(slots[i].alloca)) {
             boxed_exit_cleanup_table.clear();
-            return false;
+            return inline_form();
         }
         if (slots[i].iterator) {
             boxed_exit_cleanup_table.add(slots[i].alloca, QORE_FRAME_ENTRY_ITERATOR);
@@ -5604,7 +5866,7 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
         ++size_reductions.table_exits;
     }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "IR-OPT-LLVM: array-exit-cleanup slots=%zu exit-edges=%zu function=%s\n",
+        fprintf(stderr, "%s: array-exit-cleanup slots=%zu exit-edges=%zu function=%s\n", llvmStatsPrefix(),
             count, exit_edges, llvm_func->getName().str().c_str());
     }
     return true;
@@ -6159,23 +6421,47 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     // replaced; it does constant work for each slot and each use.
     const size_t count = cleanup_frame_slots.size();
     llvm::BasicBlock& entry = llvm_func->getEntryBlock();
+    // the frame: a call of qore.frame.new, which lowerCleanupFrames() makes an alloca after the optimization, so that
+    // the optimizer does not walk the users of the frame as those of an alloca (qore#8380), or the alloca itself
+    // with QORE_JIT_DISABLE_FRAME_INTRINSIC (for diagnosis only)
+    llvm::Instruction* base = frame;
+    if (!QORE_ENV_IS_SET("QORE_JIT_DISABLE_FRAME_INTRINSIC")) {
+        llvm::CallInst* call = llvm::CallInst::Create(getCleanupFrameFunction(*llvm_func->getParent()),
+            {llvm::ConstantInt::get(i64_type, count)});
 #if LLVM_VERSION_MAJOR >= 19
-    frame->moveBefore(entry, entry.begin());
+        call->insertBefore(entry, entry.begin());
 #else
-    frame->moveBefore(&entry.front());
+        call->insertBefore(&entry.front());
 #endif
-    frame->setOperand(0, llvm::ConstantInt::get(i64_type, count));
+        // what an alloca of the slots gives the optimizer: an address that is not null and aligned, whose slots can
+        // be read anywhere (speculatively too); not noalias, which gave the same code at a higher compile cost
+        call->addRetAttr(llvm::Attribute::NonNull);
+        call->addRetAttr(llvm::Attribute::getWithAlignment(ctx, llvm::Align(8)));
+        call->addRetAttr(llvm::Attribute::getWithDereferenceableBytes(ctx, count * 8));
+        frame->replaceAllUsesWith(call);
+        call->takeName(frame);
+        frame->eraseFromParent();
+        frame = nullptr;
+        base = call;
+    } else {
+#if LLVM_VERSION_MAJOR >= 19
+        frame->moveBefore(entry, entry.begin());
+#else
+        frame->moveBefore(&entry.front());
+#endif
+        frame->setOperand(0, llvm::ConstantInt::get(i64_type, count));
+    }
     llvm::IRBuilder<> ab(entry.getContext());
-    ab.SetInsertPoint(frame->getNextNode());
+    ab.SetInsertPoint(base->getNextNode());
     std::unordered_map<const llvm::Value*, uint32_t> replaced;
     replaced.reserve(count);
     for (size_t i = 0; i < count; ++i) {
         auto* alloca = llvm::cast<llvm::AllocaInst>(cleanup_frame_slots[i]);
-        llvm::Value* addr = ab.CreateConstInBoundsGEP1_64(i64_type, frame, i, alloca->getName());
+        llvm::Value* addr = ab.CreateConstInBoundsGEP1_64(i64_type, base, i, alloca->getName());
         alloca->replaceAllUsesWith(addr);
         replaced.emplace(addr, static_cast<uint32_t>(i));
     }
-    llvm::CallInst* clear = ab.CreateMemSet(frame, llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0), count * 8,
+    llvm::CallInst* clear = ab.CreateMemSet(base, llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0), count * 8,
         llvm::Align(8));
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         // the users of the frame that the optimizer sees (each slot address, the memset and each helper call given
@@ -6186,8 +6472,10 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
             (void)index;
             slot_uses += addr->getNumUses();
         }
-        fprintf(stderr, "IR-OPT-LLVM: cleanup-frame function=%s slots=%zu frame-users=%u slot-uses=%zu\n",
-            fn_name.c_str(), count, frame->getNumUses(), slot_uses);
+        // frame=intrinsic: the users are those of the call of qore.frame.new, and the optimizer sees no alloca of the
+        // frame (qore#8380); frame=alloca: they are those of the alloca
+        fprintf(stderr, "%s: cleanup-frame function=%s slots=%zu frame-users=%u slot-uses=%zu frame=%s\n",
+            llvmStatsPrefix(), fn_name.c_str(), count, base->getNumUses(), slot_uses, frame ? "alloca" : "intrinsic");
     }
     // erased once nothing is inserted before them anymore (the insertion point can be one of them)
     for (llvm::Value* slot : cleanup_frame_slots) {
@@ -6221,7 +6509,7 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
         if (llvm::isa<llvm::CallBase>(&inst)) {
             bool frame_arg = false;
             for (llvm::Value* arg : llvm::cast<llvm::CallBase>(&inst)->args()) {
-                if (arg == frame || replaced.count(arg)) {
+                if (arg == base || replaced.count(arg)) {
                     frame_arg = true;
                     break;
                 }
@@ -8261,6 +8549,32 @@ static bool is_run_once_init_function(llvm::StringRef name) {
         || name.starts_with("__module_del::");
 }
 
+//! The block where the edges into the exit that the block \a bb belongs to merge: the first block with other than one
+//! predecessor on the way back from \a bb (qore#8143)
+/** The way back is bounded (64 blocks), for a chain of blocks with one predecessor each that does not end, a cycle
+    that no path from the entry reaches; a longer chain gives the block where the bound stops, which is only an
+    estimate of the edges into the exit, as is the fan-in of 1 that it may give.
+*/
+static const llvm::BasicBlock* exit_cleanup_merge_block(const llvm::BasicBlock* bb) {
+    constexpr unsigned max_steps = 64;
+    for (unsigned step = 0; step < max_steps; ++step) {
+        const llvm::BasicBlock* pred = bb->getSinglePredecessor();
+        if (!pred) {
+            break;
+        }
+        bb = pred;
+    }
+    return bb;
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::getExitCleanupPhiInputBudget() {
+    static constinit QoreLazyValue<size_t> phi_input_setting([]() -> size_t {
+        return qore_jit_size_setting("QORE_JIT_EXIT_CLEANUP_PHI_INPUTS", DefaultExitCleanupPhiInputs);
+    });
+    return phi_input_setting.get();
+}
+
 // documented in QoreIRToLLVM.h
 void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func) {
     std::vector<ExitCleanupCall> calls;
@@ -8269,9 +8583,9 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     if (calls.empty()) {
         // the exits release every temporary inline (split is the number of temporaries)
         if (!invoke_result_allocas.empty() && stats) {
-            fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=0 releases=0 table=0 "
+            fprintf(stderr, "%s: temp-exit-cleanup function=%s temps=%zu calls=0 releases=0 table=0 "
                 "gated=0 removed=0 flagged=0 narrowed=0 frame-writes=0 inline=0 split=%zu seq-inline=%zu "
-                "seq-table=%zu\n", llvm_func->getName().str().c_str(), invoke_result_allocas.size(),
+                "seq-table=%zu\n", llvmStatsPrefix(), llvm_func->getName().str().c_str(), invoke_result_allocas.size(),
                 invoke_result_allocas.size(), temp_release_inline_releases, temp_release_table_releases);
         }
         return;
@@ -8319,6 +8633,57 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
         std::nth_element(release_orders.begin(), release_orders.begin() + cap, release_orders.end());
         split = std::min(split, release_orders[cap]);
     }
+    // the edges that merge at the exit of each call: a temporary released inline there is an SSA value merged with
+    // one PHI operand for each of them (once at an exit where several calls release it: the first release empties
+    // the slot), and a function whose exit is reached from every call that can raise an exception has thousands
+    // (qore#8143); the PHI operands of the inline releases of the temporaries before the split are at most
+    // getExitCleanupPhiInputBudget(), except in the size reference mode, whose code the JIT's size budget is measured
+    // on and which this split reduces
+    const size_t phi_budget = size_reference_mode ? 0 : getExitCleanupPhiInputBudget();
+    const size_t cap_split = split;
+    size_t max_fan_in = 0;
+    // the temporaries before the split and the exits that release them, by the registration order of the
+    // temporaries, with the edges into each exit
+    struct ExitRelease {
+        size_t order;
+        const llvm::BasicBlock* merge;
+        size_t fan_in;
+        bool operator<(const ExitRelease& o) const {
+            return order != o.order ? order < o.order : std::less<const llvm::BasicBlock*>()(merge, o.merge);
+        }
+        bool operator==(const ExitRelease& o) const {
+            return order == o.order && merge == o.merge;
+        }
+    };
+    std::vector<ExitRelease> exit_releases;
+    if (!slot_missing && split) {
+        for (const ExitCleanupCall& c : calls) {
+            const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
+            const llvm::BasicBlock* merge = exit_cleanup_merge_block(c.call->getParent());
+            const size_t fan_in = std::max(size_t(1), static_cast<size_t>(llvm::pred_size(merge)));
+            max_fan_in = std::max(max_fan_in, fan_in);
+            for (unsigned j = c.first; j < c.first + c.count; ++j) {
+                const size_t order = getOrder(table.slots[j]);
+                if (order < split) {
+                    exit_releases.push_back(ExitRelease{order, merge, fan_in});
+                }
+            }
+        }
+        std::sort(exit_releases.begin(), exit_releases.end());
+        exit_releases.erase(std::unique(exit_releases.begin(), exit_releases.end()), exit_releases.end());
+    }
+    if (phi_budget) {
+        // the first temporary whose releases make the PHI operands exceed the budget is released by the calls, and
+        // the ones after it as well
+        size_t total = 0;
+        for (const ExitRelease& r : exit_releases) {
+            total += r.fan_in;
+            if (total > phi_budget) {
+                split = r.order;
+                break;
+            }
+        }
+    }
     // the releases of each call that are inline: the first ones of its run
     std::vector<unsigned> inline_count(calls.size(), 0);
     size_t inline_releases = 0;
@@ -8340,6 +8705,14 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
 #endif
         inline_count[i] = p;
         inline_releases += p;
+    }
+    // the PHI operands of the inline releases
+    size_t phi_inputs = 0;
+    for (const ExitRelease& r : exit_releases) {
+        if (r.order >= split) {
+            break;
+        }
+        phi_inputs += r.fan_in;
     }
     const size_t budget = getCleanupPhiBudget();
     const char* kept = nullptr;
@@ -8545,18 +8918,33 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
             gating = gateExitCleanupCalls(llvm_func, remaining, big_fn_threshold);
         }
     }
+    // the PHI operands of the inline releases count in the JIT's size budget
+    if (!kept) {
+        addExitPhiInputs(phi_inputs, 1);
+    }
+    // the temporaries that the PHI operand budget left to the calls are released inline in the size reference mode;
+    // recorded whatever the form, as the split decides the form there too (gated, budget)
+    if (split < cap_split) {
+        ++size_reductions.table_exits;
+    }
     if (stats) {
         // removed and flagged: the calls that gateExitCleanupCalls() removed and guarded; inline: the releases put
         // in the place of the calls; split: the temporaries (in registration order) released inline; seq-inline and
         // seq-table: the releases of the release sequences of the statements and exception edges, inline and by tables
-        fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=%zu releases=%zu table=%d "
+        fprintf(stderr, "%s: temp-exit-cleanup function=%s temps=%zu calls=%zu releases=%zu table=%d "
             "gated=%d removed=%zu flagged=%zu narrowed=%zu frame-writes=%zu inline=%zu split=%zu seq-inline=%zu "
             "seq-table=%zu%s%s%s%s\n",
-            llvm_func->getName().str().c_str(), invoke_result_allocas.size(), calls.size(), releases,
+            llvmStatsPrefix(), llvm_func->getName().str().c_str(), invoke_result_allocas.size(), calls.size(), releases,
             kept || !remaining.empty() ? 1 : 0, gating.gated ? 1 : 0, gating.removed, gating.flagged, gating.narrowed,
             gating.frame_writes, kept ? size_t(0) : inline_releases, kept ? size_t(0) : split,
             temp_release_inline_releases, temp_release_table_releases, kept ? " kept=" : "", kept ? kept : "",
             gating.fail ? " gate-fail=" : "", gating.fail ? gating.fail : "");
+        // fan-in: the most edges into the exit of a call (0 if the cap leaves no temporary inline); cut: the
+        // temporaries that the PHI operand budget left to the calls; phi-inputs: the PHI operands of the inline
+        // releases
+        fprintf(stderr, "%s: temp-exit-phi function=%s fan-in=%zu phi-budget=%zu cut=%zu phi-inputs=%zu\n",
+            llvmStatsPrefix(), llvm_func->getName().str().c_str(), max_fan_in,
+            phi_budget, cap_split - split, kept ? size_t(0) : phi_inputs);
     }
 }
 
@@ -9268,8 +9656,9 @@ size_t QoreIRToLLVM::removeEmptySlotReleases(llvm::Function* llvm_func) {
         for (char u : unsafe) {
             nunsafe += u;
         }
-        fprintf(stderr, "IR-OPT-LLVM: empty-slot-release function=%s releases=%zu removed=%zu slots=%zu unsafe=%zu\n",
-            llvm_func->getName().str().c_str(), releases.size(), removable.size(), slots.size(), nunsafe);
+        fprintf(stderr, "%s: empty-slot-release function=%s releases=%zu removed=%zu slots=%zu unsafe=%zu\n",
+            llvmStatsPrefix(), llvm_func->getName().str().c_str(), releases.size(), removable.size(), slots.size(),
+            nunsafe);
     }
     return removable.size();
 }
@@ -10288,11 +10677,11 @@ size_t QoreIRToLLVM::simplifyLocalSlots(llvm::Function* llvm_func) {
                 ++promotable;
             }
         }
-        fprintf(stderr, "IR-OPT-LLVM: slot-simplify function=%s slots=%zu stored-slots=%zu stores=%zu entry-stores=%zu "
+        fprintf(stderr, "%s: slot-simplify function=%s slots=%zu stored-slots=%zu stores=%zu entry-stores=%zu "
             "removed-loads=%zu removed-stores=%zu removed-entry-stores=%zu removed-calls=%zu over-budget=%zu "
             "blocks=%zu walked=%zu%s\n",
-            llvm_func->getName().str().c_str(), slots.size(), promotable, stores, entry_stores, removed_loads,
-            removed_stores, removed_entry_stores, removed_calls, over_budget, blocks.size(),
+            llvmStatsPrefix(), llvm_func->getName().str().c_str(), slots.size(), promotable, stores, entry_stores,
+            removed_loads, removed_stores, removed_entry_stores, removed_calls, over_budget, blocks.size(),
             SlotWalkPerBlock * blocks.size() + SlotWalkBudget - walk_budget, enabled ? "" : " disabled");
     }
     return removed;
@@ -14562,6 +14951,31 @@ bool QoreIRToLLVM::fastEntryArgumentNeedsLiveGuard(const BatchCalleeInfo& callee
         }
         default:
             return true;
+    }
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::fastEntryParamHasNativeTypeGuard(const BatchCalleeInfo& callee_info, unsigned index) const {
+    BatchCalleeParamKind kind = getFastEntryParamKind(callee_info, index);
+    return kind == BatchCalleeParamKind::NativeInt || kind == BatchCalleeParamKind::NativeFloat
+        || kind == BatchCalleeParamKind::NativeBool;
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitFastEntryNativeTypeGuard(const BatchCalleeInfo& callee_info, unsigned index,
+        llvm::Value* boxed) {
+    switch (getFastEntryParamKind(callee_info, index)) {
+        case BatchCalleeParamKind::NativeInt:
+            // an int outside of the inline range is boxed in a node and takes the runtime path
+            return emitIsBoxedInt48(boxed);
+        case BatchCalleeParamKind::NativeFloat:
+            return emitIsBoxedFloat(boxed);
+        case BatchCalleeParamKind::NativeBool:
+            return builder->CreateOr(builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_FALSE)),
+                builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_TRUE)));
+        default:
+            assert(false);
+            return llvm::ConstantInt::getFalse(ctx);
     }
 }
 
@@ -19347,6 +19761,199 @@ void QoreIRToLLVM::emitPopNativeCallFrame(llvm::Module& module) {
             {native_call_frame_storage});
 }
 
+const BatchCalleeInfo* QoreIRToLLVM::jitMethodFastEntry(const QoreIRInstruction* inst, int nargs,
+        const QoreMethod* method, const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
+        const QoreValue& expr, bool call_gives_args, int arg_start, std::vector<bool>* type_guards) const {
+    if (type_guards) {
+        type_guards->clear();
+    }
+    if (aot_mode || !batch_callees || !variant || !method || !qc || !inst || nargs < 0 || arg_start < 0
+            || QORE_ENV_IS_SET("QORE_DISABLE_JIT_METHOD_FAST_ENTRY")) {
+        return nullptr;
+    }
+    const auto* method_variant = dynamic_cast<const MethodVariantBase*>(variant);
+    // the class of a call of a method of the current object is the class that the call looks the method up in: the
+    // method can be one of a base class (qore#8168)
+    if (!method_variant || method->isStatic() || (arg_start && method->getClass() != qc)
+            || method->getNameStr() == "copy") {
+        return nullptr;
+    }
+    const BatchCalleeInfo* info = getBatchCallee(variant);
+    if (!info || !info->approach_b_eligible || info->ref_fast_entry || info->generic_specialized_fast_entry
+            || info->local_method_takes_args || nargs != static_cast<int>(info->num_params)
+            || !isFastMethodCallEligible(variant)
+            || static_cast<size_t>(arg_start + nargs) > inst->operands.size()) {
+        return nullptr;
+    }
+    std::vector<uint32_t> arg_ids;
+    arg_ids.reserve(nargs);
+    for (int i = 0; i < nargs; ++i) {
+        arg_ids.push_back(inst->operands[arg_start + i].id);
+    }
+    // an operand whose type does not fit an int, float or bool parameter (a call whose variant was not resolved when it
+    // was parsed, qore#8255) is checked for the exact type of the parameter when the call runs, as below
+    std::vector<bool> native_guard_args;
+    if (!qore_ir_fast_entry_operands_need_no_binding(call_gives_args, variant, expr, current_ir_func,
+            inst->operands, arg_start, nargs, false, &native_guard_args)) {
+        return nullptr;
+    }
+    // an argument whose boxed value can be NOTHING (the implicit argument $1 of a map, for example) is checked by
+    // emitJitMethodFastEntryOrFallback() for the exact type of its native parameter, and the call takes the runtime
+    // path, which binds it, for a value that does not have it (NOTHING, an int outside of the inline range;
+    // qore#8169); a parameter that takes a boxed value has no such check
+    std::vector<bool> guards(nargs, false);
+    for (int i = 0; i < nargs; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "JIT method fast-entry argument guard analysis")) {
+            return nullptr;
+        }
+        // an operand that is guarded for its type (qore#8255) must be a boxed value: the check of its type and its
+        // unboxing for the fast entry read its boxed representation; an operand of a native representation whose
+        // type does not fit the parameter takes the runtime path
+        if (native_guard_args[i] && !nanboxed_values.count(arg_ids[i])) {
+            return nullptr;
+        }
+        if (native_guard_args[i] || fastEntryArgumentNeedsNothingGuard(*info, i, arg_ids[i])) {
+            if (!fastEntryParamHasNativeTypeGuard(*info, i)) {
+                return nullptr;
+            }
+            guards[i] = true;
+        }
+    }
+    if (type_guards) {
+        *type_guards = std::move(guards);
+    }
+    return info;
+}
+
+llvm::Value* QoreIRToLLVM::emitJitMethodFastEntryOrFallback(llvm::Module& module, llvm::Function* llvm_func,
+        const BatchCalleeInfo& callee_info, const AbstractQoreFunctionVariant* variant, const QoreClass* qc,
+        llvm::Value* receiver, llvm::Function* fast_fn, const std::vector<llvm::Value*>& raw_args,
+        const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args,
+        llvm::Value* args_array, llvm::Value* arg_cleanups, int nargs, const std::vector<bool>& type_guards,
+        const std::function<llvm::Value*()>& emit_fallback, std::string& error) {
+    if (!native_method_context_storage) {
+        llvm::BasicBlock& entry = llvm_func->getEntryBlock();
+        llvm::IRBuilder<> ab(&entry, entry.getFirstInsertionPt());
+        native_method_context_storage = ab.CreateAlloca(llvm::Type::getInt8Ty(ctx),
+            llvm::ConstantInt::get(i64_type, QORE_RT_NATIVE_METHOD_STATE_SIZE), "method_context");
+        native_method_context_storage->setAlignment(llvm::Align(QORE_RT_NATIVE_METHOD_STATE_ALIGN));
+    }
+    auto make_ptr = [this](const void* p) {
+        return builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(p)), ptr_type);
+    };
+    auto try_enter = module.getOrInsertFunction("qore_rt_try_enter_native_method_jit_v1",
+        llvm::FunctionType::get(i32_type, {ptr_type, i64_type, ptr_type, ptr_type, ptr_type}, false));
+    // a call of a method of the current object has no receiver (qore#8168)
+    auto try_enter_self = module.getOrInsertFunction("qore_rt_try_enter_native_method_self_jit_v1",
+        llvm::FunctionType::get(i32_type, {ptr_type, ptr_type, ptr_type, ptr_type}, false));
+    auto leave = module.getOrInsertFunction("qore_rt_leave_native_method_v1",
+        llvm::FunctionType::get(void_type, {ptr_type}, false));
+    llvm::BasicBlock* fast_bb = llvm::BasicBlock::Create(ctx, "jit_method_fast", llvm_func);
+    llvm::BasicBlock* fallback_bb = llvm::BasicBlock::Create(ctx, "jit_method_fallback", llvm_func);
+    llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "jit_method_merge", llvm_func);
+    // the arguments that can be NOTHING or of another type at run time (jitMethodFastEntry()) have the exact type of
+    // their native parameters, or the call takes the runtime path, which binds them (qore#8169); they are checked
+    // before the context of the receiver is installed
+    llvm::Value* args_fit = nullptr;
+    for (int i = 0; i < nargs && static_cast<size_t>(i) < type_guards.size(); ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "LLVM method fast-entry argument guard lowering")) {
+            error = "cancelled during LLVM method fast-entry argument guard lowering";
+            return nullptr;
+        }
+        if (!type_guards[i]) {
+            continue;
+        }
+        assert(static_cast<size_t>(i) < raw_args.size() && static_cast<size_t>(i) < raw_arg_ids.size());
+        assert(fastEntryParamHasNativeTypeGuard(callee_info, i));
+        llvm::Value* boxed = (static_cast<size_t>(i) < boxed_args.size() && boxed_args[i])
+            ? boxed_args[i] : boxValue(raw_args[i], raw_arg_ids[i]);
+        llvm::Value* fits = emitFastEntryNativeTypeGuard(callee_info, i, boxed);
+        args_fit = args_fit ? builder->CreateAnd(args_fit, fits) : fits;
+    }
+    // a deleted object, or a list or hash freed under a weak reference, is no value for a parameter that refuses it
+    // (qore#7760): the call takes the runtime path, which raises the parameter's error, as every other fast entry does
+    {
+        llvm::Value* no_guard = llvm::ConstantInt::getTrue(ctx);
+        llvm::Value* live = emitFastEntryLiveGuards(module, no_guard, callee_info, raw_args, raw_arg_ids, boxed_args);
+        if (live != no_guard) {
+            args_fit = args_fit ? builder->CreateAnd(args_fit, live) : live;
+        }
+    }
+    if (args_fit) {
+        llvm::BasicBlock* enter_bb = llvm::BasicBlock::Create(ctx, "jit_method_args_fit", llvm_func);
+        builder->CreateCondBr(args_fit, enter_bb, fallback_bb,
+            llvm::MDBuilder(ctx).createBranchWeights(999, 1));
+        builder->SetInsertPoint(enter_bb);
+    }
+    llvm::Value* entered = receiver
+        ? builder->CreateCall(try_enter, {native_method_context_storage, receiver, make_ptr(qc), make_ptr(variant),
+            xsink_arg})
+        : builder->CreateCall(try_enter_self, {native_method_context_storage, make_ptr(qc), make_ptr(variant),
+            xsink_arg});
+    builder->CreateCondBr(builder->CreateICmpNE(entered, llvm::ConstantInt::get(i32_type, 0)), fast_bb,
+        fallback_bb);
+
+    builder->SetInsertPoint(fast_bb);
+    std::vector<llvm::Value*> call_args;
+    call_args.reserve(callee_info.num_params + 1);
+    for (unsigned i = 0; i < callee_info.num_params; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "LLVM method fast-entry argument lowering")) {
+            error = "cancelled during LLVM method fast-entry argument lowering";
+            return nullptr;
+        }
+        call_args.push_back(getFastEntryCallArgument(callee_info, i, raw_args, raw_arg_ids, boxed_args, module));
+    }
+    call_args.push_back(xsink_arg);
+    // the context of the receiver is installed: the call switches to none
+    llvm::Value* fast_result = emitNativeCall(fast_fn, call_args, variant, module, llvm_func, "",
+        arg_cleanups, arg_cleanups ? nargs : 0, nullptr, false, true);
+    builder->CreateCall(leave, {native_method_context_storage});
+    // the fallback dispatches through the runtime, which can run another method than the variant of the fast entry (an
+    // override, or a variant that a subclass adds) with a result of another type: the results are merged boxed, and
+    // the native result of the fast entry is boxed as the result of the call, which the caller owns
+    switch (callee_info.return_kind) {
+        case BatchCalleeReturnKind::NativeInt:
+            fast_result = boxInt(fast_result);
+            break;
+        case BatchCalleeReturnKind::NativeFloat:
+            fast_result = boxFloat(fast_result);
+            break;
+        case BatchCalleeReturnKind::NativeBool:
+            fast_result = boxBool(fast_result);
+            break;
+        case BatchCalleeReturnKind::Boxed:
+            break;
+    }
+    builder->CreateBr(merge_bb);
+    fast_bb = builder->GetInsertBlock();
+
+    builder->SetInsertPoint(fallback_bb);
+    // the arguments that the fast entry takes without boxing are stored in the array of the runtime call
+    for (int i = 0; i < nargs; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "LLVM method fallback argument boxing")) {
+            error = "cancelled during LLVM method fallback argument boxing";
+            return nullptr;
+        }
+        llvm::Value* boxed = (static_cast<size_t>(i) < boxed_args.size() && boxed_args[i])
+            ? boxed_args[i] : boxValue(raw_args[i], raw_arg_ids[i]);
+        llvm::Value* gep = builder->CreateGEP(i64_type, args_array, llvm::ConstantInt::get(i32_type, i));
+        builder->CreateStore(boxed, gep);
+    }
+    llvm::Value* fallback_result = emit_fallback();
+    if (!fallback_result) {
+        return nullptr;
+    }
+    // the result of the runtime path stays as it is (see the fast path above)
+    builder->CreateBr(merge_bb);
+    fallback_bb = builder->GetInsertBlock();
+
+    builder->SetInsertPoint(merge_bb);
+    llvm::PHINode* result = builder->CreatePHI(fast_result->getType(), 2, "jit_method_result");
+    result->addIncoming(fast_result, fast_bb);
+    result->addIncoming(fallback_result, fallback_bb);
+    return result;
+}
+
 const BatchCalleeInfo* QoreIRToLLVM::jitStaticMethodFastEntry(const QoreIRInstruction* inst, int arg_start,
         int nargs, const AbstractQoreFunctionVariant* variant, const QoreValue& expr, bool call_gives_args) const {
     if (aot_mode || !batch_callees || !variant || !inst || arg_start < 0 || nargs < 0
@@ -19445,10 +20052,11 @@ void QoreIRToLLVM::emitPopNativeFunctionContext(llvm::Module& module) {
 llvm::CallInst* QoreIRToLLVM::emitNativeCall(llvm::FunctionCallee fn, llvm::ArrayRef<llvm::Value*> args,
         const AbstractQoreFunctionVariant* callee, llvm::Module& module, llvm::Function* llvm_func,
         const llvm::Twine& name, llvm::Value* arg_cleanups, int nargs, const FastEntryTakeOver* take_over,
-        bool ref_params_bound) {
+        bool ref_params_bound, bool context_installed) {
     emitPushNativeCallFrame(callee, module, llvm_func);
     // the context is switched inside the frame and restored before the frame is popped
-    bool function_context = nativeCallNeedsFunctionContext(callee);
+    // the context of a method of an object is installed by the caller that guards the call (qore#8154)
+    bool function_context = !context_installed && nativeCallNeedsFunctionContext(callee);
     if (function_context) {
         // a static method runs in the context of its class, a plain function without one
         const auto* method = dynamic_cast<const MethodVariantBase*>(callee);
@@ -21860,6 +22468,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     temp_release_inline_releases = 0;
     temp_release_table_releases = 0;
     temp_release_budget_releases = 0;
+    exit_phi_inputs = 0;
     temp_release_inline_temps = getTempReleaseInlineTemps();
     invoke_alloca_map.clear();
     cleanup_alloca_value_ids.clear();
@@ -24826,6 +25435,14 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // the calls that release the temporaries at the exits are replaced with inline sequences where that pays
     // (qore#7905), before the slots of the tables move to the cleanup frame
     inlineExitCleanupCalls(module, llvm_func);
+    // the PHI operands of the inline releases at the exits over the PHI operand budget of the exits, for the JIT's
+    // size budget (qore#8143)
+    {
+        const size_t phi_budget = getExitCleanupPhiInputBudget();
+        if (phi_budget && exit_phi_inputs > phi_budget) {
+            llvm_func->addFnAttr(ExitPhiInputsAttr, std::to_string(exit_phi_inputs - phi_budget));
+        }
+    }
     // the releases of cleanup slots that cannot hold a value where they are made are removed, before the slots of the
     // tables move to the cleanup frame (qore#6392)
     removeEmptySlotReleases(llvm_func);
@@ -24902,7 +25519,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         fprintf(stderr,
             "IR-OPT-%s-LOWERING: %s:"
             " fused-fresh-container-inits=%zu\n",
-            aot_mode ? "AOT" : "JIT", fn_name.c_str(),
+            aot_mode ? "AOT" : (size_reference_mode ? "JIT-REFERENCE" : "JIT"), fn_name.c_str(),
             fused_fresh_container_inits);
     }
     if (assigned_hash_guard_elisions
@@ -24910,7 +25527,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         fprintf(stderr,
             "IR-OPT-%s-LOWERING: %s:"
             " assigned-hash-guards-elided=%zu\n",
-            aot_mode ? "AOT" : "JIT", fn_name.c_str(),
+            aot_mode ? "AOT" : (size_reference_mode ? "JIT-REFERENCE" : "JIT"), fn_name.c_str(),
             assigned_hash_guard_elisions);
     }
 
@@ -34877,6 +35494,18 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
             }
 
+            // JIT: a method of the current object, whose target cannot be overridden, is called through its fast entry
+            // when its arguments need no binding (qore#8168)
+            const BatchCalleeInfo* jit_self_method_callee = nullptr;
+            std::vector<bool> jit_self_method_callee_guards;
+            if (!aot_mode && !fused_string_consumer && !direct_inst->has_ref_args) {
+                jit_self_method_callee = jitMethodFastEntry(inst, nargs, direct_inst->method, direct_inst->qc,
+                    direct_inst->variant, direct_inst->expr, call_gives_args, 0, &jit_self_method_callee_guards);
+                if (jit_self_method_callee && !module.getFunction(jit_self_method_callee->fast_name)) {
+                    jit_self_method_callee = nullptr;
+                }
+            }
+
             std::vector<llvm::Value*> raw_args;
             std::vector<uint32_t> raw_arg_ids;
             std::vector<llvm::Value*> boxed_args;
@@ -34884,6 +35513,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (aot_self_batch_callee) {
                 if (!buildAotFastEntryArgs(inst, 0, llvm_func,
                         *aot_self_batch_callee, true, args_array, nargs,
+                        raw_args, raw_arg_ids, boxed_args, error, nargs)) {
+                    return false;
+                }
+            } else if (jit_self_method_callee) {
+                if (!buildAotFastEntryArgs(inst, 0, llvm_func, *jit_self_method_callee, true, args_array, nargs,
                         raw_args, raw_arg_ids, boxed_args, error, nargs)) {
                     return false;
                 }
@@ -35022,6 +35656,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
             } else {
                 // JIT mode: use pointer constants (valid within same process)
+                // the call through the runtime
+                auto emit_helper_call = [&]() -> llvm::Value* {
+                    llvm::Value* helper_result = nullptr;
                 // Pass method pointer directly to runtime helper as a pointer constant
                 llvm::Value* method_ptr = builder->CreateIntToPtr(
                         llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(direct_inst->method)),
@@ -35038,13 +35675,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             auto helper = module.getOrInsertFunction("qore_rt_call_method_fast_consume_args",
                                     llvm::FunctionType::get(i64_type,
                                         {ptr_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
-                            call_result = builder->CreateCall(helper, {method_ptr, variant_ptr, args_array,
+                            helper_result = builder->CreateCall(helper, {method_ptr, variant_ptr, args_array,
                                     arg_cleanups, llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
                         } else {
                             auto helper = module.getOrInsertFunction("qore_rt_call_method_fast",
                                     llvm::FunctionType::get(i64_type,
                                         {ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
-                            call_result = builder->CreateCall(helper, {method_ptr, variant_ptr, args_array,
+                            helper_result = builder->CreateCall(helper, {method_ptr, variant_ptr, args_array,
                                     llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
                         }
                     } else {
@@ -35052,13 +35689,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             auto helper = module.getOrInsertFunction("qore_rt_call_method_direct_consume_args",
                                     llvm::FunctionType::get(i64_type,
                                         {ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
-                            call_result = builder->CreateCall(helper, {method_ptr, args_array,
+                            helper_result = builder->CreateCall(helper, {method_ptr, args_array,
                                     arg_cleanups, llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
                         } else {
                             auto helper = module.getOrInsertFunction("qore_rt_call_method_direct",
                                     llvm::FunctionType::get(i64_type,
                                         {ptr_type, ptr_type, i32_type, ptr_type}, false));
-                            call_result = builder->CreateCall(helper, {method_ptr, args_array,
+                            helper_result = builder->CreateCall(helper, {method_ptr, args_array,
                                     llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
                         }
                     }
@@ -35067,15 +35704,32 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         auto helper = module.getOrInsertFunction("qore_rt_call_method_direct_consume_args",
                                 llvm::FunctionType::get(i64_type,
                                     {ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
-                        call_result = builder->CreateCall(helper, {method_ptr, args_array,
+                        helper_result = builder->CreateCall(helper, {method_ptr, args_array,
                                 arg_cleanups, llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
                     } else {
                         auto helper = module.getOrInsertFunction("qore_rt_call_method_direct",
                                 llvm::FunctionType::get(i64_type,
                                     {ptr_type, ptr_type, i32_type, ptr_type}, false));
-                        call_result = builder->CreateCall(helper, {method_ptr, args_array,
+                        helper_result = builder->CreateCall(helper, {method_ptr, args_array,
                                 llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
                     }
+                }
+                    return helper_result;
+                };
+                if (jit_self_method_callee) {
+                    llvm::Function* method_fast_fn = module.getFunction(jit_self_method_callee->fast_name);
+                    call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_self_method_callee,
+                        direct_inst->variant, direct_inst->method->getClass(), nullptr, method_fast_fn, raw_args, raw_arg_ids,
+                        boxed_args,
+                        args_array, has_arg_cleanups ? arg_cleanups : nullptr, nargs, jit_self_method_callee_guards,
+                        emit_helper_call, error);
+                    if (!call_result) {
+                        return false;
+                    }
+                    // merged boxed (emitJitMethodFastEntryOrFallback())
+                    call_return_kind = BatchCalleeReturnKind::Boxed;
+                } else {
+                    call_result = emit_helper_call();
                 }
             }
 
@@ -35156,6 +35810,18 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
             }
 
+            // JIT: a method of the current object, whose target cannot be overridden, is called through its fast entry
+            // when its arguments need no binding (qore#8168)
+            const BatchCalleeInfo* jit_self_method_callee = nullptr;
+            std::vector<bool> jit_self_method_callee_guards;
+            if (!aot_mode && !invoke_inst->has_ref_args) {
+                jit_self_method_callee = jitMethodFastEntry(inst, nargs, invoke_inst->method, invoke_inst->qc,
+                    invoke_inst->variant, invoke_inst->expr, call_gives_args, 0, &jit_self_method_callee_guards);
+                if (jit_self_method_callee && !module.getFunction(jit_self_method_callee->fast_name)) {
+                    jit_self_method_callee = nullptr;
+                }
+            }
+
             std::vector<llvm::Value*> raw_args;
             std::vector<uint32_t> raw_arg_ids;
             std::vector<llvm::Value*> boxed_args;
@@ -35163,6 +35829,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (aot_self_batch_callee) {
                 if (!buildAotFastEntryArgs(inst, 0, llvm_func,
                         *aot_self_batch_callee, true, args_array, nargs,
+                        raw_args, raw_arg_ids, boxed_args, error)) {
+                    return false;
+                }
+            } else if (jit_self_method_callee) {
+                if (!buildAotFastEntryArgs(inst, 0, llvm_func, *jit_self_method_callee, true, args_array, nargs,
                         raw_args, raw_arg_ids, boxed_args, error)) {
                     return false;
                 }
@@ -35279,6 +35950,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
             } else {
                 // JIT mode: use pointer constants (valid within same process)
+                // the call through the runtime
+                auto emit_helper_call = [&]() -> llvm::Value* {
+                    llvm::Value* helper_result = nullptr;
                 // Pass method pointer directly to runtime helper as a pointer constant
                 llvm::Value* method_ptr = builder->CreateIntToPtr(
                         llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(invoke_inst->method)),
@@ -35295,13 +35969,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             auto helper = module.getOrInsertFunction("qore_rt_call_method_fast_consume_args",
                                     llvm::FunctionType::get(i64_type,
                                         {ptr_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
-                            call_result = builder->CreateCall(helper, {method_ptr, variant_ptr, args_array,
+                            helper_result = builder->CreateCall(helper, {method_ptr, variant_ptr, args_array,
                                     arg_cleanups, llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
                         } else {
                             auto helper = module.getOrInsertFunction("qore_rt_call_method_fast",
                                     llvm::FunctionType::get(i64_type,
                                         {ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
-                            call_result = builder->CreateCall(helper, {method_ptr, variant_ptr, args_array,
+                            helper_result = builder->CreateCall(helper, {method_ptr, variant_ptr, args_array,
                                     llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
                         }
                     } else {
@@ -35309,13 +35983,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             auto helper = module.getOrInsertFunction("qore_rt_call_method_direct_consume_args",
                                     llvm::FunctionType::get(i64_type,
                                         {ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
-                            call_result = builder->CreateCall(helper, {method_ptr, args_array,
+                            helper_result = builder->CreateCall(helper, {method_ptr, args_array,
                                     arg_cleanups, llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
                         } else {
                             auto helper = module.getOrInsertFunction("qore_rt_call_method_direct",
                                     llvm::FunctionType::get(i64_type,
                                         {ptr_type, ptr_type, i32_type, ptr_type}, false));
-                            call_result = builder->CreateCall(helper, {method_ptr, args_array,
+                            helper_result = builder->CreateCall(helper, {method_ptr, args_array,
                                     llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
                         }
                     }
@@ -35324,15 +35998,32 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         auto helper = module.getOrInsertFunction("qore_rt_call_method_direct_consume_args",
                                 llvm::FunctionType::get(i64_type,
                                     {ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
-                        call_result = builder->CreateCall(helper, {method_ptr, args_array,
+                        helper_result = builder->CreateCall(helper, {method_ptr, args_array,
                                 arg_cleanups, llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
                     } else {
                         auto helper = module.getOrInsertFunction("qore_rt_call_method_direct",
                                 llvm::FunctionType::get(i64_type,
                                     {ptr_type, ptr_type, i32_type, ptr_type}, false));
-                        call_result = builder->CreateCall(helper, {method_ptr, args_array,
+                        helper_result = builder->CreateCall(helper, {method_ptr, args_array,
                                 llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
                     }
+                }
+                    return helper_result;
+                };
+                if (jit_self_method_callee) {
+                    llvm::Function* method_fast_fn = module.getFunction(jit_self_method_callee->fast_name);
+                    call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_self_method_callee,
+                        invoke_inst->variant, invoke_inst->method->getClass(), nullptr, method_fast_fn, raw_args, raw_arg_ids,
+                        boxed_args,
+                        args_array, has_arg_cleanups ? arg_cleanups : nullptr, nargs, jit_self_method_callee_guards,
+                        emit_helper_call, error);
+                    if (!call_result) {
+                        return false;
+                    }
+                    // merged boxed (emitJitMethodFastEntryOrFallback())
+                    call_return_kind = BatchCalleeReturnKind::Boxed;
+                } else {
+                    call_result = emit_helper_call();
                 }
             }
 
@@ -36106,6 +36797,26 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             bool has_arg_cleanups = false;
             llvm::Value* arg_cleanups = llvm::ConstantPointerNull::get(
                     llvm::cast<llvm::PointerType>(ptr_type));
+            // JIT: a method of an object of the same Program is called through its fast entry when the receiver is of
+            // the class of the call and its arguments need no binding (qore#8154)
+            const BatchCalleeInfo* jit_method_callee = nullptr;
+            std::vector<bool> jit_method_callee_guards;
+            // the single variant of the method for a call whose variant is not resolved when it is parsed (qore#8255);
+            // the runtime path of the call keeps the call's own variant (none), and so selects and binds it
+            const QoreMethod* jit_method = direct_inst->method ? direct_inst->method : direct_inst->parse_method;
+            const QoreClass* jit_method_qc = direct_inst->method ? direct_inst->qc : direct_inst->parse_qc;
+            const AbstractQoreFunctionVariant* jit_method_variant = direct_inst->variant ? direct_inst->variant
+                : (jit_method ? qore_method_single_call_variant(*jit_method) : nullptr);
+            if (!aot_mode && jit_method && jit_method_qc && jit_method_variant && !direct_inst->pseudo
+                    && !direct_inst->has_ref_args && !direct_inst->explicit_type_param_inst
+                    && !qore_ir_get_explicit_dot_eval_type_instantiation(direct_inst->explicit_type_param_inst,
+                        direct_inst->expr)) {
+                jit_method_callee = jitMethodFastEntry(inst, nargs, jit_method, jit_method_qc,
+                    jit_method_variant, direct_inst->expr, call_gives_args, 1, &jit_method_callee_guards);
+                if (jit_method_callee && !module.getFunction(jit_method_callee->fast_name)) {
+                    jit_method_callee = nullptr;
+                }
+            }
             auto fast_path_arg_needs_cleanup = [&]() {
                 for (int ai = 0; ai < nargs; ++ai) {
                     if (invoke_alloca_map.find(inst->operands[1 + ai].id) != invoke_alloca_map.end()) {
@@ -36133,6 +36844,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     object_slots = fastEntryTakeOverSlots(direct_inst->variant, *aot_object_batch_callee,
                         object_given_slots);
                 }
+            } else if (jit_method_callee) {
+                // the fast entry takes the arguments in its own ABI; the array of the runtime call is filled when it
+                // is the fallback
+                if (!buildAotFastEntryArgs(inst, 1, llvm_func, *jit_method_callee, true, args_array, nargs,
+                        object_raw_args, object_raw_arg_ids, object_boxed_args, error)) {
+                    return false;
+                }
+                arg_cleanups = buildArgCleanupArray(inst, 1, llvm_func, nargs, has_arg_cleanups);
             } else if (!string_arg_fast_path) {
                 if (!buildArgsArray(inst, 1, llvm_func, args_array, nargs, error)) {
                     return false;
@@ -36730,10 +37449,18 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 llvm::Value* variant_ptr = builder->CreateIntToPtr(
                         llvm::ConstantInt::get(i64_type,
                             reinterpret_cast<uint64_t>(direct_inst->variant)), ptr_type);
+                // a pseudo-method call gives the dispatch cache of its site, which the call of an object uses
+                // (qore#8160); the instruction lives as long as the code
+                llvm::Value* site_ptr = direct_inst->pseudo && !explicit_inst_ptr
+                    ? builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type,
+                        reinterpret_cast<uint64_t>(&direct_inst->object_pseudo_cache)), ptr_type)
+                    : nullptr;
+                // the argument before the exception sink: the explicit type arguments or the site's cache
+                llvm::Value* extra_ptr = explicit_inst_ptr ? explicit_inst_ptr : site_ptr;
                 const char* plain_helper_name = direct_inst->pseudo
                         ? (explicit_inst_ptr
                             ? "qore_rt_dot_eval_pseudo_method_direct_with_inst"
-                            : "qore_rt_dot_eval_pseudo_method_direct")
+                            : "qore_rt_dot_eval_pseudo_method_direct_site")
                         : (explicit_inst_ptr
                             ? "qore_rt_dot_eval_method_direct_with_inst"
                             : "qore_rt_dot_eval_method_direct");
@@ -36742,14 +37469,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     helper_name = direct_inst->pseudo
                             ? (explicit_inst_ptr
                                 ? "qore_rt_dot_eval_pseudo_method_direct_with_inst_consume_args"
-                                : "qore_rt_dot_eval_pseudo_method_direct_consume_args")
+                                : "qore_rt_dot_eval_pseudo_method_direct_site_consume_args")
                             : (explicit_inst_ptr
                                 ? "qore_rt_dot_eval_method_direct_with_inst_consume_args"
                                 : "qore_rt_dot_eval_method_direct_consume_args");
                 }
                 // the call of a call that gives nothing
                 auto emit_plain_call = [&]() -> llvm::Value* {
-                    auto plain_ft = explicit_inst_ptr
+                    auto plain_ft = extra_ptr
                         ? llvm::FunctionType::get(i64_type,
                             {i64_type, ptr_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type, ptr_type}, false)
                         : llvm::FunctionType::get(i64_type,
@@ -36757,13 +37484,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     auto plain_helper = module.getOrInsertFunction(plain_helper_name, plain_ft);
                     std::vector<llvm::Value*> call_args{base_boxed, method_ptr, qc_ptr, variant_ptr,
                         args_array, llvm::ConstantInt::get(i32_type, nargs)};
-                    if (explicit_inst_ptr) {
-                        call_args.push_back(explicit_inst_ptr);
+                    if (extra_ptr) {
+                        call_args.push_back(extra_ptr);
                     }
                     call_args.push_back(xsink_arg);
                     return builder->CreateCall(plain_helper, call_args);
                 };
-                auto ft = explicit_inst_ptr
+                auto ft = extra_ptr
                     ? (has_arg_cleanups
                         ? llvm::FunctionType::get(i64_type,
                             {i64_type, ptr_type, ptr_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type,
@@ -36779,19 +37506,36 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             {i64_type, ptr_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type},
                             false));
                 auto helper = module.getOrInsertFunction(helper_name, ft);
-                if (has_arg_cleanups) {
-                    std::vector<llvm::Value*> call_args{base_boxed, method_ptr, qc_ptr, variant_ptr,
-                        args_array, arg_cleanups, llvm::ConstantInt::get(i32_type, nargs)};
-                    if (explicit_inst_ptr) {
-                        call_args.push_back(explicit_inst_ptr);
+                // the call through the runtime
+                auto emit_helper_call = [&]() -> llvm::Value* {
+                    if (has_arg_cleanups) {
+                        std::vector<llvm::Value*> call_args{base_boxed, method_ptr, qc_ptr, variant_ptr,
+                            args_array, arg_cleanups, llvm::ConstantInt::get(i32_type, nargs)};
+                        if (extra_ptr) {
+                            call_args.push_back(extra_ptr);
+                        }
+                        call_args.push_back(xsink_arg);
+                        // a call that gives only the slots of reads through references gives no array when none holds
+                        // its value: it is then made as a call that gives nothing (issues #6262, #6441)
+                        return emitGivenOrPlainCall(arg_cleanups,
+                            [&]() -> llvm::Value* { return builder->CreateCall(helper, call_args); },
+                            emit_plain_call);
                     }
-                    call_args.push_back(xsink_arg);
-                    // a call that gives only the slots of reads through references gives no array when none holds
-                    // its value: it is then made as a call that gives nothing (issues #6262, #6441)
-                    call_result = emitGivenOrPlainCall(arg_cleanups,
-                        [&]() -> llvm::Value* { return builder->CreateCall(helper, call_args); }, emit_plain_call);
+                    return emit_plain_call();
+                };
+                if (jit_method_callee) {
+                    llvm::Function* method_fast_fn = module.getFunction(jit_method_callee->fast_name);
+                    call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_method_callee,
+                        jit_method_variant, jit_method_qc, base_boxed, method_fast_fn, object_raw_args,
+                        object_raw_arg_ids, object_boxed_args, args_array, has_arg_cleanups ? arg_cleanups : nullptr,
+                        nargs, jit_method_callee_guards, emit_helper_call, error);
+                    if (!call_result) {
+                        return false;
+                    }
+                    // merged boxed (emitJitMethodFastEntryOrFallback())
+                    call_return_kind = BatchCalleeReturnKind::Boxed;
                 } else {
-                    call_result = emit_plain_call();
+                    call_result = emit_helper_call();
                 }
             } else {
                 // Unresolved method (abstract/dynamic): use name-based dispatch with
@@ -36799,42 +37543,72 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 const char* method_name = direct_inst->fallback_method_name
                     ? direct_inst->fallback_method_name : "";
                 llvm::Value* name_ptr = qore_ir_create_global_string_ptr(builder, method_name);
+                // a call by name gives the dispatch cache of its site, which the call of an object uses (qore#8160,
+                // qore#8163); the instruction lives as long as the code
+                llvm::Value* site_ptr = !explicit_inst_ptr && *method_name
+                    ? builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type,
+                        reinterpret_cast<uint64_t>(&direct_inst->object_pseudo_cache)), ptr_type)
+                    : nullptr;
+                // the argument before the exception sink: the explicit type arguments or the site's cache
+                llvm::Value* extra_ptr = explicit_inst_ptr ? explicit_inst_ptr : site_ptr;
                 // the call of a call that gives nothing
                 auto emit_plain_call = [&]() -> llvm::Value* {
-                    auto plain_ft = explicit_inst_ptr
+                    auto plain_ft = extra_ptr
                         ? llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type, i32_type, ptr_type, ptr_type},
                             false)
                         : llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type, i32_type, ptr_type}, false);
                     auto plain_helper = module.getOrInsertFunction(explicit_inst_ptr
-                        ? "qore_rt_dot_eval_method_by_name_with_inst" : "qore_rt_dot_eval_method_by_name", plain_ft);
+                        ? "qore_rt_dot_eval_method_by_name_with_inst"
+                        : site_ptr ? "qore_rt_dot_eval_method_by_name_site" : "qore_rt_dot_eval_method_by_name",
+                        plain_ft);
                     std::vector<llvm::Value*> call_args{base_boxed, name_ptr, args_array,
                         llvm::ConstantInt::get(i32_type, nargs)};
-                    if (explicit_inst_ptr) {
-                        call_args.push_back(explicit_inst_ptr);
+                    if (extra_ptr) {
+                        call_args.push_back(extra_ptr);
                     }
                     call_args.push_back(xsink_arg);
                     return builder->CreateCall(plain_helper, call_args);
                 };
-                if (has_arg_cleanups) {
-                    auto ft = explicit_inst_ptr
+                // the call by name, with the arguments given to it if they have cleanup slots
+                auto emit_by_name_call = [&]() -> llvm::Value* {
+                    if (!has_arg_cleanups) {
+                        return emit_plain_call();
+                    }
+                    auto ft = extra_ptr
                         ? llvm::FunctionType::get(i64_type,
                             {i64_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type, ptr_type}, false)
                         : llvm::FunctionType::get(i64_type,
                             {i64_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false);
                     auto helper = module.getOrInsertFunction(explicit_inst_ptr
                         ? "qore_rt_dot_eval_method_by_name_with_inst_consume_args"
-                        : "qore_rt_dot_eval_method_by_name_consume_args", ft);
+                        : site_ptr ? "qore_rt_dot_eval_method_by_name_site_consume_args"
+                            : "qore_rt_dot_eval_method_by_name_consume_args", ft);
                     std::vector<llvm::Value*> call_args{base_boxed, name_ptr, args_array, arg_cleanups,
                         llvm::ConstantInt::get(i32_type, nargs)};
-                    if (explicit_inst_ptr) {
-                        call_args.push_back(explicit_inst_ptr);
+                    if (extra_ptr) {
+                        call_args.push_back(extra_ptr);
                     }
                     call_args.push_back(xsink_arg);
                     // as above
-                    call_result = emitGivenOrPlainCall(arg_cleanups,
+                    return emitGivenOrPlainCall(arg_cleanups,
                         [&]() -> llvm::Value* { return builder->CreateCall(helper, call_args); }, emit_plain_call);
+                };
+                if (jit_method_callee) {
+                    // the single variant of the method of a call whose variant was not resolved when it was parsed is
+                    // called through its fast entry when the receiver and the arguments fit, with the call by name as
+                    // the fallback (qore#8255)
+                    llvm::Function* method_fast_fn = module.getFunction(jit_method_callee->fast_name);
+                    call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_method_callee,
+                        jit_method_variant, jit_method_qc, base_boxed, method_fast_fn, object_raw_args,
+                        object_raw_arg_ids, object_boxed_args, args_array, has_arg_cleanups ? arg_cleanups : nullptr,
+                        nargs, jit_method_callee_guards, emit_by_name_call, error);
+                    if (!call_result) {
+                        return false;
+                    }
+                    // merged boxed (emitJitMethodFastEntryOrFallback())
+                    call_return_kind = BatchCalleeReturnKind::Boxed;
                 } else {
-                    call_result = emit_plain_call();
+                    call_result = emit_by_name_call();
                 }
             }
 
@@ -37090,6 +37864,26 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             bool has_arg_cleanups = false;
             llvm::Value* arg_cleanups = llvm::ConstantPointerNull::get(
                     llvm::cast<llvm::PointerType>(ptr_type));
+            // JIT: a method of an object of the same Program is called through its fast entry when the receiver is of
+            // the class of the call and its arguments need no binding (qore#8154)
+            const BatchCalleeInfo* jit_method_callee = nullptr;
+            std::vector<bool> jit_method_callee_guards;
+            // the single variant of the method for a call whose variant is not resolved when it is parsed (qore#8255);
+            // the runtime path of the call keeps the call's own variant (none), and so selects and binds it
+            const QoreMethod* jit_method = invoke_inst->method ? invoke_inst->method : invoke_inst->parse_method;
+            const QoreClass* jit_method_qc = invoke_inst->method ? invoke_inst->qc : invoke_inst->parse_qc;
+            const AbstractQoreFunctionVariant* jit_method_variant = invoke_inst->variant ? invoke_inst->variant
+                : (jit_method ? qore_method_single_call_variant(*jit_method) : nullptr);
+            if (!aot_mode && jit_method && jit_method_qc && jit_method_variant && !invoke_inst->pseudo
+                    && !invoke_inst->has_ref_args && !invoke_inst->explicit_type_param_inst
+                    && !qore_ir_get_explicit_dot_eval_type_instantiation(invoke_inst->explicit_type_param_inst,
+                        invoke_inst->expr)) {
+                jit_method_callee = jitMethodFastEntry(inst, nargs, jit_method, jit_method_qc,
+                    jit_method_variant, invoke_inst->expr, call_gives_args, 1, &jit_method_callee_guards);
+                if (jit_method_callee && !module.getFunction(jit_method_callee->fast_name)) {
+                    jit_method_callee = nullptr;
+                }
+            }
             auto fast_path_arg_needs_cleanup = [&]() {
                 for (int ai = 0; ai < nargs; ++ai) {
                     if (invoke_alloca_map.find(inst->operands[1 + ai].id) != invoke_alloca_map.end()) {
@@ -37114,6 +37908,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     object_slots = fastEntryTakeOverSlots(invoke_inst->variant, *aot_object_batch_callee,
                         object_given_slots);
                 }
+            } else if (jit_method_callee) {
+                if (!buildAotFastEntryArgs(inst, 1, llvm_func, *jit_method_callee, true, args_array, nargs,
+                        object_raw_args, object_raw_arg_ids, object_boxed_args, error)) {
+                    return false;
+                }
+                arg_cleanups = buildArgCleanupArray(inst, 1, llvm_func, nargs, has_arg_cleanups);
             } else if (!string_arg_fast_path) {
                 if (!buildArgsArray(inst, 1, llvm_func, args_array, nargs, error)) {
                     return false;
@@ -37562,10 +38362,18 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 llvm::Value* variant_ptr = builder->CreateIntToPtr(
                         llvm::ConstantInt::get(i64_type,
                             reinterpret_cast<uint64_t>(invoke_inst->variant)), ptr_type);
+                // a pseudo-method call gives the dispatch cache of its site, which the call of an object uses
+                // (qore#8160); the instruction lives as long as the code
+                llvm::Value* site_ptr = invoke_inst->pseudo && !explicit_inst_ptr
+                    ? builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type,
+                        reinterpret_cast<uint64_t>(&invoke_inst->object_pseudo_cache)), ptr_type)
+                    : nullptr;
+                // the argument before the exception sink: the explicit type arguments or the site's cache
+                llvm::Value* extra_ptr = explicit_inst_ptr ? explicit_inst_ptr : site_ptr;
                 const char* helper_name = invoke_inst->pseudo
                         ? (explicit_inst_ptr
                             ? "qore_rt_dot_eval_pseudo_method_direct_with_inst"
-                            : "qore_rt_dot_eval_pseudo_method_direct")
+                            : "qore_rt_dot_eval_pseudo_method_direct_site")
                         : (explicit_inst_ptr
                             ? "qore_rt_dot_eval_method_direct_with_inst"
                             : "qore_rt_dot_eval_method_direct");
@@ -37573,12 +38381,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     helper_name = invoke_inst->pseudo
                             ? (explicit_inst_ptr
                                 ? "qore_rt_dot_eval_pseudo_method_direct_with_inst_consume_args"
-                                : "qore_rt_dot_eval_pseudo_method_direct_consume_args")
+                                : "qore_rt_dot_eval_pseudo_method_direct_site_consume_args")
                             : (explicit_inst_ptr
                                 ? "qore_rt_dot_eval_method_direct_with_inst_consume_args"
                                 : "qore_rt_dot_eval_method_direct_consume_args");
                 }
-                auto ft = explicit_inst_ptr
+                auto ft = extra_ptr
                     ? (has_arg_cleanups
                         ? llvm::FunctionType::get(i64_type,
                             {i64_type, ptr_type, ptr_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type,
@@ -37594,22 +38402,37 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             {i64_type, ptr_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type},
                             false));
                 auto helper = module.getOrInsertFunction(helper_name, ft);
-                if (has_arg_cleanups) {
-                    std::vector<llvm::Value*> call_args{base_boxed, method_ptr, qc_ptr, variant_ptr,
-                        args_array, arg_cleanups, llvm::ConstantInt::get(i32_type, nargs)};
-                    if (explicit_inst_ptr) {
-                        call_args.push_back(explicit_inst_ptr);
+                auto emit_helper_call = [&]() -> llvm::Value* {
+                    if (has_arg_cleanups) {
+                        std::vector<llvm::Value*> call_args{base_boxed, method_ptr, qc_ptr, variant_ptr,
+                            args_array, arg_cleanups, llvm::ConstantInt::get(i32_type, nargs)};
+                        if (extra_ptr) {
+                            call_args.push_back(extra_ptr);
+                        }
+                        call_args.push_back(xsink_arg);
+                        return builder->CreateCall(helper, call_args);
                     }
-                    call_args.push_back(xsink_arg);
-                    call_result = builder->CreateCall(helper, call_args);
-                } else {
                     std::vector<llvm::Value*> call_args{base_boxed, method_ptr, qc_ptr, variant_ptr,
                         args_array, llvm::ConstantInt::get(i32_type, nargs)};
-                    if (explicit_inst_ptr) {
-                        call_args.push_back(explicit_inst_ptr);
+                    if (extra_ptr) {
+                        call_args.push_back(extra_ptr);
                     }
                     call_args.push_back(xsink_arg);
-                    call_result = builder->CreateCall(helper, call_args);
+                    return builder->CreateCall(helper, call_args);
+                };
+                if (jit_method_callee) {
+                    llvm::Function* method_fast_fn = module.getFunction(jit_method_callee->fast_name);
+                    call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_method_callee,
+                        jit_method_variant, jit_method_qc, base_boxed, method_fast_fn, object_raw_args,
+                        object_raw_arg_ids, object_boxed_args, args_array, has_arg_cleanups ? arg_cleanups : nullptr,
+                        nargs, jit_method_callee_guards, emit_helper_call, error);
+                    if (!call_result) {
+                        return false;
+                    }
+                    // merged boxed (emitJitMethodFastEntryOrFallback())
+                    call_return_kind = BatchCalleeReturnKind::Boxed;
+                } else {
+                    call_result = emit_helper_call();
                 }
             } else {
                 // Unresolved method (abstract/dynamic): use name-based dispatch with
@@ -37617,7 +38440,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 const char* method_name = invoke_inst->fallback_method_name
                     ? invoke_inst->fallback_method_name : "";
                 llvm::Value* name_ptr = qore_ir_create_global_string_ptr(builder, method_name);
-                auto ft = explicit_inst_ptr
+                // a call by name gives the dispatch cache of its site, which the call of an object uses (qore#8160,
+                // qore#8163); the instruction lives as long as the code
+                llvm::Value* site_ptr = !explicit_inst_ptr && *method_name
+                    ? builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type,
+                        reinterpret_cast<uint64_t>(&invoke_inst->object_pseudo_cache)), ptr_type)
+                    : nullptr;
+                // the argument before the exception sink: the explicit type arguments or the site's cache
+                llvm::Value* extra_ptr = explicit_inst_ptr ? explicit_inst_ptr : site_ptr;
+                auto ft = extra_ptr
                     ? (has_arg_cleanups
                         ? llvm::FunctionType::get(i64_type,
                             {i64_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type, ptr_type}, false)
@@ -37634,24 +38465,39 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 ? "qore_rt_dot_eval_method_by_name_with_inst_consume_args"
                                 : "qore_rt_dot_eval_method_by_name_with_inst")
                             : (has_arg_cleanups
-                                ? "qore_rt_dot_eval_method_by_name_consume_args"
-                                : "qore_rt_dot_eval_method_by_name"), ft);
-                if (has_arg_cleanups) {
-                    std::vector<llvm::Value*> call_args{base_boxed, name_ptr, args_array, arg_cleanups,
-                        llvm::ConstantInt::get(i32_type, nargs)};
-                    if (explicit_inst_ptr) {
-                        call_args.push_back(explicit_inst_ptr);
+                                ? (site_ptr ? "qore_rt_dot_eval_method_by_name_site_consume_args"
+                                    : "qore_rt_dot_eval_method_by_name_consume_args")
+                                : site_ptr ? "qore_rt_dot_eval_method_by_name_site"
+                                    : "qore_rt_dot_eval_method_by_name"), ft);
+                // the call by name
+                auto emit_by_name_call = [&]() -> llvm::Value* {
+                    std::vector<llvm::Value*> call_args{base_boxed, name_ptr, args_array};
+                    if (has_arg_cleanups) {
+                        call_args.push_back(arg_cleanups);
+                    }
+                    call_args.push_back(llvm::ConstantInt::get(i32_type, nargs));
+                    if (extra_ptr) {
+                        call_args.push_back(extra_ptr);
                     }
                     call_args.push_back(xsink_arg);
-                    call_result = builder->CreateCall(helper, call_args);
+                    return builder->CreateCall(helper, call_args);
+                };
+                if (jit_method_callee) {
+                    // the single variant of the method of a call whose variant was not resolved when it was parsed is
+                    // called through its fast entry when the receiver and the arguments fit, with the call by name as
+                    // the fallback (qore#8255)
+                    llvm::Function* method_fast_fn = module.getFunction(jit_method_callee->fast_name);
+                    call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_method_callee,
+                        jit_method_variant, jit_method_qc, base_boxed, method_fast_fn, object_raw_args,
+                        object_raw_arg_ids, object_boxed_args, args_array, has_arg_cleanups ? arg_cleanups : nullptr,
+                        nargs, jit_method_callee_guards, emit_by_name_call, error);
+                    if (!call_result) {
+                        return false;
+                    }
+                    // merged boxed (emitJitMethodFastEntryOrFallback())
+                    call_return_kind = BatchCalleeReturnKind::Boxed;
                 } else {
-                    std::vector<llvm::Value*> call_args{base_boxed, name_ptr, args_array,
-                        llvm::ConstantInt::get(i32_type, nargs)};
-                    if (explicit_inst_ptr) {
-                        call_args.push_back(explicit_inst_ptr);
-                    }
-                    call_args.push_back(xsink_arg);
-                    call_result = builder->CreateCall(helper, call_args);
+                    call_result = emit_by_name_call();
                 }
             }
 

@@ -29,12 +29,15 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/qore_list_private.h"
 
-QoreString QoreChompOperatorNode::chomp_str("chomp operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreChompOperatorNode_chomp_str_storage("chomp operator expression");
+QoreString& QoreChompOperatorNode::chomp_str = QoreChompOperatorNode_chomp_str_storage.value;
 
 // if del is true, then the returned QoreString*  should be chompd, if false, then it must not be
 QoreString* QoreChompOperatorNode::getAsString(bool& del, int foff, ExceptionSink* xsink) const {
