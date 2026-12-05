@@ -128,11 +128,14 @@ void Http1ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     BinaryNode* old_pending_request_data;
     std::deque<QoreStringNode*> old_send_body_queue;
     QoreHashNode* old_send_trailers;
+    QoreHandedOffEnd old_handed_off_end;
     {
         AutoLocker al(stream_lock);
         old_error_info = error_info;
         error_info = nullptr;
         has_error.store(false, std::memory_order_release);
+        old_handed_off_end.take(io_handed_off_end);
+        io_dispatching = false;
         old_stream_action = stream_action;
         stream_action = nullptr;
         old_completed_channel_action = completed_channel_action;
@@ -152,6 +155,10 @@ void Http1ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
             "poll operation cleaned up before response was received", xsink);
         old_stream_action->deref(xsink);
     }
+    // the cleanup runs from the destructor, and the I/O thread holds a reference to the operation while it delivers,
+    // so no delivery is in progress: the end of the request handed to one that did not end is delivered now
+    // (qore#8552)
+    old_handed_off_end.deliver(xsink);
     if (old_completed_channel_action) {
         old_completed_channel_action->deref(xsink);
     }
@@ -3216,11 +3223,15 @@ bool Http1ClientPollOperationPriv::dispatchStreamingHeaders(ExceptionSink* xsink
     {
         AutoLocker al(stream_lock);
         stream_id = active_sid;
-        action = stream_action;
-        if (action) {
-            action->ref();
-        }
+        action = takeIoDispatchActionLocked();
     }
+#ifdef DEBUG
+    if (action) {
+        // a test holds the I/O thread here, after it took the action and released stream_lock, to race a cancel or
+        // a failure of the connection against the delivery (qore#8552)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1IoDispatch, *self);
+    }
+#endif
 
     if (action) {
         ReferenceHolder<QoreHashNode> hdr_resp(new QoreHashNode(autoTypeInfo), xsink);
@@ -3240,10 +3251,38 @@ bool Http1ClientPollOperationPriv::dispatchStreamingHeaders(ExceptionSink* xsink
         hdr_resp->setKeyValue("protocol", new QoreStringNode("h1"), xsink);
         hdr_resp->setKeyValue("stream_id", (int64_t)stream_id, xsink);
         action->execute(hdr_resp.release(), xsink);
+        const bool delivered = !*xsink;
+        // a request that a cancel or a failure of the connection ended during the delivery did not receive the
+        // response: a 101 response then hands nothing over (see handleRecvHeader())
+        const bool ended = endIoDispatch(xsink);
         action->deref(xsink);
-        return !*xsink;
+        return delivered && !ended;
     }
     return false;
+}
+
+AbstractAsyncAction* Http1ClientPollOperationPriv::takeIoDispatchActionLocked() {
+    if (!stream_action) {
+        return nullptr;
+    }
+    // only the I/O thread delivers, one part at a time
+    assert(!io_dispatching);
+    io_dispatching = true;
+    stream_action->ref();
+    return stream_action;
+}
+
+bool Http1ClientPollOperationPriv::endIoDispatch(ExceptionSink* xsink) {
+    QoreHandedOffEnd end;
+    {
+        AutoLocker al(stream_lock);
+        assert(io_dispatching);
+        io_dispatching = false;
+        end.take(io_handed_off_end);
+    }
+    const bool ended = end.action;
+    end.deliver(xsink);
+    return ended;
 }
 
 void Http1ClientPollOperationPriv::dispatchStreamingData(const BinaryNode* data,
@@ -3251,16 +3290,21 @@ void Http1ClientPollOperationPriv::dispatchStreamingData(const BinaryNode* data,
     AbstractAsyncAction* action = nullptr;
     {
         AutoLocker al(stream_lock);
-        action = stream_action;
-        if (action) {
-            action->ref();
-        }
+        action = takeIoDispatchActionLocked();
     }
+#ifdef DEBUG
+    if (action) {
+        // a test holds the I/O thread here, after it took the action and released stream_lock, to race a cancel or
+        // a failure of the connection against the delivery (qore#8552)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1IoDispatch, *self);
+    }
+#endif
 
     if (action) {
         ReferenceHolder<QoreHashNode> data_resp(new QoreHashNode(autoTypeInfo), xsink);
         data_resp->setKeyValue("body", data->refSelf(), xsink);
         action->execute(data_resp.release(), xsink);
+        endIoDispatch(xsink);
         action->deref(xsink);
     }
 }
@@ -3271,14 +3315,17 @@ void Http1ClientPollOperationPriv::dispatchStreamingSwitchEnd(ExceptionSink* xsi
     {
         AutoLocker al(stream_lock);
         stream_id = active_sid;
-        action = stream_action;
-        if (action) {
-            action->ref();
-        }
+        // the action stays registered: the connection keeps its active stream after the switch (see the header)
+        action = takeIoDispatchActionLocked();
     }
     if (!action) {
         return;
     }
+#ifdef DEBUG
+    // a test holds the I/O thread here, after it took the action and released stream_lock, to race a cancel or a
+    // failure of the connection against the delivery (qore#8552)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1IoDispatch, *self);
+#endif
     ReferenceHolder<QoreHashNode> end_resp(new QoreHashNode(autoTypeInfo), xsink);
     end_resp->setKeyValue("end_stream", true, xsink);
     end_resp->setKeyValue("stream_id", (int64_t)stream_id, xsink);
@@ -3290,6 +3337,8 @@ void Http1ClientPollOperationPriv::dispatchStreamingSwitchEnd(ExceptionSink* xsi
     // no more is delivered on the stream: an error of the connection that follows, such as when the caller closes
     // it, is not reported to the reader of the response, which has ended
     action->complete(xsink);
+    // an end of the request handed off during the delivery finds the action complete and reports nothing
+    endIoDispatch(xsink);
     action->deref(xsink);
 }
 
@@ -3724,6 +3773,14 @@ void Http1ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
     {
         AutoLocker al(stream_lock);
         action = stream_action;
+        if (action && io_dispatching) {
+            // the I/O thread is delivering a part of the request's response: it delivers the error after the part
+            // (qore#8552)
+            io_handed_off_end.set(action, err, desc);
+            // the argument's reference is taken after set() copied the strings, so that a std::bad_alloc leaks none
+            io_handed_off_end.arg = arg.refSelf();
+            action = nullptr;
+        }
         stream_action = nullptr;
         old_completed_channel_action = completed_channel_action;
         completed_channel_action = nullptr;
@@ -3995,6 +4052,8 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
 bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink* xsink) {
     AbstractAsyncAction* action = nullptr;
     bool in_flight = false;
+    // the I/O thread is delivering a part of the request's response, and delivers the cancel after it (qore#8552)
+    bool handed_off = false;
     // released after stream_lock, as releasing an action can run code that uses this operation again
     ReferenceHolder<ChannelAction> old_completed_channel_action(xsink);
 
@@ -4010,6 +4069,10 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
         }
 
         action = stream_action;
+        if (io_dispatching) {
+            io_handed_off_end.set(action, "HTTP1-CANCELLED", "request cancelled");
+            handed_off = true;
+        }
         stream_action = nullptr;
         --active_stream_count;
 
@@ -4042,7 +4105,7 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
         publishError("HTTP1-CANCELLED", "connection closed due to in-flight cancellation", nullptr, xsink);
     }
 
-    if (action) {
+    if (action && !handed_off) {
         action->executeError("HTTP1-CANCELLED", "request cancelled", xsink);
         action->deref(xsink);
     }
