@@ -2018,6 +2018,11 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         */
         hash<string, bool> sensitive_headers = {};
 
+        #! Optional callback to mask secret URL path segments in error messages and diagnostic logs
+        /** @since %RestClient 2.7
+        */
+        transient *code<string(string)> url_path_mask;
+
         # headers to send with every request
         hash<auto> headers;
         # data serialization code
@@ -2765,6 +2770,56 @@ rest.addSensitiveHeaders("Qorus-Token");
     */
     list<string> getSensitiveHeaders() {
         return keys sensitive_headers;
+    }
+
+    #! Sets an optional callback that masks secret URL path segments in error messages and diagnostic logs
+    /** @param mask callback receiving a URL path (or \c NOTHING to clear) and returning the masked path
+
+        @since %RestClient 2.7
+    */
+    setUrlPathMask(*code<string(string)> mask) {
+        url_path_mask = mask;
+    }
+
+    #! Masks secret segments in a diagnostic URL path using the configured @ref setUrlPathMask() callback
+    /** Fails closed to \c "/<masked>" if the callback raises an exception.
+
+        @since %RestClient 2.7
+    */
+    string maskDiagnosticPath(string path) {
+        if (!url_path_mask || !path.val()) {
+            return path;
+        }
+        try {
+            return url_path_mask(path);
+        } catch () {
+            return "/<masked>";
+        }
+    }
+
+    #! Masks password and any secret URL path segments in a diagnostic URL string
+    /** @since %RestClient 2.7
+    */
+    string maskDiagnosticUrl(string url_str) {
+        string masked = get_masked_url(url_str);
+        if (!url_path_mask || !masked.val()) {
+            return masked;
+        }
+        int scheme_end = masked.find("://");
+        int auth_start = scheme_end >= 0 ? scheme_end + 3 : 0;
+        int slash_pos = masked.find("/", auth_start);
+        int q_pos = masked.find("?", auth_start);
+        int h_pos = masked.find("#", auth_start);
+        int path_start = -1;
+        foreach int p in ((slash_pos, q_pos, h_pos)) {
+            if (p >= 0 && (path_start < 0 || p < path_start)) {
+                path_start = p;
+            }
+        }
+        if (path_start < 0) {
+            return masked;
+        }
+        return masked.substr(0, path_start) + maskDiagnosticPath(masked.substr(path_start));
     }
 
     #! Returns headers with the values of sensitive headers replaced by \c "<redacted>", for diagnostics
@@ -4009,7 +4064,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 || url_info.protocol != "https")) {
                 url += sprintf(":%d", url_info.port);
             }
-            url += path;
+            url += maskDiagnosticPath(path);
             rethrow $1.err, sprintf("%s (REST URL %y)", $1.desc, url);
         }
 
@@ -4771,11 +4826,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     private hash<auto> doOAuth2LoginRequest(string url, hash<auto> login, *reference<hash<auto>> info,
             *string real_url) {
-        on_success debug("OAuth2: POST to %y successful", real_url ?? url);
+        on_success debug("OAuth2: POST to %y successful", maskDiagnosticUrl(real_url ?? url));
         # the request body (client secret, refresh token, password or authorization code) is not logged, and the
         # request headers are logged with their credentials redacted
         on_error debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            get_masked_url(real_url ?? url), $1.err, $1.desc, info."request-uri",
+            maskDiagnosticUrl(real_url ?? url), $1.err, $1.desc,
+            info."request-uri".val() ? maskDiagnosticPath(info."request-uri") : info."request-uri",
             RestDiagnostics::headers(info.headers, sensitive_headers), info."response-uri",
             RestDiagnostics::headers(info."response-headers-raw", sensitive_headers), info."response-body");
 
@@ -8231,7 +8287,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                         RestClient::decodeAsyncError(h, \info);
                     }
                     throw "REST-RESPONSE-ERROR", sprintf("%d %s: %s (REST URL %s %s)", resp."code",
-                        resp.info."response-uri", rbody.val() ? rbody : "<empty>", method, path),
+                        resp.info."response-uri", rbody.val() ? rbody : "<empty>", method,
+                        rc.maskDiagnosticPath(path)),
                         h + {"decoded_body": info."response-body"};
                 }
 

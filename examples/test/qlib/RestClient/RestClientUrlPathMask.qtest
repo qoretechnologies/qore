@@ -1,0 +1,183 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires Logger
+
+%exec-class RestClientUrlPathMaskTest
+
+class CaptureLogAppender inherits LoggerAppenderWithLayout {
+    public {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+class CapturePathHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        list<string> paths = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            push paths, hdr.path;
+        }
+        if (hdr.path =~ /\/fail(\?|$)/) {
+            return makeResponse(404, '{"error": "not found"}', {"Content-Type": "application/json"});
+        }
+        return makeResponse(200, '{"ok": true}', {"Content-Type": "application/json"});
+    }
+
+    list<string> getPaths() {
+        AutoLock al(m);
+        return paths;
+    }
+}
+
+public class RestClientUrlPathMaskTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        CapturePathHandler handler;
+        int port;
+    }
+
+    constructor() : Test("RestClientUrlPathMaskTest", "1.0") {
+        addTestCase("RestClient::setUrlPathMask masks 404 error URL while sending real path",
+            \restClientMaskTest());
+        addTestCase("RestClientIo::setUrlPathMask masks DEBUG logs and 404 request_path while sending real path",
+            \restClientIoMaskTest());
+        addTestCase("Throwing mask callback fails closed to /<masked>",
+            \failClosedCallbackTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new CapturePathHandler();
+        Logger srv_logger("srv", LoggerLevel::getLevelError());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": srv_logger});
+        server.setDefaultHandler("capture", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    restClientMaskTest() {
+        string sec = "rc-secret-seg-" + get_random_string(10);
+        string base_path = sprintf("/links/%s/api/v1", sec);
+        RestClient rc({"url": sprintf("http://127.0.0.1:%d%s", port, base_path)});
+        rc.setUrlPathMask(string sub (string p) {
+            return replace(p, sec, "<masked>");
+        });
+
+        # Successful request sends real secret path on the wire
+        hash<auto> resp = rc.get("ok");
+        assertEq(200, resp.status_code);
+        list<string> seen = handler.getPaths();
+        assertTrue(seen[seen.size() - 1].find(sec) >= 0, "RestClient sent real secret path on the wire");
+
+        # Failed request (404) masks secret path in (REST URL ...) rethrow
+        string err_text = "";
+        try {
+            rc.get("fail");
+            assertTrue(False, "404 must throw");
+        } catch (hash<ExceptionInfo> ex) {
+            err_text = sprintf("%y", ex);
+        }
+        assertEq(-1, err_text.find(sec), "RestClient 404 exception must not contain secret path");
+        assertTrue(err_text.find("<masked>") >= 0, "RestClient 404 exception contains masked path");
+    }
+
+    restClientIoMaskTest() {
+        string sec = "rcio-secret-seg-" + get_random_string(10);
+        string base_path = sprintf("/links/%s/api/v1", sec);
+        CaptureLogAppender appender();
+        appender.open();
+        Logger logger("rcio-test", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+
+        RestClientIo::RestClientIo rcio({
+            "url": sprintf("http://127.0.0.1:%d%s", port, base_path),
+            "logger": logger,
+        });
+        rcio.setUrlPathMask(string sub (string p) {
+            return replace(p, sec, "<masked>");
+        });
+
+        # Successful request sends real secret path on the wire, DEBUG logs are masked
+        hash<RestClient::RestResponseInfo> resp = rcio.restGet("ok");
+        assertEq(200, resp.status_code);
+        list<string> seen = handler.getPaths();
+        assertTrue(seen[seen.size() - 1].find(sec) >= 0, "RestClientIo sent real secret path on the wire");
+
+        # Failed request (404) masks ex.arg.request_path and DEBUG logs
+        string err_text = "";
+        try {
+            rcio.restGet("fail");
+            assertTrue(False, "404 must throw");
+        } catch (hash<ExceptionInfo> ex) {
+            err_text = sprintf("%y", ex);
+            assertEq(-1, string(ex.arg.request_path ?? "").find(sec),
+                "RestClientIo 404 ex.arg.request_path must not contain secret");
+            assertTrue(string(ex.arg.request_path ?? "").find("<masked>") >= 0,
+                "RestClientIo 404 ex.arg.request_path contains <masked>");
+        }
+        assertEq(-1, err_text.find(sec), "RestClientIo 404 exception must not contain secret");
+
+        list<string> logs = appender.getMessages();
+        list<string> rcio_logs = (select logs, $1 =~ /^RestClientIo:/);
+        assertGt(0, rcio_logs.size(), "premise: RestClientIo DEBUG logger captured messages");
+        string all_rcio_logs = rcio_logs.join("\n");
+        assertEq(-1, all_rcio_logs.find(sec), "RestClientIo DEBUG logs must not contain secret path");
+        assertTrue(all_rcio_logs.find("<masked>") >= 0, "RestClientIo DEBUG logs contain <masked>");
+    }
+
+    failClosedCallbackTest() {
+        string sec = "cb-secret-" + get_random_string(8);
+        RestClient rc({"url": sprintf("http://127.0.0.1:%d", port)});
+        rc.setUrlPathMask(string sub (string p) {
+            throw "TEST-ERR", "boom";
+        });
+        assertEq("/<masked>", rc.maskDiagnosticPath("/links/" + sec));
+        assertEq(sprintf("http://127.0.0.1:%d/<masked>", port),
+            rc.maskDiagnosticUrl(sprintf("http://127.0.0.1:%d/links/%s", port, sec)));
+
+        RestClientIo::RestClientIo rcio({"url": sprintf("http://127.0.0.1:%d", port)});
+        rcio.setUrlPathMask(string sub (string p) {
+            throw "TEST-ERR", "boom";
+        });
+        assertEq("/<masked>", rcio.maskDiagnosticPath("/links/" + sec));
+        assertEq(sprintf("http://127.0.0.1:%d/<masked>", port),
+            rcio.maskDiagnosticUrl(sprintf("http://127.0.0.1:%d/links/%s", port, sec)));
+    }
+}
