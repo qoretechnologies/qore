@@ -8,6 +8,8 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires FsUtil
+%requires HttpServer
+%requires Logger
 %requires ../../../DnsTestServer.qm
 
 %exec-class SocketLiveTlsVerifyTest
@@ -386,6 +388,10 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
     }
 
     #! Verifies that an uncheckable host name (trailing-dot \c dual. on OpenSSL 4) fails closed on a live connection
+    /** Detects OpenSSL 4 vs OpenSSL < 4 using the HTTP/3 QUIC probe pattern from HttpClientTlsVerify.qtest
+        (where OpenSSL 4 raises \c QUIC-SSL-ERROR and OpenSSL < 4 raises \c SOCKET-SSL-ERROR with
+        "hostname mismatch"), so the test never skips silently by matching the guarded TCP branch's error text.
+    */
     uncheckableHostOnLiveConnection() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("dbg_cares_set_servers() needs a debug build of the library");
@@ -395,26 +401,73 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
         string old_servers = call_function("dbg_cares_set_servers", dns.getServer());
         on_exit call_function("dbg_cares_set_servers", old_servers);
 
-        withDualTlsServer(sub (int port) {
-            # Probe whether this OpenSSL version refuses trailing-dot host name "dual." (OpenSSL 4 refuses it;
-            # OpenSSL < 4 accepts it and fails with hostname mismatch instead)
-            Socket probe();
-            probe.setSslVerifyMode(SSL_VERIFY_PEER);
-            probe.setSslCaLocations(ca_file);
-            *hash<ExceptionInfo> probe_ex;
+        # Detect whether this OpenSSL refuses trailing-dot host name "dual." (OpenSSL 4 -> QUIC-SSL-ERROR;
+        # OpenSSL < 4 -> SOCKET-SSL-ERROR with "hostname mismatch")
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        HttpServer qserver(<HttpServerOptionInfo>{"logger": logger, "debug": False});
+        on_exit qserver.stopNoWait();
+        hash<HttpListenerOptionInfo> qopts = <HttpListenerOptionInfo>{
+            "cert": new SSLCertificate(GoodCert),
+            "key": new SSLPrivateKey(GoodKey),
+        };
+        int quic_port;
+        for (int attempt = 1; ; ++attempt) {
+            hash<auto> v4 = qserver.addQuicListener(qopts, 0);
+            quic_port = v4.port;
             try {
-                probe.connectSSL("dual.:" + port, 10s);
-                probe.close();
-            } catch (hash<ExceptionInfo> ex0) {
-                probe_ex = ex0;
+                qserver.addQuicListener(qopts + <HttpListenerOptionInfo>{"node": "::1"}, quic_port);
+            } catch (hash<ExceptionInfo> ex) {
+                # If IPv6 loopback is unavailable or the port is busy on ::1, retry a few times
+                if (attempt < 5 && ex.err == "SOCKET-BIND-ERROR") {
+                    qserver.stopListenerID(v4.id);
+                    continue;
+                }
             }
-            assertEq("SOCKET-SSL-ERROR", probe_ex.err);
-            if (probe_ex.desc !~ /OpenSSL cannot set the host name 'dual\.'/) {
-                testSkip("OpenSSL < 4 accepts trailing-dot host name 'dual.'; live host-name setup failure path "
-                    "requires OpenSSL 4");
+            break;
+        }
+        qserver.waitForAsyncIo();
+
+        HTTPClient hc({"url": "https://dual.:" + quic_port, "http_version": "3.0", "ssl_verify_cert": True,
+            "ssl_ca_file": ca_file, "timeout": 10s});
+        *hash<ExceptionInfo> h3_ex;
+        try {
+            hc.get("/");
+        } catch (hash<ExceptionInfo> ex0) {
+            h3_ex = ex0;
+        }
+        assertRegex("^(SOCKET|QUIC)-SSL-ERROR$", h3_ex.err, "HTTP/3 probe: " + h3_ex.desc);
+        bool openssl4_refuses_trailing_dot = h3_ex.err == "QUIC-SSL-ERROR";
+        assertRegex(openssl4_refuses_trailing_dot ? "host name 'dual\\.' for certificate verification"
+            : "hostname mismatch", h3_ex.desc, "HTTP/3 probe");
+
+        withDualTlsServer(sub (int port) {
+            if (!openssl4_refuses_trailing_dot) {
+                # OpenSSL < 4 accepts trailing-dot "dual.": assert the explicit "hostname mismatch" failure
+                # on connectSSL() and X509_V_ERR_HOSTNAME_MISMATCH after live setSslVerifyMode(SSL_VERIFY_PEER)
+                Socket probe();
+                probe.setSslVerifyMode(SSL_VERIFY_PEER);
+                probe.setSslCaLocations(ca_file);
+                *hash<ExceptionInfo> tcp_ex;
+                try {
+                    probe.connectSSL("dual.:" + port, 10s);
+                    probe.close();
+                } catch (hash<ExceptionInfo> ex0) {
+                    tcp_ex = ex0;
+                }
+                assertEq("SOCKET-SSL-ERROR", tcp_ex.err, "OpenSSL < 4 TCP connectSSL");
+                assertRegex("hostname mismatch", tcp_ex.desc, "OpenSSL < 4 TCP connectSSL");
+
+                Socket live_sock();
+                live_sock.setSslCaLocations(ca_file);
+                live_sock.connectSSL("dual.:" + port, 10s);
+                on_exit live_sock.close();
+                assertTrue(live_sock.isSecure());
+                live_sock.setSslVerifyMode(SSL_VERIFY_PEER);
+                assertEq(SSL_VERIFY_PEER, live_sock.getSslVerifyMode());
+                return;
             }
 
-            # 1) Live setSslVerifyMode(SSL_VERIFY_PEER) must raise SOCKET-SSL-ERROR and fail closed
+            # OpenSSL 4: live setSslVerifyMode(SSL_VERIFY_PEER) must raise SOCKET-SSL-ERROR and fail closed
             {
                 Socket sock();
                 sock.setSslCaLocations(ca_file);
@@ -438,7 +491,7 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
                 assertEq(X509_V_ERR_APPLICATION_VERIFICATION, cb.error);
             }
 
-            # 2) Live acceptAllCertificates(False) must raise SOCKET-SSL-ERROR and fail closed
+            # OpenSSL 4: live acceptAllCertificates(False) must raise SOCKET-SSL-ERROR and fail closed
             {
                 Socket sock();
                 sock.setSslVerifyMode(SSL_VERIFY_PEER);
