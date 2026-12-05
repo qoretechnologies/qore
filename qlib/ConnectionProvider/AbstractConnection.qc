@@ -292,33 +292,11 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
     }
 
     private:internal {
-        #! Shortest sensitive value matched as a token inside a header value
-        const int MinimumRedactedSecretLength = 8;
+        #! Shortest sensitive value matched at token boundaries inside a header value
+        const int MinimumRedactedSecretLength = 4;
 
         #! Connection option names that carry outgoing HTTP headers
         const list<string> HeaderOptionNames = ("headers", "ping_headers");
-
-        #! Characters that may precede a sensitive token inside a header value
-        const hash<string, bool> SecretLeftDelimiters = {
-            " ": True,
-            "\t": True,
-            "=": True,
-            ":": True,
-            "\"": True,
-            "'": True,
-            ";": True,
-            ",": True,
-        };
-
-        #! Characters that may follow a sensitive token inside a header value
-        const hash<string, bool> SecretRightDelimiters = {
-            " ": True,
-            "\t": True,
-            ";": True,
-            ",": True,
-            "\"": True,
-            "'": True,
-        };
     }
 
     #! creates the AbstractConnection object
@@ -1025,7 +1003,68 @@ class MyDataProvider inherits AbstractDataProvider {
     */
     static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
         string lname = name.lwr();
-        return SensitiveHeaders{lname} || extra{lname} || regex(lname, SensitiveHeaderPattern);
+        # Keep this parse-time regex literal in sync with SensitiveHeaderPattern for performance
+        return SensitiveHeaders{lname} || extra{lname} || (lname =~ /token|secret|api-?key|password|auth/);
+    }
+
+    #! Returns @ref True if a character is an ASCII alphanumeric token character
+    private:internal static bool isSecretTokenChar(string ch) {
+        int o = ord(ch);
+        return (o >= 0x30 && o <= 0x39) || (o >= 0x41 && o <= 0x5A) || (o >= 0x61 && o <= 0x7A);
+    }
+
+    #! Best-effort percent-decoding of a URL userinfo component; never throws
+    /** Returns a hash with optional \c decoded (string, when different from \a s) and \c raw_bin
+        (binary, when \c decode_url() failed due to invalid UTF-8 percent-encoding so binary/Latin-1
+        base64 forms can still be matched).
+    */
+    private:internal static hash<auto> decodeUrlComponentSafe(string s) {
+        hash<auto> rv = {};
+        try {
+            string decoded = decode_url(s);
+            if (decoded != s) {
+                rv.decoded = decoded;
+            }
+            return rv;
+        } catch () {
+            # fall through to best-effort non-throwing decode for invalid UTF-8 percent-encoding
+        }
+        try {
+            string best_effort = "";
+            binary raw_bin = binary();
+            int len = s.length();
+            int i = 0;
+            while (i < len) {
+                string ch = s[i];
+                if (ch == "%" && i + 2 < len) {
+                    string hex = s.substr(i + 1, 2);
+                    if (hex =~ /^[0-9A-Fa-f]{2}$/) {
+                        binary byte_val = parse_hex_string(hex);
+                        raw_bin += byte_val;
+                        int b = byte_val[0];
+                        if (b >= 0x00 && b <= 0x7F) {
+                            best_effort += chr(b);
+                        } else {
+                            best_effort += s.substr(i, 3);
+                        }
+                        i += 3;
+                        continue;
+                    }
+                }
+                best_effort += ch;
+                raw_bin += binary(ch);
+                ++i;
+            }
+            if (best_effort != s) {
+                rv.decoded = best_effort;
+            }
+            if (raw_bin.size()) {
+                rv.raw_bin = raw_bin;
+            }
+        } catch () {
+            # info and redaction paths must never throw
+        }
+        return rv;
     }
 
     #! Returns @ref True if a header value matches or contains any sensitive value at token boundaries
@@ -1056,8 +1095,8 @@ class MyDataProvider inherits AbstractDataProvider {
             int pos = val.find(sv);
             while (pos >= 0) {
                 int end = pos + sv_len;
-                bool left_ok = (pos == 0) || SecretLeftDelimiters{val[pos - 1]};
-                bool right_ok = (end == val_len) || SecretRightDelimiters{val[end]};
+                bool left_ok = (pos == 0) || !isSecretTokenChar(val[pos - 1]);
+                bool right_ok = (end == val_len) || !isSecretTokenChar(val[end]);
                 if (left_ok && right_ok) {
                     return True;
                 }
@@ -1072,21 +1111,21 @@ class MyDataProvider inherits AbstractDataProvider {
             *hash<auto> opts, *hash<auto> self_opts, *hash<auto> orig_opts, *hash<auto> urlh) {
         list<string> sensitive_values = ();
         hash<string, bool> seen_vals = {};
+        code add_val = sub (string s) {
+            if (s.val() && !seen_vals{s}) {
+                seen_vals{s} = True;
+                push sensitive_values, s;
+            }
+        };
         code add_secret = sub (auto v) {
             if (v.typeCode() == NT_STRING && v.val()) {
-                if (!seen_vals{v}) {
-                    seen_vals{v} = True;
-                    push sensitive_values, v;
-                }
-                string b64 = make_base64_string(v);
-                if (!seen_vals{b64}) {
-                    seen_vals{b64} = True;
-                    push sensitive_values, b64;
-                }
+                add_val(v);
+                add_val(make_base64_string(v));
             }
         };
 
         list<string> passwords = ();
+        list<binary> raw_passwords = ();
         hash<string, bool> seen_pw = {};
         code add_password = sub (auto v) {
             if (v.typeCode() == NT_STRING && v.val()) {
@@ -1115,14 +1154,19 @@ class MyDataProvider inherits AbstractDataProvider {
         }
         if (urlh.password.typeCode() == NT_STRING && urlh.password.val()) {
             add_password(urlh.password);
-            string decoded_pw = decode_url(urlh.password);
-            if (decoded_pw != urlh.password) {
-                add_password(decoded_pw);
+            hash<auto> dec_pw = decodeUrlComponentSafe(urlh.password);
+            if (dec_pw.decoded.val()) {
+                add_password(dec_pw.decoded);
+            }
+            if (dec_pw.raw_bin) {
+                add_val(make_base64_string(dec_pw.raw_bin));
+                push raw_passwords, dec_pw.raw_bin;
             }
         }
 
-        if (passwords) {
+        if (passwords || raw_passwords) {
             list<string> usernames = ();
+            list<binary> raw_usernames = ();
             hash<string, bool> seen_user = {};
             code add_user = sub (auto u) {
                 if (u.typeCode() == NT_STRING && u.val() && !seen_user{u}) {
@@ -1132,9 +1176,12 @@ class MyDataProvider inherits AbstractDataProvider {
             };
             if (urlh.username.typeCode() == NT_STRING && urlh.username.val()) {
                 add_user(urlh.username);
-                string decoded_user = decode_url(urlh.username);
-                if (decoded_user != urlh.username) {
-                    add_user(decoded_user);
+                hash<auto> dec_user = decodeUrlComponentSafe(urlh.username);
+                if (dec_user.decoded.val()) {
+                    add_user(dec_user.decoded);
+                }
+                if (dec_user.raw_bin) {
+                    push raw_usernames, dec_user.raw_bin;
                 }
             }
             foreach *hash<auto> src in ((opts, self_opts, orig_opts)) {
@@ -1144,11 +1191,18 @@ class MyDataProvider inherits AbstractDataProvider {
             }
             foreach string u in (usernames) {
                 foreach string p in (passwords) {
-                    string b64 = make_base64_string(u + ":" + p);
-                    if (!seen_vals{b64}) {
-                        seen_vals{b64} = True;
-                        push sensitive_values, b64;
-                    }
+                    add_val(make_base64_string(u + ":" + p));
+                }
+                foreach binary rp in (raw_passwords) {
+                    add_val(make_base64_string(binary(u + ":") + rp));
+                }
+            }
+            foreach binary ru in (raw_usernames) {
+                foreach string p in (passwords) {
+                    add_val(make_base64_string(ru + binary(":" + p)));
+                }
+                foreach binary rp in (raw_passwords) {
+                    add_val(make_base64_string(ru + binary(":") + rp));
                 }
             }
         }
