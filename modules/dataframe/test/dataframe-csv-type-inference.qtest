@@ -401,10 +401,9 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
         if (exists epipe_seen) {
             epipe_seen = False;
         }
-        # Open a non-blocking read end before spawning the writer so f.open2(fifo, O_WRONLY)
-        # never blocks indefinitely if readCSV() throws before opening the FIFO.
-        File rd_keep();
-        rd_keep.open2(fifo, O_RDONLY | O_NONBLOCK);
+        # The writer's open2(O_WRONLY) and the open of readCSV() wait for each other; no other read end is open while
+        # readCSV() reads, as the open of readCSV() would then wait forever for a writer if the writer had written
+        # all of the body and closed the FIFO before it (the writer's open would not wait for readCSV())
         bool aborted = False;
         *hash<ExceptionInfo> writer_ex;
         Counter writer_opened(1);
@@ -443,16 +442,19 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
             df = DataFrame::DataFrame::readCSV(fifo, opts);
         } catch (hash<ExceptionInfo> ex) {
             aborted = True;
-            # Wait until writer has completed open2(O_WRONLY) before closing rd_keep so open2 can never block
-            writer_opened.waitForZero(10s);
-            rd_keep.close();
+            # if readCSV() threw before it opened the FIFO, the writer waits in open2(O_WRONLY) for a reader: a
+            # non-blocking read end lets it open the FIFO, and it is closed when the writer has opened it, so that a
+            # write gets EPIPE
+            {
+                File rd();
+                rd.open2(fifo, O_RDONLY | O_NONBLOCK);
+                writer_opened.waitForZero(10s);
+                rd.close();
+            }
             done.waitForZero(10s);
             rethrow;
         }
-        # Close our non-blocking read end after writer has opened so any writer blocked on a full pipe buffer
-        # after max_rows early-close deterministically receives EPIPE and exits.
-        writer_opened.waitForZero(10s);
-        rd_keep.close();
+        # readCSV() has closed the FIFO: a writer still blocked on a full pipe buffer (max_rows) gets EPIPE
         done.waitForZero(10s);
         if (exists writer_ex) {
             throw writer_ex.err, sprintf("unexpected FIFO writer error: %s", writer_ex.desc), writer_ex.arg;
