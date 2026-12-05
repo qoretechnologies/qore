@@ -292,7 +292,14 @@ try {
         {
             File f();
             f.open2(fifo, O_RDWR);
-            *binary b = f.readBinary(16, FifoTimeout);
+            *binary b;
+            try {
+                b = f.readBinary(16, FifoTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                # the writer may still open the FIFO: see drainFifo()
+                drainFifo(f, result);
+                rethrow;
+            }
             assertTrue(exists b && b.size() > 0, "the reader reads the start of the file");
             f.close();
         }
@@ -462,6 +469,29 @@ sub write_csv(string path) {
             ("write_csv", path), "an existing file that the sandbox does not allow to delete is not replaced");
         assertEq(Original, ReadOnlyFile::readTextFile(path), "the file is unchanged");
         assertEq(("data.csv",), getEntries(dir), "no temporary file is left");
+    }
+
+    #! reads the output of the writer of a FIFO until it has ended, before the reader closes the FIFO
+    /** The writer opens the FIFO for writing, which waits for a reader; while this descriptor, open for reading and
+        writing, is open, the open does not wait, so it is closed only after the writer has ended, and the writer
+        cannot be left waiting for a reader when the reader gives up.  Each read waits at most FifoTimeout, and the
+        writer writes a limited amount of data, so the reads end; the wait for the result of the writer is also
+        limited.
+    */
+    private drainFifo(File rw, Queue result) {
+        try {
+            while (rw.readBinary(65536, FifoTimeout)) {
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the writer wrote nothing for FifoTimeout, or the read failed
+        }
+        try {
+            result.get(FifoTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
     }
 
     #! returns the result of a writer of a FIFO within the time limit
