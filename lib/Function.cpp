@@ -2240,7 +2240,8 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
         // the receiver frame of a builtin method's call: a method of a builtin class (qore#7039)
         const QoreClass* method_class = func ? func->getClass() : nullptr;
         if (method_class && method_class->isSystem()) {
-            qore_mark_builtin_receiver_frame(static_cast<const QoreSandboxProvenanceHelper&>(*this));
+            qore_mark_builtin_receiver_frame(static_cast<const QoreSandboxProvenanceHelper&>(*this),
+                static_cast<const QoreStackLocation*>(this));
         }
         // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
         if (qore_sandbox_check_isolation(xsink, "calling a method")) {
@@ -2251,7 +2252,8 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     // inherits (qore#7039)
     if (self && qore_object_private::get(*self)->builtin_origin) [[unlikely]] {
         const QoreClass* method_class = func ? func->getClass() : nullptr;
-        if (method_class && method_class->isSystem() && builtin_origin_frame.push(self, xsink)) {
+        if (method_class && method_class->isSystem()
+                && builtin_origin_frame.push(self, static_cast<const QoreStackLocation*>(this), xsink)) {
             return;
         }
     }
