@@ -67,10 +67,11 @@ class CommandLineLongOptionsTest inherits QUnit::Test {
 
     execTest() {
         string code = "'printf(\"%s\\n\", 1 + 2);'";
-        assertEq("3\n", run("--exec=" + code)[0]);
-        assertEq("3\n", run("--exec " + code)[0]);
-        assertEq("3\n", run("--exec =" + code)[0]);
-        assertEq("3\n", run("--exec :" + code)[0]);
+        foreach string form in ("--exec=", "--exec:", "--exec ", "--exec =", "--exec :", "--exec= ") {
+            list<auto> r = run(form + code);
+            assertEq(0, r[1], form + ": " + r[0]);
+            assertEq("3\n", r[0], form);
+        }
     }
 
     optionalValueTest() {
@@ -85,6 +86,8 @@ class CommandLineLongOptionsTest inherits QUnit::Test {
         assertEq("Other\n", runScript("--exec-class:Other", script));
         # no value: the class named after the script; the next argument is the script, not the option's value
         assertEq("Probe\n", runScript("--exec-class", script));
+        # the class named in the next argument after an assignment character that ends the option's own argument
+        assertEq("Other\n", runScript("--exec-class= Other", script));
     }
 
     noValueTest() {
