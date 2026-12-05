@@ -15905,21 +15905,6 @@ static QORE_INTERN_NOINLINE uint64_t qore_rt_exec_body_in_call_program_context(Q
     return exec_fn(xsink, invalidated);
 }
 
-//! Executes the AST body of a function that a fast call runs (qore#8470)
-/** The block of the body instantiates its locals before its first statement: memory that it cannot allocate for them
-    raises MEMORY-ALLOCATION-ERROR in the call's frame, as a statement raises it (AbstractStatement::exec()), so that
-    the call releases what it holds (its parameters, argv, self, its runtime options and location) as on any exception
-    of the body, as UserVariantBase::evalTiered() runs it (qore_exec_call_body())
-*/
-static QORE_INTERN_ALWAYS_INLINE QoreValue qore_rt_exec_call_body(StatementBlock* stmts, ExceptionSink* xsink) {
-    try {
-        return stmts->exec(xsink);
-    } catch (const std::bad_alloc&) {
-        qore_raise_allocation_failure(xsink, "the call of a function");
-        return QoreValue();
-    }
-}
-
 //! Runs the body of a function again in the AST interpreter after native code or the IR interpreter requested it (a
 //! guard failure, an invalidation): with the callee's call Program context when the call entered another Program, as
 //! the body ran (qore#7394)
@@ -15932,7 +15917,7 @@ static QORE_INTERN_NOINLINE QoreValue qore_rt_exec_deopt_body(StatementBlock* st
     if (body_call_ctx) {
         call_ctx.emplace(exec_pgm, caller_pgm, thread_data_ptr);
     }
-    return qore_rt_exec_call_body(stmts, xsink);
+    return qore_exec_call_body(stmts, xsink);
 }
 
 #ifdef DEBUG
@@ -16188,7 +16173,7 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
                 // call Program context, as it ran (qore#7394)
                 val = __builtin_expect(body_call_ctx, 0)
                     ? qore_rt_exec_deopt_body(stmts, xsink, body_call_ctx, exec_pgm, caller_pgm, body_call_ctx_td)
-                    : qore_rt_exec_call_body(stmts, xsink);
+                    : qore_exec_call_body(stmts, xsink);
                 saveReturnTypeInfo(old_rti);
             }
             if (deopt_locals) {
@@ -25361,7 +25346,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_direct_aot_impl_t(QoreAOT
                     const QoreTypeInfo* old_rti = saveReturnTypeInfo(qore_rt_get_effective_return_type(sig));
                     // in the AST interpreter, a block local that cannot be instantiated raises
                     // MEMORY-ALLOCATION-ERROR in the call's frame, as in the AST retry of the body (qore#8470)
-                    ast_return_value = qore_rt_exec_call_body(stmts, xs);
+                    ast_return_value = qore_exec_call_body(stmts, xs);
                     saveReturnTypeInfo(old_rti);
                 }
                 return toBits(ast_return_value);
