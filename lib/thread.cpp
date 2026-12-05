@@ -15672,6 +15672,39 @@ QoreSandboxProvenanceHelper::QoreSandboxProvenanceHelper(const QoreObject* objec
     }
 }
 
+#ifdef DEBUG
+//! the number of the next records of elided frames that fail as if no memory could be allocated (debug builds, for
+//! tests)
+static std::atomic<int> dbg_fail_elided_receiver_records{0};
+
+void qore_dbg_fail_next_elided_receiver_records(int count) {
+    dbg_fail_elided_receiver_records.store(count > 0 ? count : 0);
+}
+
+//! Returns true if a record of an elided frame must fail (debug builds, for tests)
+static bool qore_dbg_fail_elided_receiver_record() {
+    int count = dbg_fail_elided_receiver_records.load();
+    while (count > 0) {
+        if (dbg_fail_elided_receiver_records.compare_exchange_weak(count, count - 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
+// removes the record of an elided frame that \a helper made, and ends the lost state that it started (qore#8570)
+static void qore_release_elided_receiver(const QoreSandboxProvenanceHelper* helper) {
+    ThreadData* td = thread_data.get();
+    assert(td);
+    if (!td->receiver_provenance.empty() && td->receiver_provenance.back().elided_by == helper) {
+        td->receiver_provenance.pop_back();
+    }
+    if (td->receiver_elision_lost == helper) {
+        td->receiver_elision_lost = nullptr;
+    }
+}
+
 // records that code of \a object runs under the innermost frame, which the call of its method did not apply as the
 // frame had its context already (qore#8570): only when the frame is recorded for another receiver (else the record
 // would change nothing); returns the frame if the helper has to remove the record or end the lost state, else nullptr
@@ -15687,6 +15720,11 @@ QoreSandboxProvenanceHelper::QoreSandboxProvenanceHelper(const QoreObject* objec
         return nullptr;
     }
     try {
+#ifdef DEBUG
+        if (qore_dbg_fail_elided_receiver_record()) {
+            throw std::bad_alloc();
+        }
+#endif
         td->receiver_provenance.emplace_back(frame, object);
         td->receiver_provenance.back().elided_by = helper;
     } catch (std::bad_alloc&) {
@@ -15699,6 +15737,12 @@ QoreSandboxProvenanceHelper::QoreSandboxProvenanceHelper(const QoreObject* objec
 }
 
 void QoreSandboxProvenanceHelper::set(const QoreObject* object) {
+    // an inactive helper that recorded an elided frame in an earlier call: that record ends here, as the helper
+    // applies its context again (the destructor would no longer remove it once a frame is applied)
+    if (!context && previous) [[unlikely]] {
+        qore_release_elided_receiver(this);
+        previous = nullptr;
+    }
     if (object) {
         auto* captured = qore_object_private::get(*object)->sandbox_provenance;
         if (captured) {
@@ -16046,14 +16090,7 @@ QoreSandboxProvenanceHelper::~QoreSandboxProvenanceHelper() {
         context->deref();
     } else if (previous) [[unlikely]] {
         // a call that applied no frame, as the innermost one had its context, with a record of it (qore#8570)
-        ThreadData* td = thread_data.get();
-        assert(td);
-        if (!td->receiver_provenance.empty() && td->receiver_provenance.back().elided_by == this) {
-            td->receiver_provenance.pop_back();
-        }
-        if (td->receiver_elision_lost == this) {
-            td->receiver_elision_lost = nullptr;
-        }
+        qore_release_elided_receiver(this);
     }
 }
 

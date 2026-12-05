@@ -87,6 +87,8 @@ class CheckingInputStream inherits InputStream {
     public {
         #! the results of the owner checks
         list<string> results = ();
+        #! the results of the ownership queries
+        list<bool> owned = ();
     }
 
     private {
@@ -104,6 +106,7 @@ class CheckingInputStream inherits InputStream {
 
     *binary read(int limit) {
         results += check_owner(target);
+        owned += SandboxManager::isObjectOwnedByCaller(target);
         if (pos >= data.size()) {
             return;
         }
@@ -159,6 +162,16 @@ class Factory {
 class OwnFile inherits File {
     string set() {
         return check_owner(self);
+    }
+
+    #! changes the other file with its setter
+    string relay(OwnFile other) {
+        return other.set();
+    }
+
+    #! has the other file change this one, from this file's method
+    string viaOther(OwnFile other) {
+        return other.relay(self);
     }
 }
 
@@ -300,6 +313,7 @@ class SandboxOwnerReceiverCallerTest inherits QUnit::Test {
             addTestCase("delete operator, borrower in " + mode, getTest(\deleteTest(), mode));
             addTestCase("copies of the object, borrower in " + mode, getTest(\copyTest(), mode));
             addTestCase("builtin method callbacks, borrower in " + mode, getTest(\builtinCallbackTest(), mode));
+            addTestCase("lost record of a copy's call, borrower in " + mode, getTest(\lostCopyRecordTest(), mode));
         }
         set_return_value(main());
     }
@@ -491,6 +505,40 @@ class SandboxOwnerReceiverCallerTest inherits QUnit::Test {
             "the host's closure changes the object after the copy's call returned");
         # an object of the host, without provenance, called by the object's method: the host
         assertEq("ok", lent_thing.viaOther(host_thing), "the host's object, called by the object's method");
+
+        # a copy of an object of a user class that inherits a builtin class, made for restricted code (its calls of
+        # builtin methods apply its builtin origin too)
+        Program rp = borrower(mode, PO_NO_PROCESS_CONTROL);
+        OwnFile own = rp.callFunction("make_own_file", f, newFile());
+        OwnFile own_copy = own.copy();
+        assertEq("ok", own.set(), "the host changes the borrower's file");
+        assertEq("ok", own_copy.set(), "the host changes the copy of the borrower's file");
+        assertEq(Err, own.viaOther(own_copy), "the copy of the borrower's file, called by the file's method");
+    }
+
+    #! a call of a copy's method whose record cannot be made: the owner checks count every frame while it runs
+    lostCopyRecordTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_fail_next_elided_receiver_records())");
+        }
+        Program p = borrower(mode);
+        Factory f();
+        Thing lent_thing = p.callFunction("make_thing", f);
+        Thing host_copy = lent_thing.copy();
+
+        # the copy's call runs without its record, and the object's method that it calls applies no frame either (the
+        # frame is the object's): the frame counts while the copy's call runs (fails closed)
+        string rv;
+        {
+            on_exit call_function("dbg_fail_next_elided_receiver_records", 0);
+            call_function("dbg_fail_next_elided_receiver_records", 100);
+            rv = lent_thing.viaCode(string sub (Thing t) { return host_copy.relay(t); });
+        }
+        assertEq(Err, rv, "the object's setter in a call of the copy whose record was lost");
+        # the lost state ends with the call
+        assertEq("ok", lent_thing.viaCode(string sub (Thing t) { host_copy.ping(); return t.set(); }),
+            "the object's setter after the lost call returned");
+        assertEq("ok", lent_thing.nested(), "the host: a nested call after the lost call");
     }
 
     #! Qore code that a builtin method calls back: the frame of the builtin method's receiver counts for it
@@ -506,6 +554,10 @@ class SandboxOwnerReceiverCallerTest inherits QUnit::Test {
         assertGt(0, is.results.size(), "the stream was read");
         foreach string result in (is.results) {
             assertEq(Err, result, "the host's stream, called back by the borrower's reader");
+        }
+        assertEq(is.results.size(), is.owned.size(), "every read made both checks");
+        foreach bool owned in (is.owned) {
+            assertFalse(owned, "the host's stream, called back by the borrower's reader, does not own the object");
         }
         # the host changes the object outside of the callback
         assertEq("ok", lent_thing.set(), "the host changes the object");

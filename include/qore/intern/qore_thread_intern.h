@@ -3982,6 +3982,10 @@ DLLLOCAL int qore_dbg_fail_next_program_creation_checks(int count);
 //! Makes the next \a count records of calls of call references and closures with sandbox provenance fail as if no
 //! memory could be allocated (debug builds, for tests; qore#7028)
 DLLLOCAL void qore_dbg_fail_next_call_site_records(int count);
+
+//! Makes the next \a count records of method calls whose receiver's provenance was the innermost frame already (a
+//! copy of the object whose method runs) fail as if no memory could be allocated (debug builds, for tests; qore#8570)
+DLLLOCAL void qore_dbg_fail_next_elided_receiver_records(int count);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside
