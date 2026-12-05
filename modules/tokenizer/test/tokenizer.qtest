@@ -552,7 +552,11 @@ class TokenizerTest inherits QUnit::Test {
         assertTrue(!exists enc2.overflowing || enc2.overflowing.size() == 0,
             "no overflow when input fits");
 
-        # --- Zero stride with return_overflowing_tokens produces non-overlapping chunks (issue #8623) ---
+        # --- Zero stride / default stride with return_overflowing_tokens produces non-overlapping chunks (issue #8623) ---
+        hash<auto> full_enc = tok.encodeAdvanced(long_text);
+        # Strip [CLS] and [SEP] to get the full content token IDs
+        list<int> full_content_ids = full_enc.input_ids[1 .. full_enc.input_ids.size() - 2];
+
         hash<auto> enc_zero = tok.encodeAdvanced(long_text, {
             "max_length": 10,
             "truncation": "longest_first",
@@ -560,11 +564,99 @@ class TokenizerTest inherits QUnit::Test {
             "return_overflowing_tokens": True,
         });
         assertEq(10, enc_zero.input_ids.size(), "zero-stride primary has max_length tokens");
-        assertTrue(exists enc_zero.overflowing && enc_zero.overflowing.size() > 0,
-            "zero-stride produces non-overlapping overflow chunks");
-        # Primary content tokens (1..8) and first overflow content tokens (1..8) must not overlap at boundary
-        assertNeq(enc_zero.input_ids[enc_zero.input_ids.size() - 2], enc_zero.overflowing[0].input_ids[1],
-            "zero-stride overflow starts after primary without repeating last token");
+        assertTrue(exists enc_zero.overflowing && enc_zero.overflowing.size() == 2,
+            "zero-stride produces exact non-overlapping overflow chunk count");
+        # Verify exact content token IDs across primary [0..7] and overflow chunks [8..15], [16..]
+        assertEq(full_content_ids[0..7], enc_zero.input_ids[1..8],
+            "zero-stride primary content IDs match [0..7]");
+        assertEq(full_content_ids[8..15], enc_zero.overflowing[0].input_ids[1..8],
+            "zero-stride first overflow content IDs match [8..15]");
+        assertEq(full_content_ids[16..],
+            enc_zero.overflowing[1].input_ids[1 .. enc_zero.overflowing[1].input_ids.size() - 2],
+            "zero-stride second overflow content IDs match [16..]");
+
+        # Omitted stride defaults to 0 when return_overflowing_tokens is True
+        hash<auto> enc_default_stride = tok.encodeAdvanced(long_text, {
+            "max_length": 10,
+            "truncation": "longest_first",
+            "return_overflowing_tokens": True,
+        });
+        assertEq(enc_zero.input_ids, enc_default_stride.input_ids,
+            "omitted stride matches stride=0 primary IDs");
+        assertEq(enc_zero.overflowing.size(), enc_default_stride.overflowing.size(),
+            "omitted stride matches stride=0 overflow count");
+        assertEq(enc_zero.overflowing[0].input_ids, enc_default_stride.overflowing[0].input_ids,
+            "omitted stride matches stride=0 first overflow IDs");
+
+        # Verify stride=3 stops at the end window (no redundant trailing chunks)
+        # window=8, step=5: [0..7], [5..12], [10..17], [15..end] -> 3 overflow chunks
+        assertEq(3, enc.overflowing.size(),
+            "stride=3 stops at end window without redundant trailing chunks");
+        assertEq(full_content_ids[full_content_ids.size() - 1],
+            enc.overflowing[2].input_ids[enc.overflowing[2].input_ids.size() - 2],
+            "stride=3 final overflow chunk ends at final content token");
+
+        # --- Negative tests: invalid stride throws TOKENIZER-ERROR across encodeAdvanced, encodeBatch, encodePreTokenized ---
+        list<string> long_words = long_text.split(" ");
+        # Negative stride
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodeAdvanced(long_text, {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": -1,
+                "return_overflowing_tokens": True,
+            });
+        });
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodeBatch((long_text,), {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": -1,
+                "return_overflowing_tokens": True,
+            });
+        });
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodePreTokenized(long_words, {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": -1,
+                "return_overflowing_tokens": True,
+            });
+        });
+
+        # stride >= window (max_length=10 with [CLS]/[SEP] -> window=8)
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodeAdvanced(long_text, {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": 8,
+                "return_overflowing_tokens": True,
+            });
+        });
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodeAdvanced(long_text, {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": 10,
+                "return_overflowing_tokens": True,
+            });
+        });
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodeBatch((long_text,), {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": 8,
+                "return_overflowing_tokens": True,
+            });
+        });
+        assertThrows("TOKENIZER-ERROR", sub() {
+            tok.encodePreTokenized(long_words, {
+                "max_length": 10,
+                "truncation": "longest_first",
+                "stride": 8,
+                "return_overflowing_tokens": True,
+            });
+        });
 
         # --- No overflow without return_overflowing_tokens ---
         hash<auto> enc3 = tok.encodeAdvanced(long_text, {

@@ -273,37 +273,96 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
                 "chunk_overlap": 0,
             });
             list<hash<auto>> chunks = c.chunkText(doc);
-            assertEq(3, chunks.size(), "zero overlap advances by chunk_size (4)");
+            assertEq(3, chunks.size(), "zero overlap (4,0) produces 3 chunks");
             assertEq("t0 t1 t2 t3", chunks[0].text);
             assertEq("t4 t5 t6 t7", chunks[1].text);
             assertEq("t8 t9", chunks[2].text);
         }
 
-        # chunk_size=4, chunk_overlap=1 -> step=3: [t0..t3], [t3..t6], [t6..t9], [t9]
+        # chunk_size=1, chunk_overlap=0 -> 10 singletons [t0]..[t9]
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 1,
+                "chunk_overlap": 0,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(10, chunks.size(), "singleton (1,0) produces 10 chunks");
+            for (int i = 0; i < 10; ++i) {
+                assertEq(sprintf("t%d", i), chunks[i].text);
+            }
+        }
+
+        # chunk_size=10, chunk_overlap=0 -> 1 chunk [t0..t9]
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 10,
+                "chunk_overlap": 0,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(1, chunks.size(), "exact fit (10,0) produces 1 chunk");
+            assertEq(doc, chunks[0].text);
+        }
+
+        # chunk_size=9, chunk_overlap=0 -> 2 chunks: [t0..t8], [t9]
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 9,
+                "chunk_overlap": 0,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(2, chunks.size(), "zero overlap (9,0) produces 2 chunks");
+            assertEq("t0 t1 t2 t3 t4 t5 t6 t7 t8", chunks[0].text);
+            assertEq("t9", chunks[1].text);
+        }
+
+        # chunk_size=4, chunk_overlap=1 -> step=3: [t0..t3], [t3..t6], [t6..t9] (stops at end window, matches HF)
         {
             QoreTokenizerUtils::DocumentChunker c(det_cfg, {
                 "chunk_size": 4,
                 "chunk_overlap": 1,
             });
             list<hash<auto>> chunks = c.chunkText(doc);
-            assertEq(4, chunks.size(), "overlap=1 advances by chunk_size - chunk_overlap (3)");
+            assertEq(3, chunks.size(), "overlap=1 (4,1) produces 3 chunks without redundant tail");
             assertEq("t0 t1 t2 t3", chunks[0].text);
             assertEq("t3 t4 t5 t6", chunks[1].text);
             assertEq("t6 t7 t8 t9", chunks[2].text);
-            assertEq("t9", chunks[3].text);
         }
 
-        # chunk_size=6, chunk_overlap=2 -> step=4: [t0..t5], [t4..t9], [t8..t9]
+        # chunk_size=6, chunk_overlap=2 -> step=4: [t0..t5], [t4..t9] (stops at end window, matches HF)
         {
             QoreTokenizerUtils::DocumentChunker c(det_cfg, {
                 "chunk_size": 6,
                 "chunk_overlap": 2,
             });
             list<hash<auto>> chunks = c.chunkText(doc);
-            assertEq(3, chunks.size(), "overlap=2 advances by chunk_size - chunk_overlap (4)");
+            assertEq(2, chunks.size(), "overlap=2 (6,2) produces 2 chunks without redundant tail");
             assertEq("t0 t1 t2 t3 t4 t5", chunks[0].text);
             assertEq("t4 t5 t6 t7 t8 t9", chunks[1].text);
-            assertEq("t8 t9", chunks[2].text);
+        }
+
+        # chunk_size=4, chunk_overlap=3 -> step=1: 7 chunks [t0..t3]..[t6..t9] (matches HF)
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 4,
+                "chunk_overlap": 3,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(7, chunks.size(), "overlap=3 (4,3) produces 7 chunks without redundant tails");
+            for (int i = 0; i < 7; ++i) {
+                assertEq(sprintf("t%d t%d t%d t%d", i, i + 1, i + 2, i + 3), chunks[i].text);
+            }
+        }
+
+        # chunk_size=9, chunk_overlap=8 -> step=1: 2 chunks [t0..t8], [t1..t9] (matches HF)
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 9,
+                "chunk_overlap": 8,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(2, chunks.size(), "overlap=8 (9,8) produces 2 chunks without redundant tails");
+            assertEq("t0 t1 t2 t3 t4 t5 t6 t7 t8", chunks[0].text);
+            assertEq("t1 t2 t3 t4 t5 t6 t7 t8 t9", chunks[1].text);
         }
     }
 
