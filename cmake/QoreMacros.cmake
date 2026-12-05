@@ -143,6 +143,9 @@ endif()
 if (NOT DEFINED QORE_QMOD_INSTALL_COMPONENT)
     set(QORE_QMOD_INSTALL_COMPONENT Unspecified)
 endif()
+# the qmod AOT compile of a user module takes QORE_QMOD_COMPILE_ENV[_<name>] and QORE_QMOD_COMPILE_DEPENDS[_<name>]
+# (see QORE_EXTERNAL_USER_MODULE(); qore#8654)
+set(QORE_HAVE_QMOD_COMPILE_ENV TRUE)
 if (NOT DEFINED QORE_DOC_DEFINES)
     set(_QORE_DOC_DEFINES_LIST QORE_QDX_RUN)
     if (WIN32 OR MSYS OR MINGW)
@@ -3213,6 +3216,14 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
     # whole-dir avoids.  Revisit per-file mode after the slice-4 fix and
     # add an opt-in option for dev-loop incremental builds.
     set(_qmod_dep ${_qmod_out}.d)
+    # The environment and the extra dependencies of this module's qcc compile (qore#8654): the shared
+    # QORE_QM_METADATA_ENV, then QORE_QMOD_COMPILE_ENV for every module of the directory, then
+    # QORE_QMOD_COMPILE_ENV_<name> for this module only (VAR=value assignments, so a later one wins); and the files in
+    # QORE_QMOD_COMPILE_DEPENDS and QORE_QMOD_COMPILE_DEPENDS_<name>, which the compile reads without qcc recording them
+    # in its depfile (ex: a jar named in QORE_JNI_CLASSPATH).  A changed value changes the command of the module's
+    # compile only, so only its qmod is rebuilt.
+    set(_qmod_compile_env ${QORE_QM_METADATA_ENV} ${QORE_QMOD_COMPILE_ENV} ${QORE_QMOD_COMPILE_ENV_${_name}})
+    set(_qmod_compile_depends ${QORE_QMOD_COMPILE_DEPENDS} ${QORE_QMOD_COMPILE_DEPENDS_${_name}})
     # the module's dependencies are what its current depfile names, not every
     # file it ever depended on (see _QORE_DEPFILE_FRESH_READ_COMMAND())
     _QORE_DEPFILE_FRESH_READ_COMMAND(_qmod_depfile_fresh_read_command ${_name}-qmod)
@@ -3386,11 +3397,11 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             ${_qmod_depfile_fresh_read_command}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${_qmod_out_dir}
             ${_qmod_jar_stage_commands}
-            COMMAND ${CMAKE_COMMAND} -E env ${QORE_QM_METADATA_ENV}
+            COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
                 ${_qmod_cache_launcher} ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root}
                 --depfile=${_qmod_dep} --depfile-module-deps=source -o ${_qmod_out}
             DEPENDS ${ARGN} ${_qmod_jar_srcs} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_optional_stamp}
-                ${_qmod_sources_stamp}
+                ${_qmod_sources_stamp} ${_qmod_compile_depends}
             DEPFILE ${_qmod_dep}
             WORKING_DIRECTORY ${_qmod_out_dir}
             COMMENT "AOT compile ${_name}.qmod"
@@ -3453,10 +3464,11 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             OUTPUT ${_qmod_out}
             ${_qmod_depfile_fresh_read_command}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${_qmod_out_dir}
-            COMMAND ${CMAKE_COMMAND} -E env ${QORE_QM_METADATA_ENV}
+            COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
                 ${_qmod_cache_launcher} ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root}
                 --depfile=${_qmod_dep} --depfile-module-deps=source -o ${_qmod_out}
             DEPENDS ${ARGN} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_optional_stamp} ${_qmod_sources_stamp}
+                ${_qmod_compile_depends}
             DEPFILE ${_qmod_dep}
             WORKING_DIRECTORY ${_qmod_out_dir}
             COMMENT "AOT compile ${_name}.qmod"
@@ -3681,10 +3693,10 @@ endif()"
                 add_custom_command(
                     OUTPUT ${_qmod_variant_out}
                     COMMAND ${CMAKE_COMMAND} -E make_directory ${_qmod_out_dir}
-                    COMMAND ${CMAKE_COMMAND} -E env ${QORE_QM_METADATA_ENV}
+                    COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
                         ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root} ${_qmod_variant_flags}
                         --depfile=${_qmod_variant_out}.d --depfile-module-deps=source -o ${_qmod_variant_out}
-                    DEPENDS ${ARGN} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_out}
+                    DEPENDS ${ARGN} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_out} ${_qmod_compile_depends}
                     DEPFILE ${_qmod_variant_out}.d
                     WORKING_DIRECTORY ${_qmod_out_dir}
                     COMMENT "AOT compile ${_qmod_variant_file}"
@@ -4459,6 +4471,20 @@ endfunction()
 #     qore_module_user_module("qlib/RestHandler.qm" "HttpServerUtil;Mime;Util")
 #
 # The module will be installed automatically in 'make install' target.
+#
+# With QORE_BUILD_AOT_MODULES, the module is also compiled to a qmod with qcc, which runs with QORE_QM_METADATA_ENV.
+# Set before this call (qore#8654):
+# - QORE_QMOD_COMPILE_ENV: VAR=value assignments added to the environment of the qcc compile of every module
+# - QORE_QMOD_COMPILE_ENV_<name>: the same for the module <name> only, applied after QORE_QMOD_COMPILE_ENV
+# - QORE_QMOD_COMPILE_DEPENDS, QORE_QMOD_COMPILE_DEPENDS_<name>: files or targets that the compile reads without qcc
+#   recording them, so that the qmod is rebuilt when they change
+# A changed value changes only the compile commands of the modules that it applies to, so only their qmods are
+# rebuilt.  QORE_HAVE_QMOD_COMPILE_ENV is TRUE with a QoreMacros that has these variables.
+#
+# Example (a module that imports Java classes of a jar that the build generates):
+#     set(QORE_QMOD_COMPILE_ENV_MyDataProvider "QORE_JNI_CLASSPATH=${CMAKE_BINARY_DIR}/my-provider.jar")
+#     set(QORE_QMOD_COMPILE_DEPENDS_MyDataProvider ${CMAKE_BINARY_DIR}/my-provider.jar)
+#     qore_external_user_module("qlib/MyDataProvider" "")
 MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
     get_filename_component(f ${_module_file} NAME_WE)
     unset(_mod_targets)
