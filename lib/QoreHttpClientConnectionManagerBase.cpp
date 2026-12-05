@@ -154,7 +154,7 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
         bool has_port = false;
         if (hostport[0] == '[') {
             size_t close = hostport.find(']');
-            if (close == std::string::npos
+            if (close == std::string::npos || close == 1
                     || (close + 1 < hostport.size() && hostport[close + 1] != ':')) {
                 xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL");
                 return;

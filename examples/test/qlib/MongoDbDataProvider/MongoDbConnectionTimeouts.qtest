@@ -97,6 +97,9 @@ public class MongoDbConnectionTimeoutsTest inherits QUnit::Test {
         assertRegex("^mongodb://\\[::1\\]:27017/db\\?", c.getUri());
         MongoDbDataProvider::MongoDbConnection d("m", "d", "mongodb://[2001:db8::1]/db", {}, {});
         assertRegex("^mongodb://\\[2001:db8::1\\]/db\\?", d.getUri());
+        # parse_url() gives the hosts of a URL with several hosts as one host with colons; it is no address literal
+        MongoDbDataProvider::MongoDbConnection r("m", "d", "mongodb://h1:27017,h2:27018/db", {}, {});
+        assertRegex("^mongodb://h1:27017,h2:27018/db\\?", r.getUri());
     }
 
     #! a URL written by hand is never overridden for data operations

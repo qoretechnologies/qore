@@ -2964,9 +2964,12 @@ string url = sprintf("%s://%s:%d", h.protocol, format_url_host(h.host), h.port);
     returns an IPv6 address literal without brackets, and no host for a URL without one, such as
     <tt>file:///tmp</tt>
 
-    @return the host as given, except that an IPv6 address literal (a host with a colon) is enclosed in brackets, as
-    RFC 3986 section 3.2.2 and RFC 9110 section 7.2 require; a host that already starts with a bracket is returned as
-    given; an empty string if there is no host
+    @return the host as given, except that an IPv6 address literal (hexadecimal digits, colons and dots, with at
+    least one colon, and an optional zone ID after a \c "%") is enclosed in brackets, as RFC 3986 section 3.2.2 and
+    RFC 9110 section 7.2 require; any other value, such as a host that already starts with a bracket or the host list
+    that @ref Qore::parse_url() "parse_url()" gives for a URL with several hosts
+    (<tt>mongodb://h1:27017,h2:27018/db</tt> gives \c "h1:27017,h2"), is returned as given; an empty string if there
+    is no host
 
     @since Util 3.0
 */
@@ -2974,7 +2977,7 @@ public string sub format_url_host(*string host) {
     if (!exists host) {
         return "";
     }
-    return (host.find(":") >= 0 && host !~ /^\[/) ? "[" + host + "]" : host;
+    return (host.find(":") >= 0 && host =~ /^[0-9a-fA-F:.]+(%.+)?$/) ? "[" + host + "]" : host;
 }
 
 #! Returns the HTTP request target (the path and query) of a URL
