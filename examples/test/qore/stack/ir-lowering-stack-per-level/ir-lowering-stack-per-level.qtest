@@ -38,9 +38,10 @@
 /** The lowering of a function recurses with the nesting of its statements, so the stack that it needs is the stack of
     one nesting level times the nesting of the code.  lowerStatement() lowered every kind of statement in one function,
     whose stack frame, with a compiler that does not share the stack slots of the cases of a function (Clang at -O0),
-    held the locals of all of them: about 3.9KB at each level, and a nesting level of a block statement took about 5KB,
-    one of an if statement about 9KB, where a GCC build took about 2.2KB and 3.6KB, so that a thread with a small stack
-    lowered less code with such a build (qore#8621).  Each kind of statement is now lowered in a function of its own.
+    held the locals of all of them: 3872 bytes.  A nesting level of every kind of statement took 4992 bytes (that frame
+    and the frame of lowerStatementBlock() for the statement's block), where a GCC build took 2224, so that a thread
+    with a small stack lowered less code with such a build (qore#8621).  Each kind of statement is now lowered in a
+    function of its own.
 
     The worker (ir-lowering-stack-per-level-worker.q) lowers functions whose statements of one kind are nested to two
     depths, and the library reports the stack that each lowering used (\c QORE_IR_LOWERING_STACK_STATS); the stack of
@@ -57,8 +58,8 @@ class IrLoweringStackPerLevelTest inherits QUnit::Test {
 
         #! the most stack in bytes that the lowering may use for one nesting level of a statement
         /** At most a few frames of the lowering at each level, each holding the locals of one kind of statement:
-            measured (qore#8621, aarch64 Linux, debug builds) at 1.0-2.2KB with GCC 13 and 1.2-3.2KB with Clang 21,
-            the most for a foreach statement, whose lowering has the most locals
+            measured (qore#8621, aarch64 Linux, debug builds) at 1040-2240 bytes with GCC 13 and 1248-3200 bytes with
+            Clang 21, the most for a foreach statement with both, whose lowering has the most locals
         */
         const MaxLevelStack = 4096;
 
@@ -108,11 +109,10 @@ class IrLoweringStackPerLevelTest inherits QUnit::Test {
     #! checks the stack of one nesting level of the statements of the kind given
     levelTest(string kind) {
         if (!used) {
-            testSkip("the worker did not run successfully (see the first test case)");
+            testSkip("the worker's test case failed (see its failure)");
         }
-        *int shallow = used{sprintf("%s_%d", kind, Depths[0])};
-        *int deep = used{sprintf("%s_%d", kind, Depths[1])};
-        assertEq(True, exists shallow && exists deep, kind + ": the stack of both lowerings is reported");
+        int shallow = used{sprintf("%s_%d", kind, Depths[0])};
+        int deep = used{sprintf("%s_%d", kind, Depths[1])};
         # the lowering of the deeper function uses more stack
         assertGt(shallow, deep, kind + ": the lowering of the deeper function uses more stack");
         int per_level = (deep - shallow) / (Depths[1] - Depths[0]);
@@ -161,6 +161,14 @@ class IrLoweringStackPerLevelTest inherits QUnit::Test {
             other += line;
         }
         assertEq((), other, "other output on stderr");
+        # the stack of the lowering of each function is reported, once it has been lowered at its first call; a failed
+        # assertion ends the test case, so the result is returned only when it is complete
+        foreach string kind in (Kinds) {
+            foreach int depth in (Depths) {
+                string name = sprintf("%s_%d", kind, depth);
+                assertGt(0, used{name} ?? 0, name + ": the stack of its lowering is reported");
+            }
+        }
         return used;
     }
 
