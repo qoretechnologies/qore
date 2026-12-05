@@ -116,6 +116,10 @@ module DebugCmdLine {
     - added @ref DebugCmdLine::DebugCommandLine::waitForLiveThreads() "waitForLiveThreads()", which waits for the
       ends of the threads that started in the debugged programs, so that a debugger that ends its program with \c kill
       reports the ends of all its threads
+    - added @ref DebugCmdLine::DebugCommandLine::handleDebugEvent() "handleDebugEvent()", which shows an event of the
+      debug server and processes it before a command that resumes a thread starts, so that a pause shown before a
+      \c go command does not end the wait of the command, and a thread that pauses while the current thread is resumed
+      becomes the current thread
     - added the \c script command and runCommandFile(), which run files of commands; session files keep the display
       expressions, the exception filters and the \c stopall option with the breakpoints, and \c session \c save and
       \c session \c load without a file name show an error; the \c session command showed the number of stopped
@@ -232,6 +236,9 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             bool stopPending;
             #! the thread that is waited for to stop; any thread if not set
             *int stopTid;
+            #! True when goThread() started the wait for the stop of its command, which the next expectStop() keeps;
+            #! see beginResume()
+            bool stopArmed;
             #! the error of the last command that processCmdLine() processed, if any; see runCommandFile()
             *string commandError;
             #! the text of the arguments of the command that processCmdLine() processes, as it is written; see
@@ -274,6 +281,12 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             hash<string, bool> autoResumed = {};
             #! the requests to stop the other threads of a program that are being sent; see stopOtherThreads()
             Counter stopAllPending();
+            #! the threads that a command resumes, by program ID and TID, until they continue, pause again or the
+            #! command fails; a thread that pauses meanwhile becomes the current thread; see goThread()
+            hash<string, hash<string, bool>> resumingThreads = {};
+            #! serializes the processing of an event with the start of a command that resumes a thread; see
+            #! handleDebugEvent()
+            Mutex eventLock();
 
             #! the expressions that are shown at each stop; see the \c display command
             list<string> displays = ();
@@ -2062,27 +2075,33 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         public goThread(hash<auto> data, *string runState) {
             string pid = string(checkProgramId());
             string tid = string(data.tid);
-            if (stopAllThreads) {
-                list<string> others;
-                {
-                    AutoLock al(stopAllLock);
-                    # a thread that stops later for a stop requested before is resumed (see processEvent()), and no
-                    # thread is requested to stop for an earlier stop any more (see stopOtherThreads())
-                    ++stopAllGeneration;
-                    remove stopAllRequests{pid};
-                    others = (keys stoppedThreads{pid}) ?? ();
+            list<string> others = beginResume(pid, tid, resumesWithWait(data));
+            # a wait that the command did not take over, as after an error before it was sent, ends
+            on_exit {
+                AutoLock al(stopLock);
+                if (stopArmed) {
+                    stopArmed = False;
+                    stopPending = False;
+                    stopCond.broadcast();
                 }
-                foreach string other in (others) {
-                    if (other == tid) {
-                        continue;
-                    }
-                    try {
-                        # the command does not wait for the thread to stop again
-                        doCommand({"cmd": "thread/go/run", "tid": int(other), "wait": False}, False);
-                    } catch (hash<ExceptionInfo> ex) {
-                        # a thread that is no longer stopped
-                        debug("thread %s not resumed: %s: %s", other, ex.err, ex.desc);
-                    }
+            }
+            # a thread that the debug server does not resume, as one that is not stopped, is no longer resumed
+            on_error {
+                AutoLock al(stopAllLock);
+                remove resumingThreads{pid}{tid};
+            }
+            foreach string other in (others) {
+                if (other == tid) {
+                    continue;
+                }
+                try {
+                    # the command does not wait for the thread to stop again
+                    doCommand({"cmd": "thread/go/run", "tid": int(other), "wait": False}, False);
+                } catch (hash<ExceptionInfo> ex) {
+                    # a thread that is no longer stopped
+                    debug("thread %s not resumed: %s: %s", other, ex.err, ex.desc);
+                    AutoLock al(stopAllLock);
+                    remove resumingThreads{pid}{other};
                 }
             }
             if (runState && runState != "run") {
@@ -2090,6 +2109,51 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 userStops{pid}{tid} = True;
             }
             doCommand(data, True);
+        }
+
+        #! Notes that a thread is resumed, before the command that resumes it is sent, starts the wait of the command
+        #! for a stop, and returns the stopped threads of its program that continue with it, with stopAllThreads; see
+        #! goThread()
+        /** The thread, and the threads that continue with it, are noted as resumed until they continue (their run
+            events), pause again or their commands fail, so that a thread that pauses meanwhile becomes the current
+            thread (see formatInterrupt()), as the current thread runs, and with stopAllThreads, its pause requests
+            them to stop (see stopOtherThreads()), although they have not continued yet.
+
+            It is done under eventLock, after the event that the debugger is processing, if any (see
+            handleDebugEvent()): a pause that has been shown before the command is processed before it too, so its
+            thread is resumed with the others, and its event does not end the wait of the command for a stop.  The
+            wait starts here, so a pause processed after this, as of a thread that continues with the current one and
+            pauses again before the command for the current thread is sent, ends it; the next expectStop(), of the
+            command, keeps it
+
+            @param pid the program of the thread
+            @param tid the thread
+            @param wait @ref True if the command waits for a stop (see resumesWithWait())
+
+            @return the stopped threads of the program, also \a tid; none without stopAllThreads
+
+            @since DebugCmdLine 0.1.3
+        */
+        private list<string> beginResume(string pid, string tid, bool wait) {
+            AutoLock el(eventLock);
+            if (wait) {
+                AutoLock sl(stopLock);
+                stopTid = int(tid);
+                stopPending = True;
+                stopArmed = True;
+            }
+            AutoLock al(stopAllLock);
+            resumingThreads{pid}{tid} = True;
+            if (!stopAllThreads) {
+                return ();
+            }
+            # a thread that stops later for a stop requested before is resumed (see processEvent()), and no thread is
+            # requested to stop for an earlier stop any more (see stopOtherThreads())
+            ++stopAllGeneration;
+            remove stopAllRequests{pid};
+            list<string> others = (keys stoppedThreads{pid}) ?? ();
+            map resumingThreads{pid}{$1} = True, others;
+            return others;
         }
 
         #! Adds a display expression and shows it for the current thread, if it is stopped
@@ -2200,6 +2264,27 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             userStops{pgmId}{tid} = True;
         }
 
+        #! Processes data that the debug server sends, other than the answer to a command: it is shown, and an event
+        #! updates the state of the threads and ends a wait for a stop
+        /** The debuggers call it for each event: printData(), then processEvent() and eventReceived() for a hash.
+            The three are done under one lock, with which a command that resumes a thread starts (see goThread()), so
+            that a command does not start between them: an event that has been shown is processed before the command,
+            and its pause does not end the wait of the command for a stop
+
+            @param data the data of the debug server
+
+            @since DebugCmdLine 0.1.3
+        */
+        public handleDebugEvent(auto data) {
+            AutoLock al(eventLock);
+            printData(data);
+            if (data.typeCode() == NT_HASH) {
+                # the state of the threads is updated before a command that waits for the event continues
+                processEvent(data);
+                eventReceived(data);
+            }
+        }
+
         #! Processes an event of the debugger for stopping all threads together; see stopAllThreads
         /** Called for each event that the client receives, in the thread that delivers it; the commands to other
             threads are sent in a background thread, as the thread that delivers the event can be a stopped thread of
@@ -2251,6 +2336,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             if (data.cmd == DebugEventCmd::Run) {
                 AutoLock al(stopAllLock);
                 remove stoppedThreads{pid}{tid};
+                remove resumingThreads{pid}{tid};
                 return;
             }
             if (data.cmd != DebugEventCmd::Interrupt) {
@@ -2274,6 +2360,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 AutoLock al(stopAllLock);
                 generation = stopAllGeneration;
                 stoppedThreads{pid}{tid} = True;
+                remove resumingThreads{pid}{tid};
                 requested = boolean(remove stopAllRequests{pid}{tid});
                 userStop = boolean(remove userStops{pid}{tid});
             }
@@ -2326,7 +2413,9 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                         if (generation != stopAllGeneration) {
                             return;
                         }
-                        if (other == tid || stoppedThreads{pid}{other} || stopAllRequests{pid}{other}) {
+                        # a thread that a command resumes is requested to stop, as it continues (see beginResume())
+                        if (other == tid || (stoppedThreads{pid}{other} && !resumingThreads{pid}{other})
+                            || stopAllRequests{pid}{other}) {
                             continue;
                         }
                         # noted before the request, as the thread can stop before the command returns
@@ -3256,6 +3345,11 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         */
         expectStop(*int tid) {
             AutoLock al(stopLock);
+            # the wait started with the command (see goThread()): a pause since then has ended it already
+            if (stopArmed) {
+                stopArmed = False;
+                return;
+            }
             stopTid = tid;
             stopPending = True;
         }
@@ -3850,7 +3944,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 return tc.info(sprintf("Thread %d ended", data.tid));
             }
             # a thread that pauses while the current thread runs becomes the current thread, as the commands are for
-            # a paused thread
+            # a paused thread; the current thread runs from the command that resumes it (see goThread())
             bool switched;
             *softint current = getContextValue('threadId');
             if (!exists current) {
@@ -3862,7 +3956,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 bool current_paused;
                 {
                     AutoLock al(stopAllLock);
-                    current_paused = boolean(stoppedThreads{data.pgmid}{current});
+                    current_paused = stoppedThreads{data.pgmid}{current} && !resumingThreads{data.pgmid}{current};
                 }
                 if (!current_paused) {
                     setContextValue('threadId', data.tid);
