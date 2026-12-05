@@ -54,7 +54,15 @@ class IrLoweringStackTest inherits QUnit::Test {
         const LoweringModes = ("ir", "jit", "tiered");
 
         #! the thread stack sizes in KB in which small functions must be lowered
+        /** The functions are called at the top level of the thread (see smallTest()): the stack that a lowering
+            needs is that of the frames of the lowering, which depend on the compiler, and a 128KB thread has a few KB
+            more than a lowering at its top level needs with GCC, and less than one a call deeper needs with Clang at
+            -O0 (qore#8033)
+        */
         const SmallStackSizesKb = (128, 160, 192);
+
+        #! the outcome of the small case: total(1, 2, 3), f(1), f(2), g(3) and g(4)
+        const SmallResult = "ok: 6 3 5 5 14";
 
         #! the stack size in KB of the thread in which the recursion of the unwind case runs
         const UnwindStackKb = 512;
@@ -122,6 +130,13 @@ class IrLoweringStackTest inherits QUnit::Test {
         }
     }
 
+    #! a thread with a small stack calls total(), f() and g() at its top level; g() calls total()
+    /** Each function is lowered once, in the thread, at its first call, from the top level of the thread: total() is
+        called first, as its lowering from the call in g(), which runs in the IR interpreter's frames of g(), needs
+        more stack than a 128KB thread has above its IR lowering stack reserve in a build whose frames are larger
+        (Clang at -O0: about twice those of GCC); there the lowering stops for lack of stack and the function runs on
+        the AST tier, as the reserve requires.  The lowerings at depth are those of the unwind, tiny and deep cases
+    */
     smallTest() {
         checkSmallStackLowering();
         foreach string mode in (LoweringModes) {
@@ -131,7 +146,7 @@ class IrLoweringStackTest inherits QUnit::Test {
                     continue;
                 }
                 string label = sprintf("%s, %d KB thread", mode, kb);
-                assertEq("ok: 3 5 5 14", r.out.THREAD, label);
+                assertEq(SmallResult, r.out.THREAD, label);
                 # each function was lowered once, in the thread
                 foreach string func in (("f", "g", "total")) {
                     checkLowered(mode, r, func, "thread", label);
@@ -271,7 +286,13 @@ class IrLoweringStackTest inherits QUnit::Test {
             }
         }
         foreach list<auto> args in ((("unwind", UnwindStackKb), ("deep", 192), ("small", 160))) {
-            *hash<auto> r = runWorker("jit", args, NOTHING, "QORE_JIT_SPLIT_MIN_INSTS=1");
+            # the deep case compiles synchronously (QORE_JIT_SYNC_COMPILE): the native compilation of each function
+            # ends before the next call, so that of deep_call(), whose split copy releases its temporaries with the
+            # cleanup table and is therefore lowered again in the size reference mode (qore#8186), is made, with its
+            # statistics on stderr, in every run, not only when the background compilation reaches it before the
+            # process exits
+            string env = "QORE_JIT_SPLIT_MIN_INSTS=1" + (args[0] == "deep" ? " QORE_JIT_SYNC_COMPILE=1" : "");
+            *hash<auto> r = runWorker("jit", args, NOTHING, env);
             if (!r) {
                 continue;
             }
@@ -286,9 +307,13 @@ class IrLoweringStackTest inherits QUnit::Test {
                     foreach hash<auto> i in (DeepResults.pairIterator()) {
                         assertEq(i.value, r.out{"MAIN-" + i.key}, sprintf("%s: %s in the main thread", label, i.key));
                     }
+                    # the statistics of the size reference lowering (IR-OPT-LLVM-REFERENCE:, qore#8143) are statistics,
+                    # not other output on stderr
+                    assertEq(True, r.reference.deep_call ?? False,
+                        label + ": deep_call() lowered in the size reference mode; trace: " + r.trace);
                     break;
                 case "small":
-                    assertEq("ok: 3 5 5 14", r.out.THREAD, label);
+                    assertEq(SmallResult, r.out.THREAD, label);
                     break;
             }
         }
@@ -305,7 +330,7 @@ class IrLoweringStackTest inherits QUnit::Test {
             assertEq({}, r.lowered, label + ": lowered");
             assertEq(0, r.stops.total, label + ": lowerings stopped for lack of stack");
             if (args[0] == "small") {
-                assertEq("ok: 3 5 5 14", r.out.THREAD, label);
+                assertEq(SmallResult, r.out.THREAD, label);
             } else if (args[0] == "unwind") {
                 assertRegex("^ok: \"STACK-LIMIT-EXCEEDED\" [0-9]+$", r.out.THREAD, label);
             }
@@ -407,6 +432,8 @@ class IrLoweringStackTest inherits QUnit::Test {
         hash<string, int> stops = {"total": 0, "thread": 0, "main": 0};
         # the functions that the JIT split
         hash<string, bool> split = {};
+        # the functions with statistics of a lowering in the size reference mode
+        hash<string, bool> reference = {};
         list<string> trace = ();
         list<string> other = ();
         string step = "start";
@@ -416,8 +443,14 @@ class IrLoweringStackTest inherits QUnit::Test {
                 step = m[0];
                 continue;
             }
-            if (line =~ /^IR-OPT(-[A-Z]+)?: /) {
+            if (line =~ /^IR-OPT(-[A-Z]+)*: /) {
                 # the statistics of a lowering ("IR-OPT: <name>: ..."), of the parse and of the native compilation
+                # ("IR-OPT-LLVM: ..."), also those of the size reference mode of the native compilation
+                # ("IR-OPT-LLVM-REFERENCE: ...", "IR-OPT-JIT-REFERENCE-LOWERING: ...", qore#8143)
+                *list<*string> rm = (line =~ x/^IR-OPT-[-A-Z]*REFERENCE[-A-Z]*: .* function=([^@ ]+)@/);
+                if (rm) {
+                    reference{rm[0]} = True;
+                }
                 m = (line =~ x/^IR-OPT: ([^:]+): /);
                 if (m && inlist(m[0], Functions)) {
                     # the step of the first lowering
@@ -452,6 +485,7 @@ class IrLoweringStackTest inherits QUnit::Test {
             "lowered_in": lowered_in,
             "stops": stops,
             "split": split,
+            "reference": reference,
             "trace": trace.join("\n"),
             "stderr_other": other.join("\n"),
         };

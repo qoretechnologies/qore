@@ -10,7 +10,8 @@
 # lines
 # usage: ir-lowering-stack-worker.q <ast|ir|jit|tiered> <case> [<args>...]
 # cases:
-#   small <KB>           calls small functions in a thread with the stack size given
+#   small <KB>           calls small functions at the top level of a thread with the stack size given: total(), which
+#                        g() calls as well, first
 #   issue <depth> <KB>   the script of qore#8033: a recursion of the depth given calls f() in a thread with the stack
 #                        size given, then the main thread calls f()
 #   unwind <KB>          a recursion until the stack limit in a thread with the stack size given calls f() 20 times at
@@ -124,8 +125,9 @@ switch (case_name) {
         set_stack(ARGV[2].toInt());
         mark("thread");
         h.THREAD = in_thread(string sub () {
-            return sprintf("%d %d %d %d", p.callFunction("f", 1), p.callFunction("f", 2), p.callFunction("g", 3),
-                p.callFunction("g", 4));
+            # total() first: each function is lowered at its first call, here at the top level of the thread
+            return sprintf("%d %d %d %d %d", p.callFunction("total", (1, 2, 3)), p.callFunction("f", 1),
+                p.callFunction("f", 2), p.callFunction("g", 3), p.callFunction("g", 4));
         });
         mark("end");
         break;
