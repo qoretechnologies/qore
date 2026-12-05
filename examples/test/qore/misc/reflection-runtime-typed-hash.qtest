@@ -1,0 +1,240 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%disable-warning return-value-ignored
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class ReflectionRuntimeTypedHashTest
+
+#! Typed hashes (hashdecls) created at runtime from field metadata (qore#2152)
+/** TypedHash::create() builds an unnamed, sealed hashdecl from an ordered list of fields with resolved
+    @ref Qore::Reflection::Type "Type" handles.  The hashdecl is in no namespace and in no registry, so two
+    definitions are distinct even with the same label, values keep it (and the declarations of its member types) alive
+    after every handle and the Program of a member type are gone, and a handle or value cannot be serialized, as a
+    deserializer would have no name to resolve.
+*/
+class ReflectionRuntimeTypedHashTest inherits QUnit::Test {
+    constructor() : Test("ReflectionRuntimeTypedHashTest", "1.0") {
+        addTestCase("create and cast", \createAndCast());
+        addTestCase("member order and metadata", \memberOrder());
+        addTestCase("unnamed", \unnamed());
+        addTestCase("distinct identity", \distinctIdentity());
+        addTestCase("mutation checks", \mutationChecks());
+        addTestCase("nested record", \nestedRecord());
+        addTestCase("empty and optional", \emptyAndOptional());
+        addTestCase("negative", \negative());
+        addTestCase("atomic rejection", \atomicRejection());
+        addTestCase("lifetime", \lifetime());
+        addTestCase("program lifetime", \programLifetime());
+        addTestCase("serialization rejected", \serializationRejected());
+        addTestCase("threads", \threads());
+        addTestCase("sandboxed Program", \sandboxed());
+        addTestCase("encodings", \encodings());
+        set_return_value(main());
+    }
+
+    private static hash<auto> field(string name, string type) {
+        return {"name": name, "type": new Type(type)};
+    }
+
+    createAndCast() {
+        TypedHash th = TypedHash::create((field("id", "int"), field("label", "string")), "Row");
+        hash<auto> row = th.doCast({"id": 1, "label": "x"});
+        assertEq({"id": 1, "label": "x"}, row);
+        assertEq("Row", th.getName());
+        assertEq("hash<Row>", th.getType().getName());
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { th.doCast({"id": "bad", "label": "x"}); });
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { th.doCast({"id": 1, "label": 2}); });
+        assertThrows("HASHDECL-INIT-ERROR", sub () { th.doCast({"id": 1, "label": "x", "extra": 1}); });
+    }
+
+    memberOrder() {
+        TypedHash th = TypedHash::create((field("z", "int"), field("a", "string"), field("m", "float")));
+        assertEq(("z", "a", "m"), (map $1.getName(), th.getMembers()));
+        assertEq("int", th.getMember("z").getType().getName());
+        assertEq("string", th.getMember("a").getType().getName());
+        assertEq("float", th.getMember("m").getType().getName());
+        assertThrows("UNKNOWN-MEMBER", sub () { th.getMember("nope"); });
+    }
+
+    unnamed() {
+        TypedHash th = TypedHash::create((field("id", "int"),), "Hidden");
+        assertThrows("UNKNOWN-NAMESPACE", \th.getNamespace());
+        assertTrue(th.getParentTypedHash() === NOTHING);
+        # not registered anywhere: neither by label nor by any generated path
+        assertThrows("UNKNOWN-TYPED-HASH", sub () { TypedHash::forName("Hidden"); });
+        assertEq(0, TypedHash::findAllRegex("^Hidden$").size());
+    }
+
+    distinctIdentity() {
+        TypedHash a = TypedHash::create((field("id", "int"),), "Same");
+        TypedHash b = TypedHash::create((field("id", "int"),), "Same");
+        assertTrue(a.isEqual(a));
+        assertFalse(a.isEqual(b));
+        assertFalse(a.inheritsFrom(b));
+        # the types are distinct too
+        assertFalse(a.getType().isEqual(b.getType()));
+        assertTrue(a.getType().isEqual(a.getType()));
+    }
+
+    mutationChecks() {
+        TypedHash th = TypedHash::create((field("id", "int"), field("label", "*string")), "Row");
+        hash<auto> row = th.doCast({"id": 1});
+        hash<auto> copy = row;
+        copy.id = 7;
+        assertEq(7, copy.id);
+        assertEq(1, row.id);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> h = row; h.id = "x"; });
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> h = row; h.label = 1; });
+        assertThrows("INVALID-MEMBER", sub () { hash<auto> h = row; h.unknown = 1; });
+        # mutation through a reference is checked against the declaration, not the source type
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> h = row; mutateRef(\h.id); });
+        hash<auto> h = row;
+        setRef(\h.label);
+        assertEq("set", h.label);
+        assertEq(NOTHING, row.label);
+    }
+
+    nestedRecord() {
+        TypedHash inner = TypedHash::create((field("a", "int"),), "Inner");
+        TypedHash outer = TypedHash::create(({"name": "i", "type": inner.getType()}, field("n", "int")), "Outer");
+        hash<auto> row = outer.doCast({"i": inner.doCast({"a": 1}), "n": 2});
+        assertEq({"i": {"a": 1}, "n": 2}, row);
+        hash<auto> h = row;
+        h.i.a = 5;
+        assertEq(5, h.i.a);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> x = row; x.i.a = "bad"; });
+        assertThrows("INVALID-MEMBER", sub () { hash<auto> x = row; x.i.unknown = 1; });
+        # a value of another type for the nested member is rejected
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { outer.doCast({"i": {"a": 1}, "n": 2}); });
+    }
+
+    emptyAndOptional() {
+        TypedHash th = TypedHash::create((), "Empty");
+        assertEq({}, th.doCast({}));
+        assertThrows("HASHDECL-INIT-ERROR", sub () { th.doCast({"x": 1}); });
+        TypedHash opt = TypedHash::create((field("o", "*int"),));
+        assertEq({"o": NOTHING}, opt.doCast({"o": NOTHING}));
+        assertEq({"o": 3}, opt.doCast({"o": 3}));
+    }
+
+    negative() {
+        Type ti = new Type("int");
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create((1,)); });
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create(({"type": ti},)); });
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create(({"name": "", "type": ti},)); });
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create(({"name": 1, "type": ti},)); });
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create(({"name": "a"},)); });
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create(({"name": "a", "type": "int"},)); });
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create(({"name": "a", "type": new Mutex()},)); });
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create(({"name": "a\0b", "type": ti},)); });
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create((field("a", "int"),), "la\0bel"); });
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () { TypedHash::create((field("a", "int"), field("a", "string"))); });
+    }
+
+    atomicRejection() {
+        # a rejected definition creates nothing: a later valid one with the same label works and nothing is found
+        assertThrows("TYPED-HASH-CREATE-ERROR", sub () {
+            TypedHash::create((field("a", "int"), field("a", "int")), "Atomic");
+        });
+        assertThrows("UNKNOWN-TYPED-HASH", sub () { TypedHash::forName("Atomic"); });
+        TypedHash th = TypedHash::create((field("a", "int"),), "Atomic");
+        assertEq({"a": 1}, th.doCast({"a": 1}));
+    }
+
+    lifetime() {
+        hash<auto> row;
+        {
+            TypedHash th = TypedHash::create((field("id", "int"),), "Gone");
+            row = th.doCast({"id": 1});
+        }
+        # the handle is gone: the value still enforces its declaration
+        assertEq({"id": 1}, row);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> h = row; h.id = "x"; });
+        assertThrows("INVALID-MEMBER", sub () { hash<auto> h = row; h.other = 1; });
+    }
+
+    programLifetime() {
+        hash<auto> row;
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse("hashdecl Inner { int a; }", "inner");
+            TypedHash inner = TypedHash::forName(p, "Inner");
+            TypedHash th = TypedHash::create(({"name": "i", "type": inner.getType()}, field("n", "int")), "Outer");
+            row = th.doCast({"i": inner.doCast({"a": 1}), "n": 2});
+        }
+        # the Program that declared the member type and every handle are gone
+        assertEq({"i": {"a": 1}, "n": 2}, row);
+        hash<auto> h = row;
+        h.i.a = 5;
+        assertEq(5, h.i.a);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { hash<auto> x = row; x.i.a = "bad"; });
+    }
+
+    serializationRejected() {
+        TypedHash th = TypedHash::create((field("id", "int"),), "Row");
+        assertThrows("SERIALIZATION-ERROR", sub () { Serializable::serialize(th); });
+        hash<auto> row = th.doCast({"id": 1});
+        assertThrows("SERIALIZATION-ERROR", sub () { Serializable::serialize(row); });
+        # a value in a container is rejected too
+        assertThrows("SERIALIZATION-ERROR", sub () { Serializable::serialize((row,)); });
+    }
+
+    sandboxed() {
+        # a Program under a sandbox can use the runtime typed hash that it creates: it has no namespace to name it by
+        Program p(PO_NO_FILESYSTEM | PO_NO_PROCESS_CONTROL | PO_NO_EXTERNAL_PROCESS);
+        p.parse("%requires reflection\n"
+            "hash<auto> sub run() {\n"
+            "    TypedHash th = TypedHash::create(({\"name\": \"id\", \"type\": new Type(\"int\")},), \"Row\");\n"
+            "    return th.doCast({\"id\": 1});\n"
+            "}\n", "sandboxed");
+        assertEq({"id": 1}, p.callFunction("run"));
+    }
+
+    encodings() {
+        # field names and labels are converted to UTF-8, as hash keys are
+        string name = convert_encoding("\u00e9", "ISO-8859-1");
+        TypedHash th = TypedHash::create(({"name": name, "type": new Type("int")},), convert_encoding("L\u00e9", "ISO-8859-1"));
+        assertEq({"\u00e9": 1}, th.doCast({"\u00e9": 1}));
+        assertEq("L\u00e9", th.getName());
+    }
+
+    threads() {
+        # concurrent creation: every thread gets its own distinct definition
+        Counter c(4);
+        list<hash<auto>> rows;
+        Mutex m();
+        code body = sub (int i) {
+            on_exit c.dec();
+            try {
+                TypedHash th = TypedHash::create((field("v", "int"),), "T");
+                hash<auto> r = th.doCast({"v": i});
+                m.lock();
+                on_exit m.unlock();
+                rows += r;
+            } catch (hash<ExceptionInfo> ex) {
+                m.lock();
+                on_exit m.unlock();
+                rows += {"error": ex.err};
+            }
+        };
+        map background body($1), (0..3);
+        c.waitForZero();
+        assertEq(4, rows.size());
+        assertEq((0, 1, 2, 3), (map $1.v, sort(rows, int sub (hash<auto> a, hash<auto> b) { return a.v <=> b.v; })));
+    }
+}
+
+sub mutateRef(reference<auto> r) {
+    r = "x";
+}
+
+sub setRef(reference<auto> r) {
+    r = "set";
+}

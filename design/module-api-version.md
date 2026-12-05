@@ -90,6 +90,10 @@ linked statically, qcc -S), and pushes with the generic in-place helper if it is
 `_QORE_HAS_STARTUP_ENVIRONMENT` (qore/SystemEnvironment.h), add exported functions under API 2.4 (#8215); no
 existing declaration or layout changes.
 
+`TypedHashDecl::createRuntime()`, `addRuntimeMember()`, `sealRuntime()` and `isRuntime()`, with their feature macro
+`_QORE_HAS_RUNTIME_HASHDECL` (qore/TypedHashDecl.h), add exported methods under API 2.4 (#2152); the layout of
+`TypedHashDecl` does not change (the state is in its private part).
+
 `QoreClass::setVariantCallableCheck()`, its callback type `q_external_variant_callable_t` and the code flag
 `QCF_CONDITIONAL_ACCESS` (feature macro `_QORE_HAS_QCF_CONDITIONAL_ACCESS`) are added under API 2.4 (#8285); the
 class layout is unchanged, and a module built with the previous headers does not use them.  Since #8463 the callback

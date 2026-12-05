@@ -694,6 +694,27 @@ public:
         members.addNoCheck(std::make_pair(strdup(name), new HashDeclMemberInfo(&loc_builtin, memberTypeInfo, nullptr, init_val)));
     }
 
+    //! adds a member of a runtime hashdecl, which keeps the declarations that its type refers to (qore#2152)
+    DLLLOCAL void addRuntimeMember(const char* name, const QoreTypeInfo* memberTypeInfo) {
+        assert(runtime_decl && !runtime_sealed);
+        runtime_member_decl_refs.add(memberTypeInfo);
+        addMember(name, memberTypeInfo, QoreValue());
+    }
+
+    DLLLOCAL void markRuntime() {
+        assert(!runtime_decl && !members.size());
+        runtime_decl = true;
+    }
+
+    DLLLOCAL void sealRuntime() {
+        assert(runtime_decl);
+        runtime_sealed = true;
+    }
+
+    DLLLOCAL bool isRuntime() const {
+        return runtime_decl;
+    }
+
     DLLLOCAL void setName(const char* n) {
         name = n;
     }
@@ -1102,6 +1123,10 @@ protected:
     // member information
     HashDeclMemberMap members;
 
+    //! the declarations that the member types of a runtime hashdecl refer to, which live as long as the hashdecl
+    //! (qore#2152); declared after \a members so that they are released first
+    QoreTypeDeclRefs runtime_member_decl_refs;
+
     // Source generic type parameters and cached concrete instantiations.
     std::vector<QoreGenericTypeParam> type_params;
     //! the key of a concrete declaration of this generic hashdecl: each type argument with its identity serial
@@ -1227,6 +1252,10 @@ protected:
 
     bool pub = false;
     bool sys = false;
+    //! true for a hashdecl created at runtime from field metadata: unnamed (in no namespace), immutable once sealed
+    //! (qore#2152)
+    bool runtime_decl = false;
+    bool runtime_sealed = false;
     //! a builtin hashdecl that belongs to no binary module, which is freed after every Program
     /** Set (setNotModuleDecl()) on the hashdecls of the static system namespace (Qore::) and on their concrete
         declarations when the namespace has been built, and on the tombstone hashdecls when they are created; kept by

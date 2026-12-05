@@ -45,6 +45,9 @@ class QoreTypeInfo;
 class ExceptionSink;
 class QoreNamespace;
 
+//! defined if TypedHashDecl::createRuntime(), addRuntimeMember(), sealRuntime() and isRuntime() are available (qore#2152)
+#define _QORE_HAS_RUNTIME_HASHDECL 1
+
 //! typed hash declaration
 /** @since %Qore 0.8.13
  */
@@ -185,6 +188,29 @@ public:
 
     //! adds an element to a built-in hashdecl
     DLLEXPORT void addMember(const char* name, const QoreTypeInfo* memberTypeInfo, QoreValue init_val);
+
+    //! creates an empty hashdecl for runtime construction from field metadata (qore#2152)
+    /** The hashdecl is in no namespace and has no registry entry; add its members with addRuntimeMember(), then
+        call sealRuntime().  The returned object has no references: take one with ref() before releasing it.
+
+        @param label a label for diagnostics; it is not a symbol name
+        @param serial a number that makes the path of the hashdecl distinct from that of any other
+    */
+    DLLEXPORT static TypedHashDecl* createRuntime(const char* label, uint64_t serial);
+
+    //! seals a runtime hashdecl: no member can be added afterwards
+    DLLEXPORT void sealRuntime();
+
+    //! returns true for a hashdecl created with createRuntime(), which is unnamed: it cannot be found by name, so a
+    //! value or handle of it cannot be serialized by name
+    DLLEXPORT bool isRuntime() const;
+
+    //! adds a member to a hashdecl created at runtime from field metadata; the hashdecl keeps the declarations that
+    //! the type refers to for as long as it lives (qore#2152)
+    /** @param name the name of the member, which must not be a member already
+        @param memberTypeInfo the type of the member
+    */
+    DLLEXPORT void addRuntimeMember(const char* name, const QoreTypeInfo* memberTypeInfo);
 
     //! returns the name of the typed hash
     DLLEXPORT const char* getName() const;

@@ -1656,6 +1656,12 @@
     host-chosen datasource (see @ref sandbox_raw_datasource_host_duties and <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Hashdecls Created at Runtime from Field Metadata
+    @ref Qore::Reflection::TypedHash::create() "TypedHash::create()" builds an unnamed, sealed hashdecl from an ordered
+    list of fields with resolved @ref Qore::Reflection::Type "Type" handles, for code that learns a record's shape only
+    at runtime (SQL projections, SOAP types); values of it keep it alive and enforce it, also through references
+    (<a href="https://github.com/qoretechnologies/qore/issues/2152">issue 2152</a>).
+
     @par Data Breakpoints
     A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local or closure-bound
     variable, a member of an object or an element of its value, with conditions and hit conditions

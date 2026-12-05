@@ -1519,6 +1519,25 @@ void TypedHashDecl::addMember(const char* name, const QoreTypeInfo* memberTypeIn
     priv->addMember(name, memberTypeInfo, init_val);
 }
 
+void TypedHashDecl::addRuntimeMember(const char* name, const QoreTypeInfo* memberTypeInfo) {
+    priv->addRuntimeMember(name, memberTypeInfo);
+}
+
+TypedHashDecl* TypedHashDecl::createRuntime(const char* label, uint64_t serial) {
+    std::string path = "$runtime-hashdecl-" + std::to_string(serial) + "::" + label;
+    TypedHashDecl* thd = new TypedHashDecl(label, path.c_str());
+    thd->priv->markRuntime();
+    return thd;
+}
+
+void TypedHashDecl::sealRuntime() {
+    priv->sealRuntime();
+}
+
+bool TypedHashDecl::isRuntime() const {
+    return priv->isRuntime();
+}
+
 void TypedHashDecl::ref() const {
     priv->ref();
 }
