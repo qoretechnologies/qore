@@ -36,6 +36,8 @@ auto sub call(string method, auto arg) { return call_static_method(\"PendingLoca
 sub keep() { PendingProbe::localKeep(); }
 *hash<auto> sub bindUnpublished() { return PendingProbe::localBindUnpublished(); }
 sub exportTo(Program b) { b.importClass(\"PendingLocal::Holder\"); }
+*int sub hold(string path) { return PendingProbe::holdPending(path, True); }
+*hash<auto> sub retry(int id) { return PendingProbe::retryBind(id); }
 ";
 
     #! returns a new Program with the code of a scenario
