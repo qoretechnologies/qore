@@ -159,7 +159,10 @@ rest (class domain, builtins) is checked as before.
   to the module, which runs in the caller's Program.  A reference to `create_object()` that the module creates and
   hands to its caller keeps the relief, as every reference that module code creates does: it creates any class of the
   declared domains whose name resolves in the module's Program, so a module should not hand one out.  A reflection
-  call (`Function::call()`) of `create_object()` from module code is relieved too (qore#8656).  A binary module must give `QoreClass` its
+  call (`Function::call()`) of `create_object()` from module code is relieved too (qore#8656): a reflection call of
+  the module's own Program keeps the override of the module call, so the module's own user code that it calls still
+  runs with the sandboxed caller's restrictions; a reflection call into another Program keeps the caller's sandboxed
+  state but not the module's options nor its relief (qore#8670).  A binary module must give `QoreClass` its
   namespace path in the full `::Ns::Class` form: the AOT image records a builtin parent by that path (qore#8648).
 - **A module's own code that declares a domain is checked against the calling code when it is entered** (qore#6337,
   David's decision (a): domains are checked against the restricted code that started the call chain, so an
