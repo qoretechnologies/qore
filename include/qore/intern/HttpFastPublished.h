@@ -33,10 +33,10 @@
 
 #include <array>
 #include <atomic>
-#include <type_traits>
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include "qore/intern/QoreNeverDestroyed.h"
