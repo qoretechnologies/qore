@@ -19630,11 +19630,18 @@ int QoreVarInfo::assignInitFiltered(const char* name, QoreValue v, ExceptionSink
 
 QoreParseClassHelper::QoreParseClassHelper(QoreClass* new_cls, qore_ns_private* new_ns) {
     assert(!(new_ns && new_cls));
-    qore_class_private* new_cls_priv = new_cls ? qore_class_private::get(*new_cls) : nullptr;
-    if (!new_ns) {
-        assert(new_cls_priv);
-        // parse time: the parse lock of the Program of the class is held
-        new_ns = new_cls_priv->getDeclaringNamespace();
+    assert(new_cls || new_ns);
+    qore_class_private* new_cls_priv;
+    if (new_cls) {
+        new_cls_priv = qore_class_private::get(*new_cls);
+        if (!new_ns) {
+            // parse time: the parse lock of the Program of the class is held; the declaring namespace is read only on
+            // the path with a class, so that a caller that gives only a namespace has no path that reads it through a
+            // null class (qore#8155)
+            new_ns = new_cls_priv->getDeclaringNamespace();
+        }
+    } else {
+        new_cls_priv = nullptr;
     }
     thread_set_class_and_ns(new_cls_priv, new_ns, cls, ns);
     restore = (cls != new_cls_priv || ns != new_ns);
