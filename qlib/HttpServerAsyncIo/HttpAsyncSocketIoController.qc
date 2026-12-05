@@ -3060,7 +3060,8 @@ public class HttpAsyncSocketIoController {
         saved (qore#7769).  That of an HTTP/3 request is the listener's socket, which all its sessions share, and stays
         open.  The body's cleanup block releases the request's stream.  Static: it refers to no controller.
 
-        @param target the request's target
+        @param target the request's target; a target that was deleted is no value for its class type (qore#7760): it
+        has no preparation to cancel, and the connection of an HTTP/2 request is closed all the same (qore#8600)
         @param info the information that the target was given in its preparation of the request
         @param sock the connection of an HTTP/2 request
 
@@ -3068,7 +3069,7 @@ public class HttpAsyncSocketIoController {
         @ref HttpServerAsyncIo::HttpAsyncTarget::cancelPreparedHttpRequest() "cancelPreparedHttpRequest()"; the
         connection is closed then too
     */
-    private:internal static abortMultiplexedRequest(HttpAsyncTarget target, hash<HttpConnectionInfo> info,
+    private:internal static abortMultiplexedRequest(*HttpAsyncTarget target, hash<HttpConnectionInfo> info,
             *Socket sock) {
         on_exit {
             if (sock) {
@@ -3079,7 +3080,9 @@ public class HttpAsyncSocketIoController {
                 }
             }
         }
-        target.cancelPreparedHttpRequest(info);
+        if (target) {
+            target.cancelPreparedHttpRequest(info);
+        }
     }
 
     #! The runner of the task of an HTTP/1.1 dispatch (see submitDispatchToHandlerPool())
