@@ -2679,8 +2679,8 @@ public:
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             poll_state.reset();
-            if (input_stream && !need_reassign) {
-                input_stream->unassignThread(xsink);
+            if (input_stream) {
+                stream_claim.release(*input_stream, xsink);
             }
             input_stream = nullptr;
             delete this;
@@ -2692,8 +2692,8 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        if (input_stream && !need_reassign) {
-            input_stream->unassignThread(xsink);
+        if (input_stream) {
+            stream_claim.release(*input_stream, xsink);
         }
         input_stream = nullptr;
         current_chunk = nullptr;
@@ -2708,10 +2708,10 @@ public:
         QoreHashNode* rv = continuePollIntern(xsink);
         // a failed operation releases the stream in the thread that holds it, as the stream cannot be
         // released from another thread
-        if ((*xsink || phase == Phase::Error) && input_stream && !need_reassign) {
+        if ((*xsink || phase == Phase::Error) && input_stream) {
             // the error of the operation is reported; an error releasing the stream cannot be handled further
             ExceptionSink release_xsink;
-            input_stream->unassignThread(&release_xsink);
+            stream_claim.release(*input_stream, &release_xsink);
             release_xsink.clear();
             input_stream = nullptr;
         }
@@ -2721,10 +2721,9 @@ public:
 private:
     //! Continues the operation; see continuePoll()
     DLLLOCAL QoreHashNode* continuePollIntern(ExceptionSink* xsink) {
-        if (need_reassign) {
-            need_reassign = false;
+        if (stream_claim.startClaim()) {
             if (input_stream) {
-                input_stream->reassignThread(xsink);
+                stream_claim.claim(*input_stream, xsink);
                 if (*xsink) {
                     phase = Phase::Error;
                     return nullptr;
@@ -2911,8 +2910,8 @@ private:
     }
 
     DLLLOCAL void complete(ExceptionSink* xsink) {
-        if (input_stream && !need_reassign) {
-            input_stream->unassignThread(xsink);
+        if (input_stream) {
+            stream_claim.release(*input_stream, xsink);
             if (*xsink) {
                 phase = Phase::Error;
                 return;
@@ -2949,7 +2948,7 @@ private:
     int64 wait_deadline_ms = 0;
     int stream_fd = -1;
     bool is_pollable = true;
-    bool need_reassign = true;
+    PollOperationStreamClaim stream_claim;
     bool socket_data_sent = false;
     Phase phase = Phase::ReadChunk;
     SimpleRefHolder<BinaryNode> current_chunk;
@@ -2975,8 +2974,8 @@ public:
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             poll_state.reset();
-            if (output_stream && !need_reassign) {
-                output_stream->unassignThread(xsink);
+            if (output_stream) {
+                stream_claim.release(*output_stream, xsink);
             }
             output_stream = nullptr;
             delete this;
@@ -2988,8 +2987,8 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        if (output_stream && !need_reassign) {
-            output_stream->unassignThread(xsink);
+        if (output_stream) {
+            stream_claim.release(*output_stream, xsink);
         }
         bool close_socket = bytes_received > 0 || current_chunk;
         output_stream = nullptr;
@@ -3005,10 +3004,10 @@ public:
         QoreHashNode* rv = continuePollIntern(xsink);
         // a failed operation releases the stream in the thread that holds it, as the stream cannot be
         // released from another thread
-        if ((*xsink || phase == Phase::Error) && output_stream && !need_reassign) {
+        if ((*xsink || phase == Phase::Error) && output_stream) {
             // the error of the operation is reported; an error releasing the stream cannot be handled further
             ExceptionSink release_xsink;
-            output_stream->unassignThread(&release_xsink);
+            stream_claim.release(*output_stream, &release_xsink);
             release_xsink.clear();
             output_stream = nullptr;
         }
@@ -3018,10 +3017,9 @@ public:
 private:
     //! Continues the operation; see continuePoll()
     DLLLOCAL QoreHashNode* continuePollIntern(ExceptionSink* xsink) {
-        if (need_reassign) {
-            need_reassign = false;
+        if (stream_claim.startClaim()) {
             if (output_stream) {
-                output_stream->reassignThread(xsink);
+                stream_claim.claim(*output_stream, xsink);
                 if (*xsink) {
                     phase = Phase::Error;
                     return nullptr;
@@ -3201,8 +3199,8 @@ private:
     }
 
     DLLLOCAL void complete(ExceptionSink* xsink) {
-        if (output_stream && !need_reassign) {
-            output_stream->unassignThread(xsink);
+        if (output_stream) {
+            stream_claim.release(*output_stream, xsink);
             if (*xsink) {
                 phase = Phase::Error;
                 return;
@@ -3239,7 +3237,7 @@ private:
     int64 wait_deadline_ms = 0;
     int output_fd = -1;
     bool is_pollable = true;
-    bool need_reassign = true;
+    PollOperationStreamClaim stream_claim;
     Phase phase = Phase::RecvChunk;
     SimpleRefHolder<BinaryNode> current_chunk;
     size_t write_offset = 0;
@@ -7720,7 +7718,8 @@ ares_socket_t QoreCaresSockets::asocket(int domain, int type, int protocol, void
     } else
 #endif
     {
-        fd = ::socket(domain, type, protocol);
+        // never on a standard descriptor number (qore#8533)
+        fd = qore_move_from_standard_descriptor(::socket(domain, type, protocol));
     }
     if (fd < 0) {
         return ARES_SOCKET_BAD;
@@ -18172,6 +18171,21 @@ QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, Exceptio
     return op->continuePoll(xsink);
 }
 
+void ServerInnerAbortGate::wait(QoreThreadLock& lock, const void* self) {
+    // the first abort can be waiting for this thread
+    if (qore_on_async_io_thread()) {
+        return;
+    }
+#ifdef DEBUG
+    // a test is told here that an abort waits for the aborts of the inner operations that another one took
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::ServerAbortWait, self);
+#endif
+    AutoLocker al(lock);
+    while (running) {
+        cond.wait(lock);
+    }
+}
+
 void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink) {
     if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
         qore_socket_poll_socket_operation_base_ops ops(*sock_op);
@@ -20349,8 +20363,8 @@ int64 SocketSendInputStreamPollOperation::getNextChunkSize() const {
 }
 
 void SocketSendInputStreamPollOperation::complete(ExceptionSink* xsink) {
-    if (input_stream && !need_reassign) {
-        input_stream->unassignThread(xsink);
+    if (input_stream) {
+        stream_claim.release(*input_stream, xsink);
         if (*xsink) {
             phase = Phase::Error;
             return;
@@ -20383,10 +20397,10 @@ QoreHashNode* SocketSendInputStreamPollOperation::continuePoll(ExceptionSink* xs
     QoreHashNode* rv = continuePollIntern(xsink);
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
     // released from another thread
-    if ((*xsink || phase == Phase::Error) && input_stream && !need_reassign) {
+    if ((*xsink || phase == Phase::Error) && input_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        input_stream->unassignThread(&release_xsink);
+        stream_claim.release(*input_stream, &release_xsink);
         release_xsink.clear();
         input_stream = nullptr;
     }
@@ -20394,10 +20408,9 @@ QoreHashNode* SocketSendInputStreamPollOperation::continuePoll(ExceptionSink* xs
 }
 
 QoreHashNode* SocketSendInputStreamPollOperation::continuePollIntern(ExceptionSink* xsink) {
-    if (need_reassign) {
-        need_reassign = false;
+    if (stream_claim.startClaim()) {
         if (input_stream) {
-            input_stream->reassignThread(xsink);
+            stream_claim.claim(*input_stream, xsink);
             if (*xsink) {
                 phase = Phase::Error;
                 return nullptr;
@@ -20634,8 +20647,8 @@ QoreHashNode* SocketSendHttpChunkedInputStreamPollOperation::getPollInfo(Excepti
 }
 
 void SocketSendHttpChunkedInputStreamPollOperation::complete(ExceptionSink* xsink) {
-    if (input_stream && !need_reassign) {
-        input_stream->unassignThread(xsink);
+    if (input_stream) {
+        stream_claim.release(*input_stream, xsink);
         if (*xsink) {
             phase = Phase::Error;
             return;
@@ -20668,10 +20681,10 @@ QoreHashNode* SocketSendHttpChunkedInputStreamPollOperation::continuePoll(Except
     QoreHashNode* rv = continuePollIntern(xsink);
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
     // released from another thread
-    if ((*xsink || phase == Phase::Error) && input_stream && !need_reassign) {
+    if ((*xsink || phase == Phase::Error) && input_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        input_stream->unassignThread(&release_xsink);
+        stream_claim.release(*input_stream, &release_xsink);
         release_xsink.clear();
         input_stream = nullptr;
     }
@@ -20679,10 +20692,9 @@ QoreHashNode* SocketSendHttpChunkedInputStreamPollOperation::continuePoll(Except
 }
 
 QoreHashNode* SocketSendHttpChunkedInputStreamPollOperation::continuePollIntern(ExceptionSink* xsink) {
-    if (need_reassign) {
-        need_reassign = false;
+    if (stream_claim.startClaim()) {
         if (input_stream) {
-            input_stream->reassignThread(xsink);
+            stream_claim.claim(*input_stream, xsink);
             if (*xsink) {
                 phase = Phase::Error;
                 return nullptr;
@@ -20933,8 +20945,8 @@ int64 SocketRecvOutputStreamPollOperation::getNextChunkSize() const {
 }
 
 void SocketRecvOutputStreamPollOperation::complete(ExceptionSink* xsink) {
-    if (output_stream && !need_reassign) {
-        output_stream->unassignThread(xsink);
+    if (output_stream) {
+        stream_claim.release(*output_stream, xsink);
         if (*xsink) {
             phase = Phase::Error;
             return;
@@ -20967,10 +20979,10 @@ QoreHashNode* SocketRecvOutputStreamPollOperation::continuePoll(ExceptionSink* x
     QoreHashNode* rv = continuePollIntern(xsink);
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
     // released from another thread
-    if ((*xsink || phase == Phase::Error) && output_stream && !need_reassign) {
+    if ((*xsink || phase == Phase::Error) && output_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        output_stream->unassignThread(&release_xsink);
+        stream_claim.release(*output_stream, &release_xsink);
         release_xsink.clear();
         output_stream = nullptr;
     }
@@ -20978,10 +20990,9 @@ QoreHashNode* SocketRecvOutputStreamPollOperation::continuePoll(ExceptionSink* x
 }
 
 QoreHashNode* SocketRecvOutputStreamPollOperation::continuePollIntern(ExceptionSink* xsink) {
-    if (need_reassign) {
-        need_reassign = false;
+    if (stream_claim.startClaim()) {
         if (output_stream) {
-            output_stream->reassignThread(xsink);
+            stream_claim.claim(*output_stream, xsink);
             if (*xsink) {
                 phase = Phase::Error;
                 return nullptr;
@@ -21162,8 +21173,8 @@ QoreHashNode* SocketWriteOutputStreamPollOperation::getPollInfo(ExceptionSink* x
 }
 
 void SocketWriteOutputStreamPollOperation::complete(ExceptionSink* xsink) {
-    if (output_stream && !need_reassign) {
-        output_stream->unassignThread(xsink);
+    if (output_stream) {
+        stream_claim.release(*output_stream, xsink);
         if (*xsink) {
             phase = Phase::Error;
             return;
@@ -21196,10 +21207,10 @@ QoreHashNode* SocketWriteOutputStreamPollOperation::continuePoll(ExceptionSink* 
     QoreHashNode* rv = continuePollIntern(xsink);
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
     // released from another thread
-    if ((*xsink || phase == Phase::Error) && output_stream && !need_reassign) {
+    if ((*xsink || phase == Phase::Error) && output_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        output_stream->unassignThread(&release_xsink);
+        stream_claim.release(*output_stream, &release_xsink);
         release_xsink.clear();
         output_stream = nullptr;
     }
@@ -21207,10 +21218,9 @@ QoreHashNode* SocketWriteOutputStreamPollOperation::continuePoll(ExceptionSink* 
 }
 
 QoreHashNode* SocketWriteOutputStreamPollOperation::continuePollIntern(ExceptionSink* xsink) {
-    if (need_reassign) {
-        need_reassign = false;
+    if (stream_claim.startClaim()) {
         if (output_stream) {
-            output_stream->reassignThread(xsink);
+            stream_claim.claim(*output_stream, xsink);
             if (*xsink) {
                 phase = Phase::Error;
                 return nullptr;
@@ -23292,10 +23302,10 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePoll(Exception
     QoreHashNode* rv = continuePollIntern(xsink);
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
     // released from another thread
-    if ((*xsink || phase == Phase::Error) && input_stream && !need_reassign) {
+    if ((*xsink || phase == Phase::Error) && input_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        input_stream->unassignThread(&release_xsink);
+        stream_claim.release(*input_stream, &release_xsink);
         release_xsink.clear();
         input_stream = nullptr;
     }
@@ -23337,11 +23347,10 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
 
             case Phase::StreamBody: {
                 // Handle InputStream thread reassignment (must be outside socket lock)
-                if (need_reassign) {
-                    need_reassign = false;
+                if (stream_claim.startClaim()) {
                     al.unlock();
                     if (input_stream) {
-                        input_stream->reassignThread(xsink);
+                        stream_claim.claim(*input_stream, xsink);
                         if (*xsink) {
                             phase = Phase::Error;
                             return nullptr;
@@ -23376,7 +23385,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                 if (chunked_encoding ? sent_terminal_chunk : (bytes_sent >= content_length)) {
                     // All data sent; unassign InputStream thread
                     if (input_stream) {
-                        input_stream->unassignThread(xsink);
+                        stream_claim.release(*input_stream, xsink);
                         input_stream = nullptr;
                     }
                     if (fused) {
@@ -23427,7 +23436,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                     if (count <= 0) {
                         // poll said readable but readNonBlock returned 0 → true EOF
                         if (input_stream) {
-                            input_stream->unassignThread(xsink);
+                            stream_claim.release(*input_stream, xsink);
                             input_stream = nullptr;
                         }
                         if (chunked_encoding) {
@@ -23479,7 +23488,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                     if (!raw_chunk || !raw_chunk->size()) {
                         // EOF from non-pollable InputStream
                         if (input_stream) {
-                            input_stream->unassignThread(xsink);
+                            stream_claim.release(*input_stream, xsink);
                             input_stream = nullptr;
                         }
                         if (chunked_encoding) {
@@ -24327,10 +24336,11 @@ SocketHttp2SendStreamingResponsePollOperation::SocketHttp2SendStreamingResponseP
     //   1. Handler thread creates the InputStream (owns thread affinity)
     //   2. QPP method startPollSendHttp2StreamingResponse() constructs this operation,
     //      then calls body->unassignThread() to release affinity from the handler thread
-    //   3. On first continuePoll() call (from the I/O worker thread), need_reassign triggers
-    //      input_stream->reassignThread() to claim affinity on the worker thread
+    //   3. On first continuePoll() call (from the I/O worker thread), stream_claim assigns the
+    //      stream to the worker thread (PollOperationStreamClaim)
     //   4. Headers are submitted, and all subsequent reads happen on that worker
-    //      thread until completion.
+    //      thread until completion; the stream is released for that thread when the operation
+    //      is done, fails, or is aborted or released (from any thread, qore#8512).
 }
 
 SocketHttp2SendStreamingResponsePollOperation::~SocketHttp2SendStreamingResponsePollOperation() {
@@ -24354,10 +24364,10 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePoll(Except
     // a failed operation releases the stream at once, in the thread that holds it; so does one that is done, which a
     // wrapping operation can abort later from another thread (qore#7280); an abort or a release in another thread
     // releases the stream for the thread that holds it (qore#8496)
-    if ((*xsink || (!rv && ss_state == SS_DONE)) && input_stream && claim_tid >= 0) {
+    if ((*xsink || (!rv && ss_state == SS_DONE)) && input_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        input_stream->unassignThreadOf(claim_tid, &release_xsink);
+        stream_claim.release(*input_stream, &release_xsink);
         release_xsink.clear();
         input_stream = nullptr;
     }
@@ -24507,12 +24517,10 @@ static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink) {
 
 QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(ExceptionSink* xsink) {
     // Reassign the input stream to the current (worker) thread on first call
-    if (need_reassign) {
-        need_reassign = false;
+    if (stream_claim.startClaim()) {
         if (input_stream) {
-            input_stream->reassignThread(xsink);
+            stream_claim.claim(*input_stream, xsink);
             if (*xsink) return nullptr;
-            claim_tid = q_gettid();
         }
     }
 

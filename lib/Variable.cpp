@@ -334,7 +334,7 @@ int qore_gvar_ref_u::write(ExceptionSink* xsink) const {
 Var::Var(Var* ref, bool ro, bool is_thread_local, const char* import_as) : loc(ref->loc), val(QV_Ref),
         is_ref(true),
         name(import_as ? import_as : ref->name),
-        typeInfo(ref->typeInfo), pub(false), is_thread_local(false) {
+        typeInfo(ref->typeInfo.get()), pub(false), is_thread_local(false) {
     // a Program that imports a thread_local variable keeps the values of the threads (see clearLocal())
     if (ref->is_thread_local) {
         ref->tl_importers.fetch_add(1, std::memory_order_acq_rel);
@@ -607,7 +607,7 @@ int Var::getLValueFlagged(LValueHelper& lvh, QoreLValue<qore_gvar_ref_u>& val) c
         qore_data_watch_note_write(this);
     }
     // see getLValueIntern()
-    lvh.setValue((QoreLValueGeneric&)val, no_narrowing ? get_no_narrow_lvalue_type(typeInfo) : typeInfo);
+    lvh.setValue((QoreLValueGeneric&)val, no_narrowing ? get_no_narrow_lvalue_type(typeInfo) : typeInfo.get());
     return 0;
 }
 
@@ -658,7 +658,7 @@ int Var::getLValueIntern(LValueHelper& lvh, bool for_remove, bool check_import) 
     }
 
     // a global declared with auto! drops the narrowed type of the values assigned to it, as a local does
-    lvh.setValue((QoreLValueGeneric&)val, no_narrowing ? get_no_narrow_lvalue_type(typeInfo) : typeInfo);
+    lvh.setValue((QoreLValueGeneric&)val, no_narrowing ? get_no_narrow_lvalue_type(typeInfo) : typeInfo.get());
     return 0;
 }
 
@@ -8021,7 +8021,7 @@ int ClosureVarValue::getLValue(LValueHelper& lvh, bool for_remove, bool initial_
         }
         ReferenceHolder<ReferenceNode> ref(reinterpret_cast<ReferenceNode*>(val.v.n->refSelf()), lvh.vl.xsink);
         const QoreTypeInfo* effectiveRefTypeInfo = val.assigned && is_no_narrow_container_type(refTypeInfo)
-            ? refTypeInfo : nullptr;
+            ? refTypeInfo.get() : nullptr;
         sl.release();
         LocalRefHelper<ClosureVarValue> helper(this, **ref, lvh.vl.xsink);
         if (!helper || lvh.doEnteredReferenceLValue(*ref, for_remove)) {

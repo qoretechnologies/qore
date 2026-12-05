@@ -504,6 +504,29 @@ constexpr size_t QORE_PARSE_STACK_MIN_RESERVE = 8 * 1024;
 */
 constexpr size_t QORE_PARSE_STACK_MIN_MARGIN = 88 * 1024;
 
+//! The largest stack that IR lowering keeps free above a thread's stack limit: its IR lowering stack reserve
+/** IR lowering recurses with the nesting of the code, and several of its frames are large, so each check leaves room
+    for a few levels of nesting.  A thread's IR lowering stack reserve depends on the stack that the thread can use (see
+    qore_ir_lowering_stack_reserve()); code nested more deeply than the thread's stack allows for lowering runs on the
+    AST tier, which checks the stack itself and raises \c STACK-LIMIT-EXCEEDED if it runs out
+*/
+constexpr size_t QORE_IR_LOWERING_STACK_RESERVE = 128 * 1024;
+
+//! The smallest IR lowering stack reserve of a thread
+/** More than twice the most stack that lowering and the IR optimization of the lowered function use between two of
+    their stack checks, including from the start of a lowering to its first check: measured (qore#8033, x86_64 Linux,
+    release and debug builds, code nested as deeply as the parser accepts) at most 7KB, after the walks of the code
+    that recursed without a check (the collection of the locals of the statements, the check whether an arithmetic
+    operand may be NOTHING, the walk of a string concatenation chain) became loops or check the stack; the stack guard
+    below the stack limit is still there as well
+*/
+constexpr size_t QORE_IR_LOWERING_STACK_MIN_RESERVE = 16 * 1024;
+
+//! The least additional stack with which a variant is lowered again after its lowering stopped for lack of stack
+/** See qore_ir_lowering_retry_budget()
+*/
+constexpr size_t QORE_IR_LOWERING_RETRY_MIN_BUDGET = 16 * 1024;
+
 //! The error code of the parse error raised for code that cannot be parsed within the stack of the parsing thread
 /** Distinct from the other parse errors, as it depends on the thread that parses the code and not on the code: a
     module that cannot be parsed for this reason is not a module that is unavailable, so the error of its load is
@@ -1940,22 +1963,127 @@ DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xs
     then be a standard stream of the process for every Program and for the programs that the process starts.  The
     descriptors are checked in ascending order, so that the open of the null device takes the number of the descriptor
     checked, also when several are closed; a reopened descriptor is not close-on-exec, as a standard descriptor is
-    not.  A descriptor that another thread creates meanwhile can take the number instead, which leaves it open as well.
-    Does nothing on Windows.
+    not.  Other threads can change the descriptor table meanwhile: a descriptor that another thread creates can take
+    the number instead (it is left as it is: a descriptor that may be another thread's is never replaced), and the
+    descriptors are checked again from the first one if the open took another standard descriptor.
 
-    @param failed_fd set to the standard descriptor that could not be checked or reopened if -1 is returned
+    POSIX only: does nothing on Windows.  The startup of the process reopens missing standard descriptors with
+    qore_ensure_standard_fds() (include/qore/intern/qore_stdio.h), which replaces a descriptor with dup2() as no other
+    thread runs then; this function runs while other threads may create descriptors, so it never uses dup2() on a
+    standard descriptor number.
 
-    @return 0 if the standard descriptors are open, -1 if one could not be checked or reopened (errno is set); the
-    descriptors reopened before the failure stay open on the null device
+    @param xsink a failure is raised here as \c SANDBOX-STANDARD-DESCRIPTOR-ERROR
+
+    @return 0 if the standard descriptors are open, -1 if one could not be checked, reopened, or made inheritable
+    (with the exception raised); the descriptors reopened before the failure stay open on the null device
 */
-DLLLOCAL int qore_refill_standard_descriptors(int& failed_fd);
+DLLLOCAL int qore_refill_standard_descriptors(ExceptionSink* xsink);
+
+//! True once a sandbox manager was given to a Program in the process (qore#8533)
+/** Set by qore_refill_standard_descriptors() when it succeeds, and by QoreProgram::setSandboxManager(QoreSandboxManager*)
+    when it sets the manager although the reopening failed; never cleared.  From then on, no socket that the library
+    creates takes a standard descriptor number (qore_move_from_standard_descriptor()).
+*/
+DLLLOCAL extern std::atomic<bool> qore_standard_descriptors_reserved;
+
+//! The part of qore_move_from_standard_descriptor() and qore_qf_private::moveFromStandardDescriptor() for a descriptor
+//! numbered 0, 1 or 2 (qore#8347, qore#8533)
+/** @param fd the descriptor, numbered 0, 1 or 2
+    @param reserved true if the descriptor is moved whenever qore_standard_descriptors_reserved is set, false if it is
+    moved only for code that the rule of the standard I/O objects restricts
+
+    @return see qore_move_from_standard_descriptor()
+*/
+DLLLOCAL int qore_move_from_standard_descriptor_intern(int fd, bool reserved);
+
+//! Moves a socket that the library has just created off the standard descriptor numbers (qore#8533)
+/** A descriptor numbered 0, 1 or 2 that was created while a standard descriptor was closed is a standard stream of the
+    process for every Program and for the programs that the process starts.  Once a sandbox was activated in the
+    process (qore_standard_descriptors_reserved), whatever thread creates it, or when the code that it is created for
+    is restricted by the rule of the standard I/O objects, such a descriptor is duplicated above 2 (close-on-exec) and
+    closed.  The reopening at activation (qore_refill_standard_descriptors()) cannot cover a descriptor that another
+    thread holds on a closed standard number at that moment and closes afterwards, which leaves the number free with
+    the sandbox active; this covers the sockets that the library creates at the time they are created.  The
+    descriptors of Files use qore_qf_private::moveFromStandardDescriptor(), which applies only the second condition.
+
+    The common case costs one comparison.  POSIX only: does nothing on Windows.
+
+    @param fd the descriptor just created, or a negative number, which is returned as it is with errno unchanged
+
+    @return the descriptor to use; -1 if it could not be duplicated, with errno set and \a fd closed (fails closed)
+*/
+DLLLOCAL inline int qore_move_from_standard_descriptor(int fd) {
+#ifdef _Q_WINDOWS
+    return fd;
+#else
+    // one comparison: a negative number is above 2 as unsigned
+    if (static_cast<unsigned>(fd) > 2u) {
+        return fd;
+    }
+    return qore_move_from_standard_descriptor_intern(fd, true);
+#endif
+}
 
 #ifdef DEBUG
-//! Makes the open of the null device in qore_refill_standard_descriptors() fail with ENFILE in this thread (debug
-//! builds, tests; qore#8347)
-/** @return the previous setting
+//! The faults and the concurrent changes of the descriptor table that qore_refill_standard_descriptors() meets in
+//! the thread that sets them (debug builds, tests; qore#8347)
+struct QoreDbgStandardRefillPlan {
+    //! the open of the null device fails with ENFILE
+    bool open_fails = false;
+    //! clearing close-on-exec on a reopened descriptor fails with EBADF
+    bool setfd_fails = false;
+    //! the number of checks of a descriptor (fcntl(F_GETFD)) that are interrupted (EINTR) before one is made
+    int getfd_eintr = 0;
+    //! the number of opens of the null device that are interrupted (EINTR) before one is made
+    int open_eintr = 0;
+    //! when this standard descriptor is found closed (once), another thread is simulated before the open: \c race_path
+    //! is opened, which takes the lowest free descriptor, then the standard descriptors in \c race_close_mask (bit n:
+    //! descriptor n) are closed
+    int race_fd = -1;
+    //! the file that the simulated thread opens (its descriptor is left open: it is the other thread's)
+    const char* race_path = nullptr;
+    //! the standard descriptors that the simulated thread closes after its open
+    int race_close_mask = 0;
+    //! set to the descriptor that the simulated thread opened, or -1
+    int race_opened_fd = -1;
+};
+
+//! Sets the plan of qore_refill_standard_descriptors() in this thread (debug builds, tests; qore#8347)
+/** @param plan the plan (borrowed, changed as it is used), or nullptr for none
+
+    @return the previous plan
 */
-DLLLOCAL bool qore_dbg_set_standard_refill_fails(bool fail);
+DLLLOCAL QoreDbgStandardRefillPlan* qore_dbg_set_standard_refill_plan(QoreDbgStandardRefillPlan* plan);
+
+//! What the last call of qore_refill_standard_descriptors() in the process found and did with each standard
+//! descriptor (debug builds, tests; qore#8533)
+/** Another thread can open a descriptor on a closed standard number at any time (a library reading a configuration
+    file, for example), which the reopening then leaves to it; a test checks what a standard descriptor refers to
+    afterwards only when the reopening reopened it
+*/
+struct QoreDbgStandardRefillRecord {
+    //! the states of the standard descriptors
+    enum State {
+        //! not checked (an earlier one failed)
+        Unchecked = 0,
+        //! found open (the device and inode of the file are set)
+        Open = 1,
+        //! reopened on the null device
+        Reopened = 2,
+        //! found closed, and not reopened (the reopening failed)
+        Closed = 3,
+    };
+
+    //! the state of each standard descriptor
+    State state[3] = {Unchecked, Unchecked, Unchecked};
+    //! the device of the file of a descriptor found open
+    int64 dev[3] = {0, 0, 0};
+    //! the inode of the file of a descriptor found open
+    int64 ino[3] = {0, 0, 0};
+};
+
+//! Returns the record of the last call of qore_refill_standard_descriptors() in the process (debug builds; qore#8533)
+DLLLOCAL QoreDbgStandardRefillRecord qore_dbg_last_standard_refill();
 #endif
 
 //! The most bytes read or written with one read(2) or write(2) call of a File, a file stream, or the standard streams

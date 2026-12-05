@@ -268,6 +268,9 @@ public class ConnectHelper {
 
         @throw STREAM-SEND-TIMEOUT the peer acknowledged no data for \a send_timeout, or the stream ended with its send
         buffer full; the data was not sent, and the stream was cancelled
+        @throw QUIC-STREAM-CLOSED the connection is closed while the stream's send buffer is full (the description
+        names the cause of the close; see @ref Qore::Socket::submitQuicStreamData() "submitQuicStreamData()"); the
+        data was not sent
 
         @since Connect 1.3
     */

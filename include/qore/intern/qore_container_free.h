@@ -38,6 +38,10 @@
 */
 #define QORE_CONTAINER_FREE_RECURSION_DEPTH 16
 
+//! The nesting depth of the lists and hashes whose entries this thread is freeing recursively (see
+//! qore_container_free_helper)
+DLLLOCAL extern constinit thread_local unsigned qore_container_free_depth;
+
 //! Frees the entries of a list or hash whose reference count has reached zero
 /** QoreListNode::derefImpl() and QoreHashNode::derefImpl() free their entries themselves while the nesting depth
     of the lists and hashes being freed in the thread is below QORE_CONTAINER_FREE_RECURSION_DEPTH.  A deeper

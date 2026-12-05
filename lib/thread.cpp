@@ -325,6 +325,8 @@ constinit thread_local std::atomic<size_t> q_thread_stack_limit_tls{0};
 
 constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls{QORE_PARSE_STACK_RESERVE};
 
+constinit thread_local std::atomic<size_t> q_thread_ir_lowering_stack_reserve_tls{QORE_IR_LOWERING_STACK_RESERVE};
+
 // default thread creation attribute
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QorePThreadAttr> ta_default_storage;
@@ -2142,6 +2144,9 @@ public:
     //! thread_take_call_args())
     QoreListNode* spare_call_args_large = nullptr;
 
+    //! the implicit-argument contexts of loops that the IR interpreter allocated and that are free for reuse (qore#7917)
+    std::vector<QoreImplicitLoopContext*> implicit_loop_ctx_pool;
+
     //! returns true if a spare implicit argument list can be kept
     DLLLOCAL bool canKeepSpareImplicitArgv() const {
         return spare_implicit_argv_count < QORE_THREAD_SPARE_IMPLICIT_ARGV;
@@ -2217,6 +2222,8 @@ public:
     std::atomic<size_t>* stack_limit_tls = nullptr;
     //! the thread's q_thread_parse_stack_reserve_tls, once bound (see bindStackLimitTls())
     std::atomic<size_t>* parse_stack_reserve_tls = nullptr;
+    //! the thread's q_thread_ir_lowering_stack_reserve_tls, once bound (see bindStackLimitTls())
+    std::atomic<size_t>* ir_lowering_stack_reserve_tls = nullptr;
     //! the limit that the floor of a destructor at the stack limit replaced, and the floor (qore#6861)
     size_t destructor_floor_old_limit = 0;
     size_t destructor_floor_limit = 0;
@@ -2620,6 +2627,12 @@ public:
             argv->deref(&xsink);
             assert(!xsink);
         }
+        // the free contexts of loops hold no list (see thread_implicit_loop_free())
+        for (QoreImplicitLoopContext* ctx : implicit_loop_ctx_pool) {
+            assert(!ctx->list);
+            delete ctx;
+        }
+        implicit_loop_ctx_pool.clear();
         if (QoreListNode* args = takeSpareCallArgsLarge()) {
             ExceptionSink xsink;
             args->deref(&xsink);
@@ -3012,23 +3025,25 @@ public:
         }
     }
 
-    //! Binds the thread's TLS copies of the stack limit and of the parse stack reserve; called by the thread itself
-    //! when its data is set
+    //! Binds the thread's TLS copies of the stack limit, of the parse stack reserve and of the IR lowering stack
+    //! reserve; called by the thread itself when its data is set
     DLLLOCAL void bindStackLimitTls() {
         stack_limit_tls = &q_thread_stack_limit_tls;
         stack_limit_tls->store(stack_limit, std::memory_order_relaxed);
         parse_stack_reserve_tls = &q_thread_parse_stack_reserve_tls;
-        setParseStackReserve();
+        ir_lowering_stack_reserve_tls = &q_thread_ir_lowering_stack_reserve_tls;
+        setStackReserves();
     }
 
-    //! Sets the thread's parse stack reserve in its TLS from the stack that it can use (see qore_parse_stack_reserve())
-    /** The stack that the thread can use is the stack between the position where its data was created and its stack
-        limit, not its stack size less its stack guard: the C library can take the static TLS of the process from the
-        top of a thread's stack (glibc does: a thread created with a 128KB stack gets a stack of about 148KB, whose top
-        20KB hold the TLS, so that its code has the 128KB less the guard).  Called when the TLS is bound and when the
-        stack size of the primary thread is enforced
+    //! Sets the thread's parse stack reserve and IR lowering stack reserve in its TLS from the stack that it can use
+    /** See qore_parse_stack_reserve() and qore_ir_lowering_stack_reserve().  The stack that the thread can use is the
+        stack between the position where its data was created and its stack limit, not its stack size less its stack
+        guard: the C library can take the static TLS of the process from the top of a thread's stack (glibc does: a
+        thread created with a 128KB stack gets a stack of about 148KB, whose top 20KB hold the TLS, so that its code
+        has the 128KB less the guard).  Called when the TLS is bound and when the stack size of the primary thread is
+        enforced
     */
-    DLLLOCAL void setParseStackReserve() {
+    DLLLOCAL void setStackReserves() {
         if (!parse_stack_reserve_tls) {
             return;
         }
@@ -3038,6 +3053,7 @@ public:
         size_t usable = stack_limit > stack_start ? stack_limit - stack_start : 0;
 #endif
         parse_stack_reserve_tls->store(qore_parse_stack_reserve(usable), std::memory_order_relaxed);
+        ir_lowering_stack_reserve_tls->store(qore_ir_lowering_stack_reserve(usable), std::memory_order_relaxed);
     }
 
     //! Sets the stack limit of the primary thread when another runtime enforces a maximum stack size on it
@@ -3064,7 +3080,7 @@ public:
 #else
         setStackLimit(primary_stack_top + usable);
 #endif
-        setParseStackReserve();
+        setStackReserves();
         printd(5, "ThreadData::enforcePrimaryStackSize() max: %lld protected: %lld size: %lld usable: %lld\n",
             (int64)max_size, (int64)protected_size, (int64)size, (int64)usable);
     }
@@ -6100,10 +6116,13 @@ alignas(16) static const QoreParseOptions qore_override_replace_options[2] = {
     QoreParseOptions(), QoreParseOptions(QORE_MODULE_OWN_ACCESS_OPTIONS),
 };
 
-static inline QoreParseOptions apply_runtime_po_override(ThreadData* td, const QoreParseOptions& po) {
-    if (!td->runtime_po_state.override_mask) {
-        return po;
-    }
+//! applies an active runtime override to \a po; see apply_runtime_po_override()
+/** Out of line: an override is rare, and its operations on the options, inlined in the location swap of every AST
+    statement (AbstractStatement::exec()), take room in that frame, which is on the per-call path of interpreted code
+    (R45, tools/stack-usage-budgets.txt; qore#8450)
+*/
+static QORE_INTERN_NOINLINE QoreParseOptions apply_runtime_po_override_active(ThreadData* td,
+        const QoreParseOptions& po) {
     const QoreParseOptions& mask = td->runtime_po_state.override_mask;
     const QoreParseOptions& value = td->runtime_po_state.override_value;
     QoreParseOptions positive_mask = mask & QoreParseOptions::POSITIVE_OPTIONS;
@@ -6115,6 +6134,13 @@ static inline QoreParseOptions apply_runtime_po_override(ThreadData* td, const Q
     const QoreParseOptions& replace_opts = qore_override_replace_options[td->runtime_po_state.override_replace];
     const QoreParseOptions replace = replace_opts & mask;
     return (rv & ~replace) | (value & replace);
+}
+
+static inline QoreParseOptions apply_runtime_po_override(ThreadData* td, const QoreParseOptions& po) {
+    if (!td->runtime_po_state.override_mask) {
+        return po;
+    }
+    return apply_runtime_po_override_active(td, po);
 }
 
 // Whether a thread that pops a call stack location can leave all the ordering to the walker's heavy barrier
@@ -8098,7 +8124,111 @@ const QoreListNode* thread_push_single_implicit_arg(QoreValue val, bool canonica
     return old_argv;
 }
 
+//! the number of free implicit-argument contexts of loops that a thread keeps for reuse (see thread_implicit_loop_free())
+static constexpr size_t QORE_THREAD_IMPLICIT_LOOP_CTX_POOL = 8;
+
 // documented in qore_thread_intern.h
+QoreImplicitLoopContext* thread_implicit_loop_alloc() {
+    ThreadData* td = thread_data.get();
+    if (!td->implicit_loop_ctx_pool.empty()) {
+        QoreImplicitLoopContext* ctx = td->implicit_loop_ctx_pool.back();
+        td->implicit_loop_ctx_pool.pop_back();
+        return ctx;
+    }
+    return new QoreImplicitLoopContext;
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_free(QoreImplicitLoopContext* ctx) {
+    assert(!ctx->list);
+    ThreadData* td = thread_data.get();
+    if (td->implicit_loop_ctx_pool.size() < QORE_THREAD_IMPLICIT_LOOP_CTX_POOL) {
+        // the vector's storage grows to the size of the pool once; a failure to grow it frees the context instead
+        try {
+            td->implicit_loop_ctx_pool.push_back(ctx);
+            return;
+        } catch (const std::bad_alloc&) {
+        }
+    }
+    delete ctx;
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_begin(QoreImplicitLoopContext& ctx) {
+    ThreadData* td = thread_data.get();
+    ctx.old_argv = td->current_implicit_arg;
+    // the current arguments are never a list whose free has started (see thread_pop_implicit_args())
+    assert(!ctx.old_argv || ctx.old_argv->reference_count());
+    ctx.old_element = get_implicit_element();
+    ctx.list = nullptr;
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_set(QoreImplicitLoopContext& ctx, QoreValue val, int64 element, bool canonical,
+        ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    // the element is set before the arguments, as PushImplicitElement precedes PushImplicitArg
+    save_implicit_element(static_cast<int>(element));
+    // a value of NOTHING gives no list, as SingleArgvContextHelper gives none, so that $$ is NOTHING (qore#5804); NULL
+    // is a value
+    if (val.isNothing()) {
+        td->current_implicit_arg = nullptr;
+        return;
+    }
+    // the list of the loop is empty and released between elements; its storage is charged again as a new list's
+    if (ctx.list) {
+        qore_list_private::prepareReuse(*ctx.list);
+    } else {
+        ctx.list = thread_take_implicit_argv(td);
+    }
+    if (canonical) {
+        qore_list_private::pushCanonical(*ctx.list, val, xsink);
+    } else {
+        // preserves the complex type of the value (ex: hash<string, bool>)
+        qore_list_private::get(*ctx.list)->pushIntern(val);
+    }
+    td->current_implicit_arg = ctx.list;
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_clear(QoreImplicitLoopContext& ctx, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    QoreListNode* argv = td->current_implicit_arg;
+    // the arguments of the code around the loop are restored before the value is released, as by
+    // thread_pop_implicit_args(): destructors that the release runs see them and cannot take a reference to the list
+    td->current_implicit_arg = ctx.old_argv;
+    // only the loop's own list is released: a clear without its set (IR that the verifier refuses) only restores
+    assert(!argv || argv == ctx.list);
+    if (argv && argv == ctx.list) {
+        // the value is released while the implicit element is still the element's index (PopImplicitArg precedes
+        // PopImplicitElement); a list that code kept stays that code's (copy on write): the next element takes
+        // another list
+        if (!qore_list_private::releaseForReuse(*argv, xsink)) {
+            ctx.list = nullptr;
+            argv->deref(xsink);
+        }
+    }
+    save_implicit_element(ctx.old_element);
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_end(QoreImplicitLoopContext& ctx) {
+    QoreListNode* argv = ctx.list;
+    if (!argv) {
+        return;
+    }
+    ctx.list = nullptr;
+    // the list is empty and released (see thread_implicit_loop_clear()): it holds no value, and freeing it runs no code
+    assert(argv->empty());
+    assert(argv->reference_count() == 1);
+    ThreadData* td = thread_data.get();
+    if (td->canKeepSpareImplicitArgv()) {
+        td->keepSpareImplicitArgv(argv);
+        return;
+    }
+    argv->deref(nullptr);
+}
+
 void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
     QoreListNode* argv = td->current_implicit_arg;
@@ -8125,24 +8255,30 @@ void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
 }
 
 // documented in qore_thread_intern.h
-QoreListNode* thread_take_call_args(size_t nargs) {
+QoreListNode* thread_take_call_args_small() {
     ThreadData* td = thread_data.get();
-    if (nargs <= LIST_PAD) [[likely]] {
-        if (QoreListNode* args = td->takeSpareImplicitArgv()) {
-            qore_list_private::prepareReuse(*args);
-            return args;
-        }
-        // held until it is returned: the reservation below can fail with std::bad_alloc
-        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
-        qore_list_private* p = qore_list_private::get(**args);
-        p->implicit_argv = true;
-        // the storage that a spare list keeps (LIST_PAD + 1 entries, see qore_list_private::releaseForReuse(); the
-        // storage of one entry and its padding): a call of up to LIST_PAD arguments reserves no more, so that its list
-        // goes back to the spare lists
-        p->reserve(1);
-        assert(p->allocated == LIST_PAD + 1);
-        return args.release();
+    if (QoreListNode* args = td->takeSpareImplicitArgv()) {
+        qore_list_private::prepareReuse(*args);
+        return args;
     }
+    // held until it is returned: the reservation below can fail with std::bad_alloc
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
+    qore_list_private* p = qore_list_private::get(**args);
+    p->implicit_argv = true;
+    // the storage that a spare list keeps (LIST_PAD + 1 entries, see qore_list_private::releaseForReuse(); the storage
+    // of one entry and its padding): a call of up to LIST_PAD arguments reserves no more, so that its list goes back to
+    // the spare lists
+    p->reserve(1);
+    assert(p->allocated == LIST_PAD + 1);
+    return args.release();
+}
+
+// documented in qore_thread_intern.h
+QoreListNode* thread_take_call_args(size_t nargs) {
+    if (nargs <= LIST_PAD) [[likely]] {
+        return thread_take_call_args_small();
+    }
+    ThreadData* td = thread_data.get();
     // a call of more arguments than a small spare list holds takes the larger spare list, whose storage is kept up to
     // QORE_THREAD_CALL_ARGS_LARGE_MAX entries
     if (QoreListNode* args = td->takeSpareCallArgsLarge()) {

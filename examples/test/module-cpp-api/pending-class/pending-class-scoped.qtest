@@ -38,7 +38,94 @@ class PendingClassScopedTest inherits QUnit::Test {
         addTestCase("binding a class that is not published", \unpublishedTest());
         addTestCase("an import copy of a class that names the types", \importTest());
         addTestCase("an import copy that outlives the class bound", \importRetiredTest());
+        addTestCase("a path is unique in the scope of a Program", \duplicateTest());
+        addTestCase("a path in Programs deleted and created again", \duplicateReloadTest());
+        addTestCase("compound types freed with their Program's declarations leave no copy registered",
+            \derivedFreeTest());
+        addTestCase("a union freed with a class of another Program leaves no copy in the pending class",
+            \foreignDerivedFreeTest());
         set_return_value(main());
+    }
+
+    #! a path is unique among the pending classes of a Program that are not bound and that the module holds a
+    #! reference to; the same path is free in another Program and in the global scope, and free again in the Program
+    #! once its pending class is bound or released
+    duplicateTest() {
+        string path = "::PendingDup::Target";
+        Program a = PendingScopedTestUtil::newProgram();
+        Program b = PendingScopedTestUtil::newProgram();
+        int a1 = a.callFunction("hold", path);
+        *hash<auto> before;
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            before = call_function("dbg_pending_class_counts");
+        }
+        assertThrows("PENDING-CLASS-ERROR", "its Program has a pending class with this path that is not bound yet",
+            \a.callFunction(), ("hold", path));
+        if (before) {
+            # the refused creation made no placeholder class (which would be retired, not freed, when released)
+            hash<auto> after = call_function("dbg_pending_class_counts");
+            assertEq(before.placeholders, after.placeholders);
+            assertEq(before.scoped, after.scoped);
+        }
+        # another reference of the module keeps the path
+        int a1_ref = PendingProbe::refPending(a1);
+        PendingProbe::releasePending(a1_ref);
+        assertThrows("PENDING-CLASS-ERROR", "not bound yet", \a.callFunction(), ("hold", path));
+        # the same path in another Program and in the global scope
+        int b1 = b.callFunction("hold", path);
+        int g1 = PendingProbe::holdPending(path, False);
+        assertThrows("PENDING-CLASS-ERROR", "its Program has a pending class with this path that is not bound yet",
+            \b.callFunction(), ("hold", path));
+        assertThrows("PENDING-CLASS-ERROR", "the global scope has a pending class with this path that is not bound "
+            "yet", \PendingProbe::holdPending(), (path, False));
+
+        # released by the module: the path is free in the Program
+        PendingProbe::releasePending(a1);
+        int a2 = a.callFunction("hold", path);
+        assertThrows("PENDING-CLASS-ERROR", "not bound yet", \a.callFunction(), ("hold", path));
+
+        # bound, after a class built for it was discarded: the path is free in the Program
+        hash<auto> r = a.callFunction("retry", a2);
+        assertEq(0, r.first_check);
+        assertFalse(r.first_bound);
+        assertEq(0, r.check);
+        assertEq(0, r.bind);
+        assertTrue(r.bound);
+        assertTrue(r.equal);
+        int a3 = a.callFunction("hold", path);
+        hash<auto> i3 = PendingProbe::heldInfo(a3);
+        assertFalse(i3.bound);
+        assertEq(path, i3.path);
+
+        # the module keeps a2 (bound) and a3 (not bound) beyond the deletion of their Program, whose release frees the
+        # path; they are released after the deletion
+        assertTrue(i3.scoped);
+        delete a;
+        # released by the deleted Program: getProgram() returns nullptr
+        assertFalse(PendingProbe::heldInfo(a3).scoped);
+        assertTrue(PendingProbe::heldInfo(a2).bound);
+        Program a4 = PendingScopedTestUtil::newProgram();
+        int a5 = a4.callFunction("hold", path);
+        assertThrows("PENDING-CLASS-ERROR", "not bound yet", \a4.callFunction(), ("hold", path));
+        map PendingProbe::releasePending($1), (a2, a3, a5, b1, g1);
+        delete a4;
+        delete b;
+    }
+
+    #! Programs deleted and created again (which can reuse the address of a deleted one), each creating a pending
+    #! class with the same path that the module releases only after the Program is deleted: the deletion of a Program
+    #! frees its paths
+    duplicateReloadTest() {
+        string path = "::PendingDupReload::Target";
+        list<int> ids = ();
+        on_exit map PendingProbe::releasePending($1), ids;
+        for (int i = 0; i < 50; ++i) {
+            Program p = PendingScopedTestUtil::newProgram();
+            ids += p.callFunction("hold", path);
+            assertThrows("PENDING-CLASS-ERROR", "not bound yet", \p.callFunction(), ("hold", path));
+            delete p;
+        }
+        assertEq(50, ids.size());
     }
 
     scopedTest() {
@@ -278,6 +365,86 @@ class PendingClassScopedTest inherits QUnit::Test {
         assertEq("RUNTIME-OVERLOAD-ERROR", err.err);
         assertRegex("object<::PendingLocal::Target>", err.desc);
         delete b;
+    }
+
+    #! the unions made from the types of a Program's pending class are mortal derived types: they are freed with the
+    #! Program's declarations by the scans of the retired declarations, which remove their copies from the pending
+    #! classes first; the retirement of the class bound then reads none of them (issue #6419, qore#7703)
+    derivedFreeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the counts of the copies are only available in debug builds");
+        }
+        call_function("dbg_type_retirement_free");
+        hash<auto> before = call_function("dbg_pending_class_counts");
+        hash<auto> info_before = call_function("dbg_type_retirement_info");
+        object t;
+        {
+            Program p = PendingScopedTestUtil::newProgram();
+            p.callFunction("setup", False);
+            assertEq(2, p.callFunction("unions", 2));
+            assertGt(before.copies, call_function("dbg_pending_class_counts").copies,
+                "the unions registered their copies before the binding");
+            assertEq(0, p.callFunction("bind"));
+            # an object of the class bound outlives the Program
+            t = p.callFunction("make");
+            delete p;
+        }
+        # the declarations of the Program are freed, and the unions with them
+        call_function("dbg_type_retirement_free");
+        hash<auto> info_after = call_function("dbg_type_retirement_info");
+        assertGt(info_before."freed derived types", info_after."freed derived types",
+            "the scans freed derived types: " + sprintf("%y", info_after));
+        # the last reference to the class bound: its retirement collects the copies that name it
+        remove t;
+        call_function("dbg_type_retirement_free");
+        hash<auto> after = call_function("dbg_pending_class_counts");
+        assertEq(before.copies, after.copies, "no copy of a freed type is left: " + sprintf("%y", after));
+        assertEq(before.scoped, after.scoped);
+    }
+
+    #! a union of a type of a pending class with a class of another Program is freed with that class while the pending
+    #! class is not bound: the free removes its copies from the pending class first, so that the binding does not write
+    #! to the freed union (issue #6419, qore#7703)
+    foreignDerivedFreeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the counts of the copies are only available in debug builds");
+        }
+        call_function("dbg_type_retirement_free");
+        hash<auto> before = call_function("dbg_pending_class_counts");
+        hash<auto> info_before = call_function("dbg_type_retirement_info");
+        Program p = PendingScopedTestUtil::newProgram();
+        p.callFunction("setup", False);
+        # a union with a type that is not retired: it makes the types that every union of the pending class's types
+        # uses and that live with its placeholder class (the value type of its or-nothing type), so that the copies
+        # counted from here are those of the union with the class of the other Program
+        assertEq(1, p.callFunction("unions", 1));
+        int copies = call_function("dbg_pending_class_counts").copies;
+        {
+            Program b(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            b.parse("class Other {} object sub make() { return new Other(); }", "foreign-union");
+            object o = b.callFunction("make");
+            assertEq(1, p.callFunction("foreignUnion", o));
+            # a copy for each type spec of the union that names the pending class
+            assertGt(copies, call_function("dbg_pending_class_counts").copies, "the union registered its copies");
+            remove o;
+            delete b;
+        }
+        # the class Other is retired with its Program and freed with the union, whose other owner, the placeholder
+        # class of the pending class, is alive
+        call_function("dbg_type_retirement_free");
+        hash<auto> info_after = call_function("dbg_type_retirement_info");
+        assertGt(info_before."freed derived types", info_after."freed derived types",
+            "the scans freed the union: " + sprintf("%y", info_after));
+        assertEq(copies, call_function("dbg_pending_class_counts").copies,
+            "the copies of the freed union are removed with it");
+        # the binding updates the copies of the pending class: none is left of the freed union
+        assertEq(0, p.callFunction("bind"));
+        checkBound(p);
+        delete p;
+        call_function("dbg_type_retirement_free");
+        hash<auto> after = call_function("dbg_pending_class_counts");
+        assertEq(before.copies, after.copies);
+        assertEq(before.scoped, after.scoped);
     }
 
     private checkBound(Program p) {

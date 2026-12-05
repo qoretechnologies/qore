@@ -174,12 +174,14 @@
   are not errors (each by its exact frames, with the standalone reproduction in the file), never a report of Qore's own
   code (`qore/misc/ValgrindSuppressions-*.qtest` checks it); add a library false positive there only with such a
   reproduction.
-- `run_tests.sh` also passes `--fair-sched=yes` (`VALGRIND_OPTS`), and a manual run needs it too: Valgrind runs one
-  thread at a time, and a busy thread does release its big lock (the valgrind manual says so) but often takes it
-  straight back, so the background LLVM compile of `--exec-mode=jit` starved the threads a test waits for, and waits
-  of 5 s failed that a native run completes in a millisecond (`qore/classes/Socket/close-while-resolving.qtest`,
-  qore#8575).  The fair scheduler hands the CPU to the ready threads in turn, but it does not cure valgrind's 20-50x
-  slowdown: a test with a short wait may still lengthen or skip it under valgrind (`testSkip()`).
+- `run_tests.sh` and `examples/test/run-with-gate-env.sh` also pass `--fair-sched=yes` (`VALGRIND_OPTS`), and a manual
+  run needs it too: Valgrind runs one thread at a time, and a busy thread does release its big lock (the valgrind manual
+  says so) but often takes it straight back, so the background LLVM compile of `--exec-mode=jit` starved the threads a
+  test waits for, and waits of 5 s failed that a native run completes in a millisecond
+  (`qore/classes/Socket/close-while-resolving.qtest`, qore#8575, qore#8560, qore#8561); that cannot happen natively on
+  more than one core, so such a timeout without the option is not a Qore error until it is reproduced with it.  The fair
+  scheduler hands the CPU to the ready threads in turn, but it does not cure valgrind's 20-50x slowdown: a test with a
+  short wait may still lengthen or skip it under valgrind (`testSkip()`).
 - Disable signal handling with `-b` (`--disable-signals`), for example
   `valgrind --fair-sched=yes qore -b --exec-mode=ir --enable-debug <test>` (PCRE2 JIT is disabled automatically under any Valgrind tool;
   set `QORE_PCRE2_NO_JIT=0` to force PCRE2 JIT on under Valgrind or `QORE_PCRE2_NO_JIT=1` to force the interpreter

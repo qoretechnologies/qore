@@ -117,7 +117,8 @@ class TempCodeBudgetTest inherits QUnit::Test {
             }
             hash<auto> h = {"temps": m[1].toInt(), "flagged": m[2].toInt(), "split": m[3].toInt(),
                 "seq_inline": m[4].toInt(), "seq_table": m[5].toInt()};
-            # a function lowered more than once (for the size reference) has the same statistics each time
+            # a function lowered more than once (as a callee of a batch) has the same statistics each time; the
+            # lines of the size reference mode have a prefix of their own (IR-OPT-LLVM-REFERENCE, qore#8143)
             if (*hash<auto> prev = rv{m[0]}) {
                 assertEq(prev, h, m[0] + " statistics");
             }

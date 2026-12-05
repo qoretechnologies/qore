@@ -418,6 +418,48 @@ example) starts on AST. Functions are promoted by call count:
   of 1 every call runs on the IR tier.
 - IR -> JIT after `--jit-jit-threshold` calls.
 
+IR lowering recurses with the nesting of the code, so it stops while the thread's
+IR lowering stack reserve remains above the thread's stack limit
+(`q_thread_ir_lowering_stack_reserve_exceeded()`, also checked by the walks of
+the code that lowering and IR optimization make), and the function runs on the
+AST tier, which checks the stack itself. The reserve of a thread
+(`qore_ir_lowering_stack_reserve()`) is a quarter of the stack that the thread
+can use above its stack limit, at most `QORE_IR_LOWERING_STACK_RESERVE`
+(128 KB) and at least `QORE_IR_LOWERING_STACK_MIN_RESERVE` (16 KB), set in its
+TLS with the parse stack reserve (see design/qore-module-structure.md); with
+AddressSanitizer, whose frames are much larger, it is always the largest one.
+As with the parse stack reserve, the stack guard below the limit is what keeps
+the thread from overflowing its stack; the reserve makes lowering stop before
+the stack that it uses between two checks reaches the limit: at most 7 KB
+measured (x86_64, release and debug builds, code nested as deeply as the parser
+accepts), so walks of the code made while lowering either check the stack
+(`qore_ir_walk_stack_reserve_reached()`) or are loops
+(`collectAllStatementLocals()`, the string concatenation chain of `lowerPlus()`),
+never unchecked recursions.
+
+A lowering stopped for lack of stack (`QoreIRLowering::stackLimitReached()`,
+also when a nested lowering of a handler, a background expression or a callee,
+or a walk of the code, stopped) is not a failure of the function: its gate
+(`QoreIRLoweringGate`, which serializes the lowerings of a variant as
+`std::call_once()` did, but stays open until a lowering is final) is opened
+again, and the variant records the stack that a new lowering needs: one and a
+half times the stack that the stopped one could use above the reserve
+(`q_thread_ir_lowering_stack_budget()`, `qore_ir_lowering_retry_budget()`), at
+least 16 KB more. A later call with that much stack lowers it again
+(`UserVariantBase::lowerIR()`); a call with less returns after a comparison, so
+that a function called at every level of a deep recursion is lowered again only
+a few times as the recursion returns, not at every level. The trade-off: a
+function whose lowering stopped with more than two thirds of the most stack that
+any of its calls has (all its calls run in threads of one small size, and the
+first one deep in the stack) stays on the AST tier. A lowering that would stop
+at its first check stops before it starts (`attemptIRLowering()`). A lowering
+that failed for another reason after a walk of the code stopped at the reserve
+(and gave its conservative answer) is taken as stopped for lack of stack too,
+so it does not raise `IR-COMPILATION-ERROR`; this can only happen near the
+reserve. The reserve's minimum was measured on x86_64; on the platforms with a
+small stack guard (ppc64, sparc, parisc) it is the same, as the stack used
+between two checks does not depend on the guard.
+
 The code lowered at commit (`eagerlyCompileAllFunctions()` in `lib/QoreProgram.cpp`, in the ir, jit and tiered
 modes) is the code that the committing Program defined: the variants whose `UserVariantBase::pgm` it is and the
 classes it declared (`qore_class_private::declaredBy()`), without the variants that have code compiled ahead of time;
@@ -425,9 +467,10 @@ a Program that imports a module never lowers the module's code.  A user module's
 nothing at commit: a function or method of a user module is lowered on its first call (an IR threshold of 1 in the
 AST tier of `UserVariantBase::evalTiered()`; closures keep the threshold of a script's closures), so that loading a
 module from its source lowers only the code that runs (qore#5719: lowering the whole HttpServer source stack at commit
-tripled its load time).  The calls made at the same time as the first one wait for its lowering in
-`std::call_once(ir_lower_once)` and run the IR that it published; `QORE_IR_TEST_LAZY_LOWER_PAIR=<name>` makes the
-lowering of a function wait for a second call, which `examples/test/ir/module-code-ir-tier.qtest` uses, and
+tripled its load time).  The calls made at the same time as the first one wait for its lowering in the variant's
+lowering gate (`QoreIRLoweringGate`, see below) and run the IR that it published;
+`QORE_IR_TEST_LAZY_LOWER_PAIR=<name>` makes the lowering of a function wait for a second call, which
+`examples/test/ir/module-code-ir-tier.qtest` uses, and
 `QORE_IR_TRACE_LAZY_LOWERING` reports each first-call lowering.  The compiler (`qcc`) thus does not lower a module's
 code at commit, as before, and the code it generates does not change.  A script's code that cannot be lowered is a
 parse error; a module's, and the code parsed in a module's context by a Program that the module creates, runs on the
@@ -553,6 +596,47 @@ same address (qore#5631). A raw pointer is therefore never a cache key on its ow
   their base class, so they are covered as well. The caller and object Programs are
   keyed by their never-reused `QoreProgram::getProgramId()`, as a Program can be
   destroyed without destroying a class.
+- A hit calls the method without a lookup. When the Program of the lookup is not the
+  current one (`methodEvalContextIsCurrent()`), the hit makes the entry into it that the
+  lookup makes (`getMethodForEval()`'s `QoreProgramLookupEntry`) with
+  `qore_class_private::enterMethodEvalContext()` and hands it over to the call
+  (qore#8383), so its checks are those of the lookup: trusted-build isolation
+  (qore#8174), a deleted Program or class (qore#8207), and a Program whose teardown has
+  marked it; a qcc executable enters the Program as often as the interpreter does, also
+  for a method that runs in another Program (one that the class inherits from a class of
+  another Program) or in none (a builtin method) (qore#8466).
+- Private access of sandboxed classes (qore#6843) is decided from the classes'
+  `sandbox_ctx`, which is set when they are committed (`initSandboxAccess()`), so the
+  class context and the receiver class in the key decide it.
+- The inline method cache of an IR call site
+  (`tryExecuteInterpreterInlineIRDotEvalMethod()`) also finds the method of a warm call
+  site without the lookup, for a receiver of another class than the parse-time one, and
+  makes no entry; it keeps the checks of the lookup's entry as follows (qore#8466):
+  - Trusted-build isolation (qore#8174): the entry refuses the Program of the class when
+    the isolation of the thread's trusted build refuses its sandbox managers, read at the
+    time of the call. The cache holds no isolation state, and the object's sandbox
+    provenance, which the call applies, is recorded when the object is created and does
+    not always name the Program's isolation domain. So the cache is not used while the
+    thread runs in a trusted build that sandboxed code called: such a call makes the
+    lookup. The thread data is read only while an isolation exists in the process
+    (`qore_sandbox_isolations`, the number of live `QoreSandboxIsolation` objects;
+    `qore_sandbox_isolation_maybe_active()`), so a hit costs one load of a global
+    otherwise.
+  - Deleted Program (qore#8207): the hit path leaves the call to the lookup when the
+    Program of the object's class no longer holds the class
+    (`qore_class_private::runtimeObjectCallOwnerLive()`) or its teardown has marked the
+    class (`qore_class_private::source_closed`, set for the classes of the Program before
+    the Program is marked), as a method inherited from a class of a live Program runs in
+    that Program and its own entry refuses nothing.
+  - Not covered: the refusals of the entry into a module Program once the module
+    Programs are closed, and of a foreign thread by the teardown at the end of the
+    process; both happen only while the process shuts down.
+  `dynamic-method-cached-lookup-checks.qtest` checks the isolation and deletion cases on
+  warm call sites in every mode and in qcc executables; its Program allows the debugger,
+  and the IR interpreter does not inline the methods of such a Program, so
+  `dynamic-method-inline-cache-checks.qtest` checks the deletion cases of a method of the
+  test's own Program, also while the teardown waits for a thread (with the debug
+  teardown hold).
 - Its entries are read without a lock. A writer (under the cache's `write_mutex`) that
   fills an empty slot adds the entry to `owned_entries`; one that replaces a stale entry
   puts the new entry in the replaced one's place in `owned_entries`, so `owned_entries`
@@ -1501,6 +1585,36 @@ have at most 108 releases: 12 temporaries x 9 exits); a function over it keeps
 the inline releases of the cap and its compile cost stays bounded by it, at the
 price of a call for the newer temporaries at each exit, and functions of 32 or
 more temporaries within the cap are now inline.
+
+**The PHI operands of the inline releases (Refs qore#8143).** A temporary
+released inline at an exit is an SSA value merged there with one PHI operand
+for each edge into the exit: the predecessors of the first block with other
+than one predecessor on the way back from the block of the call
+(`exit_cleanup_merge_block()`), once at an exit where several calls release it
+(the first release empties the slot). The exit of a function is reached from each of its
+calls that can raise an exception, so a function with deeply nested calls has
+thousands of such edges: the 450 nested closure calls of
+`qore/stack/CallStackGuard-3.qtest` had 2248 edges into their exit, and the 32
+temporaries that the cap released inline made 32 PHIs of 2247 operands each
+after `opt -O3` (73703 PHI operands in all), whose PHI elimination and register allocation (60% of `llc`)
+made its native compilation 2.6 times as long as with the calls (2.88 s against
+1.11 s for `opt` and `llc`, growing 2.8 times per doubling of the nesting).
+So the split is also before the first temporary (in registration order) whose
+inline releases, each weighted with the edges into the exit of its call, make
+the PHI operands exceed `getExitCleanupPhiInputBudget()`
+(`QORE_JIT_EXIT_CLEANUP_PHI_INPUTS`, 16384 by default; 0: no limit): about
+0.4 s of compile time on the CW host at 27 us per operand, above the most of
+the perf rows (2480) and of the large functions of the JIT tests, whose form
+it leaves as it was. The size
+reference mode, whose code the JIT's size budget is measured on, does not
+apply it, and the lowering records the reduction (`SizeReductions::table_exits`),
+so that the JIT's budget is checked on the inline form. `QORE_IR_OPT_STATS`
+prints the most edges into an exit (`fan-in`), the budget, the temporaries that
+it left to the calls (`cut`) and the PHI operands of the inline releases
+(`phi-inputs`) on a `temp-exit-phi` line; `ir/ExitCleanupPhiInputs.qtest`
+checks them. The lines of a lowering in the size reference mode have the prefix
+`IR-OPT-LLVM-REFERENCE:` in the place of `IR-OPT-LLVM:` (see
+[the size the cost is measured on](jit-compile-cost-budget.md#the-size-the-cost-is-measured-on)).
 
 The release sequences of the statements and of the exception edges
 (`emitTempReleaseSequence()`, and the ordered error-return edges of
