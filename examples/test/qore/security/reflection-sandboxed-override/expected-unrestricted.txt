@@ -1,0 +1,44 @@
+own-function: direct: uid integer; reflection: uid integer
+own-options: direct: no-external-info: False; reflection: no-external-info: False
+b-function: direct: uid integer; reflection: uid integer
+b-function-args: direct: uid integer; reflection: uid integer
+b-function-variant: direct: uid integer; reflection: uid integer
+b-options: direct: no-external-info: False; reflection: no-external-info: False
+b-static: direct: uid integer; reflection: uid integer
+b-static-args: direct: uid integer; reflection: uid integer
+b-new-object: direct: uid integer; reflection: uid integer
+b-new-object-args: direct: uid integer; reflection: uid integer
+b-call-constructor: direct: uid integer; reflection: uid integer
+b-constructor-method: direct: uid integer; reflection: uid integer
+b-via-helper-code: direct: uid integer; reflection: uid integer
+b-normal: direct: uid integer; reflection: uid integer
+function: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+function-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+function-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+function-variant-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+static: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+static-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+static-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+static-variant-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+new-object: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+new-object-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+call-constructor: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+constructor-method: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+constructor-method-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+constructor-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+constructor-variant-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+member-default: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+normal: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+normal-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+normal-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+normal-variant-args: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+copy: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+copy-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+destructor: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+destructor-variant: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+typed-hash-cast: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+typed-hash-cast-overrides: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+typed-hash-cast-values: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+typed-hash-cast-values-overrides: direct: uid integer; env string; tmp none; reflection: uid integer; env string; tmp none
+timer-helper-code: direct: restricted False; may-read True; uid integer; b uid integer; reflection: restricted False; may-read True; uid integer; b uid integer
+timer-reflection: restricted False; may-read True; uid integer; b uid integer
