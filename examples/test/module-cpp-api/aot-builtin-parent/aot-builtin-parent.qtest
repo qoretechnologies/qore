@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes started with their own execution modes
+# test-platform: macos - AOT code generation and linking of qcc modules, and binary module loading
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -80,9 +81,12 @@ OwnCorrect: made_by Correct, ident Correct, members {correct: 5}, parents [\"Cor
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(src_dir, script, mode));
             assertEq(ExpectedOutput, r.out, sprintf("source module, %s (stderr: %s)", mode, r.stderr));
             assertEq("", r.stderr, sprintf("source module, %s: stderr", mode));
+            assertEq(0, r.rc, sprintf("source module, %s: exit code", mode));
             foreach hash<auto> i in (qmod_dirs.pairIterator()) {
                 r = ExecModeHarness::run_command(command(i.value, script, mode));
                 assertEq(ExpectedOutput, r.out, sprintf("AOT module -%s, %s (stderr: %s)", i.key, mode, r.stderr));
+                assertEq("", r.stderr, sprintf("AOT module -%s, %s: stderr", i.key, mode));
+                assertEq(0, r.rc, sprintf("AOT module -%s, %s: exit code", i.key, mode));
                 assertEq((), r.loader_warnings, sprintf("AOT module -%s, %s: loader warnings", i.key, mode));
             }
         }

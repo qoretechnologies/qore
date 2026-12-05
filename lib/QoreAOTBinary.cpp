@@ -1300,27 +1300,31 @@ static std::string qoreAOTDescribeClassRef(const char* class_ref) {
     return rv;
 }
 
-//! Returns the path by which an AOT image records a base class: the path of the namespace that holds it and its name
+//! Returns the last component of a path ("C" for "::A::B::C")
+static const char* qoreAOTLastPathComponent(const char* path) {
+    assert(path);
+    const char* last = path;
+    for (const char* p = strstr(path, "::"); p; p = strstr(p + 2, "::")) {
+        last = p + 2;
+    }
+    return last;
+}
+
+//! Returns the path by which an AOT image records a base class or the class that a class is injected in place of
 /** The path of a class (qore_class_private::path) is, for a builtin class, the one that its module gave to the
-    QoreClass constructor; a module can give the path of the namespace instead, which then names every class of the
-    namespace, or the path of another class, and a class copied under a new name keeps the path of the class that it
-    copies.  The loader finds a base class by where it is, so that is what is recorded; a class whose path is where it
-    is keeps its path as spelled, so that the value recorded only differs for a class whose path does not name it
-    (qore#8648)
+    QoreClass constructor; a module can give the path of the class's namespace instead, which then names every class
+    of the namespace, or the path of another class.  The loader would resolve such a path to another class, so a class
+    whose path does not end in its name is recorded by where it is: the path of the namespace that holds it and its
+    name (qore#8648).  A class whose path ends in its name keeps it, so that the value recorded does not change for it;
+    the path is exact, while the path of the namespace that holds a builtin class is the one that the namespace was
+    created with, which can differ from where the namespace was attached.
 */
 static std::string qoreAOTClassLocationPath(const qore_class_private& priv) {
-    if (!priv.ns || !priv.cls) {
+    if (!priv.ns || !priv.cls || !strcmp(qoreAOTLastPathComponent(priv.path.c_str()), priv.name.c_str())) {
         return priv.path;
     }
     std::string location = priv.cls->getNamespacePath(true);
-    assert(!location.compare(0, 2, "::"));
-    const char* path = priv.path.c_str();
-    if (!strncmp(path, "::", 2)) {
-        path += 2;
-    }
-    if (!location.compare(2, std::string::npos, path)) {
-        return priv.path;
-    }
+    assert(!strcmp(qoreAOTLastPathComponent(location.c_str()), priv.name.c_str()));
     return location;
 }
 
@@ -1330,14 +1334,7 @@ static std::string qoreAOTClassLocationPath(const qore_class_private& priv) {
 */
 static bool qoreAOTClassRefNamesClass(const char* class_ref, const QoreClass& qc) {
     const char* path = qoreAOTClassRefPath(class_ref);
-    if (!path) {
-        return false;
-    }
-    const char* last = path;
-    for (const char* p = strstr(path, "::"); p; p = strstr(p + 2, "::")) {
-        last = p + 2;
-    }
-    return !strcmp(last, qc.getName());
+    return path && !strcmp(qoreAOTLastPathComponent(path), qc.getName());
 }
 
 static const QoreClass* qoreAOTFindClassInMap(
@@ -12056,7 +12053,9 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
             writer.writeBytes(empty_hash, SH_SIZE);
         }
         if ((writer.feature_flags & QORE_AOT_FEAT_CLASS_INJECTION) != 0) {
-            std::string injected_path = priv->injectedClass ? priv->injectedClass->path : std::string();
+            // the class at the path where it is, as for a base class (qore#8648)
+            std::string injected_path = priv->injectedClass ? qoreAOTClassLocationPath(*priv->injectedClass)
+                : std::string();
 #ifdef DEBUG
             // test hook: "<class>=<path>[,<class>=<path>...]" writes each named class as injected in place of the
             // class at the path given, as a damaged or crafted image can, so that a test checks what the loader

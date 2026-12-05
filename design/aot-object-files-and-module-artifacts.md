@@ -971,18 +971,20 @@ loading such an artifact can still report `Namespace 'Json' already exists in
 
 ## Base Class Paths
 
-The CLASSES record names each base class of a class by its path, and the loader
-resolves the path in the loading Program (`resolveClassBases()` in
-`lib/QoreAOTBinary.cpp`). The path recorded is where the base class is: the path
-of the namespace that holds it and its name (`qoreAOTClassLocationPath()`), not
-the path that a builtin class was given by its module (`qore_class_private::path`,
-the `ns_path` argument of the `QoreClass` constructor). A module can give the
-path of the class's namespace there, or the path of another class, and still
-works in every interpreted mode; a recorded path that does not name the class
-made the compiled class inherit another class of the namespace (qore#8648). A
-class whose given path is where it is keeps its path as spelled, so the value
-recorded only differs for a class whose given path does not name it. The class
-declaration row of the symbol index uses the same path.
+The CLASSES record names each base class of a class, and the class that a class
+is injected in place of, by its path, and the loader resolves the path in the
+loading Program (`resolveClassBases()` in `lib/QoreAOTBinary.cpp`). The path of
+a builtin class (`qore_class_private::path`) is the one that its module gave to
+the `QoreClass` constructor (`ns_path`). A module can give the path of the
+class's namespace there, or the path of another class, and still works in every
+interpreted mode; such a path made the compiled class inherit another class of
+the namespace (qore#8648). A class whose path does not end in its name is
+therefore recorded by where it is: the path of the namespace that holds it and
+its name (`qoreAOTClassLocationPath()`). A class whose path ends in its name
+keeps its path, which is exact, while the path of the namespace that holds a
+builtin class is the one that the namespace was created with, which can differ
+from where the module attached it. The class declaration row of the symbol
+index uses the same path.
 
 The loader accepts a base class only if its name is the last component of the
 recorded path: the last lookup of `resolveAOTClassRefInProgram()` in
