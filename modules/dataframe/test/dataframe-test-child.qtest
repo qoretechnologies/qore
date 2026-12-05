@@ -212,6 +212,8 @@ run_bounded_child(\"exec 3>\" + quote_shell(ARGV[0]) + \" && echo ready $$ $PPID
     badTimeoutTest() {
         assertThrows("DATAFRAME-TEST-CHILD-ERROR", "must be positive", \run_bounded_child(), ("", "true", 0));
         assertThrows("DATAFRAME-TEST-CHILD-ERROR", "must be positive", \run_bounded_child(), ("", "true", -1));
+        assertThrows("DATAFRAME-TEST-CHILD-ERROR", "limit of a line must be positive", \run_bounded_child(),
+            ("", "true", WaitLimit, <ChildTestHooks>{"line_limit_ms": 0}));
     }
 
     #! the PID line and the exit status line of a launcher whose command ended at once arrive in one read: the line
@@ -240,16 +242,33 @@ run_bounded_child(\"exec 3>\" + quote_shell(ARGV[0]) + \" && echo ready $$ $PPID
         assertEq("token pid=12", read_line(s, \buf, deadline));
         assertEq("token rc=3", read_line(s, \buf, deadline), "the second line is not lost");
         assertEq(NOTHING, read_line(s, \buf, deadline), "the end of the connection");
+
+        # data without a newline is limited
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getPort(), WaitLimit);
+        on_exit client.close();
+        client.send(strmul("x", MaxLineSize + 1), WaitLimit);
+        *Socket s2 = listener.accept(WaitLimit);
+        assertTrue(exists s2, "the second connection is accepted");
+        on_exit {
+            if (s2) {
+                s2.close();
+            }
+        }
+        buf = "";
+        assertThrows("DATAFRAME-TEST-CHILD-LINE-TOO-LONG", \read_line(), (s2, \buf, now_us() + WaitLimit));
     }
 
     #! a launcher that sends a PID whose process group must not be killed (0, 1, the PID or the process group of the
     #! caller): the call raises an error and kills nothing
     /** The launcher is replaced (ChildTestHooks::launcher) by one that sends the PID line with the token and then
         waits for its connection to end, and prints that it was not killed; a kill of the group of 0 or of the caller
-        would end this test process, and one of -1 every process of the user.
+        would end this test process.  PID 1 is checked with check_child_pid() only, which the call uses for every
+        PID: if that check regressed, a launcher sending 1 would make the call kill every process of the user.
     */
     invalidPidTest() {
-        list<int> pids = (0, 1, getpid(), get_own_pgrp());
+        assertEq("the launcher of the child process sent an invalid PID: 1", check_child_pid(1), "PID 1 is refused");
+        list<int> pids = (0, getpid(), get_own_pgrp());
         foreach int pid in (pids) {
             string launcher = sprintf("%%modern
 Socket s();

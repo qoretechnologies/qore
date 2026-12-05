@@ -110,6 +110,9 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
         hooks.listening(port);
     }
     int line_limit_ms = hooks.line_limit_ms ?? LineLimit;
+    if (line_limit_ms <= 0) {
+        throw "DATAFRAME-TEST-CHILD-ERROR", sprintf("the limit of a line must be positive; got %d", line_limit_ms);
+    }
 
     # the script is passed to the shell of the launcher in the environment, so that it is not quoted for system()
     string script = "unset " + LauncherEnv.values().join(" ") + " && " + (setup ? setup + " && " : "") + "exec "
@@ -153,6 +156,8 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
     bool timed_out;
     # the error of a launcher's connection whose PID line has the token but a PID that must not be killed
     *string protocol_error;
+    # the number of connections closed because they sent no line within the limit of a line
+    int line_limit_closed = 0;
     try {
         # the PID, or the end of backquote() without a launcher
         while (!pid) {
@@ -170,12 +175,18 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
             try {
                 line = read_line(s, \buf, line_limit_first ? line_deadline : deadline);
             } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "DATAFRAME-TEST-CHILD-LINE-TOO-LONG") {
+                    # not the launcher's connection
+                    s.close();
+                    continue;
+                }
                 if (ex.err != "SOCKET-TIMEOUT") {
                     rethrow;
                 }
                 # the launcher, if this is its connection, kills its group when the connection is closed
                 s.close();
                 if (line_limit_first) {
+                    ++line_limit_closed;
                     continue;
                 }
                 # the line did not arrive within the time limit: the PID is not known
@@ -259,6 +270,10 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
                 : (timed_out
                     ? sprintf("the launcher of the child process did not send its PID within %d ms", timeout_ms)
                     : "the child process ended before its launcher sent its PID");
+            if (line_limit_closed) {
+                desc += sprintf(" (%d connection(s) closed after sending no line within %d ms)", line_limit_closed,
+                    line_limit_ms);
+            }
             if (res.typeCode() == NT_STRING) {
                 desc += sprintf("; output: %y", res);
             }
@@ -329,6 +344,9 @@ public hashdecl ChildTestHooks {
     not the launcher's and sends nothing, which then does not hold the launcher's connection behind it for long.
 */
 public const LineLimit = 5000;
+
+#! the most data that read_line() takes without a newline; a line of the launcher is far shorter
+public const MaxLineSize = 4096;
 
 #! returns an error message if a PID that a launcher sent must not be killed with its process group, else nothing
 /** The launcher is a child process that leads a new process group, so its PID is greater than 1 and is neither the
@@ -438,6 +456,7 @@ int sub left_ms(date deadline) {
     @return the line, or @ref nothing if the connection ended before a newline
 
     @throw SOCKET-TIMEOUT no newline was received until the deadline
+    @throw DATAFRAME-TEST-CHILD-LINE-TOO-LONG more than MaxLineSize bytes were received without a newline
 */
 public *string sub read_line(Socket s, reference<string> buf, date deadline) {
     while (True) {
@@ -453,6 +472,9 @@ public *string sub read_line(Socket s, reference<string> buf, date deadline) {
         }
         try {
             buf += s.recv(0, left_ms(deadline));
+            if (buf.size() > MaxLineSize && buf.find("\n") < 0) {
+                throw "DATAFRAME-TEST-CHILD-LINE-TOO-LONG", sprintf("no newline in the first %d bytes", buf.size());
+            }
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-CLOSED") {
                 return;
