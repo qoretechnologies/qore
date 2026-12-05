@@ -271,6 +271,9 @@ of the Program runs, and that a system-policy barrier deliberately lends trust.
   `HAVE_SANDBOX_RAW_DATASOURCE_POLICY` (winnah's draft uses the placeholder `QORE_HAVE_SANDBOX_RAW_DATASOURCE_POLICY`).
 - `_QORE_HAS_SANDBOX_RAW_DATASOURCE_POLICY` and `QDBI_OPT_DESTINATION` (with `_QORE_HAS_DBI_OPT_DESTINATION`) for C++
   modules.
+- `Option::HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS` (`lib/qc_option.qpp`) and the parse define of the same name: the
+  `Datasource` and `DatasourcePool` constructors that take a `DatasourceCreatorSnapshot`, and
+  `DatasourceConnection::getCreatorSnapshot()` (qore#8539); Qorus guards its host datasource subclasses with it.
 
 ### Docs and tests
 

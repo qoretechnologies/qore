@@ -563,9 +563,13 @@ DatasourcePool::constructor(hash<auto> options, *Qore::Thread::Queue[Queue] queu
     @ref datasourcepool_min_max "DatasourcePool minimum and maximum connections"), and the code that chose it
     @param min_connections the minimum number of connections of the pool; if given, it replaces the \c "min" option of
     the configuration of the snapshot (see @ref datasourcepool_min_max "DatasourcePool minimum and maximum
-    connections"); the limits of a pool do not choose its target, so code that was lent a snapshot can size its pool
+    connections"); the limits of a pool do not choose its target, so code that was lent a snapshot can size its pool;
+    as with the positional constructor, it must be greater than zero and not greater than \a max_connections and
+    2147483647, and @ref nothing or @ref null means that it is not given (the \c "min" option of the configuration,
+    if any, then applies)
     @param max_connections the maximum number of connections of the pool; if given, it replaces the \c "max" option of
-    the configuration of the snapshot
+    the configuration of the snapshot; it must be greater than zero and not greater than 2147483647, and @ref nothing
+    or @ref null means that it is not given
     @param queue An optional @ref Qore::Thread::Queue "Queue" object to receive datasource events; note that the
     @ref Qore::Thread::Queue "Queue" passed cannot have any maximum size set or a \c QUEUE-ERROR will be thrown;
     passing @ref nothing will clear any event queue
@@ -580,7 +584,15 @@ class MyPool inherits DatasourcePool {
 }
 # proof: a DatasourceCreatorProof created by trusted code at startup and kept private
 MyPool pool(proof.newSnapshot(config), 2, 10, queue);
+# the limits of the configuration, with an event queue
+DatasourcePool pool2(proof.newSnapshot(config), NOTHING, NOTHING, queue, "pool2");
     @endcode
+
+    The limits come before the event queue, as in the constructor that takes the values of the configuration as
+    arguments: a snapshot has the limits of its configuration, which the code that uses it may need to set, while the
+    constructors that take the configuration as a hash or a string take the limits in the configuration.  A call that
+    gives an event queue without limits passes @ref nothing for the limits, as above; the queue cannot be given in
+    the place of a limit (\c PARSE-TYPE-ERROR).
 
     @throw DATASOURCE-PARSE-ERROR, DATASOURCEPOOL-CONSTRUCTOR-ERROR, DATASOURCEPOOL-UNSUPPORTED-DATABASE and the other
     errors of the constructors that take the configuration of the snapshot as a hash or a datasource string
@@ -612,15 +624,27 @@ DatasourcePool::constructor(Qore::SQL::DatasourceCreatorSnapshot[DatasourceCreat
     // NOTHING and NULL mean that the value is not given
     bool has_min = !get_param_value(args, 1).isNullOrNothing();
     bool has_max = !get_param_value(args, 2).isNullOrNothing();
+    // a minimum that is given must be > 0, as with the positional constructor: in the "min" option, 0 would mean the
+    // default; the other limits are checked with the options
+    if (has_min && min_connections <= 0) {
+        xsink->raiseException(DSPC_ERR, "minimum connections must be > 0 (value given: " QLLD ")", min_connections);
+        return;
+    }
     ReferenceHolder<QoreHashNode> limited(xsink);
     if (has_min || has_max) {
+        QoreValue ov = opts->getKeyValue("options");
+        // the options of the configuration are checked as without limits
+        if (!ov.isNothing() && ov.getType() != NT_HASH) {
+            xsink->raiseException(DSPC_ERR, "'options' key is not type 'hash', instead got type '%s'",
+                ov.getTypeName());
+            return;
+        }
         // untyped copies: the configuration and its options can be typed hashes (of strings, for example), which the
         // limits would not fit
         limited = new QoreHashNode(autoTypeInfo);
         limited->merge(opts, xsink);
-        QoreValue ov = opts->getKeyValue("options");
         ReferenceHolder<QoreHashNode> nopts(new QoreHashNode(autoTypeInfo), xsink);
-        if (ov.getType() == NT_HASH) {
+        if (!ov.isNothing()) {
             nopts->merge(ov.get<const QoreHashNode>(), xsink);
         }
         if (has_min) {
