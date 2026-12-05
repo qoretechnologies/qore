@@ -1546,6 +1546,12 @@ static int process_grouped_str_opt(char* argv[], unsigned *i, unsigned *j, unsig
    if (options[x].arg == ARG_MAND) {
       unsigned v = end;
       skip_blanks(argv, *i, &v);
+      // nothing follows: the value is the next argument, where one leading assignment character is skipped, as for
+      // an option in an argument of its own
+      if (!str[v]) {
+         ++(*i);
+         v = 0;
+      }
       const char* arg = get_arg(argv, i, &v, argc);
       if (!arg)
          missing_str_option(x);
