@@ -329,6 +329,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - ir-lowering-stack-per-level (#8621): its checks run in a child process of the qore interpreter whose Program
         #   sets its own execution mode, as the stack that the library reports for each lowering is on its standard
         #   error
+        # - DpqlActionSessionConnection (#8620): its checks run in child processes of its own binary started without
+        #   an execution mode, as each case builds its own Program and connection state
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -473,7 +475,8 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/library-module-trust/library-module-trust.qtest",
                                  "examples/test/qore/misc/command-line/long-options.qtest",
                                  "examples/test/qore/misc/teardown-statics-at-exit/teardown-statics-at-exit.qtest",
-                                 "examples/test/qore/stack/ir-lowering-stack-per-level/ir-lowering-stack-per-level.qtest"]),
+                                 "examples/test/qore/stack/ir-lowering-stack-per-level/ir-lowering-stack-per-level.qtest",
+                                 "examples/test/qlib/DataProvider/DpqlActionSessionConnection.qtest"]),
                          sorted(non_harness_children))
 
     def test_children_tests_check_nothing_in_their_own_process(self):
