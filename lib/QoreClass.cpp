@@ -8459,17 +8459,32 @@ struct AncestryRegistry {
     //! without it by QoreClass::rescanParents() (see qore_class_private::rescanNeedsAncestryLock())
     std::atomic<size_t> link_count{0};
 
-    //! registers \a child as a subclass of \a parent; the lock is held
+    //! registers \a child as a subclass of \a parent; the lock is held; strong exception guarantee
     void link(qore_class_private* parent, qore_class_private* child, bool is_virtual) {
         assert(parent != child);
         std::vector<qore_class_private*>& pl = parents[child];
         if (std::find(pl.begin(), pl.end(), parent) != pl.end()) {
             return;
         }
-        std::vector<AncestryLink>& cl = children[parent];
-        cl.reserve(cl.size() + 1);
-        pl.push_back(parent);
-        cl.push_back({child, is_virtual});
+        // the room is made first, so that the links are added on both sides or not at all; an entry left empty is
+        // removed, so that a class has an entry only if it has links (qore#8487: a class that is dropped has no
+        // registered subclass)
+        try {
+            pl.reserve(pl.size() + 1);
+            std::vector<AncestryLink>& cl = children[parent];
+            cl.reserve(cl.size() + 1);
+            pl.push_back(parent);
+            cl.push_back({child, is_virtual});
+        } catch (...) {
+            if (pl.empty()) {
+                parents.erase(child);
+            }
+            auto ci = children.find(parent);
+            if (ci != children.end() && ci->second.empty()) {
+                children.erase(ci);
+            }
+            throw;
+        }
         link_count.fetch_add(1, std::memory_order_release);
         parent->ancestry_parent.store(true, std::memory_order_release);
         child->ancestry_linked.store(true, std::memory_order_release);
@@ -9274,12 +9289,15 @@ void qore_class_private::dropAncestryLinks() {
     }
     AncestryRegistry& r = ancestry_registry();
     std::lock_guard<std::mutex> al(r.lck);
-    // the subclasses keep the ancestors that they have; no subclass is completed here: a registered subclass holds a
-    // reference to the private data of this class in its list of ancestors, so the private data is destroyed only
-    // after the subclasses, and the class object is only deleted with the private data still referenced if it is
-    // deleted directly (not released), when the subclasses keep the ancestors that they have, as when the class is
-    // never closed: a subclass stays registered with its other parent classes or, if this was the last one, is left
-    // not final (see QoreClass::initializeBuiltin())
+    // the class has no registered subclass (qore#8487): a registered subclass references every ancestor through its
+    // list of ancestors (BCSMList::append()), so the private data of a parent class is never released while one is
+    // registered (the class is dropped when it is released for the last time, or retired, or when its class object is
+    // deleted), and a builtin class must never be deleted directly while it is referenced: its subclasses would keep
+    // pointers to the deleted class object.  A subclass left registered with a parent class that is never complete
+    // keeps the ancestors that it has (see QoreClass::initializeBuiltin()).  The subclasses are only unlinked here,
+    // in case the rule is broken in a release build, without being completed (they cannot be: their hierarchy leads
+    // through the class)
+    assert(r.children.find(this) == r.children.end());
     auto i = r.children.find(this);
     if (i != r.children.end()) {
         std::vector<AncestryLink> cl = std::move(i->second);
@@ -9750,6 +9768,19 @@ extern "C" DLLEXPORT bool qore_dbg_class_data_final(const QoreClass* qc) {
     return qore_class_private::get(*qc)->dataFinal();
 }
 
+//! returns the number of the references to the private data of the class (qore#8487): a parent class released by its
+//! owner keeps those of its subclasses; debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT int64 qore_dbg_class_ref_count(const QoreClass* qc) {
+    return static_cast<int64>(qore_class_private::get(*qc)->refs.reference_count());
+}
+
+//! returns true if the class has registered subclasses in the registries of ancestries and of data (qore#8487); debug
+//! builds only, for tests (see dlsym())
+extern "C" DLLEXPORT bool qore_dbg_class_has_registered_subclass(const QoreClass* qc) {
+    const qore_class_private* p = qore_class_private::get(*qc);
+    return p->ancestry_parent.load(std::memory_order_acquire) || p->data_parent.load(std::memory_order_acquire);
+}
+
 size_t qore_class_private::dataLinkCount() {
     return data_registry().link_count.load(std::memory_order_acquire);
 }
@@ -10171,7 +10202,10 @@ void qore_class_private::dropDataLinks() {
     assert(!data_completion_active);
     DataRegistry& r = data_registry();
     DataRegistryLock al(r);
-    // the subclasses keep the data that they have, as for the ancestry (see dropAncestryLinks())
+    // the class has no registered subclass, as for the ancestry (see dropAncestryLinks(); qore#8487); if the rule is
+    // broken in a release build, the subclasses keep the data that they have, and neither wait for the class nor merge
+    // its abstract methods later
+    assert(r.children.find(this) == r.children.end());
     auto i = r.children.find(this);
     if (i != r.children.end()) {
         std::vector<qore_class_private*> cl = std::move(i->second);
@@ -11739,6 +11773,11 @@ QoreClass::~QoreClass() {
         // the registry of ancestries uses the class object of the private data: it must not refer to the class any
         // more when the class object is deleted (qore#7614)
         if (priv->cls == this) {
+            // a builtin class must never be deleted directly while it is referenced; it is released (QoreClassHolder,
+            // QoreNamespace): a registered subclass references every ancestor through its list of ancestors, and keeps
+            // pointers to the class object of each, which deleting it would leave dangling (qore#8487)
+            assert(!priv->ancestry_parent.load(std::memory_order_acquire));
+            assert(!priv->data_parent.load(std::memory_order_acquire));
             priv->dropAncestryLinks();
             priv->dropDataLinks();
         }

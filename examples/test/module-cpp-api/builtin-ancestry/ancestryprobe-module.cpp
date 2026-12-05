@@ -127,6 +127,8 @@
       abstract methods of \c B, which found it not published, to end (qore#7702)
     - <tt>AncestryProbe::abstractParentDropped()</tt>: the reference to one of the two open parent classes of \c B
       is released before it is complete; \c B stays registered with it (qore#7702)
+    - <tt>AncestryProbe::parentReleasedCompleted()</tt>: the open parent class of \c B, released by its owner, is
+      kept by \c B and completes \c B when it is completed (qore#8487)
     - <tt>AncestryProbe::abstractCompleteWait(Program pgm)</tt>: the completion of the abstract methods of a published
       \c B waits, with the lock of the registry of the data held, for a thread that calls methods of \c B and for a
       thread that holds the parse lock of \a pgm and waits for the lock to read the abstract methods of \c B
@@ -5069,6 +5071,82 @@ QoreValue f_abstract_parent_dropped(const QoreListNode*, RuntimeConfig&, Excepti
     return rv.release();
 }
 
+typedef int64 (*class_ref_count_t)(const QoreClass*);
+typedef bool (*class_has_sub_t)(const QoreClass*);
+
+//! AncestryProbe::parentReleasedCompleted(): \c B inherits the open class \c A, which gets the later base class \c L
+//! (with the member \c lateMember and the abstract method \c q()) after \c B is registered; the owner of \c A releases
+//! its reference before \c A is complete, then \c A is completed (qore#8487)
+/** \c B references \c A through its list of ancestors: \c A is not destroyed by the release, and \c B, registered with
+    it, is completed when \c A is.  Returns the number of the references to \c A before and after the release (debug
+    builds), whether \c A has registered subclasses before and after its completion (debug builds), and the state of
+    \c B before and after the completion of \c A: whether its data are final (debug builds), whether it has \c L as an
+    ancestor and the member \c lateMember (debug builds), and its instantiation error and its description
+*/
+QoreValue f_parent_released_completed(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsink) {
+    class_ref_count_t ref_count = reinterpret_cast<class_ref_count_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_ref_count"));
+    class_has_sub_t has_sub = reinterpret_cast<class_has_sub_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_class_has_registered_subclass"));
+    final_query_t is_final = reinterpret_cast<final_query_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_data_final"));
+    member_state_t member_state = reinterpret_cast<member_state_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_class_member_state"));
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* early = s.create("Early");
+    s.add(early);
+    QoreClass* late = s.create("L");
+    late->addMember("lateMember", Public, bigIntTypeInfo, QoreValue(LateValue), xsink);
+    late->addAbstractMethod("q", Public, QCF_NO_FLAGS, bigIntTypeInfo);
+    s.add(late);
+    QoreClass* b = s.create("B");
+    add_private_data(b);
+    // A outlives the release of its reference below: B references it in its list of ancestors
+    QoreClass* a;
+    {
+        QoreClassHolder ah(s.create("A"));
+        a = ah;
+        add_private_data(a);
+        a->addBaseClass(early, true);
+        b->addBaseClass(a, false);
+        b->initializeBuiltin();
+        s.add(b);
+        a->addBaseClass(late, true);
+        if (ref_count) {
+            rv->setKeyValue("a_refs_before", ref_count(a), xsink);
+        }
+        // the owner of A releases it before it is complete
+    }
+    if (ref_count) {
+        rv->setKeyValue("a_refs_after", ref_count(a), xsink);
+    }
+    if (has_sub) {
+        rv->setKeyValue("a_has_sub", has_sub(a), xsink);
+    }
+    if (is_final) {
+        rv->setKeyValue("b_final_before", is_final(b), xsink);
+    }
+    rv->setKeyValue("b_late_before", has_ancestor(b, late), xsink);
+    rv->setKeyValue("b_error_before", instantiate_error(*b), xsink);
+    // A is completed: B, registered with it, is completed
+    a->initializeBuiltin();
+    a->finalizeBuiltinWithoutRegistration();
+    if (has_sub) {
+        rv->setKeyValue("a_has_sub_after", has_sub(a), xsink);
+    }
+    if (is_final) {
+        rv->setKeyValue("b_final", is_final(b), xsink);
+    }
+    rv->setKeyValue("b_late", has_ancestor(b, late), xsink);
+    if (member_state) {
+        ReferenceHolder<QoreHashNode> h(member_state(b, "lateMember"), xsink);
+        rv->setKeyValue("b_late_member", static_cast<bool>(h), xsink);
+    }
+    rv->setKeyValue("b_error", instantiate_error(*b), xsink);
+    rv->setKeyValue("b_desc", instantiate_desc(*b), xsink);
+    // A is destroyed with its private data when B is destroyed with the namespace of the scenario
+    return rv.release();
+}
+
 //! the state of AncestryProbe::abstractCompleteWait()
 struct CompleteWaitState {
     std::mutex m;
@@ -5924,6 +6002,8 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
     module_ns->addBuiltinVariant("lateAbstractCases", f_late_abstract_cases, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashTypeInfo, 4, stringTypeInfo, QORE_PARAM_NO_ARG, "shape", boolTypeInfo, QORE_PARAM_NO_ARG, "published",
         boolTypeInfo, QORE_PARAM_NO_ARG, "local", boolTypeInfo, QORE_PARAM_NO_ARG, "sub");
+    module_ns->addBuiltinVariant("parentReleasedCompleted", f_parent_released_completed, QCF_NO_FLAGS,
+        QDOM_DEFAULT, autoHashTypeInfo);
     module_ns->addBuiltinVariant("abstractPublishWait", f_abstract_publish_wait, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo);
     module_ns->addBuiltinVariant("abstractParentDropped", f_abstract_parent_dropped, QCF_NO_FLAGS, QDOM_DEFAULT,

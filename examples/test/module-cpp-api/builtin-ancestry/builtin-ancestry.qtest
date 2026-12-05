@@ -100,6 +100,7 @@ class BuiltinAncestryTest inherits QUnit::Test {
             \abstractBaseLaterSharedParentOnlyClosedTest());
         addTestCase("a later abstract method implemented with the access of its declaration",
             \lateAbstractAccessTest());
+        addTestCase("a released parent class completes its subclass", \parentReleasedCompletedTest());
         set_return_value(main());
     }
 
@@ -1075,6 +1076,32 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
         if (exists h.b_final) {
             assertFalse(h.b_final);
         }
+    }
+
+    #! the owner of the open class A releases it after B, which inherits it, is registered: B references A through its
+    #! list of ancestors, so A is not destroyed and keeps B registered; when A is completed later (with the later base
+    #! class L), B is completed with the ancestors, members and abstract methods of L (qore#8487; a guard: the release
+    #! of a parent class never destroys it while a subclass is registered, so the registry never drops one)
+    parentReleasedCompletedTest() {
+        hash<auto> h = AncestryProbe::parentReleasedCompleted();
+        if (exists h.a_refs_before) {
+            # the release took one reference; B keeps the others
+            assertEq(h.a_refs_before - 1, h.a_refs_after);
+            assertGt(0, h.a_refs_after);
+            assertTrue(h.a_has_sub);
+            assertFalse(h.b_final_before);
+        }
+        assertFalse(h.b_late_before);
+        assertEq("", h.b_error_before);
+        # B is complete once A is
+        if (exists h.b_final) {
+            assertTrue(h.b_final);
+            assertFalse(h.a_has_sub_after);
+            assertTrue(h.b_late_member);
+        }
+        assertTrue(h.b_late);
+        assertEq("ABSTRACT-CLASS-ERROR", h.b_error);
+        assertRegex("\\bq\\(", h.b_desc);
     }
 
     abstractStagedIdempotentTest() {
