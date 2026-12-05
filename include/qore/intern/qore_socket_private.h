@@ -6514,21 +6514,23 @@ public:
         return tls_cipher_name_set ? new QoreStringNode(tls_cipher_name) : nullptr;
     }
 
-    DLLLOCAL void setSslVerifyMode(int mode) {
+    DLLLOCAL int setSslVerifyMode(int mode, ExceptionSink* xsink = nullptr) {
         //printd(5, "qore_socket_private::setSslVerifyMode() this: %p mode: %d\n", this, mode);
         ssl_verify_mode = mode;
         if (SslRef s = getSsl()) {
-            QoreOpenSSLErrorScope err_scope;
-            s->setVerifyMode(ssl_verify_mode, ssl_accept_all_certs, client_target);
+            return s->applyVerifyMode(xsink, "setSslVerifyMode", ssl_verify_mode, ssl_accept_all_certs,
+                client_target);
         }
+        return 0;
     }
 
-    DLLLOCAL void acceptAllCertificates(bool accept_all = true) {
+    DLLLOCAL int acceptAllCertificates(bool accept_all = true, ExceptionSink* xsink = nullptr) {
         ssl_accept_all_certs = accept_all;
         if (SslRef s = getSsl()) {
-            QoreOpenSSLErrorScope err_scope;
-            s->setVerifyMode(ssl_verify_mode, ssl_accept_all_certs, client_target);
+            return s->applyVerifyMode(xsink, "acceptAllCertificates", ssl_verify_mode, ssl_accept_all_certs,
+                client_target);
         }
+        return 0;
     }
 
     DLLLOCAL void setSslErrorString(QoreStringNode* err_str) {

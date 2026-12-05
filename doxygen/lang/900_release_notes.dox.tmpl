@@ -3535,6 +3535,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - security fix: @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" and
+      @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()" on an established TLS connection now
+      fail closed and raise \c SOCKET-SSL-ERROR when the peer host name or CA verification configuration cannot be
+      applied (<a href="https://github.com/qoretechnologies/qore/issues/8538">issue 8538</a>)
+
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
       embedding application or a module sets with \c setlocale()

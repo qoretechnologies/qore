@@ -1,0 +1,262 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - OpenSSL TLS certificate verification setup on an established connection
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class SocketLiveTlsVerifyTest
+
+#! Tests TLS certificate verification reconfiguration on an established Socket connection (qore#8538)
+public class SocketLiveTlsVerifyTest inherits QUnit::Test {
+    public {
+        #! Test CA valid until 2126 (same test PKI as HttpClientTlsVerify.qtest)
+        const CaCert = "-----BEGIN CERTIFICATE-----
+MIIDADCCAeigAwIBAgIUR2sLyK+bBRz7slg+Z7BV+NmPp6wwDQYJKoZIhvcNAQEL
+BQAwFzEVMBMGA1UEAwwMUW9yZSBUZXN0IENBMCAXDTI2MDkyNzE1MzA0OFoYDzIx
+MjYwOTAzMTUzMDQ4WjAXMRUwEwYDVQQDDAxRb3JlIFRlc3QgQ0EwggEiMA0GCSqG
+SIb3DQEBAQUAA4IBDwAwggEKAoIBAQDNQ33+AdkQ1e+95ebIvJJnLQvcElmccCFM
+S6NmRPTgycf/AELEY9kYlGriaGHv9HmbIkawi0JS5+SBAQlJEgkMziHoPWPVEYAQ
+oLEP+iYcJICIiHCyuZ/ViJvna5SqT5k2XpT+ztqgYxrFlAsyWc0VpUU3Ke1kSxBQ
+z4LJz+shcqZHbBdYOBFanSK71fFUN4Otx5eAOD8Fnp9V2GRvYPpawOWyhIjL2JpA
+A4WxxVSDee+dZZqgrYBzofoNnOUTp47MDOkLappFVy6CLl5NDqLfcEbApftSsYHD
+hrb7MyC+zujTAhc+MkdBcitYRum1uTXIRrNoligEuJGmEWsg3LGVAgMBAAGjQjBA
+MA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMB0GA1UdDgQWBBQ2CBUE
+L5ruKIV7QY19uhPlrVqtezANBgkqhkiG9w0BAQsFAAOCAQEAjp2bBTTdUdBawMyh
+FzLEU0cOpTtUs2+RhrWIji6elFzvgkG7PttC8eGXgv8hqe8ZTa9ws4WvIFhMdDJQ
+vexnWjWtz1j5txp2RewHqKm2pCn9VfG3HegwDPaa1eWhc9jfPvix6noOPJSoosky
++bofotpipnmK0hWQkGM1Lr1UVBCAFkhJwt7kvCz8YkxqvCjZrcUIhMpbINVMDvg/
+upJuI3MLGgHxZN8LS7gEiA7iqVfd+TIQGcrbBPKOwHblmkYWE3RWdPhkd0z/8y9Q
+ZcD8HKkXG/XGRPLa1MfbikECRSfI+xAa1YJ3bkAxw3+ReumG4R8dAirVkVCd8gA1
+MveKGQ==
+-----END CERTIFICATE-----";
+
+        #! Server certificate for 127.0.0.1 and localhost, issued by CaCert
+        const GoodCert = "-----BEGIN CERTIFICATE-----
+MIIDOTCCAiGgAwIBAgIUb/hhtacVbMRFB9IjBCEsMk0fNK4wDQYJKoZIhvcNAQEL
+BQAwFzEVMBMGA1UEAwwMUW9yZSBUZXN0IENBMCAXDTI2MDkyNzE1MzA0OFoYDzIx
+MjYwOTAzMTUzMDQ4WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwggEiMA0GCSqGSIb3
+DQEBAQUAA4IBDwAwggEKAoIBAQCV1xww09YCd0nlSlHTcSvmd2+w+iECqGYJZ0LC
+yMv/5sL8912f7vPkkPluxhC99obnLdd63B4ULzTuoN2qDfC+bV1iDezfH3wjW2Mi
+woWXacUQLsqAA/1H5bVuafOEsnYn5azqb3rVDSGDaA78dfuKMfjVgouQq0j36xct
+Qp9Sck6OEitp387lRoM0oXkC5iEvOQa+cqEV22xQsnbyj3qWQb4OSH9r3MDqkCNA
+cPXgVmXz8C8iJzROiKszGNugWm/9Wd+KqFsP7IwHP1x9R7zsMctD2utLzg8uE7PC
+xhz7QxfdRxF/Kt7AX5IEOhPKKX65lzAFMXfIMqB+DhMqer1HAgMBAAGjfjB8MBoG
+A1UdEQQTMBGCCWxvY2FsaG9zdIcEfwAAATAJBgNVHRMEAjAAMBMGA1UdJQQMMAoG
+CCsGAQUFBwMBMB0GA1UdDgQWBBRrykHXWldynutxb8kegXI2TDL/wjAfBgNVHSME
+GDAWgBQ2CBUEL5ruKIV7QY19uhPlrVqtezANBgkqhkiG9w0BAQsFAAOCAQEAICu/
+eAbP2pLfzfg2OehX2Md42ESOal0UMpXrfX5Y5FZuk7zbz4YhEUGlOTcayhkzJywt
+eO1a04VCpwhOhKMg47/d/sKaZ6s2y9kXG28nt/EtBSB1jlgyd1bETJTmqTAuLnUT
+qgZgZwmYJ+/UQJNySQQg2oi3hJsTfaK1VLe1+Eo1XwDocUsTZZy3h2hBKQgByMja
+Rwtsu7UOGp2wmXPpXcJIsX6lj/vY15f0EwbWBnUY2TN02TLQUaJmN1o4o1kOQe0H
+BruWF8zd4JEPIHXXq/5WJVF5UPDOktEsK+z4CTZmNxHPJyUrNrlKQBYNZkXIaM3M
+cT/QPnxjlFfMh4oBxA==
+-----END CERTIFICATE-----";
+
+        const GoodKey = "-----BEGIN PRIVATE KEY-----
+MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCV1xww09YCd0nl
+SlHTcSvmd2+w+iECqGYJZ0LCyMv/5sL8912f7vPkkPluxhC99obnLdd63B4ULzTu
+oN2qDfC+bV1iDezfH3wjW2MiwoWXacUQLsqAA/1H5bVuafOEsnYn5azqb3rVDSGD
+aA78dfuKMfjVgouQq0j36xctQp9Sck6OEitp387lRoM0oXkC5iEvOQa+cqEV22xQ
+snbyj3qWQb4OSH9r3MDqkCNAcPXgVmXz8C8iJzROiKszGNugWm/9Wd+KqFsP7IwH
+P1x9R7zsMctD2utLzg8uE7PCxhz7QxfdRxF/Kt7AX5IEOhPKKX65lzAFMXfIMqB+
+DhMqer1HAgMBAAECggEAEuBGbOBC1YyxgnEaXcij/ySMrX7VKcCNGiIoBuHE0TgA
+2F1RLhSsJN8ejRXmhgfIdtcPjiqsn15TDLy3L/URnuuoF/IpJPKScOHSW06mBa0N
+Zjx+xiG6hpQphv9R7iWNPPlyDxZ8ItrEngk92hAC4CXrcvo/Grp5NsIm6Uy7RWdv
+hTyoL3EWBg6dLHzEGJJprmOh4t+2o5FF3Kt3Rckaw755ALw0sFwdPEnooAjF6ZE3
+rGt4b1GvGH157gzjGwav2ORYUQtcVlfr/+aSsKe6+Jl4OzlGopXF5Gfxcthlb0Ci
+NIswH9/Jaqou0gv8yYLPcld5wuxfXhlTiCPbC2++AQKBgQDSUjHpEn4SruKDNN4g
+rwxHHc2LL7HlrQLTre37sRF6xudsOp9LL7IFImX+Z9Vscp/OyzNEsRu+dwuWyBQd
+aeU9fjKh3A49hA7aL7Wirh88KlRvYyzuL+1YJQO4Lqr1ExLk4ZZtxervcFSV53Wl
+d48gApbBDFmRESlmge65Pkbf8wKBgQC2YjIzFRwbvi9Ph+OTM2auYl8SLXaDve8g
+JDb2wHz9bVR3jonHsLsuIEDQMlzXP1pF3jjL1+y/8eOz0AQ2B4S8bqa1FLCFrfdr
+pVmFffeFtVLqHqX+Or+1Ozzyz1XwGprSFBS2O7utgA4p32ivJPjaFwj9CYV5PjVU
+uuaxwjGWXQKBgD7N0J2aqg8GLhmkBdiYrP/nhGNVwLem7Dstqu0HuQKCtsR41Oxs
+t6oU1YQcmXyi1dm4j/ypLnG3trw1ztvhrVSphJEU1yPDdXPt3z1O5YDf2wrQALC3
+mxZBJ1UuilpYccHrIzJwcXFCh9+jmFvq0dBrNX08JNrO1yAHGLQ0RpHFAoGAI3zX
+57ijz4IiEoeOcIX/5M6fURonhVrfvJFPYJPzvhwX42uIw6JPyZndAqXKCtf46L9k
+rcVF+9NFSyeeqiSsXz3okjOEZX6ENh3mXWM1Vn8BsyxjgCROSSVNprFRN3b1yQq/
+PPZCfm/8UYl3BR1cjpMM3K+NmRnRprr3SH9QxsECgYEAgTR94CDtYFnOf6fYlKrS
+LS2vudPAPnPgvnMyoXqkdMVXPFaGt2H0jZbqJNeZ4rDD+F7xKw7Bh7dobks+nTpE
+DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
++QCcroH4V1WH5zPROGJoPVc=
+-----END PRIVATE KEY-----";
+    }
+
+    private {
+        TmpDir tmp;
+        string ca_file;
+        string missing_ca_file;
+        string invalid_ca_file;
+    }
+
+    constructor() : Test("SocketLiveTlsVerifyTest", "1.0") {
+        addTestCase("setSslVerifyMode fails closed on missing CA file", \caFileFailureOnSetSslVerifyMode());
+        addTestCase("acceptAllCertificates(False) fails closed on missing CA file",
+            \caFileFailureOnAcceptAllCertificatesFalse());
+        addTestCase("setSslVerifyMode fails closed on invalid CA PEM", \invalidCaPemOnLiveConnection());
+        addTestCase("disabling verification on live connection with bad CA succeeds",
+            \disableVerifyOnLiveConnectionWithBadCa());
+        addTestCase("valid CA verification on live connection succeeds", \validVerifyOnLiveConnection());
+        addTestCase("unconnected socket defers CA verification to handshake", \unconnectedSocketDefersCheck());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir("qore-live-tls-verify-");
+        ca_file = tmp.path + "/ca.pem";
+        File f();
+        f.open2(ca_file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(CaCert);
+        f.close();
+
+        invalid_ca_file = tmp.path + "/invalid-ca.pem";
+        f.open2(invalid_ca_file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("not a valid PEM certificate\n");
+        f.close();
+
+        missing_ca_file = tmp.path + "/nonexistent-ca.pem";
+    }
+
+    globalTearDown() {
+        delete tmp;
+    }
+
+    #! Runs a single-connection TLS server on 127.0.0.1:0 and passes the port to the client callback
+    private withTlsServer(code client_fn) {
+        Socket listener();
+        listener.setCertificate(new SSLCertificate(GoodCert));
+        listener.setPrivateKey(new SSLPrivateKey(GoodKey));
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                *Socket srv = listener.acceptSSL(10s);
+                if (srv) {
+                    on_exit srv.close();
+                    # Wait deterministically until the client closes the connection
+                    try {
+                        srv.recv(1, 10s);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # Peer closed cleanly
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # Ignore listener/accept teardown errors
+            }
+        }();
+
+        on_exit {
+            listener.close();
+            done.waitForZero(15s);
+        }
+
+        client_fn(port);
+    }
+
+    caFileFailureOnSetSslVerifyMode() {
+        withTlsServer(sub (int port) {
+            Socket sock();
+            sock.setSslCaLocations(missing_ca_file);
+            sock.connectSSL("127.0.0.1:" + port, 10s);
+            on_exit sock.close();
+            assertTrue(sock.isSecure());
+
+            # Enabling verification on the established TLS session must raise SOCKET-SSL-ERROR
+            assertThrows("SOCKET-SSL-ERROR", \sock.setSslVerifyMode(), (SSL_VERIFY_PEER,));
+
+            # Session must fail closed even if the caller ignores the exception
+            assertEq(X509_V_ERR_APPLICATION_VERIFICATION, sock.verifyPeerCertificate());
+
+            # Providing a valid CA and re-applying clears the setup failure
+            sock.setSslCaLocations(ca_file);
+            sock.setSslVerifyMode(SSL_VERIFY_PEER);
+            assertNeq(X509_V_ERR_APPLICATION_VERIFICATION, sock.verifyPeerCertificate());
+        });
+    }
+
+    caFileFailureOnAcceptAllCertificatesFalse() {
+        withTlsServer(sub (int port) {
+            Socket sock();
+            sock.setSslVerifyMode(SSL_VERIFY_PEER);
+            sock.acceptAllCertificates(True);
+            sock.setSslCaLocations(missing_ca_file);
+            sock.connectSSL("127.0.0.1:" + port, 10s);
+            on_exit sock.close();
+            assertTrue(sock.isSecure());
+
+            # Disabling accept-all on the established TLS session must raise SOCKET-SSL-ERROR
+            assertThrows("SOCKET-SSL-ERROR", \sock.acceptAllCertificates(), (False,));
+
+            # Session must fail closed
+            assertEq(X509_V_ERR_APPLICATION_VERIFICATION, sock.verifyPeerCertificate());
+
+            # Re-enabling accept-all clears the setup failure
+            sock.acceptAllCertificates(True);
+            assertNeq(X509_V_ERR_APPLICATION_VERIFICATION, sock.verifyPeerCertificate());
+        });
+    }
+
+    invalidCaPemOnLiveConnection() {
+        withTlsServer(sub (int port) {
+            Socket sock();
+            sock.setSslCaLocations(invalid_ca_file);
+            sock.connectSSL("127.0.0.1:" + port, 10s);
+            on_exit sock.close();
+            assertTrue(sock.isSecure());
+
+            assertThrows("SOCKET-SSL-ERROR", \sock.setSslVerifyMode(), (SSL_VERIFY_PEER,));
+            assertEq(X509_V_ERR_APPLICATION_VERIFICATION, sock.verifyPeerCertificate());
+        });
+    }
+
+    disableVerifyOnLiveConnectionWithBadCa() {
+        withTlsServer(sub (int port) {
+            Socket sock();
+            sock.setSslCaLocations(missing_ca_file);
+            sock.connectSSL("127.0.0.1:" + port, 10s);
+            on_exit sock.close();
+            assertTrue(sock.isSecure());
+
+            # Verification is disabled, so CA locations must not be loaded and no error is raised
+            sock.setSslVerifyMode(SSL_VERIFY_NONE);
+            sock.acceptAllCertificates(True);
+            assertEq(SSL_VERIFY_NONE, sock.getSslVerifyMode());
+            assertTrue(sock.getAcceptAllCertificates());
+        });
+    }
+
+    validVerifyOnLiveConnection() {
+        withTlsServer(sub (int port) {
+            Socket sock();
+            sock.setSslCaLocations(ca_file);
+            sock.connectSSL("127.0.0.1:" + port, 10s);
+            on_exit sock.close();
+            assertTrue(sock.isSecure());
+
+            sock.setSslVerifyMode(SSL_VERIFY_PEER);
+            sock.acceptAllCertificates(False);
+            assertEq(SSL_VERIFY_PEER, sock.getSslVerifyMode());
+            assertFalse(sock.getAcceptAllCertificates());
+        });
+    }
+
+    unconnectedSocketDefersCheck() {
+        Socket sock();
+        sock.setSslCaLocations(missing_ca_file);
+        # No live TLS session yet: setters record configuration without raising
+        sock.setSslVerifyMode(SSL_VERIFY_PEER);
+        sock.acceptAllCertificates(False);
+        assertEq(SSL_VERIFY_PEER, sock.getSslVerifyMode());
+        assertFalse(sock.getAcceptAllCertificates());
+    }
+}
