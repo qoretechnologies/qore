@@ -404,13 +404,21 @@ try {
         lines += sprintf("transient fd %s", transient_fd);
         p.setSandboxManager(sm);
         lines += refill_record("refill");
-        # the accepted connection is made while the thread still holds the descriptor, so that only the descriptor
-        # created by the case can take the number
+        # for eager accept cases, the accepted connection is made while the thread still holds the descriptor, so that
+        # only the descriptor created by the case can take the number; for poll-accept-late, the host client connects
+        # only after the first continuePoll() returns SocketPollInfo (the host socket still cannot take a standard
+        # descriptor once a sandbox is active, as the host-socket case guarantees)
         *Socket listener;
         *Socket client;
         *Queue late_connect_go;
         *Queue late_connect_done;
         *code<nothing()> on_poll_wait;
+        on_exit {
+            if (late_connect_go) {
+                late_connect_go.push(True);
+                late_connect_go.push(True);
+            }
+        }
         if (transient_api =~ /accept|connect/) {
             listener = p.callFunction("transient_listener");
             if (transient_api == "poll-accept-late") {
@@ -439,12 +447,6 @@ try {
                 client.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port));
             }
         }
-        on_exit {
-            if (late_connect_go) {
-                late_connect_go.push(True);
-                late_connect_go.push(True);
-            }
-        }
         # the thread closes its descriptor with the sandbox active
         to_thread.push(True);
         lines += sprintf("transient close %s", from_thread.get());
@@ -468,7 +470,10 @@ try {
                 break;
         }
         if (late_connect_done && v instanceof Socket) {
-            late_connect_done.get(5s);
+            auto cr = late_connect_done.get(5s);
+            if (cr != "connected") {
+                throw "POLL-ACCEPT-LATE-CLIENT-ERROR", sprintf("unexpected client connect result: %y", cr);
+            }
         }
         held += v;
         lines += sprintf("pgm %s %s", transient_api, descriptors(v));
