@@ -12,9 +12,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SUPPRESSIONS = ROOT / "examples/test/valgrind.supp"
-# The library frames in this file belong to LLVM. Match its namespace, not mentions of LLVM in
-# argument types: optimizeModule takes an llvm::Module but is a file-local function in libqore.
+# The library frames in this file belong to LLVM, to Cyrus SASL (libsasl2 and its GS2 plugin, qore#8556) and to the
+# allocator that valgrind replaces. Match LLVM's namespace, not mentions of LLVM in argument types: optimizeModule takes
+# an llvm::Module but is a file-local function in libqore.
 LLVM_FUNCTION = re.compile(r"^_ZN[rVKRO]*4llvm")
+FOREIGN_FUNCTION = re.compile(r"^(?:malloc|sasl_client_[a-z_]+|gs2_client_[a-z_]+)$")
 
 
 def qore_frames(source):
@@ -31,7 +33,7 @@ def qore_frames(source):
             entry = line
         elif entry and line.startswith("fun:"):
             frame = line[4:]
-            if not LLVM_FUNCTION.match(frame):
+            if not LLVM_FUNCTION.match(frame) and not FOREIGN_FUNCTION.match(frame):
                 yield entry, frame
 
 
@@ -77,6 +79,22 @@ def non_debug_build_reason(build):
     if kind is None or kind.lower() == "debug":
         return None
     return f"{build} is a {kind or 'default'} build, not the debug build the suppressions are for"
+
+
+class QoreFramesTest(unittest.TestCase):
+    def test_foreign_frames_are_not_libqore_frames(self):
+        source = """{
+            sasl-fixture
+            Memcheck:Leak
+            match-leak-kinds: definite
+            fun:malloc
+            fun:gs2_client_plug_init
+            fun:sasl_client_add_plugin
+            fun:sasl_client_init
+            fun:_ZN4llvm11PassBuilder7exampleEv
+            fun:qore_frame
+        }"""
+        self.assertEqual(list(qore_frames(source)), [("sasl-fixture", "qore_frame")])
 
 
 class BuildTypeTest(unittest.TestCase):
