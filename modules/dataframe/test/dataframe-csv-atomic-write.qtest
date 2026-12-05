@@ -11,6 +11,7 @@
 
 %requires QUnit
 %requires ../../../examples/test/TestInterpreter.qm
+%requires ./DataFrameTestChild.qm
 %requires FsUtil
 %requires Util
 
@@ -27,6 +28,9 @@ class DataFrameCsvAtomicWriteTest inherits QUnit::Test {
 
         #! the time limit of a wait for the data or the result of a writer of a FIFO
         const FifoTimeout = 60s;
+
+        #! the time limit of a child process
+        const ChildTimeout = 120s;
 
         #! the child script for a string that the default encoding (ISO-8859-1) cannot represent; it has only ASCII
         #! characters, so that it means the same in any default encoding
@@ -205,7 +209,7 @@ try {
         string path = writeOriginal(tmp.path, "data.csv");
         chmod(path, 0640);
         string script = writeScript(tmp.path, EncodingScript);
-        hash<string, string> res = runChild(sprintf("QORE_CHARSET=ISO-8859-1 %s %s %s 2>&1",
+        hash<string, string> res = runChild(tmp.path, "export QORE_CHARSET=ISO-8859-1", sprintf("%s %s %s 2>&1",
             quote(TestInterpreter::qore_interpreter()), quote(script), quote(path)));
         assertEq("DATAFRAME-ENCODING-ERROR", res.error, "the encoding error is raised: " + res.output);
         assertEq(Original, ReadOnlyFile::readTextFile(path), "the existing file is unchanged");
@@ -214,8 +218,8 @@ try {
 
         # a new file is not created
         string new_path = tmp.path + DirSep + "new.csv";
-        res = runChild(sprintf("QORE_CHARSET=ISO-8859-1 %s %s %s 2>&1", quote(TestInterpreter::qore_interpreter()),
-            quote(script), quote(new_path)));
+        res = runChild(tmp.path, "export QORE_CHARSET=ISO-8859-1", sprintf("%s %s %s 2>&1",
+            quote(TestInterpreter::qore_interpreter()), quote(script), quote(new_path)));
         assertEq("DATAFRAME-ENCODING-ERROR", res.error, "the encoding error is raised for a new file: " + res.output);
         assertFalse(is_file(new_path), "no file is created");
         assertEq(("child.q", "data.csv"), getEntries(tmp.path), "no temporary file is left for a new file");
@@ -229,16 +233,15 @@ try {
         # a limit of 64 blocks (32 KiB or 64 KiB, as the shell counts blocks of 512 or 1024 bytes) is much smaller
         # than the file and much larger than what the interpreter writes elsewhere; SIGXFSZ is ignored, so that the
         # write fails with EFBIG instead of the signal ending the process
-        string cmd = sprintf("ulimit -f 64 && trap '' XFSZ && exec %s %s %s 2>&1",
-            quote(TestInterpreter::qore_interpreter()), quote(script), quote(path));
-        hash<string, string> res = runChild(cmd);
+        hash<string, string> res = runChild(tmp.path, "ulimit -f 64 && trap '' XFSZ", sprintf("%s %s %s 2>&1",
+            quote(TestInterpreter::qore_interpreter()), quote(script), quote(path)));
         assertEq("DATAFRAME-IO-ERROR", res.error, "a write error is raised: " + res.output);
         assertRegex(strerror(EFBIG), res.desc ?? "", "the error has the text of EFBIG");
         assertEq(Original, ReadOnlyFile::readTextFile(path), "the existing file is unchanged");
         assertEq(("child.q", "data.csv"), getEntries(tmp.path), "no temporary file is left");
 
         string new_path = tmp.path + DirSep + "new.csv";
-        res = runChild(sprintf("ulimit -f 64 && trap '' XFSZ && exec %s %s %s 2>&1",
+        res = runChild(tmp.path, "ulimit -f 64 && trap '' XFSZ", sprintf("%s %s %s 2>&1",
             quote(TestInterpreter::qore_interpreter()), quote(script), quote(new_path)));
         assertEq("DATAFRAME-IO-ERROR", res.error, "a write error is raised for a new file: " + res.output);
         assertFalse(is_file(new_path), "no file is created");
@@ -506,11 +509,17 @@ sub write_csv(string path) {
         return sort(map $1, d.list(), $1 != "." && $1 != "..") ?? ();
     }
 
-    #! runs a shell command and returns the "name=value" lines that it prints, and its output as "output"
-    private hash<string, string> runChild(string cmd) {
-        string output = backquote(cmd);
-        hash<string, string> res = {"output": output};
-        foreach string line in (output.split("\n")) {
+    #! runs a shell command in a child process with a time limit, and returns the "name=value" lines that it prints,
+    #! and its output as "output"
+    /** @param dir the directory of the test case, where the PID file of the child process is written and removed
+        @param setup shell commands to run before the command (see DataFrameTestChild::run_bounded_child())
+        @param cmd the command, which the shell runs with \c exec
+    */
+    private hash<string, string> runChild(string dir, string setup, string cmd) {
+        hash<ChildResult> child = run_bounded_child(dir, setup, cmd, ChildTimeout);
+        assertTrue(child.done, "the child process ended within the time limit: " + child.output);
+        hash<string, string> res = {"output": child.output};
+        foreach string line in (child.output.split("\n")) {
             *list<*string> parts = (line =~ x/^([a-z]+)=(.*)$/);
             if (parts) {
                 res{parts[0]} = parts[1];

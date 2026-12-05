@@ -1843,6 +1843,10 @@ static DataFrame DataFrame::readParquet(string path, *hash<ParquetReadOptions> o
     cannot be replaced by an unprivileged process, and an existing path that is not a regular file (such as
     \c /dev/null) is written to directly, and keeps the data written to it before an error.
 
+    A cancellation of the thread is checked before the data is converted and the file is opened, and then leaves an
+    existing file unchanged; the conversion checks it every 100 columns, but the write of the table by Parquet is a
+    single call, which a cancellation does not interrupt.
+
     @throw DATAFRAME-IO-ERROR if the path has a NUL character, the file cannot be opened for writing, the temporary
     file cannot be created in its directory, Arrow or Parquet cannot write the data (with the message of Arrow, for
     example for a column type that Parquet cannot write), a write, the sync, the close or the rename fails (with the

@@ -1,0 +1,104 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file DataFrameTestChild.qm runs a shell command of a dataframe test in a child process with a wall-clock limit
+
+/*  DataFrameTestChild.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+
+module DataFrameTestChild {
+    version = "1.0";
+    desc    = "runs a shell command of a dataframe test in a child process with a wall-clock limit";
+    author  = "David Nichols <david@qore.org>";
+    url     = "http://qore.org";
+    license = "MIT";
+}
+
+#! the namespace of the module
+public namespace DataFrameTestChild {
+#! the result of a child process
+public hashdecl ChildResult {
+    #! the output of the child process (its standard output, and its standard error if the command redirects it)
+    string output = "";
+    #! True if the child process ended within the time limit; False if it was killed
+    bool done = False;
+}
+
+#! Runs a shell command in a child process, which is killed if it does not end within the time limit
+/** The shell writes its PID to a file in the directory given and then replaces itself (\c exec) with the command,
+    so that the PID is that of the command.  The command is run with backquote() in a thread of its own, whose result
+    is taken from a queue with the time limit; when the limit passes, the recorded PID is killed with \c SIGKILL, and
+    the thread, whose backquote() then reaps the process, is joined.  It does not depend on a module (such as
+    \c process) that a build may not have.
+
+    @param dir a directory of the test, where the PID file (\c child.pid) is written; it is removed before the
+    function returns
+    @param setup shell commands to run before the command, joined with \c &&, ex: \c "ulimit -f 64 && trap '' XFSZ";
+    may be empty
+    @param cmd the command, which the shell runs with \c exec, ex: a quoted interpreter, script and arguments
+    followed by \c 2>&1
+    @param timeout_ms the time limit of the child process
+
+    @return the output of the process, and whether it ended within the time limit
+
+    @throw DATAFRAME-TEST-CHILD-ERROR the process cannot be found to be killed, or did not end after it was killed
+*/
+public hash<ChildResult> sub run_bounded_child(string dir, string setup, string cmd, timeout timeout_ms) {
+    string pid_file = dir + DirSep + "child.pid";
+    string shell_cmd = (setup ? setup + " && " : "") + "echo $$ > " + quote_shell(pid_file) + " && exec " + cmd;
+    # the file is removed when the child process has ended, so that it is not left among the files of the test
+    on_exit unlink(pid_file);
+    Queue result();
+    Counter running(1);
+    background sub () {
+        on_exit running.dec();
+        try {
+            result.push(backquote(shell_cmd));
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex);
+        }
+    }();
+
+    hash<ChildResult> rv();
+    auto res;
+    try {
+        res = result.get(timeout_ms);
+        rv.done = True;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "QUEUE-TIMEOUT") {
+            rethrow;
+        }
+        # the time limit passed: the process is killed, and its backquote() returns when it has ended
+        *string pid_text = is_file(pid_file) ? trim(ReadOnlyFile::readTextFile(pid_file)) : NOTHING;
+        if (!pid_text || pid_text !~ /^[0-9]+$/) {
+            throw "DATAFRAME-TEST-CHILD-ERROR", sprintf("the child process did not end within %y, and its PID "
+                "cannot be read from %y", timeout_ms, pid_file);
+        }
+        kill(pid_text.toInt(), SIGKILL);
+        try {
+            res = result.get(timeout_ms);
+        } catch (hash<ExceptionInfo> ex1) {
+            if (ex1.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            throw "DATAFRAME-TEST-CHILD-ERROR", sprintf("the child process %s did not end after it was killed",
+                pid_text);
+        }
+    }
+    # the thread ends after it pushed its result
+    if (running.waitForZero(timeout_ms)) {
+        throw "DATAFRAME-TEST-CHILD-ERROR", "the thread of the child process did not end";
+    }
+    if (res.typeCode() == NT_HASH) {
+        throw res.err, res.desc, res.arg;
+    }
+    rv.output = res;
+    return rv;
+}
+
+#! quotes a string for the shell
+public string sub quote_shell(string s) {
+    return "'" + replace(s, "'", "'\\''") + "'";
+}
+}
