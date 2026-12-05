@@ -136,7 +136,7 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
     if ((qore_program_restrictions_seen.load(std::memory_order_relaxed)
                 || qore_sandboxed_code_present.load(std::memory_order_relaxed))
             && code_pgm && !qore_program_is_module_inline(code_pgm) && !qore_program_code_is_untrusted(code_pgm)
-            && (qore_calling_code_is_untrusted() || qore_thread_chain_origin_not_clean())) {
+            && (qore_calling_code_is_untrusted_besides(code_pgm) || qore_thread_chain_origin_not_clean())) {
         qore_tag_call_reference_attest_untrusted(ref);
         return;
     }

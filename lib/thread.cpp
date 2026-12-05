@@ -11758,6 +11758,20 @@ bool qore_calling_code_is_untrusted() {
     return td->current_pgm && qore_program_code_is_untrusted(td->current_pgm);
 }
 
+bool qore_calling_code_is_untrusted_besides(const QoreProgram* trusted) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return false;
+    }
+    // the same tests as qore_calling_code_is_untrusted(), without testing the Program known to be trusted again
+    if (const QoreProgram* code_pgm = qore_foreign_calling_code_program()) {
+        if (code_pgm != trusted && qore_program_code_is_untrusted(code_pgm)) {
+            return true;
+        }
+    }
+    return td->current_pgm && td->current_pgm != trusted && qore_program_code_is_untrusted(td->current_pgm);
+}
+
 #ifdef DEBUG
 //! the number of sandbox resolutions in qore_caller_sandbox_state() that fail as if no memory could be allocated
 static std::atomic<int> dbg_fail_sandbox_resolutions{0};

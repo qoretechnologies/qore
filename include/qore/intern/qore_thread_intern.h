@@ -3477,6 +3477,14 @@ DLLLOCAL bool qore_program_code_is_restricted_or_untrusted(const QoreProgram* pg
 */
 DLLLOCAL bool qore_calling_code_is_untrusted();
 
+//! Returns qore_calling_code_is_untrusted() for a caller that knows that the code of \a trusted is trusted
+/** Skips the test of a Program of the calling code that is \a trusted (the common case of the host attestation's
+    capture of a closure or call reference created by the code of its own Program, qore#8257).
+
+    @param trusted a Program whose code the caller tested with qore_program_code_is_untrusted() and found trusted
+*/
+DLLLOCAL bool qore_calling_code_is_untrusted_besides(const QoreProgram* trusted);
+
 //! Returns true if the code that calls the current builtin is the code of a sandboxed Program (qore#6749)
 /** For a builtin that returns process-wide state that the host configures, such as the application registry: the
     code of a sandboxed Program (see qore_program_is_sandboxed()), also of a Program that sandboxed code created or of

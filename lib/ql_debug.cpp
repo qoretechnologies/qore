@@ -47752,8 +47752,9 @@ namespace {
 class DbgForeignStackLocation : public QoreExternalRuntimeStackLocationHelper {
 public:
     const std::string& getCallName() const override {
-        static const std::string name("dbg-foreign-frame");
-        return name;
+        // never destroyed: code that runs at exit can still read it (qore#8450)
+        static const QoreNeverDestroyed<std::string> name("dbg-foreign-frame");
+        return name.value;
     }
     qore_call_t getCallType() const override {
         return CT_BUILTIN;
