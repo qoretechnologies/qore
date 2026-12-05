@@ -352,7 +352,7 @@
           "message": "Récupérer les informations sur les articles de commande depuis Mews"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
-          "source": "Closed Date Start",
+          "source": "Closed date start",
           "message": "Date de début de clôture"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "La date et l'heure au plus tôt de la date de clôture ; c.-à-d. `ClosedUtc` >= <cette date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjRW5k.display_name": {
-          "source": "Closed Date End",
+          "source": "Closed date end",
           "message": "Date de fin de clôture"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjRW5k.short_desc": {
@@ -376,7 +376,7 @@
           "message": "La limite supérieure de la plage de dates (et d'heures) de clôture ; c.-à-d. `ClosedUtc` < <cette date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Created Date Start",
+          "source": "Created date start",
           "message": "Date de début de création"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -388,7 +388,7 @@
           "message": "La date et l'heure au plus tôt de la date de mise à jour ; c.-à-d. `CreatedUtc` >= <cette date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "Date de fin de mise à jour"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
@@ -400,7 +400,7 @@
           "message": "La limite supérieure de la plage de dates (et d'heures) de création ; c.-à-d. `CreatedUtc` < <cette date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Updated Date Start",
+          "source": "Updated date start",
           "message": "Date de début de mise à jour"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -412,7 +412,7 @@
           "message": "La date et l'heure au plus tôt de la date de mise à jour ; c.-à-d. `UpdatedUtc` >= <cette date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "Date de fin de mise à jour"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y0VuZA.short_desc": {
@@ -424,7 +424,7 @@
           "message": "La limite supérieure de la plage de dates (et d'heures) de mise à jour ; c.-à-d. `UpdatedUtc` < <cette date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged Date Start",
+          "source": "Charged date start",
           "message": "Date de début de facturation"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
@@ -436,7 +436,7 @@
           "message": "La date et l'heure au plus tôt de la date de facturation ; c.-à-d. `ChargedUtc` >= <cette date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged Date End",
+          "source": "Charged date end",
           "message": "Date de fin de facturation"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "La limite supérieure de la plage de dates (et d'heures) de facturation ; c.-à-d. `ChargedUtc` < <cette date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.display_name": {
-          "source": "Consumed Date Start",
+          "source": "Consumed date start",
           "message": "Date de début de consommation"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.short_desc": {
@@ -460,7 +460,7 @@
           "message": "La date et l'heure au plus tôt de la date de consommation ; c.-à-d. `ConsumedUtc` >= <cette date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "Date de fin de mise à jour"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.short_desc": {
@@ -472,7 +472,7 @@
           "message": "La limite supérieure de la plage de dates (et d'heures) de consommation ; c.-à-d. `UpdatedUtc` < <cette date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.display_name": {
-          "source": "Canceled Date Start",
+          "source": "Canceled date start",
           "message": "Date de début d'annulation"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.short_desc": {
@@ -484,7 +484,7 @@
           "message": "La date et l'heure au plus tôt de la date d'annulation ; c.-à-d. `CanceledUtc` >= <cette date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNFbmQ.display_name": {
-          "source": "Canceled Date End",
+          "source": "Canceled date end",
           "message": "Date de fin d'annulation"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNFbmQ.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Le ou les identifiants d'article de commande pour la recherche"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.U2VydmljZU9yZGVySWQ.display_name": {
-          "source": "Service Order ID",
+          "source": "Service order ID",
           "message": "ID de commande de service"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.U2VydmljZU9yZGVySWQ.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Le ou les identifiants de facture pour la recherche"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.QWNjb3VudGluZ1N0YXRl.display_name": {
-          "source": "Accounting State",
+          "source": "Accounting state",
           "message": "État comptable"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.QWNjb3VudGluZ1N0YXRl.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Le ou les états comptables pour la recherche ; `Open`, `Closed`, `Inactive` ou `Canceled`"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VHlwZQ.display_name": {
-          "source": "Order Item Type",
+          "source": "Order item type",
           "message": "Type d'article de commande"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VHlwZQ.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Le code de devise dans lequel les montants doivent être indiqués"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "Limite d'enregistrements"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.bGltaXQ.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Récupérer les informations de paiement depuis Mews"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
-          "source": "Closed Date Start",
+          "source": "Closed date start",
           "message": "Date de début de clôture"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjU3RhcnQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "La date et l'heure au plus tôt de la date de clôture ; c.-à-d. `ClosedUtc` >= <cette date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjRW5k.display_name": {
-          "source": "Closed Date End",
+          "source": "Closed date end",
           "message": "Date de fin de clôture"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjRW5k.short_desc": {
@@ -640,7 +640,7 @@
           "message": "La limite supérieure de la plage de dates (et d'heures) de clôture ; c.-à-d. `ClosedUtc` < <cette date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Created Date Start",
+          "source": "Created date start",
           "message": "Date de début de création"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -652,7 +652,7 @@
           "message": "La date et l'heure au plus tôt de la date de mise à jour ; c.-à-d. `CreatedUtc` >= <cette date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "Date de fin de mise à jour"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "La limite supérieure de la plage de dates (et d'heures) de création ; c.-à-d. `CreatedUtc` < <cette date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Updated Date Start",
+          "source": "Updated date start",
           "message": "Date de début de mise à jour"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -676,7 +676,7 @@
           "message": "La date et l'heure au plus tôt de la date de mise à jour ; c.-à-d. `UpdatedUtc` >= <cette date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "Date de fin de mise à jour"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y0VuZA.short_desc": {
@@ -688,7 +688,7 @@
           "message": "La limite supérieure de la plage de dates (et d'heures) de mise à jour ; c.-à-d. `UpdatedUtc` < <cette date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged Date Start",
+          "source": "Charged date start",
           "message": "Date de début de facturation"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
@@ -700,7 +700,7 @@
           "message": "La date et l'heure au plus tôt de la date de facturation ; c.-à-d. `ChargedUtc` >= <cette date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged Date End",
+          "source": "Charged date end",
           "message": "Date de fin de facturation"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
@@ -712,7 +712,7 @@
           "message": "La limite supérieure de la plage de dates (et d'heures) de facturation ; c.-à-d. `ChargedUtc` < <cette date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y1N0YXJ0.display_name": {
-          "source": "Settlement Date Start",
+          "source": "Settlement date start",
           "message": "Date de début de règlement"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y1N0YXJ0.short_desc": {
@@ -724,7 +724,7 @@
           "message": "La date et l'heure au plus tôt de la date de règlement ; c'est-à-dire `SettlementUtc` >= <cette date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y0VuZA.display_name": {
-          "source": "Settlement Date End",
+          "source": "Settlement date end",
           "message": "Date de fin de règlement"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y0VuZA.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Le ou les identifiants de facture pour la recherche"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.QWNjb3VudGluZ1N0YXRl.display_name": {
-          "source": "Accounting State",
+          "source": "Accounting state",
           "message": "État comptable"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.QWNjb3VudGluZ1N0YXRl.short_desc": {
@@ -784,7 +784,7 @@
           "message": "Le ou les états comptables pour la recherche ; `Open`, `Closed`, `Inactive` ou `Canceled`"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U3RhdGU.display_name": {
-          "source": "Payment State",
+          "source": "Payment state",
           "message": "État du paiement"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U3RhdGU.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Le code de devise dans lequel les montants doivent être indiqués"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.display_name": {
-          "source": "Payment Type",
+          "source": "Payment type",
           "message": "Type de paiement"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Le ou les types de paiement pour la recherche"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "Limite d'enregistrements"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Limiter la recherche à l'identifiant ou aux identifiants de chaîne spécifiés"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.RW1haWw.display_name": {
-          "source": "EMail Address",
+          "source": "EMail address",
           "message": "Adresse e-mail"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.RW1haWw.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Rechercher des clients avec le ou les noms de famille spécifiés"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TG95YWx0eUNvZGU.display_name": {
-          "source": "Loyalty Code",
+          "source": "Loyalty code",
           "message": "Code de fidélité"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TG95YWx0eUNvZGU.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Rechercher des clients avec le ou les codes de fidélité spécifiés"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.QWN0aXZpdHlTdGF0ZQ.display_name": {
-          "source": "Activity State",
+          "source": "Activity state",
           "message": "État d'activité"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.QWN0aXZpdHlTdGF0ZQ.short_desc": {

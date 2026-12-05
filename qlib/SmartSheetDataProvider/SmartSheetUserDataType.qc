@@ -58,19 +58,19 @@ public class SmartSheetUserDataType inherits DataProvider::HashDataType {
                 "desc": "Whether the user is a system admin",
             },
             "licensedSheetCreator": {
-                "display_name": "Licensed Sheet Creator",
+                "display_name": "Licensed sheet creator",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Whether user can create sheets",
                 "desc": "Whether the user is a licensed sheet creator",
             },
             "groupAdmin": {
-                "display_name": "Group Admin",
+                "display_name": "Group admin",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Whether user is group admin",
                 "desc": "Whether the user is a group admin",
             },
             "resourceViewer": {
-                "display_name": "Resource Viewer",
+                "display_name": "Resource viewer",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Whether user is resource viewer",
                 "desc": "Whether the user is a resource viewer",
@@ -106,13 +106,13 @@ public class SmartSheetUserDataType inherits DataProvider::HashDataType {
                 "desc": "The job title of the user",
             },
             "lastLogin": {
-                "display_name": "Last Login",
+                "display_name": "Last login",
                 "type": SoftDateOrNothingType,
                 "short_desc": "Last login time",
                 "desc": "The date and time the user last logged in",
             },
             "sheetCount": {
-                "display_name": "Sheet Count",
+                "display_name": "Sheet count",
                 "type": SoftIntOrNothingType,
                 "short_desc": "Number of sheets owned",
                 "desc": "The number of sheets owned by the user",
@@ -143,19 +143,19 @@ public class SmartSheetCreateUserRequestDataType inherits DataProvider::HashData
                 "desc": "Whether the user should be a system admin",
             },
             "licensedSheetCreator": {
-                "display_name": "Licensed Sheet Creator",
+                "display_name": "Licensed sheet creator",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Whether user can create sheets",
                 "desc": "Whether the user should be a licensed sheet creator",
             },
             "groupAdmin": {
-                "display_name": "Group Admin",
+                "display_name": "Group admin",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Whether user is group admin",
                 "desc": "Whether the user should be a group admin",
             },
             "resourceViewer": {
-                "display_name": "Resource Viewer",
+                "display_name": "Resource viewer",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Whether user is resource viewer",
                 "desc": "Whether the user should be a resource viewer",
@@ -215,19 +215,19 @@ public class SmartSheetUpdateUserRequestDataType inherits DataProvider::HashData
                 "desc": "Whether the user should be a system admin",
             },
             "licensedSheetCreator": {
-                "display_name": "Licensed Sheet Creator",
+                "display_name": "Licensed sheet creator",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Whether user can create sheets",
                 "desc": "Whether the user should be a licensed sheet creator",
             },
             "groupAdmin": {
-                "display_name": "Group Admin",
+                "display_name": "Group admin",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Whether user is group admin",
                 "desc": "Whether the user should be a group admin",
             },
             "resourceViewer": {
-                "display_name": "Resource Viewer",
+                "display_name": "Resource viewer",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Whether user is resource viewer",
                 "desc": "Whether the user should be a resource viewer",
@@ -263,14 +263,14 @@ public class SmartSheetDeleteUserRequestDataType inherits DataProvider::HashData
                 "preselected": True,
             },
             "transferSheets": {
-                "display_name": "Transfer Sheets",
+                "display_name": "Transfer sheets",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Transfer sheets to the target user",
                 "desc": "If `True`, transfers ownership of all the removed user's assets "
                     "and groups to the user specified in `transferTo`",
             },
             "removeFromSharing": {
-                "display_name": "Remove From Sharing",
+                "display_name": "Remove from sharing",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Revoke access to shared assets",
                 "desc": "If `True`, removes the user from your organization and revokes "

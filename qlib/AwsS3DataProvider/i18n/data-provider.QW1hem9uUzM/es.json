@@ -400,7 +400,7 @@
           "message": "Solo el propietario del bucket tiene acceso; el valor predeterminado y recomendado"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFk.display_name": {
-          "source": "Public Read",
+          "source": "Public read",
           "message": "Lectura pública"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFk.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Cualquier persona en Internet puede leer el contenido del bucket; **usar con precaución**, ya que esto expone todos los objetos del bucket"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFkLXdyaXRl.display_name": {
-          "source": "Public Read/Write",
+          "source": "Public read/write",
           "message": "Lectura/escritura pública"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFkLXdyaXRl.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Cualquier persona en Internet puede leer y escribir el contenido del bucket; **totalmente desaconsejado**, ya que permite a cualquiera almacenar objetos a expensas del propietario de la cuenta"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOmF1dGhlbnRpY2F0ZWQtcmVhZA.display_name": {
-          "source": "Authenticated Read",
+          "source": "Authenticated read",
           "message": "Lectura autenticada"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOmF1dGhlbnRpY2F0ZWQtcmVhZA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Cualquier usuario autenticado de AWS puede leer el contenido del bucket, no solo los usuarios de esta cuenta"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.b2JqZWN0X2xvY2tfZW5hYmxlZA.display_name": {
-          "source": "Object Lock Enabled",
+          "source": "Object lock enabled",
           "message": "Bloqueo de objetos habilitado"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.b2JqZWN0X2xvY2tfZW5hYmxlZA.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Agrupa las claves que comparten un prefijo hasta la primera aparición de este carácter; configúrelo en `/` junto con `prefix` para listar un nivel de la jerarquía de claves en lugar de todas las claves que están debajo"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.bWF4X2tleXM.display_name": {
-          "source": "Maximum Keys",
+          "source": "Maximum keys",
           "message": "Claves máximas"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.bWF4X2tleXM.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Comenzar el listado después de esta clave; las claves se devuelven en orden ascendente"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.Y29udGludWF0aW9uX3Rva2Vu.display_name": {
-          "source": "Continuation Token",
+          "source": "Continuation token",
           "message": "Token de continuación"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.Y29udGludWF0aW9uX3Rva2Vu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "El nombre del bucket de S3 que contiene el objeto"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clave de objeto"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.b2JqZWN0X2tleQ.short_desc": {
@@ -568,7 +568,7 @@
           "message": "La clave completa del objeto dentro del bucket, incluido cualquier prefijo; las claves de S3 son cadenas planas, por lo que los caracteres `/` forman parte de la clave en lugar de ser separadores de directorios"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.aW5jbHVkZV9jb250ZW50.display_name": {
-          "source": "Include Content",
+          "source": "Include content",
           "message": "Incluir contenido"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.aW5jbHVkZV9jb250ZW50.short_desc": {
@@ -616,7 +616,7 @@
           "message": "El nombre del bucket de S3 que contiene el objeto"
         },
         "app.QW1hem9uUzM.action.ZG93bmxvYWQtZmlsZQ.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clave de objeto"
         },
         "app.QW1hem9uUzM.action.ZG93bmxvYWQtZmlsZQ.option.b2JqZWN0X2tleQ.short_desc": {
@@ -676,7 +676,7 @@
           "message": "El archivo a subir, incluidos su nombre, contenido y tipo MIME"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Datos del archivo"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -796,7 +796,7 @@
           "message": "El nombre del archivo"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clave de objeto"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.b2JqZWN0X2tleQ.short_desc": {
@@ -808,7 +808,7 @@
           "message": "La clave bajo la cual almacenar el objeto; si no se establece, se utiliza el nombre del archivo"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Clase de almacenamiento"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Metadatos definidos por el usuario para almacenar con el objeto; cada clave se envía como un encabezado `x-amz-meta-<key>` y se devuelve cuando se recupera el objeto"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.display_name": {
-          "source": "Server-Side Encryption",
+          "source": "Server-side encryption",
           "message": "Cifrado del lado del servidor"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Cifra el objeto en reposo con el esquema elegido.\n\nSi no se define, se aplica lo que especifique la configuración de cifrado predeterminada del bucket; definirlo aquí la anula para este objeto"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.display_name": {
-          "source": "S3-Managed Keys (SSE-S3)",
+          "source": "S3-managed keys (SSE-S3)",
           "message": "Claves administradas por S3 (SSE-S3)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Cifra el objeto con claves que Amazon S3 gestiona por completo; no se necesita nada más"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.display_name": {
-          "source": "KMS Keys (SSE-KMS)",
+          "source": "KMS keys (SSE-KMS)",
           "message": "Claves KMS (SSE-KMS)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Cifra el objeto con una clave de AWS KMS.\n\nIndique la clave en `kms_key_id`; si se deja sin definir, se utiliza la clave KMS predeterminada del bucket. Las credenciales deben tener permiso para usar la clave; de lo contrario, la carga fallará aunque puedan escribir en el bucket"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.display_name": {
-          "source": "Dual-Layer KMS (DSSE-KMS)",
+          "source": "Dual-layer KMS (DSSE-KMS)",
           "message": "KMS de doble capa (DSSE-KMS)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Aplica dos capas independientes de cifrado con una clave de AWS KMS, para datos sujetos a este requisito"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.a21zX2tleV9pZA.display_name": {
-          "source": "KMS Key ID",
+          "source": "KMS key ID",
           "message": "ID de clave de KMS"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.a21zX2tleV9pZA.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "El nombre del bucket de S3 que contiene el objeto"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clave de objeto"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "El tipo MIME que se va a almacenar con el objeto"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Clase de almacenamiento"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Metadatos definidos por el usuario para almacenar con el objeto"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.display_name": {
-          "source": "Server-Side Encryption",
+          "source": "Server-side encryption",
           "message": "Cifrado del lado del servidor"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Cifra el objeto en reposo con el esquema elegido.\n\nSi no se define, se aplica lo que especifique la configuración de cifrado predeterminada del bucket; definirlo aquí la anula para este objeto"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.display_name": {
-          "source": "S3-Managed Keys (SSE-S3)",
+          "source": "S3-managed keys (SSE-S3)",
           "message": "Claves administradas por S3 (SSE-S3)"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Cifra el objeto con claves que Amazon S3 gestiona por completo; no se necesita nada más"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.display_name": {
-          "source": "KMS Keys (SSE-KMS)",
+          "source": "KMS keys (SSE-KMS)",
           "message": "Claves KMS (SSE-KMS)"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Cifra el objeto con una clave de AWS KMS.\n\nIndique la clave en `kms_key_id`; si se deja sin definir, se utiliza la clave KMS predeterminada del bucket. Las credenciales deben tener permiso para usar la clave; de lo contrario, la carga fallará aunque puedan escribir en el bucket"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.display_name": {
-          "source": "Dual-Layer KMS (DSSE-KMS)",
+          "source": "Dual-layer KMS (DSSE-KMS)",
           "message": "KMS de doble capa (DSSE-KMS)"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Aplica dos capas independientes de cifrado con una clave de AWS KMS, para datos sujetos a este requisito"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.a21zX2tleV9pZA.display_name": {
-          "source": "KMS Key ID",
+          "source": "KMS key ID",
           "message": "ID de clave de KMS"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.a21zX2tleV9pZA.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "El nombre del bucket de S3 que contiene el objeto"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clave de objeto"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Copia un objeto dentro de un bucket o entre buckets, sin transferir el contenido a través del cliente.\n\nAmbos buckets deben ser accesibles con las credenciales de la conexión."
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
+          "source": "Source bucket",
           "message": "Bucket de origen"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "El bucket que contiene el objeto que se va a copiar"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2tleQ.display_name": {
-          "source": "Source Key",
+          "source": "Source key",
           "message": "Clave de origen"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2tleQ.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "La clave del objeto que se va a copiar"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.YnVja2V0.display_name": {
-          "source": "Target Bucket",
+          "source": "Target bucket",
           "message": "Bucket de destino"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.YnVja2V0.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "El bucket en el que se copiará el objeto"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Target Key",
+          "source": "Target key",
           "message": "Clave de destino"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "La clave a la que copiar el objeto"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Clase de almacenamiento"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1432,7 +1432,7 @@
           "message": "El nombre del bucket de S3 que contiene el objeto"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clave de objeto"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "El portador puede subir contenido a la clave, **reemplazando lo que haya allí**"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.bWV0aG9k.allowed-value.c3RyaW5nOkhFQUQ.display_name": {
-          "source": "Metadata Only (HEAD)",
+          "source": "Metadata only (HEAD)",
           "message": "Solo metadatos (HEAD)"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.bWV0aG9k.allowed-value.c3RyaW5nOkhFQUQ.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "El titular puede eliminar el objeto; **esto no se puede deshacer en un bucket sin control de versiones**"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.ZXhwaXJhdGlvbl9zZWNvbmRz.display_name": {
-          "source": "Valid For (seconds)",
+          "source": "Valid for (seconds)",
           "message": "Válido durante (segundos)"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.ZXhwaXJhdGlvbl9zZWNvbmRz.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "El `Content-Type` con el que Amazon S3 debe servir la descarga, anulando el tipo almacenado con el objeto"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Response Content Disposition",
+          "source": "Response content disposition",
           "message": "Disposición de contenido de respuesta"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "El nombre del bucket de S3 que contiene el objeto"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.b2JqZWN0X2tleXM.display_name": {
-          "source": "Object Keys",
+          "source": "Object keys",
           "message": "Claves de objeto"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.b2JqZWN0X2tleXM.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "Notificar solo las claves que fallaron en lugar de cada clave procesada; útil al eliminar un lote grande"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.YnlwYXNzX2dvdmVybmFuY2VfcmV0ZW50aW9u.display_name": {
-          "source": "Bypass Governance Retention",
+          "source": "Bypass governance retention",
           "message": "Omitir retención de gobernanza"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.YnlwYXNzX2dvdmVybmFuY2VfcmV0ZW50aW9u.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Mueve un objeto a una clave diferente, a un bucket diferente o a ambos.\n\nAmazon S3 no tiene una operación de movimiento, por lo que copia el objeto y luego elimina el original. La copia la realiza el propio Amazon S3, por lo que el contenido nunca se transfiere a través de este sistema, y **el original se elimina solo después de que se haya confirmado la copia**; un fallo a mitad del proceso lo deja en su lugar en vez de perderlo."
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
+          "source": "Source bucket",
           "message": "Bucket de origen"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "El bucket que contiene el objeto a mover"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2tleQ.display_name": {
-          "source": "Source Key",
+          "source": "Source key",
           "message": "Clave de origen"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2tleQ.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "La clave del objeto a mover"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.YnVja2V0.display_name": {
-          "source": "Target Bucket",
+          "source": "Target bucket",
           "message": "Bucket de destino"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.YnVja2V0.short_desc": {
@@ -1660,7 +1660,7 @@
           "message": "El bucket al que se moverá el objeto; puede ser el mismo que el bucket de origen"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Target Key",
+          "source": "Target key",
           "message": "Clave de destino"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "La clave a la que se moverá el objeto"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Clase de almacenamiento"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "El nombre del bucket de S3 que contiene el objeto"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clave de objeto"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "El nombre del bucket de S3 que contiene el objeto"
         },
         "app.QW1hem9uUzM.action.cHV0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clave de objeto"
         },
         "app.QW1hem9uUzM.action.cHV0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "Listar solo las claves que comiencen con esta cadena"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.bWF4X2tleXM.display_name": {
-          "source": "Maximum Versions",
+          "source": "Maximum versions",
           "message": "Versiones máximas"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.bWF4X2tleXM.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "El número máximo de versiones a devolver por página; Amazon S3 limita esto a `1000`"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.a2V5X21hcmtlcg.display_name": {
-          "source": "Key Marker",
+          "source": "Key marker",
           "message": "Marcador de clave"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.a2V5X21hcmtlcg.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "El valor `next_key_marker` devuelto por un listado truncado anterior"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.dmVyc2lvbl9pZF9tYXJrZXI.display_name": {
-          "source": "Version ID Marker",
+          "source": "Version ID marker",
           "message": "Marcador de ID de versión"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.dmVyc2lvbl9pZF9tYXJrZXI.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "Supervisar solo las claves que comienzan con esta cadena.\n\nEl prefijo lo aplica Amazon S3 en lugar de hacerlo después de recibir el listado, por lo que delimitar un bucket grande con él reduce lo que transfiere y cuesta cada sondeo, no solo lo que examina"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.bWF4X3NjYW5fa2V5cw.display_name": {
-          "source": "Maximum Keys Scanned",
+          "source": "Maximum keys scanned",
           "message": "Claves máximas escaneadas"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.bWF4X3NjYW5fa2V5cw.short_desc": {

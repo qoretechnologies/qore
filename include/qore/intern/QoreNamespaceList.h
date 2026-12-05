@@ -181,6 +181,8 @@ public:
     DLLLOCAL void deleteData(ExceptionSink *xsink);
     //! marks the class lists of the namespaces as owned by a Program releasing its values; see QoreClassList::setVarsReleased()
     DLLLOCAL void setVarsReleased();
+    //! see qore_ns_private::markSourceClosed()
+    DLLLOCAL void markSourceClosed(const QoreProgram* pgm);
 
     DLLLOCAL bool empty() const {
         return nsmap.empty();

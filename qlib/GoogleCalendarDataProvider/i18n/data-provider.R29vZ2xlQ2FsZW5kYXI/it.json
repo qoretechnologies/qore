@@ -364,7 +364,7 @@
           "message": "Il calendario a cui aggiungere l'evento"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.dGV4dA.display_name": {
-          "source": "Event Description",
+          "source": "Event description",
           "message": "Descrizione evento"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.dGV4dA.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Il testo che descrive l'evento da creare; es.: `Appointment at Somewhere on June 3rd 10am-10:25am`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.c2VuZFVwZGF0ZXM.display_name": {
-          "source": "Send Updates",
+          "source": "Send updates",
           "message": "Invia aggiornamenti"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.c2VuZFVwZGF0ZXM.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Limite superiore (esclusivo) per l'ora di inizio di un evento; vengono restituiti solo gli eventi che iniziano prima di questo orario. Per impostazione predefinita non viene applicato alcun filtro sull'ora di inizio"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "Numero massimo di risultati"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.bWF4UmVzdWx0cw.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Il numero massimo di eventi da restituire in una pagina di risultati; la pagina può contenere meno eventi di questo valore, o nessuno, anche se altri eventi corrispondono alla query. Le pagine incomplete si riconoscono da un campo `nextPageToken` non vuoto nella risposta. Il valore predefinito è `250`; la dimensione della pagina non può mai essere superiore a `2500`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2luZ2xlRXZlbnRz.display_name": {
-          "source": "Expand Recurring Events",
+          "source": "Expand recurring events",
           "message": "Espandi eventi ricorrenti"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2luZ2xlRXZlbnRz.short_desc": {
@@ -564,7 +564,7 @@
           "message": "Ordina per ora dell'ultima modifica (crescente)"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cQ.display_name": {
-          "source": "Search Terms",
+          "source": "Search terms",
           "message": "Termini di ricerca"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cQ.short_desc": {
@@ -648,7 +648,7 @@
           "message": "Elenca i calendari nell'elenco dei calendari dell'utente autenticato; l'`id` di ogni voce può essere usato come calendario per le azioni sugli eventi"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "Numero massimo di risultati"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.bWF4UmVzdWx0cw.short_desc": {
@@ -672,7 +672,7 @@
           "message": "Token che specifica quale pagina di risultati restituire; usare il valore `nextPageToken` della risposta precedente per recuperare la pagina successiva"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.c2hvd0hpZGRlbg.display_name": {
-          "source": "Show Hidden",
+          "source": "Show hidden",
           "message": "Mostra nascosti"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.c2hvd0hpZGRlbg.short_desc": {

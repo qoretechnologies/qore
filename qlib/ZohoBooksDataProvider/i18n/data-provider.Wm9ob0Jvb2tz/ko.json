@@ -536,7 +536,7 @@
           "message": "적용된 세금의 이름"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.display_name": {
-          "source": "Tax Percentage",
+          "source": "Tax percentage",
           "message": "세금 비율"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.short_desc": {
@@ -652,7 +652,7 @@
           "message": "세금 계산 전에 할인을 적용할지 여부"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "결제 조건"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "인보이스에 표시할 메모"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "이용 약관"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.short_desc": {
@@ -688,7 +688,7 @@
           "message": "인보이스에 표시할 이용 약관"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
-          "source": "Shipping Charge",
+          "source": "Shipping charge",
           "message": "배송비"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
@@ -1008,7 +1008,7 @@
           "message": "적용된 세금의 이름"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.display_name": {
-          "source": "Tax Percentage",
+          "source": "Tax percentage",
           "message": "세금 비율"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "세금 계산 전에 할인을 적용할지 여부"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "결제 조건"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "인보이스에 표시할 메모"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "이용 약관"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "인보이스에 표시할 이용 약관"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
-          "source": "Shipping Charge",
+          "source": "Shipping charge",
           "message": "배송비"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
@@ -1376,7 +1376,7 @@
           "message": "청구서의 공급업체"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.YmlsbF9udW1iZXI.display_name": {
-          "source": "Bill Number",
+          "source": "Bill number",
           "message": "청구서 번호"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.YmlsbF9udW1iZXI.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "청구서의 고유한 순차 식별자"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.ZGF0ZQ.display_name": {
-          "source": "Bill Date",
+          "source": "Bill date",
           "message": "청구서 날짜"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.ZGF0ZQ.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "청구서의 공급업체"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.YmlsbF9udW1iZXI.display_name": {
-          "source": "Bill Number",
+          "source": "Bill number",
           "message": "청구서 번호"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.YmlsbF9udW1iZXI.short_desc": {
@@ -1496,7 +1496,7 @@
           "message": "고유 청구서 식별자"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.ZGF0ZQ.display_name": {
-          "source": "Bill Date",
+          "source": "Bill date",
           "message": "청구서 날짜"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.ZGF0ZQ.short_desc": {
@@ -1784,7 +1784,7 @@
           "message": "다음 필드가 포함된 인보이스 목록: `invoice_id`, `amount_applied`"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YWNjb3VudF9pZA.display_name": {
-          "source": "Deposit Account",
+          "source": "Deposit account",
           "message": "입금 계정"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YWNjb3VudF9pZA.short_desc": {
@@ -2000,7 +2000,7 @@
           "message": "회사의 법인명(최대 200자)"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.display_name": {
-          "source": "Contact Persons",
+          "source": "Contact persons",
           "message": "담당자"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "다음 필드가 포함된 배송지 주소: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "결제 조건"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -2136,7 +2136,7 @@
           "message": "법인 회사명"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.display_name": {
-          "source": "Contact Persons",
+          "source": "Contact persons",
           "message": "담당자"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "다음 필드가 포함된 배송지 주소: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "결제 조건"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {

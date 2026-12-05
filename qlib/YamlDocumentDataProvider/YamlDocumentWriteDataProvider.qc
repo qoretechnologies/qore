@@ -97,14 +97,14 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
                 "example_value": "/data/output.yaml",
             },
             "stream": <DataProviderOptionInfo>{
-                "display_name": "Output Stream",
+                "display_name": "Output stream",
                 "short_desc": "Output stream to write to",
                 "type": AbstractDataProviderTypeMap."any",
                 "desc": "An `OutputStream` object to write YAML documents to. Use this for "
                         "writing to network connections, compressed files, or other destinations.",
             },
             "encoding": <DataProviderOptionInfo>{
-                "display_name": "Character Encoding",
+                "display_name": "Character encoding",
                 "short_desc": "Output encoding",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Character encoding for writing the YAML data. Default: `UTF-8`.",
@@ -131,7 +131,7 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
                 ),
             },
             "flow_style": <DataProviderOptionInfo>{
-                "display_name": "Flow Style",
+                "display_name": "Flow style",
                 "short_desc": "Use compact inline YAML output",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "When `True`, outputs YAML in flow (compact inline) style. "
@@ -141,13 +141,13 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": True,
-                        "display_name": "Flow Style",
+                        "display_name": "Flow style",
                         "short_desc": "Compact inline format",
                         "desc": "Flow style: compact inline format (e.g. {key: value})",
                     },
                     <AllowedValueInfo>{
                         "value": False,
-                        "display_name": "Block Style",
+                        "display_name": "Block style",
                         "short_desc": "Indented format (default)",
                         "desc": "Block style: indented format (default)",
                     },

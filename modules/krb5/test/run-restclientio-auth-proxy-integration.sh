@@ -199,7 +199,10 @@ if [[ "${QORE_VALGRIND:-}" == 1 || "${QORE_VALGRIND:-}" == true ]]; then
         echo "skipping auth-proxy valgrind integration test: valgrind not available"
         exit 0
     fi
+    # --fair-sched=yes: valgrind runs one thread at a time and its default scheduler lets a busy thread starve the
+    # threads this multi-threaded test waits for (qore#8575)
     qore_cmd=(valgrind
+        --fair-sched=yes
         --tool=memcheck
         --leak-check=full
         --show-leak-kinds=definite,possible

@@ -81,7 +81,7 @@ public class GorgiasMessageDataType inherits HashDataType {
             },
             "from_agent": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "From Agent",
+                "display_name": "From agent",
                 "short_desc": "Whether sent by agent",
                 "desc": "Whether the message was sent by an agent (`True`) or a customer "
                     "(`False`)",
@@ -94,7 +94,7 @@ public class GorgiasMessageDataType inherits HashDataType {
             },
             "body_text": {
                 "type": StringOrNothingType,
-                "display_name": "Body Text",
+                "display_name": "Body text",
                 "short_desc": "Plain text body",
                 "desc": "The plain text body of the message",
             },
@@ -106,7 +106,7 @@ public class GorgiasMessageDataType inherits HashDataType {
             },
             "stripped_text": {
                 "type": StringOrNothingType,
-                "display_name": "Stripped Text",
+                "display_name": "Stripped text",
                 "short_desc": "Cleaned text body",
                 "desc": "The text body with quoted text removed",
             },
@@ -158,19 +158,19 @@ public class GorgiasMessageDataType inherits HashDataType {
             },
             "sent_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Sent At",
+                "display_name": "Sent at",
                 "short_desc": "Sent timestamp",
                 "desc": "The ISO 8601 timestamp when the message was sent",
             },
             "failed_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Failed At",
+                "display_name": "Failed at",
                 "short_desc": "Failed timestamp",
                 "desc": "The ISO 8601 timestamp when the message delivery failed",
             },
             "opened_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Opened At",
+                "display_name": "Opened at",
                 "short_desc": "Opened timestamp",
                 "desc": "The ISO 8601 timestamp when the message was opened by the recipient",
             },

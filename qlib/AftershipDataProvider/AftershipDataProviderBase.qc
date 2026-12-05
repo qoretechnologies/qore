@@ -32,7 +32,7 @@ public class AftershipDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Constructor options
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Aftership API Key",
+                "display_name": "Aftership API key",
                 "short_desc": "The API key required to communicate with Aftership servers",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Aftership API key used for authentication; sent as the `as-api-key` header",

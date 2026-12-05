@@ -77,7 +77,7 @@ public class PdfCoConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "paperSize": {
                 "type": StringOrNothingType,
-                "display_name": "Paper Size",
+                "display_name": "Paper size",
                 "short_desc": "Page size",
                 "desc": "Page size.\n\n"
                     "Select a standard size or enter custom dimensions (e.g., `200 300`).",
@@ -134,13 +134,13 @@ public class PdfCoConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "printBackground": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Print Background",
+                "display_name": "Print background",
                 "short_desc": "Include background colors and images",
                 "desc": "Set to `True` to include background colors and images",
             },
             "mediaType": {
                 "type": StringOrNothingType,
-                "display_name": "Media Type",
+                "display_name": "Media type",
                 "short_desc": "CSS media type",
                 "desc": "CSS media type",
                 "allowed_values": (
@@ -166,7 +166,7 @@ public class PdfCoConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },
@@ -178,7 +178,7 @@ public class PdfCoConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "DoNotWaitFullLoad": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Do Not Wait Full Load",
+                "display_name": "Do not wait full load",
                 "short_desc": "Convert without waiting for the page to fully load",
                 "desc": "Set to `True` to convert the page without waiting for it to fully "
                     "load. Useful for pages that never reach an idle state because of "
@@ -186,14 +186,14 @@ public class PdfCoConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "renderTimeout": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Render Timeout",
+                "display_name": "Render timeout",
                 "short_desc": "Maximum milliseconds to wait for page rendering",
                 "desc": "Maximum number of milliseconds to wait for page rendering (up to "
                     "`177000`)",
             },
             "legacyRendition": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Legacy Rendition",
+                "display_name": "Legacy rendition",
                 "short_desc": "Force rendering with an older Chromium version",
                 "desc": "Set to `True` to force rendering with an older Chromium version to "
                     "work around version-specific issues",

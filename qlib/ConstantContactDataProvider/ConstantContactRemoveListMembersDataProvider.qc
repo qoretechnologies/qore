@@ -40,7 +40,7 @@ public class ConstantContactRemoveListMembersRequestDataType inherits HashDataTy
             },
             "list_ids": {
                 "type": AutoListType,
-                "display_name": "Target List IDs",
+                "display_name": "Target list IDs",
                 "short_desc": "Target list IDs",
                 "desc": "A list of contact list IDs to remove the contacts from",
                 "required": True,

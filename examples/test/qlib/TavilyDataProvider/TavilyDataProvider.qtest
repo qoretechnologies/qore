@@ -159,7 +159,7 @@ public class TavilyDataProviderTest inherits QUnit::Test {
         # the application offered two of them until the API grew the faster pair
         assertEq(("ultra-fast", "fast", "basic", "advanced"),
             (map $1.value, by_id."search".options.search_depth.allowed_values));
-        assertEq(("Ultra Fast", "Fast", "Basic", "Advanced"),
+        assertEq(("Ultra fast", "Fast", "Basic", "Advanced"),
             (map $1.display_name, by_id."search".options.search_depth.allowed_values));
         assertEq(("general", "news", "finance"),
             (map $1.value, by_id."search".options.topic.allowed_values));

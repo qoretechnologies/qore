@@ -388,7 +388,7 @@
           "message": "僅比對此 MIME 類型的檔案；使用 `application/vnd.google-apps.folder` 列出資料夾"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.display_name": {
-          "source": "Include Trashed",
+          "source": "Include trashed",
           "message": "包含垃圾桶項目"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.short_desc": {
@@ -424,7 +424,7 @@
           "message": "結果的排序順序，採用雲端硬碟 `orderBy` 運算式"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
+          "source": "Shared drive ID",
           "message": "共用雲端硬碟 ID"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.ZHJpdmVfaWQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "使用者擁有的檔案或直接與其共用的檔案，位於其自己的 `My Drive` 中"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "One Shared Drive",
+          "source": "One shared drive",
           "message": "單一共用雲端硬碟"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.short_desc": {
@@ -472,7 +472,7 @@
           "message": "存放在 `drive_id` 中指定的共用雲端硬碟上的檔案，此項必須設定"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.display_name": {
-          "source": "My Drive and All Shared Drives",
+          "source": "My Drive and all shared drives",
           "message": "我的雲端硬碟和所有共用雲端硬碟"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.short_desc": {
@@ -496,7 +496,7 @@
           "message": "與使用者整個網域共用的檔案；需要 Google Workspace 帳戶"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.display_name": {
-          "source": "Include Shared Drives",
+          "source": "Include shared drives",
           "message": "包含共用雲端硬碟"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.short_desc": {
@@ -604,7 +604,7 @@
           "message": "要匯出的 Google 原生文件之 Drive 識別碼"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.display_name": {
-          "source": "Export Format",
+          "source": "Export format",
           "message": "匯出格式"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.short_desc": {
@@ -628,7 +628,7 @@
           "message": "可攜式文件格式 (PDF)；適用於文件、試算表與簡報"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC53b3JkcHJvY2Vzc2luZ21sLmRvY3VtZW50.display_name": {
-          "source": "Word Document (docx)",
+          "source": "Word document (docx)",
           "message": "Word 文件 (docx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC53b3JkcHJvY2Vzc2luZ21sLmRvY3VtZW50.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Microsoft Word `docx` 文件；適用於文件"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5zcHJlYWRzaGVldG1sLnNoZWV0.display_name": {
-          "source": "Excel Workbook (xlsx)",
+          "source": "Excel workbook (xlsx)",
           "message": "Excel 活頁簿 (xlsx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5zcHJlYWRzaGVldG1sLnNoZWV0.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Microsoft Excel `xlsx` 活頁簿；適用於試算表"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5wcmVzZW50YXRpb25tbC5wcmVzZW50YXRpb24.display_name": {
-          "source": "PowerPoint Presentation (pptx)",
+          "source": "PowerPoint presentation (pptx)",
           "message": "PowerPoint 簡報 (pptx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5wcmVzZW50YXRpb25tbC5wcmVzZW50YXRpb24.short_desc": {
@@ -676,7 +676,7 @@
           "message": "逗號分隔值 (CSV)；適用於試算表，僅匯出第一個工作表"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "純文字"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.short_desc": {
@@ -712,7 +712,7 @@
           "message": "要上傳的檔案，包含其名稱、內容和 MIME 類型"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -964,7 +964,7 @@
           "message": "取代內容"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "新資料夾的名稱"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2ZvbGRlcl9pZA.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "父資料夾識別碼"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2ZvbGRlcl9pZA.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "要複製檔案的 Drive 識別碼"
         },
         "app.R29vZ2xlRHJpdmU.action.Y29weS1maWxl.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "新名稱"
         },
         "app.R29vZ2xlRHJpdmU.action.Y29weS1maWxl.option.bmFtZQ.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "要重新命名之檔案的 Drive 識別碼；該檔案會保留其識別碼、位置和共用設定"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVuYW1lLWZpbGU.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "新名稱"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVuYW1lLWZpbGU.option.bmFtZQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "要刪除檔案的 Drive 識別碼"
         },
         "app.R29vZ2xlRHJpdmU.action.ZGVsZXRlLWZpbGU.option.cGVybWFuZW50bHlfZGVsZXRl.display_name": {
-          "source": "Permanently Delete",
+          "source": "Permanently delete",
           "message": "永久刪除"
         },
         "app.R29vZ2xlRHJpdmU.action.ZGVsZXRlLWZpbGU.option.cGVybWFuZW50bHlfZGVsZXRl.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "可檢視及變更檔案"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.dHlwZQ.display_name": {
-          "source": "Grantee Type",
+          "source": "Grantee type",
           "message": "被授權者類型"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.dHlwZQ.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "要授予存取權的網域；當 `type` 為 `domain` 時為必填"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.c2VuZF9ub3RpZmljYXRpb24.display_name": {
-          "source": "Send Notification",
+          "source": "Send notification",
           "message": "傳送通知"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.c2VuZF9ub3RpZmljYXRpb24.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "捷徑的名稱；無需與其指向的檔案名稱相符"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXNob3J0Y3V0.option.dGFyZ2V0X2lk.display_name": {
-          "source": "Target File ID",
+          "source": "Target file ID",
           "message": "目標檔案識別碼"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXNob3J0Y3V0.option.dGFyZ2V0X2lk.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "僅比對此 MIME 類型的檔案；使用 `application/vnd.google-apps.folder` 讀取資料夾"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.display_name": {
-          "source": "Include Trashed",
+          "source": "Include trashed",
           "message": "包含垃圾桶項目"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "結果的排序順序，採用雲端硬碟 `orderBy` 運算式"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive",
+          "source": "Shared drive",
           "message": "共用雲端硬碟"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.ZHJpdmVfaWQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "使用者擁有的檔案或直接與其共用的檔案，位於其自己的 `My Drive` 中"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "One Shared Drive",
+          "source": "One shared drive",
           "message": "單一共用雲端硬碟"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "存放在 `drive_id` 中指定的共用雲端硬碟上的檔案，此項必須設定"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.display_name": {
-          "source": "My Drive and All Shared Drives",
+          "source": "My Drive and all shared drives",
           "message": "我的雲端硬碟和所有共用雲端硬碟"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "與使用者整個網域共用的檔案；需要 Google Workspace 帳戶"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.display_name": {
-          "source": "Include Shared Drives",
+          "source": "Include shared drives",
           "message": "包含共用雲端硬碟"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "僅回報直接包含在此資料夾中的項目。\n\nDrive 的變更摘要涵蓋整個雲端硬碟，且無法在伺服器端縮小範圍，因此這會過濾接收到的內容，而非擷取的內容。保持未設定以監視連線可見的所有內容"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
+          "source": "Shared drive ID",
           "message": "共用雲端硬碟 ID"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
@@ -1996,7 +1996,7 @@
           "message": "僅回報直接包含在此資料夾中的項目。\n\nDrive 的變更摘要涵蓋整個雲端硬碟，且無法在伺服器端縮小範圍，因此這會過濾接收到的內容，而非擷取的內容。保持未設定以監視連線可見的所有內容"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
+          "source": "Shared drive ID",
           "message": "共用雲端硬碟 ID"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {

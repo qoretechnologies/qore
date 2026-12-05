@@ -64,7 +64,7 @@
           "message": "Der Betreff der E-Mail"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keQ.display_name": {
-          "source": "Message Body",
+          "source": "Message body",
           "message": "Nachrichtentext"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keQ.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Content-ID für eingebettete Anhänge (ohne spitze Klammern). Verwenden Sie dies für Bilder, die in HTML-E-Mails eingebettet sind und als `cid:content-id` im HTML-Text referenziert werden. Wenn festgelegt, wird der Anhang als eingebettet markiert und nicht als normaler Anhang."
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
+          "source": "Attachment data",
           "message": "Anhangsdaten"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Die Daten der Anlage"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
+          "source": "Attachment encoding",
           "message": "Anhangskodierung"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Optionale Header, die mit der Anlage gesendet werden"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.bWltZS10eXBl.display_name": {
-          "source": "Mime Type",
+          "source": "MIME type",
           "message": "Mime-Typ"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.bWltZS10eXBl.short_desc": {
@@ -188,7 +188,7 @@
           "message": "Eine oder mehrere `Bcc:`-Adressen für die E-Mail"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
+          "source": "Plain-text alternative",
           "message": "Klartext-Alternative"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.cGxhaW4tYm9keQ.short_desc": {
@@ -200,7 +200,7 @@
           "message": "Bei einem nicht leeren text/html-String als Nachrichtentext wird dieser nicht leere Klartext zuerst in einer multipart/alternative-Nachricht gesendet. Lassen Sie ihn weg, um nur den Nachrichtentext zu senden."
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
+          "source": "Body encoding",
           "message": "Textcodierung"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1lbmNvZGluZw.short_desc": {
@@ -228,7 +228,7 @@
           "message": "Base64-Codierung"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
+          "source": "Body MIME type",
           "message": "Nachrichtentext-MIME-Typ"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1taW1lLXR5cGU.short_desc": {

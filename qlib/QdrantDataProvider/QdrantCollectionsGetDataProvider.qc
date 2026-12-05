@@ -137,7 +137,7 @@ public class QdrantCollectionsGetResponseDataType inherits DataProvider::HashDat
             },
             "optimizer_status": {
                 "type": StringOrNothingType,
-                "display_name": "Optimizer Status",
+                "display_name": "Optimizer status",
                 "short_desc": "Optimizer status",
                 "desc": "The current status of the collection optimizer; returns `ok` when the optimizer is "
                     "idle, or a status string when the optimizer is running",
@@ -145,28 +145,28 @@ public class QdrantCollectionsGetResponseDataType inherits DataProvider::HashDat
             },
             "vectors_count": {
                 "type": IntOrNothingType,
-                "display_name": "Vectors Count",
+                "display_name": "Vectors count",
                 "short_desc": "Total number of vectors",
                 "desc": "The approximate total number of vectors in the collection",
                 "example_value": 1000,
             },
             "indexed_vectors_count": {
                 "type": IntOrNothingType,
-                "display_name": "Indexed Vectors Count",
+                "display_name": "Indexed vectors count",
                 "short_desc": "Number of indexed vectors",
                 "desc": "The approximate number of indexed vectors in the collection",
                 "example_value": 1000,
             },
             "points_count": {
                 "type": IntOrNothingType,
-                "display_name": "Points Count",
+                "display_name": "Points count",
                 "short_desc": "Total number of points",
                 "desc": "The approximate total number of points in the collection",
                 "example_value": 1000,
             },
             "segments_count": {
                 "type": IntOrNothingType,
-                "display_name": "Segments Count",
+                "display_name": "Segments count",
                 "short_desc": "Number of segments",
                 "desc": "The number of segments in the collection",
                 "example_value": 2,
@@ -179,7 +179,7 @@ public class QdrantCollectionsGetResponseDataType inherits DataProvider::HashDat
             },
             "payload_schema": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Payload Schema",
+                "display_name": "Payload schema",
                 "short_desc": "Payload schema",
                 "desc": "The payload field schema with field types and index information",
             },

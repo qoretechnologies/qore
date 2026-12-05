@@ -51,7 +51,7 @@ public:
     DLLLOCAL static bool callerIsMixed();
 
     //! The mixed isolation domain value: never a domain that can be set (see qore_isolation_domain_is_mixed())
-    DLLLOCAL static const std::string MixedIsolationDomain;
+    DLLLOCAL static const std::string& MixedIsolationDomain;
 
     //! Returns the isolation domain of a manager that governs code, or nullptr if it has none (qore#6536)
     /** The domain of a manager cannot change once it governs code, so it is read without a lock; a composite has no
@@ -228,6 +228,23 @@ DLLLOCAL bool qore_sandbox_owner_rules_apply(const QoreSandboxManager& sm);
 /** The caller is sandboxed as decided by qore_caller_is_sandboxed(); see qore_sandbox_current_code_created()
 */
 DLLLOCAL bool qore_caller_created_object(const QoreObject& obj);
+//! Returns true if the calling code may change an object as its owner, as qore_caller_created_object() decides, for the
+//! owner checks (SandboxManager::checkObjectOwnedByCaller(), SandboxManager::isObjectOwnedByCaller(),
+//! qore_caller_owns_object(), qore_check_caller_owns_object(); qore#8570)
+/** The provenance frames that the calls of methods of \a obj applied for it as their receiver do not count, wherever
+    they are on the stack, unless code of another object runs under one (a call of a method of an object whose
+    provenance is that frame's context, such as a copy of \a obj, applies no frame of its own); nor do the innermost
+    frames that the calls of builtin methods applied for their receivers while the builtin's own code makes the check
+    (its call's stack location is the innermost one; not in Qore code that it calls back).  The object's provenance
+    governs what the object's code does, not whether the code that called the method may change the object, so
+    trusted code may change an object that trusted code created while it served sandboxed code (one that is governed
+    by a sandbox but owned by none), as it may change any object.  Every other frame counts, as do the Programs of the
+    stack and the sandboxes of the thread: sandboxed code that called the method, code that it gave other code (a
+    closure) and code that acts for it (a method of another object of its provenance) are decided as before.  Fails
+    closed as qore_caller_created_object(), and counts every frame while a record of a call that applied no frame
+    could not be made (ThreadData::receiver_elision_lost)
+*/
+DLLLOCAL bool qore_owner_check_caller_created_object(const QoreObject& obj);
 //! Returns the context of the current code that an object whose provenance is \a creation is transferred to, or
 //! nullptr (qore#6842)
 /** Only for code that a sandbox at the enforcement level of tenant isolation governs, every such sandbox of which

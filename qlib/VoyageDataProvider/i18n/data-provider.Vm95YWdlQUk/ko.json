@@ -364,43 +364,43 @@
           "message": "텍스트를 임베딩으로 변환하는 데 사용할 Voyage AI 모델을 선택하세요.\n\n**권장 모델**:\n- `voyage-4-large` — 최고 품질, 다국어 콘텐츠 및 복잡한 문서에 가장 적합\n- `voyage-4` — 대부분의 사용 사례에 적절한 품질과 속도의 균형\n- `voyage-4-lite` — 가장 빠르고 저렴함, 대용량 또는 지연 시간에 민감한 워크로드에 적합\n- `voyage-code-3` — 소스 코드 검색 및 조회에 특화\n\n**도메인 특화 모델** (특화 데이터로 학습됨):\n- `voyage-finance-2` — 금융 문서, SEC 공시, 실적 보고서\n- `voyage-law-2` — 법률 계약서, 판례, 규정"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS00LWxhcmdl.display_name": {
-          "source": "Voyage 4 Large - Best Quality (general-purpose, multilingual)",
+          "source": "Voyage 4 Large - best quality (general-purpose, multilingual)",
           "message": "Voyage 4 Large - 최고 품질 (범용, 다국어)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS00.display_name": {
-          "source": "Voyage 4 - Balanced (good quality and speed)",
+          "source": "Voyage 4 - balanced (good quality and speed)",
           "message": "Voyage 4 - 밸런스드 (우수한 품질 및 속도)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS00LWxpdGU.display_name": {
-          "source": "Voyage 4 Lite - Fastest (high-volume workloads)",
+          "source": "Voyage 4 Lite - fastest (high-volume workloads)",
           "message": "Voyage 4 Lite - 최고 속도 (대용량 워크로드)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS1jb2RlLTM.display_name": {
-          "source": "Voyage Code 3 - Code Search (source code retrieval)",
+          "source": "Voyage Code 3 - code search (source code retrieval)",
           "message": "Voyage Code 3 - 코드 검색 (소스 코드 검색)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS1maW5hbmNlLTI.display_name": {
-          "source": "Voyage Finance 2 - Finance (SEC filings, earnings)",
+          "source": "Voyage Finance 2 - finance (SEC filings, earnings)",
           "message": "Voyage Finance 2 - 금융 (SEC 공시, 실적 보고서)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS1sYXctMg.display_name": {
-          "source": "Voyage Law 2 - Legal (contracts, case law)",
+          "source": "Voyage Law 2 - legal (contracts, case law)",
           "message": "Voyage Law 2 - 법률 (계약서, 판례)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS0zLWxhcmdl.display_name": {
-          "source": "Voyage 3 Large - Previous Gen (general-purpose)",
+          "source": "Voyage 3 Large - previous gen (general-purpose)",
           "message": "Voyage 3 Large - 이전 세대 (범용)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS0z.display_name": {
-          "source": "Voyage 3 - Previous Gen (balanced)",
+          "source": "Voyage 3 - previous gen (balanced)",
           "message": "Voyage 3 - 이전 세대 (밸런스드)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS1tdWx0aWxpbmd1YWwtMg.display_name": {
-          "source": "Voyage Multilingual 2 - Previous Gen (multilingual)",
+          "source": "Voyage Multilingual 2 - previous gen (multilingual)",
           "message": "Voyage Multilingual 2 - 이전 세대 (다국어)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.display_name": {
-          "source": "Input Text",
+          "source": "Input text",
           "message": "입력 텍스트"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.short_desc": {
@@ -424,15 +424,15 @@
           "message": "입력 텍스트가 검색 쿼리인지 검색 대상 문서인지 모델에 알려줍니다. 이를 통해 더 나은 검색 정확도를 위해 임베딩을 최적화합니다.\n\n- 사용자의 검색 질문(예: `\"How do I reset my password?\"`)을 임베딩할 때는 **쿼리**를 사용하십시오.\n- 검색 대상이 될 콘텐츠(예: 지식 베이스 문서, 제품 설명)를 임베딩할 때는 **문서**를 사용하십시오.\n\n검색/검색(retrieval)에 임베딩을 사용하지 않는 경우 비워 두십시오."
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5.display_name": {
-          "source": "Query - Search question (e.g., user's search input)",
+          "source": "Query - search question (e.g., user's search input)",
           "message": "쿼리 - 검색 질문 (예: 사용자의 검색 입력)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmRvY3VtZW50.display_name": {
-          "source": "Document - Content to be searched (e.g., articles, products)",
+          "source": "Document - content to be searched (e.g., articles, products)",
           "message": "문서 - 검색 대상 콘텐츠 (예: 기사, 제품)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.display_name": {
-          "source": "Output Dimensions",
+          "source": "Output dimensions",
           "message": "출력 차원"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.short_desc": {
@@ -444,23 +444,23 @@
           "message": "출력 임베딩 벡터의 크기를 제어합니다. 차원이 높을수록 더 정확한 결과를 제공하지만 더 많은 스토리지와 메모리를 사용합니다.\n\n- **256** — 가장 작음, 스토리지 약 4배 절약, 대규모 근사 검색에 적합\n- **512** — 컴팩트, 대부분의 애플리케이션에 적절한 균형\n- **1024** — 기본값, 고정밀 검색에 권장\n- **2048** — 최고 정확도, 스토리지가 문제가 되지 않을 때 가장 적합\n\n모든 모델이 모든 차원을 지원하는 것은 아닙니다. 기본값은 `1024`입니다."
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.allowed-value.aW50OjI1Ng.display_name": {
-          "source": "256 - Smallest (least storage)",
+          "source": "256 - smallest (least storage)",
           "message": "256 - 가장 작음 (최소 스토리지)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.allowed-value.aW50OjUxMg.display_name": {
-          "source": "512 - Compact (good balance)",
+          "source": "512 - compact (good balance)",
           "message": "512 - 컴팩트 (적절한 균형)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.allowed-value.aW50OjEwMjQ.display_name": {
-          "source": "1024 - Default (recommended)",
+          "source": "1024 - default (recommended)",
           "message": "1024 - 기본값 (권장)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.allowed-value.aW50OjIwNDg.display_name": {
-          "source": "2048 - Largest (highest accuracy)",
+          "source": "2048 - largest (highest accuracy)",
           "message": "2048 - 가장 큼 (최고 정확도)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dHJ1bmNhdGlvbg.display_name": {
-          "source": "Auto-Truncate Long Text",
+          "source": "Auto-truncate long text",
           "message": "긴 텍스트 자동 잘라내기"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dHJ1bmNhdGlvbg.short_desc": {
@@ -472,7 +472,7 @@
           "message": "활성화하면(기본값) 모델 한도보다 긴 텍스트가 맞춤 크기로 자동 축소됩니다. 비활성화하면 오류가 반환되며, 이는 전체 텍스트가 온전히 처리되도록 보장해야 할 때 유용합니다."
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.display_name": {
-          "source": "Output Precision",
+          "source": "Output precision",
           "message": "출력 정밀도"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.short_desc": {
@@ -484,23 +484,23 @@
           "message": "임베딩 값의 숫자 정밀도를 제어합니다. 정밀도가 낮을수록 약간의 정확도 저하와 함께 스토리지를 덜 사용합니다.\n\n- **Float** — 전체 정밀도(기본값), 최고 정확도\n- **Int8/Uint8** — 스토리지 4배 감소, 정확도 손실 최소화\n- **이진/부호 없는 이진** — 스토리지 32배 감소, 대규모 근사 검색에 적합\n\n수백만 개의 임베딩에 대한 스토리지를 최적화해야 하는 경우가 아니라면 기본값(`float`)을 사용하십시오."
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOmZsb2F0.display_name": {
-          "source": "Float - Full Precision (default, best accuracy)",
+          "source": "Float - full precision (default, best accuracy)",
           "message": "Float - 전체 정밀도 (기본값, 최고 정확도)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOmludDg.display_name": {
-          "source": "Int8 - Compact (4x less storage, minimal accuracy loss)",
+          "source": "Int8 - compact (4x less storage, minimal accuracy loss)",
           "message": "Int8 - 컴팩트 (스토리지 4배 감소, 정확도 손실 최소화)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOnVpbnQ4.display_name": {
-          "source": "Uint8 - Compact Unsigned (4x less storage)",
+          "source": "Uint8 - compact unsigned (4x less storage)",
           "message": "Uint8 - 컴팩트 부호 없음 (스토리지 4배 감소)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Binary - Minimal Storage (32x less, for large-scale search)",
+          "source": "Binary - minimal storage (32x less, for large-scale search)",
           "message": "이진 - 최소 스토리지 (32배 감소, 대규모 검색용)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOnViaW5hcnk.display_name": {
-          "source": "Unsigned Binary - Minimal Storage (32x less)",
+          "source": "Unsigned binary - minimal storage (32x less)",
           "message": "부호 없는 이진 - 최소 스토리지 (32배 감소)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
@@ -516,7 +516,7 @@
           "message": "API 응답에서 임베딩 벡터가 서식 지정되는 방식을 제어합니다.\n\n기본적으로 임베딩은 일반 숫자 배열로 반환됩니다. `int8` 또는 `binary`와 같은 컴팩트 출력 유형을 사용할 때 네트워크 전송에 더 효율적인 Base64 인코딩 바이너리 데이터를 수신하려면 `base64`로 설정하십시오."
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.allowed-value.c3RyaW5nOmJhc2U2NA.display_name": {
-          "source": "Base64 - Encoded Binary (efficient for compact types)",
+          "source": "Base64 - encoded binary (efficient for compact types)",
           "message": "Base64 - 인코딩된 바이너리 (컴팩트 유형에 효율적)"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.display_name": {
@@ -544,19 +544,19 @@
           "message": "문서 재순위화에 사용할 Voyage AI 모델을 선택하세요.\n\n- `rerank-2.5` — 최고 품질, 가장 정확한 관련성 점수 부여\n- `rerank-2.5-lite` — 더 빠르고 저렴함, 대용량 워크로드에 적합\n- `rerank-2` — 이전 세대 모델"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.bW9kZWw.allowed-value.c3RyaW5nOnJlcmFuay0yLjU.display_name": {
-          "source": "Rerank 2.5 - Best Quality (most accurate relevance scoring)",
+          "source": "Rerank 2.5 - best quality (most accurate relevance scoring)",
           "message": "Rerank 2.5 - 최고 품질 (가장 정확한 관련성 점수 부여)"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.bW9kZWw.allowed-value.c3RyaW5nOnJlcmFuay0yLjUtbGl0ZQ.display_name": {
-          "source": "Rerank 2.5 Lite - Fastest (high-volume workloads)",
+          "source": "Rerank 2.5 Lite - fastest (high-volume workloads)",
           "message": "Rerank 2.5 Lite - 최고 속도 (대용량 워크로드)"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.bW9kZWw.allowed-value.c3RyaW5nOnJlcmFuay0y.display_name": {
-          "source": "Rerank 2 - Previous Generation",
+          "source": "Rerank 2 - previous generation",
           "message": "Rerank 2 - 이전 세대"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.cXVlcnk.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "검색 쿼리"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.cXVlcnk.short_desc": {
@@ -580,7 +580,7 @@
           "message": "검색 쿼리와의 관련성에 따라 순위를 매길 텍스트 문서 목록입니다. 전체 문서, 단락 또는 짧은 텍스트 스니펫일 수 있습니다.\n\n**예시**: `[\"Guide to canceling subscriptions...\", \"Billing FAQ...\", \"How to upgrade your plan...\"]`\n\n요청당 최대 **1,000**개 문서"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.dG9wX2s.display_name": {
-          "source": "Number of Results",
+          "source": "Number of results",
           "message": "결과 수"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.dG9wX2s.short_desc": {
@@ -592,7 +592,7 @@
           "message": "결과를 가장 관련성이 높은 상위 문서로만 제한합니다.\n\n예를 들어, 가장 관련성이 높은 문서 5개만 가져오려면 `5`으로 설정하세요. 지정하지 않으면 모든 문서가 관련성 점수순으로 정렬되어 반환됩니다."
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Include Document Text",
+          "source": "Include document text",
           "message": "문서 텍스트 포함"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
@@ -604,7 +604,7 @@
           "message": "활성화하면 각 결과에 관련성 점수와 함께 문서의 전체 텍스트가 포함됩니다. 인덱스로 문서를 조회하지 않고 결과를 바로 표시하고자 할 때 편리합니다.\n\n응답 크기를 줄이기 위해 기본적으로 비활성화되어 있습니다."
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.dHJ1bmNhdGlvbg.display_name": {
-          "source": "Auto-Truncate Long Text",
+          "source": "Auto-truncate long text",
           "message": "긴 텍스트 자동 잘라내기"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.dHJ1bmNhdGlvbg.short_desc": {

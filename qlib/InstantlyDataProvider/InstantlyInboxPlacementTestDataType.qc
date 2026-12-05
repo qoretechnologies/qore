@@ -53,13 +53,13 @@ public class InstantlyInboxPlacementTestDataType inherits HashDataType {
                 ),
             },
             "sending_method": {
-                "display_name": "Sending Method",
+                "display_name": "Sending method",
                 "short_desc": "Sending method",
                 "type": IntOrNothingType,
                 "desc": "The sending method: `1` = From Instantly, `2` = From Outside",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 1, "display_name": "From Instantly"},
-                    <AllowedValueInfo>{"value": 2, "display_name": "From Outside"},
+                    <AllowedValueInfo>{"value": 2, "display_name": "From outside"},
                 ),
             },
             "status": {

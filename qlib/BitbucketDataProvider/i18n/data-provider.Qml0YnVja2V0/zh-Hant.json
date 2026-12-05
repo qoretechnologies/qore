@@ -424,7 +424,7 @@
           "message": "要傳回的結果頁碼，從 1 開始。Bitbucket 在文件中有為每個集合提及此參數，但幾乎沒有在任何集合中宣告。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -496,7 +496,7 @@
           "message": "要操作的工作區，以其代稱（slug）或帶大括號的 UUID 表示。\n\n受工作區範圍限制的所有其他項目（存放庫、成員）皆以此工作區為準列出，因此變更此項將會重新讀取它們。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cmVwb19zbHVn.display_name": {
-          "source": "Repository Slug",
+          "source": "Repository slug",
           "message": "存放庫代稱"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cmVwb19zbHVn.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "要傳回的結果頁碼，從 1 開始。Bitbucket 在文件中有為每個集合提及此參數，但幾乎沒有在任何集合中宣告。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -2012,7 +2012,7 @@
           "message": "要傳回的結果頁碼，從 1 開始。Bitbucket 在文件中有為每個集合提及此參數，但幾乎沒有在任何集合中宣告。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0c19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0c19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "要傳回的結果頁碼，從 1 開始。Bitbucket 在文件中有為每個集合提及此參數，但幾乎沒有在任何集合中宣告。"
         },
         "app.Qml0YnVja2V0.action.Z2V0UmVwb3J0c0ZvckNvbW1pdA.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.Z2V0UmVwb3J0c0ZvckNvbW1pdA.option.cGFnZWxlbg.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "要傳回的結果頁碼，從 1 開始。Bitbucket 在文件中有為每個集合提及此參數，但幾乎沒有在任何集合中宣告。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -2564,7 +2564,7 @@
           "message": "要傳回的結果頁碼，從 1 開始。Bitbucket 在文件中有為每個集合提及此參數，但幾乎沒有在任何集合中宣告。"
         },
         "app.Qml0YnVja2V0.action.Z2V0RGVwbG95bWVudHNGb3JSZXBvc2l0b3J5.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.Z2V0RGVwbG95bWVudHNGb3JSZXBvc2l0b3J5.option.cGFnZWxlbg.short_desc": {
@@ -2652,7 +2652,7 @@
           "message": "要傳回的結果頁碼，從 1 開始。Bitbucket 在文件中有為每個集合提及此參數，但幾乎沒有在任何集合中宣告。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX2dldA.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX2dldA.option.cGFnZWxlbg.short_desc": {
@@ -2712,7 +2712,7 @@
           "message": "拉取請求的標題。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.c291cmNl.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "來源分支"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.c291cmNl.short_desc": {
@@ -2724,7 +2724,7 @@
           "message": "包含要合併之變更的分支。\n\nBitbucket 將其宣告為巢狀物件；此處僅以分支名稱形式呈現，並以 API 所預期的格式傳送。\n\n此值會以 Bitbucket 的巢狀分支參考傳送：`{\"branch\": {\"name\": …}}`。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.ZGVzdGluYXRpb24.display_name": {
-          "source": "Destination Branch",
+          "source": "Destination branch",
           "message": "目標分支"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.ZGVzdGluYXRpb24.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "要操作的存放庫，以其代稱（slug）或帶大括號的 UUID 表示。\n\n受存放庫範圍限制的所有其他項目（提交、分支、拉取請求）皆以此存放庫為準列出，因此變更此項將會重新讀取它們。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "提取請求"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -2868,7 +2868,7 @@
           "message": "要操作的存放庫，以其代稱（slug）或帶大括號的 UUID 表示。\n\n受存放庫範圍限制的所有其他項目（提交、分支、拉取請求）皆以此存放庫為準列出，因此變更此項將會重新讀取它們。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "提取請求"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -2892,7 +2892,7 @@
           "message": "拉取請求的標題。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.ZGVzdGluYXRpb24.display_name": {
-          "source": "Destination Branch",
+          "source": "Destination branch",
           "message": "目標分支"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.ZGVzdGluYXRpb24.short_desc": {
@@ -2940,7 +2940,7 @@
           "message": "pullrequest"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.c291cmNl.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "來源分支"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.c291cmNl.short_desc": {
@@ -3000,7 +3000,7 @@
           "message": "要操作的存放庫，以其代稱（slug）或帶大括號的 UUID 表示。\n\n受存放庫範圍限制的所有其他項目（提交、分支、拉取請求）皆以此存放庫為準列出，因此變更此項將會重新讀取它們。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "提取請求"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3024,7 +3024,7 @@
           "message": "要傳回的結果頁碼，從 1 開始。Bitbucket 在文件中有為每個集合提及此參數，但幾乎沒有在任何集合中宣告。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -3072,7 +3072,7 @@
           "message": "要操作的存放庫，以其代稱（slug）或帶大括號的 UUID 表示。\n\n受存放庫範圍限制的所有其他項目（提交、分支、拉取請求）皆以此存放庫為準列出，因此變更此項將會重新讀取它們。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19wb3N0.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "提取請求"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19wb3N0.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3512,7 +3512,7 @@
           "message": "要操作的存放庫，以其代稱（slug）或帶大括號的 UUID 表示。\n\n受存放庫範圍限制的所有其他項目（提交、分支、拉取請求）皆以此存放庫為準列出，因此變更此項將會重新讀取它們。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2dldA.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "提取請求"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2dldA.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3572,7 +3572,7 @@
           "message": "要操作的存放庫，以其代稱（slug）或帶大括號的 UUID 表示。\n\n受存放庫範圍限制的所有其他項目（提交、分支、拉取請求）皆以此存放庫為準列出，因此變更此項將會重新讀取它們。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX3B1dA.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "提取請求"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX3B1dA.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3764,7 +3764,7 @@
           "message": "要操作的存放庫，以其代稱（slug）或帶大括號的 UUID 表示。\n\n受存放庫範圍限制的所有其他項目（提交、分支、拉取請求）皆以此存放庫為準列出，因此變更此項將會重新讀取它們。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2RlbGV0ZQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "提取請求"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2RlbGV0ZQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3836,7 +3836,7 @@
           "message": "要擷取搜尋結果的哪一頁"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "要擷取搜尋結果的哪一頁"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.short_desc": {
@@ -3908,7 +3908,7 @@
           "message": "單次請求傳回的記錄數量，最多至 Bitbucket 上限 `100`。\n\n回應中的 `next` 為下一頁的 URL；請根據其是否存在來進行分頁，而非依賴 `size`（Bitbucket 並未針對每個集合回報此欄位）。"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.display_name": {
-          "source": "Search code in a Team's repositories",
+          "source": "Search code in a team's repositories",
           "message": "在團隊存放庫中搜尋程式碼"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.short_desc": {
@@ -3956,7 +3956,7 @@
           "message": "要擷取搜尋結果的哪一頁"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "列出經過驗證之使用者可以存取的工作區。\n\n`administrator` 會將清單縮小至其管理的工作區。\n\n這是 Bitbucket 仍提供的**唯一**跨工作區清單，也是用於填入所有其他 Bitbucket 下拉式選單範圍所依據的工作區下拉式選單。每筆記錄封裝其工作區 (`{administrator, workspace: {slug, uuid, links}}`) 且不含顯示名稱，因此工作區是透過其代稱識別。"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.YWRtaW5pc3RyYXRvcg.display_name": {
-          "source": "Administrator Only",
+          "source": "Administrator only",
           "message": "僅限管理員"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.YWRtaW5pc3RyYXRvcg.short_desc": {
@@ -4088,7 +4088,7 @@
           "message": "要傳回的結果頁碼，從 1 開始。Bitbucket 在文件中有為每個集合提及此參數，但幾乎沒有在任何集合中宣告。"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfbWVtYmVyc19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfbWVtYmVyc19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -4136,7 +4136,7 @@
           "message": "要傳回的結果頁碼，從 1 開始。Bitbucket 在文件中有為每個集合提及此參數，但幾乎沒有在任何集合中宣告。"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfcHJvamVjdHNfZ2V0.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "每頁筆數"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfcHJvamVjdHNfZ2V0.option.cGFnZWxlbg.short_desc": {

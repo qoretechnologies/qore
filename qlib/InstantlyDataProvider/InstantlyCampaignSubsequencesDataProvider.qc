@@ -46,7 +46,7 @@ public class InstantlyCampaignSubsequencesDataProvider inherits InstantlyDataPro
         #! Search options
         const SearchOptions = {
             "parent_campaign": <DataProviderOptionInfo>{
-                "display_name": "Parent Campaign",
+                "display_name": "Parent campaign",
                 "short_desc": "Filter by parent campaign UUID",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The parent campaign UUID to list subsequences for (required)",

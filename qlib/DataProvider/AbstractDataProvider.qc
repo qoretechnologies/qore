@@ -24,6 +24,25 @@
 
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
+#! Constant replacement for a sensitive subtree in a request observation
+public const string DataProviderRedactedValue = "[REDACTED]";
+
+#! The outcome of one observed request
+public hashdecl DataProviderRequestObservation {
+    #! True when the provider returned normally, including a return of NOTHING
+    bool success = False;
+    #! True when the provider entered its request implementation
+    bool dispatched = False;
+    #! True when the effective request and successful response were captured without redaction or omissions
+    bool complete = False;
+    #! Snapshot of the input at dispatch, with sensitive fields redacted
+    auto effective_request;
+    #! Snapshot of the successful result, with sensitive fields redacted
+    auto response;
+    #! Safe failure category, either "preparation" or "execution"
+    *string error;
+}
+
 /** @defgroup db_provider_upsert_results DB Provider Upsert Result Codes
     These are the results codes returned with single-record upsert actions
 */
@@ -275,7 +294,7 @@ public const OptionInteractionsKey = "interactions";
     @since %DataProvider 3.12
 */
 public const EncodingErrorsOptionInfo = <DataProviderOptionInfo>{
-    "display_name": "Encoding Errors",
+    "display_name": "Encoding errors",
     "short_desc": "What text that is not valid in its character encoding gives",
     "type": AbstractDataProviderTypeMap."string",
     "desc": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an "
@@ -285,7 +304,7 @@ public const EncodingErrorsOptionInfo = <DataProviderOptionInfo>{
     "allowed_values": (
         <AllowedValueInfo>{
             "value": ENCODING_ERRORS_RAISE,
-            "display_name": "Raise an Error",
+            "display_name": "Raise an error",
             "desc": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
         },
         <AllowedValueInfo>{
@@ -296,7 +315,7 @@ public const EncodingErrorsOptionInfo = <DataProviderOptionInfo>{
         },
         <AllowedValueInfo>{
             "value": ENCODING_ERRORS_KEEP,
-            "display_name": "Keep Without a Check",
+            "display_name": "Keep without a check",
             "desc": "Keep the text in the input encoding as read, without a check",
         },
     ),
@@ -1739,31 +1758,31 @@ public const hash<auto> RegexOpts = {
 #! Regular expression argument info
 public const list<hash<DataProviderArgInfo>> RegularExpressionArgInfo = (
     <DataProviderArgInfo>{
-        "display_name": "String Value",
+        "display_name": "String value",
         "short_desc": "The string value to be matched to the next argument",
         "desc": "The string value to be matched to the next argument",
         "label_after": "~= /",
     },
     <DataProviderArgInfo>{
-        "display_name": "Regular Expression",
+        "display_name": "Regular expression",
         "short_desc": "The regular expression to use to match with the first argument",
         "desc": "The regular expression to use to match with the first argument",
         "example_value": "^[A-Z][0-9]+$",
         "label_after": "/",
     },
     <DataProviderArgInfo>{
-        "display_name": "Regex Options",
+        "display_name": "Regex options",
         "short_desc": "The regular expression options to use when performing the match",
         "desc": "The regular expression options to use when performing the match",
         "allowed_values": (
             <AllowedValueInfo>{
-                "display_name": "Dot Matches Newline?",
+                "display_name": "Dot matches newline?",
                 "short_desc": "The dot '.' character matches also a newline",
                 "desc": "The dot `.` character matches also a newline",
                 "value": "RE_DotAll",
             },
             <AllowedValueInfo>{
-                "display_name": "Extended Regex?",
+                "display_name": "Extended regex?",
                 "short_desc": "Ignores whitespace characters and enables comments prefixed by '#'",
                 "desc": "Ignores whitespace characters and enables comments prefixed by `#`",
                 "value": "RE_Extended",
@@ -1775,7 +1794,7 @@ public const list<hash<DataProviderArgInfo>> RegularExpressionArgInfo = (
                 "value": "RE_Unicode",
             },
             <AllowedValueInfo>{
-                "display_name": "Ignore Case?",
+                "display_name": "Ignore case?",
                 "short_desc": "Ignore case when matching",
                 "desc": "Ignore case when matching",
                 "value": "RE_Caseless",
@@ -2134,13 +2153,13 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                             "label_after": "between",
                         },
                         <DataProviderArgInfo>{
-                            "display_name": "Lower Bound",
+                            "display_name": "Lower bound",
                             "short_desc": "The lower bound for the first argument",
                             "desc": "The lower bound for the first argument",
                             "label_after": "and",
                         },
                         <DataProviderArgInfo>{
-                            "display_name": "Upper Bound",
+                            "display_name": "Upper bound",
                             "short_desc": "The upper bound for the first argument",
                             "desc": "The upper bound for the first argument",
                         },
@@ -2180,7 +2199,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                             "label_after": "in",
                         },
                         <DataProviderArgInfo>{
-                            "display_name": "Search Source",
+                            "display_name": "Search source",
                             "short_desc": "The value to look for the value in (haystack)",
                             "desc": "The value to look for the value in (haystack)",
                         },
@@ -2385,7 +2404,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
 
         #! 'Requires Result' option info
         const hash<DataProviderOptionInfo> RequiresResultOption = <DataProviderOptionInfo>{
-            "display_name": "Requires Result",
+            "display_name": "Requires result",
             "short_desc": "If True, the operation requires a result or affected records",
             "desc": "If `True`, then an operation that returns no result or affects no records results in an error",
             "type": AbstractDataProviderTypeMap."bool",
@@ -2418,7 +2437,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                 "type": AbstractDataProviderTypeMap."int",
             },
             "max_records": <DataProviderOptionInfo>{
-                "display_name": "Max Records",
+                "display_name": "Max records",
                 "short_desc": "The maximum number of records to return or to affect",
                 "desc": "The maximum number of records to return or to affect; if more records are returned or "
                     "affected, the operation results in an error; for data providers supporting transactions, this "
@@ -3647,6 +3666,140 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @note data providers can raise other errors for requests that they check themselves
     */
     auto doRequest(auto req, *hash<auto> request_options) {
+        return runRequest(req, request_options, NOTHING);
+    }
+
+    #! Returns whether this provider implements observation for its active request dispatch
+    /** A class that overrides doRequest() must also override doRequestObservedImpl() to report its actual dispatch.
+        The check also detects a further subclass overriding just doRequest(). Data-dependent types and values are
+        checked when making the request.
+
+        @since DataProvider 3.13
+    */
+    final bool supportsRequestObservation() {
+        try {
+            if (!supportsRequest()) {
+                return False;
+            }
+            Reflection::Class cls = Reflection::Class::getClass(self);
+            Reflection::AbstractMethod ordinary = cls.findNormalMethod("doRequest").method;
+            Reflection::AbstractMethod observed = cls.findNormalMethod("doRequestObservedImpl").method;
+            if (!ordinary.getClass().isEqual(observed.getClass())) {
+                return False;
+            }
+            # Overloads can dispatch differently for different arguments. Only a single matching pair is supported.
+            Reflection::Class base("DataProvider::AbstractDataProvider");
+            foreach Reflection::AbstractMethod method in ((ordinary, observed)) {
+                list<Reflection::AbstractMethodVariant> variants = method.getVariants();
+                if (variants.size() != 1) {
+                    return False;
+                }
+                list<string> actual = map $1.getName(), variants[0].getParamTypes();
+                list<Reflection::Type> parameters = base.getMethod(method.getName()).getVariants()[0].getParamTypes();
+                list<string> expected = map $1.getName(), parameters;
+                if (actual != expected) {
+                    return False;
+                }
+            }
+            return True;
+        } catch () {
+            return False;
+        }
+    }
+
+    #! Makes one request and synchronously reports its effective input and actual outcome
+    /** Returns the result or rethrows the exception of the request. The observer runs once for a supported
+        invocation. An exception in the observer cannot change the outcome. The observation records only a fixed
+        failure category. Exception codes, descriptions, arguments and stacks can contain secrets.
+
+        A field's \c attr.sensitive or its type's \c sensitive tag replaces its whole value with
+        @ref DataProviderRedactedValue and clears \c complete. The same rules apply to nested fields and container
+        elements. An opaque value or unresolved metadata clears \c complete and omits that side of the observation.
+        Consumers requiring faithful receipts must check all three booleans. Never repeat a dispatched request.
+
+        @throw REQUEST-OBSERVATION-UNSUPPORTED the active provider dispatch does not implement observation. This error
+        is raised before dispatch. Ordinary doRequest() remains available.
+
+        @code{.py}
+if (provider.supportsRequestObservation()) {
+    auto result = provider.doRequestObserved(request, NOTHING, sub (hash<DataProviderRequestObservation> obs) {
+        if (obs.success && obs.dispatched && obs.complete) {
+            recordReceipt(obs.effective_request, obs.response);
+        }
+    });
+}
+        @endcode
+
+        @since DataProvider 3.13
+    */
+    final auto doRequestObserved(auto req, *hash<auto> request_options,
+            code<nothing(hash<DataProviderRequestObservation>)> observer) {
+        if (!supportsRequestObservation()) {
+            throw "REQUEST-OBSERVATION-UNSUPPORTED", "this provider does not implement request observation";
+        }
+        hash<DataProviderRequestObservation> obs();
+        *AbstractDataProviderType response_type;
+        bool complete = True;
+        code<nothing(auto, *AbstractDataProviderType)> at_dispatch = sub (auto effective,
+                *AbstractDataProviderType request_type) {
+            if (obs.dispatched) {
+                throw "REQUEST-OBSERVATION-ERROR", "a single request cannot report two dispatches";
+            }
+            try {
+                obs.effective_request = snapshotRequestValue(effective, request_type, \complete, 0);
+            } catch () {
+                complete = False;
+            }
+            try {
+                response_type = getResponseTypeWithData(effective);
+            } catch () {
+                complete = False;
+            }
+            obs.dispatched = True;
+        };
+        auto result;
+        try {
+            result = doRequestObservedImpl(req, request_options, at_dispatch);
+        } catch () {
+            obs.error = obs.dispatched ? "execution" : "preparation";
+            notifyRequestObserver(observer, obs);
+            rethrow;
+        }
+        if (obs.dispatched) {
+            try {
+                obs.response = snapshotRequestValue(result, response_type, \complete, 0);
+                obs.complete = complete;
+            } catch () {
+                # An opaque result must not enter the receipt. The caller still receives it.
+            }
+        }
+        obs.success = True;
+        notifyRequestObserver(observer, obs);
+        return result;
+    }
+
+    private:internal static notifyRequestObserver(code<nothing(hash<DataProviderRequestObservation>)> observer,
+            hash<DataProviderRequestObservation> obs) {
+        try {
+            observer(obs);
+        } catch () {
+            # An audit callback cannot replace the original outcome.
+        }
+    }
+
+    #! Override alongside a custom doRequest() to report its actual dispatch
+    /** Call \a at_dispatch once with the effective request and its field type immediately before dispatch.
+        The observed entry point must run the same operation as doRequest() and return its actual result. A provider
+        that only normalizes input before calling the base class can normalize it here too and delegate to
+        AbstractDataProvider::doRequestObservedImpl().
+    */
+    private auto doRequestObservedImpl(auto req, *hash<auto> request_options,
+            code<nothing(auto, *AbstractDataProviderType)> at_dispatch) {
+        return runRequest(req, request_options, at_dispatch);
+    }
+
+    private:internal auto runRequest(auto req, *hash<auto> request_options,
+            *code<nothing(auto, *AbstractDataProviderType)> at_dispatch) {
         checkRequest();
         *AbstractDataProviderType request_type = getRequestTypeWithData(req);
         if (request_type) {
@@ -3657,7 +3810,82 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                     ex.err, ex.desc), getWrappedExceptionArg(ex);
             }
         }
-        return doRequestImpl(req, validateRequestOptions(request_options));
+        *hash<auto> opts = validateRequestOptions(request_options);
+        if (at_dispatch) {
+            at_dispatch(req, request_type);
+        }
+        return doRequestImpl(req, opts);
+    }
+
+    private:internal static auto snapshotRequestValue(auto value, *AbstractDataProviderType type,
+            reference<bool> complete, int depth) {
+        if (type && type.getTag("sensitive")) {
+            complete = False;
+            return DataProviderRedactedValue;
+        }
+        if (!exists value) {
+            return value;
+        }
+        if (!type || type instanceof QoreUnionDataType || depth > 64) {
+            throw "REQUEST-OBSERVATION-UNSUPPORTED", "value has no unambiguous observation type";
+        }
+        int actual = call_pseudo(value, "typeCode");
+        int declared = type.getBaseTypeCode();
+        if (declared != actual && (declared == NT_HASH || declared == NT_LIST
+                || ((actual == NT_HASH || actual == NT_LIST) && declared != NT_ALL))) {
+            throw "REQUEST-OBSERVATION-UNSUPPORTED", "value and schema have different container shapes";
+        }
+        switch (actual) {
+            case NT_HASH: {
+                hash<auto> snapshot = {};
+                bool intact = True;
+                foreach string key in (keys value) {
+                    *AbstractDataField field = type.getField(key);
+                    if (field && field.getAttributes().sensitive) {
+                        snapshot{key} = DataProviderRedactedValue;
+                        intact = False;
+                        continue;
+                    }
+                    *AbstractDataProviderType member_type;
+                    if (field) {
+                        member_type = field.getType();
+                    } else if (type instanceof HashDataType) {
+                        member_type = cast<HashDataType>(type).getDefaultOtherFieldType();
+                    } else {
+                        member_type = type.getFieldType(key) ?? type.getElementType();
+                    }
+                    snapshot{key} = snapshotRequestValue(value{key}, member_type, \intact, depth + 1);
+                }
+                if (intact) {
+                    return value;
+                }
+                complete = False;
+                return snapshot;
+            }
+            case NT_LIST: {
+                list<auto> snapshot = ();
+                bool intact = True;
+                *AbstractDataProviderType element = type.getElementType();
+                foreach auto item in (value) {
+                    push snapshot, snapshotRequestValue(item, element, \intact, depth + 1);
+                }
+                if (intact) {
+                    return value;
+                }
+                complete = False;
+                return snapshot;
+            }
+            case NT_INT:
+            case NT_STRING:
+            case NT_BOOLEAN:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_BINARY:
+            case NT_DATE:
+            case NT_NULL:
+                return value;
+        }
+        throw "REQUEST-OBSERVATION-UNSUPPORTED", "cannot snapshot an opaque value";
     }
 
     #! @name Async CRUD API
@@ -5889,7 +6117,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     private hash<string, hash<ActionOptionInfo>> getSearchOptionsAsActionOptions() {
         return cast<hash<string, hash<ActionOptionInfo>>>({
             "block_size": <ActionOptionInfo>{
-                "display_name": "Block Size",
+                "display_name": "Block size",
                 "desc": "The maximum number of records to return in a single block when opening a record stream",
                 "type": AbstractDataProviderTypeMap."*int",
             },
@@ -5956,7 +6184,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 rv += DataProviderActionCatalog::getActionOptionFromFields(fields);
             } else {
                 rv.request_data = <ActionOptionInfo>{
-                    "display_name": "API Request Data",
+                    "display_name": "API request data",
                     "desc": "The request data",
                     "type": type,
                 };
@@ -6148,7 +6376,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         }
         if (!rv.recs) {
             rv.recs = <ActionOptionInfo>{
-                "display_name": "Record Data",
+                "display_name": "Record data",
                 "desc": "The records to create",
                 # a provider with an open record type accepts records with any fields
                 "type": new SoftListDataType("RecordSet", record_type ?? AbstractDataProviderTypeMap."hash"),
@@ -6165,7 +6393,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     */
     private hash<ActionOptionInfo> getWhereCondActionOption() {
         return <ActionOptionInfo>{
-            "display_name": "Search Expression",
+            "display_name": "Search expression",
             "desc": "A boolean expression to be applied to each record to determine if it will be "
                 "processed by the current operation",
             "type": AbstractDataProviderTypeMap."*bool",

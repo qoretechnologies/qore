@@ -60,7 +60,7 @@ public class SGLangEmbeddingsRequestDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "input": {
-                "display_name": "Input Text",
+                "display_name": "Input text",
                 "short_desc": "The text or list of texts to convert into embeddings",
                 "desc": "The text content to embed.  Can be a single string or a list of strings for "
                     "batch processing.\n\n"

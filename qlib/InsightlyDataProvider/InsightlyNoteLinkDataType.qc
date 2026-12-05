@@ -32,7 +32,7 @@ public class InsightlyNoteLinkDataType inherits HashDataType {
         const Fields = {
             "NOTE_LINK_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Note Link ID",
+                "display_name": "Note link ID",
                 "short_desc": "The unique note link identifier",
                 "desc": "The unique identifier of the note link",
             },

@@ -64,7 +64,7 @@
           "message": "L'objet de l'e-mail"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keQ.display_name": {
-          "source": "Message Body",
+          "source": "Message body",
           "message": "Corps du message"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keQ.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Content-ID pour les pièces jointes intégrées (sans les chevrons). Utilisez cette option pour les images incluses dans les e-mails HTML référencées comme `cid:content-id` dans le corps HTML. Lorsqu'elle est définie, la pièce jointe sera marquée comme intégrée plutôt que comme pièce jointe régulière."
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
+          "source": "Attachment data",
           "message": "Données de la pièce jointe"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Données de la pièce jointe"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
+          "source": "Attachment encoding",
           "message": "Encodage de la pièce jointe"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
@@ -152,7 +152,7 @@
           "message": "En-têtes facultatifs à envoyer avec la pièce jointe"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.bWltZS10eXBl.display_name": {
-          "source": "Mime Type",
+          "source": "MIME type",
           "message": "Type MIME"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.bWltZS10eXBl.short_desc": {
@@ -188,7 +188,7 @@
           "message": "Une ou plusieurs adresses `Bcc:` pour l'e-mail"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
+          "source": "Plain-text alternative",
           "message": "Alternative en texte brut"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.cGxhaW4tYm9keQ.short_desc": {
@@ -200,7 +200,7 @@
           "message": "Avec un corps de type chaîne text/html non vide, envoie d'abord ce texte brut non vide dans un message multipart/alternative. Omettez-le pour envoyer le corps seul."
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
+          "source": "Body encoding",
           "message": "Encodage du corps"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1lbmNvZGluZw.short_desc": {
@@ -228,7 +228,7 @@
           "message": "Encodage Base64"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
+          "source": "Body MIME type",
           "message": "Type MIME du corps"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1taW1lLXR5cGU.short_desc": {

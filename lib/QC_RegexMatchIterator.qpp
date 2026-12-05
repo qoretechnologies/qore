@@ -130,7 +130,7 @@ bool RegexMatchIterator::next(ExceptionSink* xsink) {
 
     int rc = qore_pcre2_match(regex->getPattern(),
         reinterpret_cast<PCRE2_SPTR8>(subject->c_str()), subject_size, next_offset,
-        utf_validated ? PCRE2_NO_UTF_CHECK : 0, md);
+        utf_validated ? PCRE2_NO_UTF_CHECK : 0, md, &scan);
     assert(rc);
     if (rc < 1) {
         if (qore_pcre2_check_match_error(rc, xsink, subject->c_str(), subject_size)) {

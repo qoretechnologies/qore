@@ -352,7 +352,7 @@
           "message": "Deel で新しい業務委託契約または雇用契約を作成します"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.dHlwZQ.display_name": {
-          "source": "Contract Type",
+          "source": "Contract type",
           "message": "契約タイプ"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.dHlwZQ.short_desc": {
@@ -392,7 +392,7 @@
           "message": "契約の説明タイトル"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.d29ya2VyX2VtYWls.display_name": {
-          "source": "Worker Email",
+          "source": "Worker email",
           "message": "ワーカーのメールアドレス"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.d29ya2VyX2VtYWls.short_desc": {
@@ -440,7 +440,7 @@
           "message": "契約の金額 (レートまたは固定額)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.cGF5bWVudF9jeWNsZQ.display_name": {
-          "source": "Payment Cycle",
+          "source": "Payment cycle",
           "message": "支払いサイクル"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.cGF5bWVudF9jeWNsZQ.short_desc": {
@@ -464,7 +464,7 @@
           "message": "隔週（2週間ごと）払い"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.display_name": {
-          "source": "Scope of Work",
+          "source": "Scope of work",
           "message": "業務範囲"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.short_desc": {
@@ -536,7 +536,7 @@
           "message": "解約する契約の一意の識別子"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.dGVybWluYXRpb25fcmVhc29u.display_name": {
-          "source": "Termination Reason",
+          "source": "Termination reason",
           "message": "解約理由"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.dGVybWluYXRpb25fcmVhc29u.short_desc": {
@@ -548,7 +548,7 @@
           "message": "契約を解約する理由"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.bGFzdF9kYXlfb2Zfd29yaw.display_name": {
-          "source": "Last Day of Work",
+          "source": "Last day of work",
           "message": "最終就労日"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.bGFzdF9kYXlfb2Zfd29yaw.short_desc": {
@@ -636,7 +636,7 @@
           "message": "解約された契約"
         },
         "app.RGVlbA.action.c2VhcmNoLWNvbnRyYWN0cw.option.Y29udHJhY3RfdHlwZQ.display_name": {
-          "source": "Contract Type",
+          "source": "Contract type",
           "message": "契約タイプ"
         },
         "app.RGVlbA.action.c2VhcmNoLWNvbnRyYWN0cw.option.Y29udHJhY3RfdHlwZQ.short_desc": {
@@ -760,7 +760,7 @@
           "message": "契約の更新後の金額"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.display_name": {
-          "source": "Scope of Work",
+          "source": "Scope of work",
           "message": "業務範囲"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.short_desc": {
@@ -808,7 +808,7 @@
           "message": "このタイムシートが属する契約の一意の識別子"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.ZGF0ZV9zdWJtaXR0ZWQ.display_name": {
-          "source": "Date Submitted",
+          "source": "Date submitted",
           "message": "提出日"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.ZGF0ZV9zdWJtaXR0ZWQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "このタイムシートエントリの日付（YYYY-MM-DD形式）"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.cXVhbnRpdHk.display_name": {
-          "source": "Hours (Quantity)",
+          "source": "Hours (quantity)",
           "message": "時間（数量）"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.cXVhbnRpdHk.short_desc": {
@@ -868,7 +868,7 @@
           "message": "更新するタイムシートエントリの一意の識別子"
         },
         "app.RGVlbA.action.dXBkYXRlLXRpbWVzaGVldA.option.cXVhbnRpdHk.display_name": {
-          "source": "Hours (Quantity)",
+          "source": "Hours (quantity)",
           "message": "時間（数量）"
         },
         "app.RGVlbA.action.dXBkYXRlLXRpbWVzaGVldA.option.cXVhbnRpdHk.short_desc": {
@@ -940,7 +940,7 @@
           "message": "却下するタイムシートエントリの一意の識別子"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWVzaGVldA.option.cmVqZWN0aW9uX3JlYXNvbg.display_name": {
-          "source": "Rejection Reason",
+          "source": "Rejection reason",
           "message": "却下理由"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWVzaGVldA.option.cmVqZWN0aW9uX3JlYXNvbg.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "却下されたタイムシート"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV9mcm9t.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "開始日"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV9mcm9t.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "この日付以降のタイムシートを絞り込みます（YYYY-MM-DD形式）"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV90bw.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "終了日"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV90bw.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "ISO 4217通貨コード（例: `USD`、`EUR`）"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.ZGF0ZV9zdWJtaXR0ZWQ.display_name": {
-          "source": "Date Submitted",
+          "source": "Date submitted",
           "message": "提出日"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.ZGF0ZV9zdWJtaXR0ZWQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "レビューする請求書調整の一意の識別子"
         },
         "app.RGVlbA.action.cmV2aWV3LWludm9pY2UtYWRqdXN0bWVudA.option.c3RhdHVz.display_name": {
-          "source": "Review Status",
+          "source": "Review status",
           "message": "レビューステータス"
         },
         "app.RGVlbA.action.cmV2aWV3LWludm9pY2UtYWRqdXN0bWVudA.option.c3RhdHVz.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "国コード（ISO 3166-1 alpha-2）でワーカーを絞り込みます"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.ZW1wbG95bWVudF9zdGF0dXM.display_name": {
-          "source": "Employment Status",
+          "source": "Employment status",
           "message": "雇用ステータス"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.ZW1wbG95bWVudF9zdGF0dXM.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "この休暇申請の契約の一意の識別子"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.dHlwZV9pZA.display_name": {
-          "source": "Time-Off Type ID",
+          "source": "Time-off type ID",
           "message": "休暇タイプID"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.dHlwZV9pZA.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "キャンセル済みの請求書"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV9mcm9t.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "開始日"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV9mcm9t.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "この日付以降の請求書をフィルター（YYYY-MM-DD形式）"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV90bw.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "終了日"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV90bw.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "却下する休暇申請の一意の識別子"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWUtb2ZmLXJlcXVlc3Q.option.cmVqZWN0aW9uX3JlYXNvbg.display_name": {
-          "source": "Rejection Reason",
+          "source": "Rejection reason",
           "message": "却下理由"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWUtb2ZmLXJlcXVlc3Q.option.cmVqZWN0aW9uX3JlYXNvbg.short_desc": {

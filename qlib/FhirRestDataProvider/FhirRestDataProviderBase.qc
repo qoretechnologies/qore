@@ -30,7 +30,7 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
         #! Constructor options
         const ConstructorOptions = {
             "fhir": <DataProviderOptionInfo>{
-                "display_name": "FHIR Client",
+                "display_name": "FHIR client",
                 "short_desc": "FHIR REST client object",
                 "type": AbstractDataProviderType::get(new Type("RestClient::AbstractRestClient")),
                 "desc": "Existing `FhirRestClient::FhirRestClientIo` object to use for API calls; a synchronous "
@@ -38,7 +38,7 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
                     "options",
             },
             "fhirconnection": <DataProviderOptionInfo>{
-                "display_name": "FHIR Connection",
+                "display_name": "FHIR connection",
                 "short_desc": "FHIR connection name",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "Name of a configured FHIR connection to use",
@@ -53,7 +53,7 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
                 "example_value": "https://fhir.example.org/r4",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Access Token",
+                "display_name": "Access token",
                 "short_desc": "Bearer token for FHIR requests",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "OAuth2 bearer token for FHIR requests when creating a client from `url`",
@@ -67,7 +67,7 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
                     "**Example**: `{\"X-Request-ID\": \"qore-fhir-test\"}`",
             },
             "client_options": <DataProviderOptionInfo>{
-                "display_name": "Client Options",
+                "display_name": "Client options",
                 "short_desc": "Additional REST client options",
                 "type": AbstractDataProviderType::get(AutoHashOrNothingType),
                 "desc": "Additional `FhirRestClientIo` constructor options when creating a client from `url`.\n\n"

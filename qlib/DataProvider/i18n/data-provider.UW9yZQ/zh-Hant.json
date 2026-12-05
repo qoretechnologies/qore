@@ -28,7 +28,7 @@
           "message": "使用結構化 `where_cond` 運算式或 `dpql_where` 字串篩選管線記錄；符合的記錄會通過，不符合的記錄將被捨棄"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.display_name": {
-          "source": "Filter Expression",
+          "source": "Filter expression",
           "message": "篩選運算式"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "用於篩選記錄的布林運算式；符合的記錄會通過，不符合的記錄將被捨棄"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.display_name": {
-          "source": "DPQL Filter",
+          "source": "DPQL filter",
           "message": "DPQL 篩選條件"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "從每筆記錄中選取特定欄位並可選擇重命名；輸出中僅會顯示選取的欄位。\n\n使用 `name` 保留原始欄位，或使用 `new_name=old_name` 進行重命名"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Field List",
+          "source": "Field list",
           "message": "欄位清單"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -112,7 +112,7 @@
           "message": "從通過管線的每筆記錄中移除一個或多個欄位；不在移除清單中的欄位將原樣通過"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Fields to Remove",
+          "source": "Fields to remove",
           "message": "要移除的欄位"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -148,7 +148,7 @@
           "message": "要套用搜尋與取代作業的記錄欄位名稱；該欄位必須包含字串值；支援巢狀欄位的點標記法（例如 `address.street`）"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.display_name": {
-          "source": "Search Pattern",
+          "source": "Search pattern",
           "message": "搜尋模式"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.short_desc": {
@@ -160,7 +160,7 @@
           "message": "要在欄位值中尋找的搜尋字串或規則運算式模式；啟用規則運算式模式時，支援完整的 Qore 規則運算式語法"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.display_name": {
-          "source": "Replacement String",
+          "source": "Replacement string",
           "message": "替換字串"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "用於替換相符項目的替換字串"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.display_name": {
-          "source": "Use Regex",
+          "source": "Use regex",
           "message": "使用正規表示式"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.short_desc": {
@@ -184,7 +184,7 @@
           "message": "若為 `True`，搜尋模式將視為正規表示式；若為 `False`，則視為逐字字串"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.display_name": {
-          "source": "Regex Options",
+          "source": "Regex options",
           "message": "規則運算式選項"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.short_desc": {
@@ -196,7 +196,7 @@
           "message": "執行規則運算式比對時要套用的規則運算式選項名稱清單（例如 `RE_Global`、`RE_Caseless`）"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.display_name": {
-          "source": "Dot Matches Newline?",
+          "source": "Dot matches newline?",
           "message": "點號比對換行符？"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "點號 `.` 字元也會比對換行符"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.display_name": {
-          "source": "Extended Regex?",
+          "source": "Extended regex?",
           "message": "擴展規則運算式？"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.short_desc": {
@@ -232,7 +232,7 @@
           "message": "字元比對適用於完整的 Unicode 字元集"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.display_name": {
-          "source": "Ignore Case?",
+          "source": "Ignore case?",
           "message": "忽略大小寫？"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "限制通過管線的記錄數量；前 N 筆記錄通過，後續所有記錄將被丟棄"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "記錄限制"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.short_desc": {
@@ -304,7 +304,7 @@
           "message": "針對每個設定的數值欄位，在記錄的滑動視窗上計算執行統計資料；當每個視窗填滿時，每個欄位發出一個分析事件。\n\n計算出的統計資料：\n- `count`、`sum`、`avg`（平均值）\n- `min_val`、`max_val`\n- `stddev`（標準差）、`variance`"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "欄位名稱"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.short_desc": {
@@ -340,7 +340,7 @@
           "message": "為每個設定的數值欄位計算簡單移動平均 (`SMA`) 和指數移動平均 (`EMA`)；為每筆輸入記錄發出一個包含目前 `SMA` 和 `EMA` 數值的分析事件"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "欄位名稱"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.short_desc": {
@@ -364,7 +364,7 @@
           "message": "每個分析視窗中要累積的記錄數量；對於視窗層級處理器，會在視窗填滿時發出事件；對於記錄層級處理器，這會控制滑動視窗的大小。\n\n**大小設定指引**：對於重視快速回應的即時警報，請使用 `20`–`50`；對於一般趨勢和統計分析，請使用 `100`–`500`；若為需要穩定長期統計的高頻資料，請使用 `1000`+；視窗必須夠大，以擷取您想要偵測的任何模式的至少一個完整週期"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.display_name": {
-          "source": "EMA Smoothing Factor",
+          "source": "EMA smoothing factor",
           "message": "EMA 平滑因子"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.short_desc": {
@@ -388,7 +388,7 @@
           "message": "針對每個設定的數值欄位，在記錄視窗上計算線性迴歸趨勢分析（`slope`、`intercept`、`r_squared`、`direction`）；當每個視窗填滿時，每個欄位發出一個包含趨勢方向（`rising`、`falling` 或 `flat`）的分析事件"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "欄位名稱"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.short_desc": {
@@ -412,7 +412,7 @@
           "message": "每個分析視窗中要累積的記錄數量；對於視窗層級處理器，會在視窗填滿時發出事件；對於記錄層級處理器，這會控制滑動視窗的大小。\n\n**大小設定指引**：對於重視快速回應的即時警報，請使用 `20`–`50`；對於一般趨勢和統計分析，請使用 `100`–`500`；若為需要穩定長期統計的高頻資料，請使用 `1000`+；視窗必須夠大，以擷取您想要偵測的任何模式的至少一個完整週期"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.display_name": {
-          "source": "Direction Threshold",
+          "source": "Direction threshold",
           "message": "方向閾值"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "針對滑動視窗使用 Z 分數分析偵測每個已設定數值欄位中的異常值；每筆輸入記錄會發出一個分析事件，指示該值是否超過已設定的 `threshold`"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "欄位名稱"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.short_desc": {
@@ -460,7 +460,7 @@
           "message": "每個分析視窗中要累積的記錄數量；對於視窗層級處理器，會在視窗填滿時發出事件；對於記錄層級處理器，這會控制滑動視窗的大小。\n\n**大小設定指引**：對於重視快速回應的即時警報，請使用 `20`–`50`；對於一般趨勢和統計分析，請使用 `100`–`500`；若為需要穩定長期統計的高頻資料，請使用 `1000`+；視窗必須夠大，以擷取您想要偵測的任何模式的至少一個完整週期"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.display_name": {
-          "source": "Anomaly Threshold",
+          "source": "Anomaly threshold",
           "message": "異常閥值"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.short_desc": {
@@ -484,7 +484,7 @@
           "message": "透過計算百分位數（中位數、四分位數和自訂值）、四分位距（`iqr`）、偏度（資料向左或向右傾斜）和峰度（數值緊密聚集還是分散），分析每個視窗中數值的分布情況。\n\n例如，對於交易金額，它可以顯示 50% 低於 $100，90% 低於 $500，且第 25 與第 75 百分位數之間的差距為 $200。"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "欄位名稱"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.short_desc": {
@@ -508,7 +508,7 @@
           "message": "每個分析視窗中要累積的記錄數量；對於視窗層級處理器，會在視窗填滿時發出事件；對於記錄層級處理器，這會控制滑動視窗的大小。\n\n**大小設定指引**：對於重視快速回應的即時警報，請使用 `20`–`50`；對於一般趨勢和統計分析，請使用 `100`–`500`；若為需要穩定長期統計的高頻資料，請使用 `1000`+；視窗必須夠大，以擷取您想要偵測的任何模式的至少一個完整週期"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.display_name": {
-          "source": "Percentile Values",
+          "source": "Percentile values",
           "message": "百分位數值"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.short_desc": {
@@ -532,7 +532,7 @@
           "message": "計算所有已設定數值欄位組之間的皮爾森積差相關係數，以衡量它們同向或反向變動的強度。值範圍從 `-1.0`（完全負相關）到 `1.0`（完全正相關），其中 `0.0` 表示無線性相關。\n\n例如，它可以顯示氣溫與冰淇淋銷售額高度相關 (`0.92`)，而濕度與銷售額則呈弱相關 (`-0.15`)。"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "欄位名稱"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "計算兩個欄位之間的時間延遲互相關，以發現一個欄位的變化是否會在延遲一段時間後預測另一個欄位的變化。\n\n例如，它可以顯示行銷支出的激增與 3 個週期後營收的增加相關 (`lag = 3`，`correlation = 0.85`)。"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.display_name": {
-          "source": "First Field",
+          "source": "First field",
           "message": "第一個欄位"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.short_desc": {
@@ -580,7 +580,7 @@
           "message": "互相關分析的第一個數值欄位；支援巢狀欄位的點標記法（例如 `sensor.temperature`）"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.display_name": {
-          "source": "Second Field",
+          "source": "Second field",
           "message": "第二個欄位"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.short_desc": {
@@ -604,7 +604,7 @@
           "message": "計算互相關前要累積的記錄數量。\n\n**大小設定指引**：基本延遲偵測請至少使用 `50`，若要獲得可靠結果請使用 `200`+；視窗大小必須至少為您預期發現之最大延遲的 4 倍"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.display_name": {
-          "source": "Maximum Lag",
+          "source": "Maximum lag",
           "message": "最大延遲"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.short_desc": {
@@ -628,7 +628,7 @@
           "message": "透過將數值範圍劃分為多個區間並計算落在每個區間中的數值數量來建立次數分佈。支援 `uniform`（等寬）和 `quantile`（等量）分箱。\n\n例如，針對回應時間，它可以顯示 80% 的請求在 0-100ms 內完成，15% 在 100-200ms 內完成，而 5% 的請求耗時超過 200ms。"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "欄位名稱"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.short_desc": {
@@ -652,7 +652,7 @@
           "message": "每個分析視窗中要累積的記錄數量；對於視窗層級處理器，會在視窗填滿時發出事件；對於記錄層級處理器，這會控制滑動視窗的大小。\n\n**大小設定指引**：對於重視快速回應的即時警報，請使用 `20`–`50`；對於一般趨勢和統計分析，請使用 `100`–`500`；若為需要穩定長期統計的高頻資料，請使用 `1000`+；視窗必須夠大，以擷取您想要偵測的任何模式的至少一個完整週期"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.display_name": {
-          "source": "Number of Bins",
+          "source": "Number of bins",
           "message": "區間數量"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.short_desc": {
@@ -664,7 +664,7 @@
           "message": "將數值範圍劃分的區間數量；較多的區間可顯示更精細的細節，但需要更多數據才有意義；預設值：`10`"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.display_name": {
-          "source": "Binning Method",
+          "source": "Binning method",
           "message": "分箱方法"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.short_desc": {
@@ -696,7 +696,7 @@
           "message": "計算每筆記錄相對於其滑動視窗歷史記錄的 `rate_of_change`（一階導數）、`acceleration`（二階導數）和 `percent_change`。\n\n例如，它可以顯示收入以每週期 $1,000 的速度成長且正在加速（成長率本身在增加）。"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "欄位名稱"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.short_desc": {
@@ -720,7 +720,7 @@
           "message": "每個分析視窗中要累積的記錄數量；對於視窗層級處理器，會在視窗填滿時發出事件；對於記錄層級處理器，這會控制滑動視窗的大小。\n\n**大小設定指引**：對於重視快速回應的即時警報，請使用 `20`–`50`；對於一般趨勢和統計分析，請使用 `100`–`500`；若為需要穩定長期統計的高頻資料，請使用 `1000`+；視窗必須夠大，以擷取您想要偵測的任何模式的至少一個完整週期"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.display_name": {
-          "source": "Apply Smoothing",
+          "source": "Apply smoothing",
           "message": "套用平滑化"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.short_desc": {
@@ -744,7 +744,7 @@
           "message": "使用指數加權移動平均 (EWMA) 管制圖監控程序，以偵測數值何時偏離正常運作範圍。EWMA 在消除雜訊的同時能偵測持續性的偏移。每筆記錄會被歸類為 `normal`、`upper_violation` 或 `lower_violation`。\n\n例如，它可以偵測伺服器的平均回應時間何時逐漸向上偏離其正常範圍。"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "欄位名稱"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.short_desc": {
@@ -768,7 +768,7 @@
           "message": "每個分析視窗中要累積的記錄數量；對於視窗層級處理器，會在視窗填滿時發出事件；對於記錄層級處理器，這會控制滑動視窗的大小。\n\n**大小設定指引**：對於重視快速回應的即時警報，請使用 `20`–`50`；對於一般趨勢和統計分析，請使用 `100`–`500`；若為需要穩定長期統計的高頻資料，請使用 `1000`+；視窗必須夠大，以擷取您想要偵測的任何模式的至少一個完整週期"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.display_name": {
-          "source": "Smoothing Factor",
+          "source": "Smoothing factor",
           "message": "平滑因子"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.short_desc": {
@@ -780,7 +780,7 @@
           "message": "EWMA 對變化的反應速度；較高的值（接近 `1.0`）反應較快但對雜訊更敏感；較低的值會產生更平滑的趨勢。\n\n**典型值**：`0.1`（緩慢、平滑 — 最適合偵測微小的持續偏移）、`0.2`（標準）、`0.4`（靈敏 — 更接近原始訊號）；必須介於 `0`（不包含）與 `1`（包含）之間；預設值：`0.2`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.display_name": {
-          "source": "Control Limit Width",
+          "source": "Control limit width",
           "message": "管制界限寬度"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.short_desc": {
@@ -792,7 +792,7 @@
           "message": "管制界限的寬度（以標準差的倍數表示）；較大的值代表較少的虛警，但對實際偏移的偵測較慢。\n\n**典型值**：`2.0`（敏感 — 快速捕捉微小偏移）、`3.0`（標準 — 良好平衡敏感度與虛警）；預設值：`3.0`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.display_name": {
-          "source": "Target Value",
+          "source": "Target value",
           "message": "目標值"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.short_desc": {
@@ -816,7 +816,7 @@
           "message": "使用自動相關分析偵測資料中的重複循環模式。它會自動識別主導週期，無需使用者預先指定。\n\n例如，它可以發現銷售資料具有相關性為 `0.85` 的每週模式 (`period = 7`)，或者溫度感測器同時顯示每日 (`period = 24`) 和每年模式。"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "欄位名稱"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.short_desc": {
@@ -840,7 +840,7 @@
           "message": "每個分析視窗中要累積的記錄數量；對於視窗層級處理器，會在視窗填滿時發出事件；對於記錄層級處理器，這會控制滑動視窗的大小。\n\n**大小設定指引**：對於重視快速回應的即時警報，請使用 `20`–`50`；對於一般趨勢和統計分析，請使用 `100`–`500`；若為需要穩定長期統計的高頻資料，請使用 `1000`+；視窗必須夠大，以擷取您想要偵測的任何模式的至少一個完整週期"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.display_name": {
-          "source": "Maximum Period",
+          "source": "Maximum period",
           "message": "最大週期"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.short_desc": {
@@ -852,7 +852,7 @@
           "message": "要搜尋的最大週期（以記錄數計）；設定為 `0` 以自動使用 `window_size / 3`；視窗大小應至少為預期最大週期的 3 倍；預設值：`0`（自動）"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.display_name": {
-          "source": "Minimum Correlation",
+          "source": "Minimum correlation",
           "message": "最小相關度"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.short_desc": {
@@ -876,7 +876,7 @@
           "message": "依一個或多個欄位值對記錄進行分組，並計算每個群組的彙總函數；排清時每個群組會發出一筆輸出記錄，其中包含群組欄位值和計算出的彙總結果。\n\n支援的彙總函數：`count()`、`sum(field)`、`avg(field)`、`min(field)`、`max(field)`、`first(field)`、`last(field)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
-          "source": "Aggregate Expressions",
+          "source": "Aggregate expressions",
           "message": "彙總運算式"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.short_desc": {
@@ -888,7 +888,7 @@
           "message": "以逗號分隔的彙總運算式，格式為 `name=op(field)` 或 `op(field)`。\n\n支援的運算：`count()`、`sum(field)`、`avg(field)`、`min(field)`、`max(field)`、`first(field)`、`last(field)`。\n\n輸出欄位名稱預設為 `op_field`（或針對 `count()` 為 `count`）。範例：`total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
-          "source": "Group By Fields",
+          "source": "Group by fields",
           "message": "分組欄位"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.short_desc": {

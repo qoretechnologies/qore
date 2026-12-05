@@ -54,7 +54,7 @@ public class JinaEmbeddingItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "embedding": {
-                "display_name": "Embedding Vector",
+                "display_name": "Embedding vector",
                 "desc": "The embedding vector — a list of floats.",
                 "type": AbstractDataProviderTypeMap."*list",
             },
@@ -130,7 +130,7 @@ public class JinaRerankResultDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "relevance_score": {
-                "display_name": "Relevance Score",
+                "display_name": "Relevance score",
                 "desc": "Relevance score (higher = more relevant).",
                 "type": AbstractDataProviderTypeMap."*float",
             },

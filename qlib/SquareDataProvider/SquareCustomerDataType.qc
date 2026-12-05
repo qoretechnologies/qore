@@ -120,7 +120,7 @@ public class SquareCustomerDataType inherits HashDataType {
             },
             "creation_source": {
                 "type": StringOrNothingType,
-                "display_name": "Creation Source",
+                "display_name": "Creation source",
                 "short_desc": "How the customer was created",
                 "desc": "The source that created the customer (e.g., THIRD_PARTY, DIRECTORY, API)",
             },

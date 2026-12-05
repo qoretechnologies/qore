@@ -59,7 +59,7 @@ public class TableauUsersDataProvider inherits TableauDataProviderBase {
                 "desc": "Filter users by name",
             },
             "site_role": <DataProviderOptionInfo>{
-                "display_name": "Site Role",
+                "display_name": "Site role",
                 "short_desc": "Filter by site role",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter users by site role",

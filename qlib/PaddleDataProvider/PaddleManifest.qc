@@ -219,7 +219,7 @@ public class PaddleManifest {
         */
         const SkipCountOverlay = <RestSchemaFieldOverlayInfo>{
             "name": "skip_count",
-            "display_name": "Skip Count",
+            "display_name": "Skip count",
             "short_desc": "Skip the count query, making a large listing cheaper",
             "desc": "Set to `true` to skip the count query Paddle runs for a listing.\n\n"
                 "`meta.pagination.estimated_total` then returns `-1` instead of a count. Worth setting when "

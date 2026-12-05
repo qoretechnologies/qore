@@ -149,6 +149,38 @@
     without a value, and a break or continue request is ignored.  The next call of the function runs on the AST
     interpreter and takes every request.
 
+    @subsection debugging_jump Jump to a Statement (Set Next Statement)
+
+    @anchor debugger_jump
+    At a step event, a debugger can move the thread to another statement of its current function with
+    @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" (\c thread/jump of
+    @ref Qore::DebugProgramControl "DebugProgramControl", \c jump in @ref debugging_qdbg "qdbg"): when the event
+    returns, the statement that the thread stopped before does not run, and the thread continues at the given statement.
+    @ref Qore::DebugProgram::getJumpTargets() "DebugProgram::getJumpTargets()" (\c thread/jump/targets,
+    <tt>jump targets</tt>) lists the statements of a line with the reason that a jump to them is refused.
+
+    The target is a statement of a block that the thread runs in its current function: the block of the stop or a
+    block that encloses it.  A block between the stop and the target is left as by @ref break "break": its
+    @ref on_exit "on_exit" and @ref on_success "on_success" handlers run, its local variables are released and a loop
+    whose body it is ends.  A jump back runs the statements again from the target, also the declarations of variables.
+    The jump is refused, with the reason, for:
+    - a statement of another function, or of a block that the thread has not entered (the body of a loop, of an
+      @ref if "if", @ref try "try" or @ref switch "switch" statement, or a nested block, from outside it)
+    - a forward jump over the declaration of a local variable of the target's block, whose variable would be read
+      unassigned
+    - a jump out of an @ref on_exit "on_exit", @ref on_success "on_success" or @ref on_error "on_error" handler, and a
+      new jump while the thread runs the handlers of the blocks that a jump leaves
+    - a frame that runs compiled code: code that was running on the IR interpreter or as native code when the debugger
+      attached (see @ref debugger_running_code) and AOT-compiled code (its debug IR); code that starts while a debugger
+      is attached runs on the AST interpreter and can be moved in every execution mode
+    - a stop that is not a step event (an exception, the entry or the exit of a function)
+
+    A jump does not undo anything: the values of variables, objects and globals, I/O, and the locks that the code took
+    stay as they are, and the values of temporary expressions of the statement that the thread stopped before are not
+    computed.
+
+    @since %Qore 3.0
+
     @subsection debugging_variables Variables and Expressions
 
     The local variables of each frame of the call stack of a stopped thread and the global variables of its program
@@ -250,7 +282,23 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
       scope; @ref Qore::DataBreakpointInfo::last_value "DataBreakpointInfo::last_value" gives the value that the data
       breakpoint saw last, which the debuggers show when they are told that the data breakpoint ended.
     - Only write access is supported: \c read and \c readWrite data breakpoints raise \c DATA-BREAKPOINT-ERROR.
-    - \c thread_local variables cannot be watched.
+    - A \c thread_local variable, which has a value of its own in each thread, is watched in every thread of the
+      program: each thread compares its own value with a snapshot of its own at its debugger events, and a thread
+      that changes its value stops, with the old value of its own and the new one (the debugger gets the thread in
+      the event, as for any stop).  Only the thread changes its value, so no change of it is reported as one of a
+      writer that cannot be stopped: a change that the thread made in the code of another program that imports the
+      variable, or in code that the debugger does not debug, stops the thread at its next debugger event of the
+      program.  A data breakpoint added in a thread of the program, as in a callback of a stopped thread, takes the
+      snapshot of the value of that thread then, and a path through an object in that value watches the member of
+      the object (see above); added in another thread, as the thread of a debug server, it reads no value, and each
+      thread takes its first snapshot at its next debugger event of the program; a change that a thread makes before
+      then (while it is blocked, or runs the code of another program or code that the debugger does not debug) is
+      not seen.  A thread's snapshot ends with the thread: the
+      release of its values when it ends does not stop, and the release of its values between the tasks of a pool
+      worker that clears them is reported as a change at its next debugger event.
+      @ref Qore::DataBreakpointInfo::threads "DataBreakpointInfo::threads" gives the number of threads with a
+      snapshot, and @ref Qore::DataBreakpointInfo::last_value "last_value" the last snapshot, of the thread
+      @ref Qore::DataBreakpointInfo::tid "tid".
     - @ref Qore::DebugProgram::checkDataBreakpoint() "DebugProgram::checkDataBreakpoint()" makes all checks of a data
       breakpoint without adding it, and gives what it would watch.
     - The data breakpoints of a program end when it is removed from the debugger.  Their IDs are distinct from the IDs
@@ -276,7 +324,8 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
       \c max_elements, whose stops give the old and new values (see @ref debugging_mcp)
 
     A data breakpoint of a local variable is set while its thread is paused, in a frame of the pause; one of a global
-    variable at any time.  When the frame of a local variable, the object of a member or the last closure of a
+    or \c thread_local variable at any time (with a paused thread, a \c thread_local variable starts with the value of
+    that thread).  When the frame of a local variable, the object of a member or the last closure of a
     closure-bound variable ends, or the value grows beyond its maximum, its data breakpoint is removed, and the
     debuggers are told why, with its last value.  Data breakpoints are not kept in saved sessions, as they refer to
     the variables of a run.
@@ -410,6 +459,7 @@ exception filter uncaught
     |<tt>stmt line [file] line</tt>|lists the statements of a line with their columns
     |<tt>go [run\|step\|stepover\|untilreturn] [statement]</tt>|resumes the current thread, optionally until a statement; \c go alone runs it until its next breakpoint or exception
     |<tt>thread targets</tt>, <tt>go stepinto [n]</tt>|lists the calls of the current statement, and steps into one of them; without \c n, it steps into the only call of the statement
+    |<tt>jump [file] line[:column]</tt>, <tt>jump targets [file] line</tt>|moves the current thread to another statement of its current function, which it continues at when it resumes (see @ref debugger_jump), and lists the statements of a line with the reason that a jump to them is refused
     |<tt>bt</tt>, <tt>frame n</tt>|shows the call stack of the current thread with the lines and columns of its statements, and selects a frame
     |<tt>thread local [name [value]]</tt>|lists the local variables of the current frame, or shows or sets one
     |<tt>thread var path [from index \| = expression]</tt>|shows a variable or an element, key or member of it, as in <tt>h.lines[1]</tt> or <tt>h{key}</tt>, with its elements, keys and members, also from an index, or sets it to the value of an expression
@@ -547,8 +597,7 @@ qdbg-remote localhost:8001 < commands.txt
 
     - A breakpoint is on a statement, so an expression with more than one call, such as <tt>f(g(x))</tt>, has one
       breakpoint location.
-    - Data breakpoints (see @ref debugging_data_breakpoints) watch changes only, not reads, and cannot watch
-      \c thread_local variables.
+    - Data breakpoints (see @ref debugging_data_breakpoints) watch changes only, not reads.
     - Jumping to a line and restarting a frame
       (<a href="https://github.com/qoretechnologies/qore/issues/5566">issue 5566</a>) are not supported.
     - AOT-compiled code gets complete debug support only when it is compiled with <tt>qcc -g</tt>: code compiled

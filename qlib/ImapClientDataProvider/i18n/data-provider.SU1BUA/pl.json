@@ -40,7 +40,7 @@
           "message": "Skrzynka pocztowa do przeszukania; skrzynka jest wybierana przed uruchomieniem wyszukiwania"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Kryteria wyszukiwania"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Opcjonalny zestaw znaków dla kryteriów wyszukiwania; wymagany tylko wtedy, gdy kryteria zawierają tekst inny niż ASCII"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.display_name": {
-          "source": "Read Only?",
+          "source": "Read only?",
           "message": "Tylko do odczytu?"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.short_desc": {
@@ -112,7 +112,7 @@
           "message": "UID wiadomości do pobrania, zwrócony przez wyszukiwanie"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Oznaczyć jako przeczytane?"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.short_desc": {
@@ -160,7 +160,7 @@
           "message": "UID wiadomości zawierającej część"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.display_name": {
-          "source": "MIME Part",
+          "source": "MIME part",
           "message": "Część MIME"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Nazwa referencyjna; zwykle pozostawiana pusta"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.display_name": {
-          "source": "Subscribed Only?",
+          "source": "Subscribed only?",
           "message": "Tylko subskrybowane?"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Przenieś lub skopiuj wiadomości do innej skrzynki pocztowej.\n\nPrzenoszenie przetworzonych wiadomości do skrzynki archiwum pozwala utrzymać niewielki rozmiar skrzynki roboczej i jasno wskazuje, co zostało już obsłużone. Serwery bez obsługi `MOVE` są obsługiwane za pomocą równoważnej sekwencji kopiowania i usuwania"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.display_name": {
-          "source": "Source Mailbox",
+          "source": "Source mailbox",
           "message": "Źródłowa skrzynka pocztowa"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.short_desc": {
@@ -340,7 +340,7 @@
           "message": "Identyfikatory UID wiadomości do przeniesienia"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.display_name": {
-          "source": "Target Mailbox",
+          "source": "Target mailbox",
           "message": "Docelowa skrzynka pocztowa"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.short_desc": {
@@ -352,7 +352,7 @@
           "message": "Skrzynka pocztowa, do której mają zostać przeniesione wiadomości; musi już istnieć"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.display_name": {
-          "source": "Copy Only?",
+          "source": "Copy only?",
           "message": "Tylko kopiowanie?"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Skrzynka pocztowa do monitorowania nowych wiadomości"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Kryteria wyszukiwania"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Częstotliwość sprawdzania nowych wiadomości w sekundach.\n\nNa serwerach obsługujących `IDLE` określa to jedynie maksymalny czas oczekiwania połączenia przed ponownym sprawdzeniem; nowa poczta jest nadal zgłaszana, gdy tylko serwer ją prześle"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Oznaczyć jako przeczytane?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Ustaw flagę `\\Seen` dla każdej zgłoszonej wiadomości.\n\nPrzydatne z kryterium `UNSEEN`, dzięki czemu wiadomość nie jest ponownie uwzględniana po jej obsłużeniu"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Usunąć wiadomości?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Skrzynka pocztowa do monitorowania nowych wiadomości"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Kryteria wyszukiwania"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Częstotliwość sprawdzania nowych wiadomości w sekundach.\n\nNa serwerach obsługujących `IDLE` określa to jedynie maksymalny czas oczekiwania połączenia przed ponownym sprawdzeniem; nowa poczta jest nadal zgłaszana, gdy tylko serwer ją prześle"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Oznaczyć jako przeczytane?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Ustaw flagę `\\Seen` dla każdej zgłoszonej wiadomości.\n\nPrzydatne z kryterium `UNSEEN`, dzięki czemu wiadomość nie jest ponownie uwzględniana po jej obsłużeniu"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Usunąć wiadomości?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Oznacz każdą zgłoszoną wiadomość flagą `\\Deleted` i wyczyść (expunge) ją po wywołaniu jej zdarzenia.\n\n**Spowoduje to trwałe usunięcie poczty z serwera**; preferuj `mark_seen` lub przeniesienie do innej skrzynki pocztowej, chyba że skrzynka pocztowa jest kolejką przeznaczoną do opróżniania.\n\nWiadomość jest usuwana, gdy tylko jej zdarzenie zostanie **wywołane**, co nie jest tożsame z jej **przetworzeniem** przez konsumenta. Zgłoszenie wyjątku podczas wywoływania zdarzenia pozostawia wiadomość na miejscu do następnego cyklu, jednak konsument, który odbierze zdarzenie, a następnie ulegnie awarii, przekroczy limit czasu lub zostanie zrestartowany w trakcie przetwarzania, traci jedyną kopię. W przypadku zadań, w których nie wolno utracić wiadomości źródłowej, pozostaw tę opcję niewybraną i podejmij działanie z poziomu konsumenta po pomyślnym przetworzeniu: każde zdarzenie zawiera swój `uid`, a akcje `set-flags` i `move-messages` go przyjmują"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "Wzorzec pliku załącznika"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Opcjonalny wzorzec nazwy pliku (glob) do dopasowywania załączników.\n\nGdy nie jest ustawiony, raportowany jest każdy załącznik; gdy jest ustawiony, raportowane są tylko załączniki, których nazwa pliku pasuje do wzorca, dzięki czemu skrzynkę pocztową zawierającą zróżnicowaną zawartość można zawęzić tylko do interesujących plików (np.: `*.csv`)"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Pattern Case?",
+          "source": "Ignore pattern case?",
           "message": "Ignorować wielkość liter we wzorcu?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Dopasowuj wzorzec nazwy pliku bez uwzględniania wielkości liter; ignorowane, gdy parametr `attachment_glob` nie jest ustawiony"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachment Data?",
+          "source": "Retrieve attachment data?",
           "message": "Pobierać dane załącznika?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {

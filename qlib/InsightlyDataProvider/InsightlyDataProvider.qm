@@ -645,7 +645,7 @@ module InsightlyDataProvider {
             },
             "options": {
                 "PARENT_TYPE": <ActionOptionInfo>{
-                    "display_name": "Parent Type",
+                    "display_name": "Parent type",
                     "short_desc": "Parent record type",
                     "desc": "The type of record this note will be attached to. Insightly v3.1 "
                         "requires notes to be created under a parent record.",

@@ -480,8 +480,8 @@
           "message": "private"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.ZGVmYXVsdF9icmFuY2g.display_name": {
-          "source": "Default Branch",
-          "message": "Default Branch"
+          "source": "Default branch",
+          "message": "Default branch"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.ZGVmYXVsdF9icmFuY2g.short_desc": {
           "source": "The branch to make the default",
@@ -2520,8 +2520,8 @@
           "message": "path parameter"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLW9yLXVwZGF0ZS1maWxlLWNvbnRlbnRz.option.bWVzc2FnZQ.display_name": {
-          "source": "Commit Message",
-          "message": "Commit Message"
+          "source": "Commit message",
+          "message": "Commit message"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLW9yLXVwZGF0ZS1maWxlLWNvbnRlbnRz.option.bWVzc2FnZQ.short_desc": {
           "source": "The commit message",
@@ -2696,8 +2696,8 @@
           "message": "path parameter"
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRlLWZpbGU.option.bWVzc2FnZQ.display_name": {
-          "source": "Commit Message",
-          "message": "Commit Message"
+          "source": "Commit message",
+          "message": "Commit message"
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRlLWZpbGU.option.bWVzc2FnZQ.short_desc": {
           "source": "The commit message",
@@ -4164,8 +4164,8 @@
           "message": "all"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.YmFzZQ.display_name": {
-          "source": "Base Branch",
-          "message": "Base Branch"
+          "source": "Base branch",
+          "message": "Base branch"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.YmFzZQ.short_desc": {
           "source": "Return only pull requests targeting this branch",
@@ -4296,8 +4296,8 @@
           "message": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`."
         },
         "app.R2l0aHVi.action.cHVsbHMtZ2V0.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
-          "message": "Pull Request"
+          "source": "Pull request",
+          "message": "Pull request"
         },
         "app.R2l0aHVi.action.cHVsbHMtZ2V0.option.cHVsbF9udW1iZXI.short_desc": {
           "source": "The pull request number within the repository",
@@ -4356,8 +4356,8 @@
           "message": "The title of the new pull request. Required unless `issue` is specified."
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.aGVhZA.display_name": {
-          "source": "Head Branch",
-          "message": "Head Branch"
+          "source": "Head branch",
+          "message": "Head branch"
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.aGVhZA.short_desc": {
           "source": "The branch the changes are on; \"owner:branch\" from a fork",
@@ -4368,8 +4368,8 @@
           "message": "The name of the branch where your changes are implemented. For cross-repository pull requests in the same network, namespace `head` with a user like this: `username:branch`."
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.YmFzZQ.display_name": {
-          "source": "Base Branch",
-          "message": "Base Branch"
+          "source": "Base branch",
+          "message": "Base branch"
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.YmFzZQ.short_desc": {
           "source": "The branch the changes are for",
@@ -4476,8 +4476,8 @@
           "message": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`."
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
-          "message": "Pull Request"
+          "source": "Pull request",
+          "message": "Pull request"
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.cHVsbF9udW1iZXI.short_desc": {
           "source": "The pull request number within the repository",
@@ -4532,8 +4532,8 @@
           "message": "closed"
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.YmFzZQ.display_name": {
-          "source": "Base Branch",
-          "message": "Base Branch"
+          "source": "Base branch",
+          "message": "Base branch"
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.YmFzZQ.short_desc": {
           "source": "Retarget the pull request at this branch",
@@ -4592,8 +4592,8 @@
           "message": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`."
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdC1yZXF1ZXN0ZWQtcmV2aWV3ZXJz.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
-          "message": "Pull Request"
+          "source": "Pull request",
+          "message": "Pull request"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdC1yZXF1ZXN0ZWQtcmV2aWV3ZXJz.option.cHVsbF9udW1iZXI.short_desc": {
           "source": "The pull request number within the repository",
@@ -4640,8 +4640,8 @@
           "message": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`."
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
-          "message": "Pull Request"
+          "source": "Pull request",
+          "message": "Pull request"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.short_desc": {
           "source": "The pull request number within the repository",
@@ -4664,8 +4664,8 @@
           "message": "An array of user `login`s that will be requested."
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.dGVhbV9yZXZpZXdlcnM.display_name": {
-          "source": "Team Reviewers",
-          "message": "Team Reviewers"
+          "source": "Team reviewers",
+          "message": "Team reviewers"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.dGVhbV9yZXZpZXdlcnM.short_desc": {
           "source": "The slugs of the teams to ask",
@@ -4712,8 +4712,8 @@
           "message": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`."
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
-          "message": "Pull Request"
+          "source": "Pull request",
+          "message": "Pull request"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.short_desc": {
           "source": "The pull request number within the repository",
@@ -4736,8 +4736,8 @@
           "message": "An array of user `login`s that will be removed."
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.dGVhbV9yZXZpZXdlcnM.display_name": {
-          "source": "Team Reviewers",
-          "message": "Team Reviewers"
+          "source": "Team reviewers",
+          "message": "Team reviewers"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.dGVhbV9yZXZpZXdlcnM.short_desc": {
           "source": "The slugs of the teams whose request is withdrawn",
@@ -4964,8 +4964,8 @@
           "message": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.c2hh.display_name": {
-          "source": "Branch or Commit",
-          "message": "Branch or Commit"
+          "source": "Branch or commit",
+          "message": "Branch or commit"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.c2hh.short_desc": {
           "source": "The branch, tag or commit to list from; the default branch if unset",
@@ -5180,8 +5180,8 @@
           "message": "The name of the release."
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLXJlbGVhc2U.option.Ym9keQ.display_name": {
-          "source": "Release Notes",
-          "message": "Release Notes"
+          "source": "Release notes",
+          "message": "Release notes"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLXJlbGVhc2U.option.Ym9keQ.short_desc": {
           "source": "The release notes, in GitHub-flavoured Markdown",
@@ -5792,8 +5792,8 @@
           "message": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.display_name": {
-          "source": "Secret Name",
-          "message": "Secret Name"
+          "source": "Secret name",
+          "message": "Secret name"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.short_desc": {
           "source": "The name of the secret",
@@ -5840,8 +5840,8 @@
           "message": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.c2VjcmV0X25hbWU.display_name": {
-          "source": "Secret Name",
-          "message": "Secret Name"
+          "source": "Secret name",
+          "message": "Secret name"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.c2VjcmV0X25hbWU.short_desc": {
           "source": "The name of the secret",
@@ -5852,8 +5852,8 @@
           "message": "The name of the secret."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.ZW5jcnlwdGVkX3ZhbHVl.display_name": {
-          "source": "Encrypted Value",
-          "message": "Encrypted Value"
+          "source": "Encrypted value",
+          "message": "Encrypted value"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.ZW5jcnlwdGVkX3ZhbHVl.short_desc": {
           "source": "The secret sealed with the repository's public key, Base64-encoded",
@@ -5912,8 +5912,8 @@
           "message": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1kZWxldGUtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.display_name": {
-          "source": "Secret Name",
-          "message": "Secret Name"
+          "source": "Secret name",
+          "message": "Secret name"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1kZWxldGUtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.short_desc": {
           "source": "The name of the secret",

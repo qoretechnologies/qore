@@ -143,7 +143,7 @@ public class PerplexityWebSearchOptionsDataType inherits HashDataType {
         #! fields
         const Fields = {
             "search_context_size": {
-                "display_name": "Search Context Size",
+                "display_name": "Search context size",
                 "short_desc": "Amount of web data retrieved per query",
                 "desc": "Controls amount of web data retrieved per query. Higher values provide more context but use "
                     "more tokens",
@@ -187,7 +187,7 @@ public class PerplexityJsonSchemaDataType inherits HashDataType {
         #! fields
         const Fields = {
             "name": {
-                "display_name": "Schema Name",
+                "display_name": "Schema name",
                 "short_desc": "A name for the JSON schema",
                 "desc": "A name for the JSON schema used to identify the output structure",
                 "type": AbstractDataProviderTypeMap."string",
@@ -217,7 +217,7 @@ public class PerplexityResponseFormatDataType inherits HashDataType {
         #! fields
         const Fields = {
             "type": {
-                "display_name": "Format Type",
+                "display_name": "Format type",
                 "short_desc": "The format type for the response",
                 "desc": "The format type for the response. Use `json_schema` for structured JSON output or `text` for "
                     "plain text",
@@ -307,7 +307,7 @@ public class PerplexityChatCompletionRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "temperature": {
-                "display_name": "Sampling Temperature",
+                "display_name": "Sampling temperature",
                 "short_desc": "The sampling temperature to use, between 0 and 2",
                 "desc": "What sampling temperature to use, between `0` and `2`. Higher values like `0.8` will make "
                     "the output more random, while lower values like `0.2` will make it more focused and "
@@ -330,7 +330,7 @@ public class PerplexityChatCompletionRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "search_mode": {
-                "display_name": "Search Mode",
+                "display_name": "Search mode",
                 "short_desc": "The type of search to perform",
                 "desc": "The type of search to perform for grounding the response",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -356,69 +356,69 @@ public class PerplexityChatCompletionRequestType inherits HashDataType {
                 ),
             },
             "disable_search": {
-                "display_name": "Disable Search?",
+                "display_name": "Disable search?",
                 "short_desc": "Restrict response to training data only",
                 "desc": "If set to `True`, the model will not search the web and will only use its training data to "
                     "generate a response",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "return_images": {
-                "display_name": "Return Images?",
+                "display_name": "Return images?",
                 "short_desc": "Include image results from search",
                 "desc": "If set to `True`, image results from the web search will be included in the response",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "return_related_questions": {
-                "display_name": "Return Related Questions?",
+                "display_name": "Return related questions?",
                 "short_desc": "Generate follow-up question suggestions",
                 "desc": "If set to `True`, the response will include suggested follow-up questions",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "search_domain_filter": {
-                "display_name": "Search Domain Filter",
+                "display_name": "Search domain filter",
                 "short_desc": "Domain allowlist or denylist for search (max 20)",
                 "desc": "A list of domains to include or exclude from search results. Prefix with `-` to exclude. "
                     "Maximum of 20 domains",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "search_language_filter": {
-                "display_name": "Search Language Filter",
+                "display_name": "Search language filter",
                 "short_desc": "ISO 639-1 language codes to filter search results (max 10)",
                 "desc": "A list of ISO 639-1 language codes to filter search results. Maximum of 10 languages",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "search_recency_filter": {
-                "display_name": "Search Recency Filter",
+                "display_name": "Search recency filter",
                 "short_desc": "Filter search results by recency",
                 "desc": "Filter search results to only include sources from a specific time period",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Last Hour",
+                        "display_name": "Last hour",
                         "short_desc": "Sources from the last hour",
                         "desc": "Only include sources from the last hour",
                         "value": "hour",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Last Day",
+                        "display_name": "Last day",
                         "short_desc": "Sources from the last day",
                         "desc": "Only include sources from the last day",
                         "value": "day",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Last Week",
+                        "display_name": "Last week",
                         "short_desc": "Sources from the last week",
                         "desc": "Only include sources from the last week",
                         "value": "week",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Last Month",
+                        "display_name": "Last month",
                         "short_desc": "Sources from the last month",
                         "desc": "Only include sources from the last month",
                         "value": "month",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Last Year",
+                        "display_name": "Last year",
                         "short_desc": "Sources from the last year",
                         "desc": "Only include sources from the last year",
                         "value": "year",
@@ -433,19 +433,19 @@ public class PerplexityChatCompletionRequestType inherits HashDataType {
                 "type": PerplexityResponseFormatDataType.getOrNothingType(),
             },
             "web_search_options": {
-                "display_name": "Web Search Options",
+                "display_name": "Web search options",
                 "short_desc": "Advanced web search configuration",
                 "desc": "Advanced web search configuration options such as search context size",
                 "type": PerplexityWebSearchOptionsDataType.getOrNothingType(),
             },
             "stop": {
-                "display_name": "Stop Sequences",
+                "display_name": "Stop sequences",
                 "short_desc": "Sequences where the API will stop generating tokens",
                 "desc": "Up to 4 sequences where the API will stop generating further tokens",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "reasoning_effort": {
-                "display_name": "Reasoning Effort",
+                "display_name": "Reasoning effort",
                 "short_desc": "Control the reasoning effort for reasoning models",
                 "desc": "Controls the depth of reasoning for `sonar-reasoning` and `sonar-reasoning-pro` models",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -477,7 +477,7 @@ public class PerplexityChatCompletionRequestType inherits HashDataType {
                 ),
             },
             "stream_mode": {
-                "display_name": "Stream Mode",
+                "display_name": "Stream mode",
                 "short_desc": "Controls the streaming format",
                 "desc": "Controls the streaming format. `full` includes metadata inline with no separate reasoning "
                     "events. `concise` provides separate reasoning events",
@@ -498,52 +498,52 @@ public class PerplexityChatCompletionRequestType inherits HashDataType {
                 ),
             },
             "search_after_date_filter": {
-                "display_name": "Search After Date",
+                "display_name": "Search after date",
                 "short_desc": "Only include sources published after this date",
                 "desc": "Only include sources published after this date. Format: `MM/DD/YYYY`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "search_before_date_filter": {
-                "display_name": "Search Before Date",
+                "display_name": "Search before date",
                 "short_desc": "Only include sources published before this date",
                 "desc": "Only include sources published before this date. Format: `MM/DD/YYYY`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "last_updated_after_filter": {
-                "display_name": "Last Updated After",
+                "display_name": "Last updated after",
                 "short_desc": "Only include sources updated after this date",
                 "desc": "Only include sources that were last updated after this date. Format: `MM/DD/YYYY`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "last_updated_before_filter": {
-                "display_name": "Last Updated Before",
+                "display_name": "Last updated before",
                 "short_desc": "Only include sources updated before this date",
                 "desc": "Only include sources that were last updated before this date. Format: `MM/DD/YYYY`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "enable_search_classifier": {
-                "display_name": "Enable Search Classifier?",
+                "display_name": "Enable search classifier?",
                 "short_desc": "Use a classifier to determine if search is needed",
                 "desc": "If set to `True`, uses a classifier to determine whether a web search is needed for the "
                     "query before performing one",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "image_format_filter": {
-                "display_name": "Image Format Filter",
+                "display_name": "Image format filter",
                 "short_desc": "Filter image results by format",
                 "desc": "A list of image formats to include in image results (e.g., `png`, `jpg`). Only applies "
                     "when `return_images` is set to `True`",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "image_domain_filter": {
-                "display_name": "Image Domain Filter",
+                "display_name": "Image domain filter",
                 "short_desc": "Limit image sources to specific domains",
                 "desc": "A list of domains to limit image search results to. Only applies when `return_images` is "
                     "set to `True`",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "language_preference": {
-                "display_name": "Language Preference",
+                "display_name": "Language preference",
                 "short_desc": "ISO 639-1 language code for the response",
                 "desc": "An ISO 639-1 language code specifying the preferred language for the response",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -747,7 +747,7 @@ public class PerplexityChatCompletionResponseType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "created": {
-                "display_name": "Creation Timestamp",
+                "display_name": "Creation timestamp",
                 "short_desc": "Unix epoch timestamp when the response was created",
                 "desc": "Unix epoch timestamp when the response was created",
                 "type": AbstractDataProviderTypeMap."int",
@@ -778,7 +778,7 @@ public class PerplexityChatCompletionResponseType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "search_results": {
-                "display_name": "Search Results",
+                "display_name": "Search results",
                 "short_desc": "Detailed search result objects",
                 "desc": "Detailed search result objects from the web search that grounded the response",
                 "type": new ListDataType("ChatSearchResultsList", PerplexityChatSearchResultDataType)
@@ -792,7 +792,7 @@ public class PerplexityChatCompletionResponseType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "related_questions": {
-                "display_name": "Related Questions",
+                "display_name": "Related questions",
                 "short_desc": "Suggested follow-up questions",
                 "desc": "Suggested follow-up questions based on the response. Only present when "
                     "`return_related_questions` is set to `True` in the request",

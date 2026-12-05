@@ -93,18 +93,18 @@ public class BitlyBitlinksDataProvider inherits BitlyDataProviderBase {
                 "desc": "Filter by whether bitlinks are archived",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "on", "display_name": "Archived"},
-                    <AllowedValueInfo>{"value": "off", "display_name": "Not Archived"},
+                    <AllowedValueInfo>{"value": "off", "display_name": "Not archived"},
                     <AllowedValueInfo>{"value": "both", "display_name": "Both"},
                 ),
             },
             "custom_bitlink": <DataProviderOptionInfo>{
-                "display_name": "Custom Bitlink",
+                "display_name": "Custom bitlink",
                 "short_desc": "Filter custom back-halves",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter bitlinks that have custom back-halves",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "on", "display_name": "Has Custom"},
-                    <AllowedValueInfo>{"value": "off", "display_name": "No Custom"},
+                    <AllowedValueInfo>{"value": "on", "display_name": "Has custom"},
+                    <AllowedValueInfo>{"value": "off", "display_name": "No custom"},
                     <AllowedValueInfo>{"value": "both", "display_name": "Both"},
                 ),
             },

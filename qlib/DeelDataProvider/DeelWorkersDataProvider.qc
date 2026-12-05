@@ -60,7 +60,7 @@ public class DeelWorkersDataProvider inherits DeelDataProviderBase {
                 "desc": "Filter workers by ISO 3166-1 alpha-2 country code (e.g., `US`, `GB`)",
             },
             "employment_status": <DataProviderOptionInfo>{
-                "display_name": "Employment Status",
+                "display_name": "Employment status",
                 "short_desc": "Filter by employment status",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter workers by employment status",

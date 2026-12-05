@@ -388,7 +388,7 @@
           "message": "Hľadať iba súbory tohto typu MIME; na výpis priečinkov použite `application/vnd.google-apps.folder`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.display_name": {
-          "source": "Include Trashed",
+          "source": "Include trashed",
           "message": "Zahrnúť položky v koši"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Poradie zoradenia výsledkov ako výraz `orderBy` pre Disk"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
+          "source": "Shared drive ID",
           "message": "ID zdieľaného disku"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.ZHJpdmVfaWQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Súbory, ktorých je používateľ vlastníkom alebo ktoré s ním boli priamo zdieľané, v jeho vlastnom `My Drive`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "One Shared Drive",
+          "source": "One shared drive",
           "message": "Jeden zdieľaný disk"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Súbory umiestnené na zdieľanom disku uvedenom v `drive_id`, ktorý musí byť nastavený"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.display_name": {
-          "source": "My Drive and All Shared Drives",
+          "source": "My Drive and all shared drives",
           "message": "Môj disk a všetky zdieľané disky"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Súbory zdieľané s celou doménou používateľa; vyžaduje účet Google Workspace"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.display_name": {
-          "source": "Include Shared Drives",
+          "source": "Include shared drives",
           "message": "Zahrnúť zdieľané disky"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Identifikátor natívneho dokumentu Google v službe Drive, ktorý sa má exportovať"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.display_name": {
-          "source": "Export Format",
+          "source": "Export format",
           "message": "Formát exportu"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Portable Document Format; k dispozícii pre Dokumenty, Tabuľky a Prezentácie"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC53b3JkcHJvY2Vzc2luZ21sLmRvY3VtZW50.display_name": {
-          "source": "Word Document (docx)",
+          "source": "Word document (docx)",
           "message": "Word Document (docx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC53b3JkcHJvY2Vzc2luZ21sLmRvY3VtZW50.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Dokument Microsoft Word `docx`; k dispozícii pre Dokumenty"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5zcHJlYWRzaGVldG1sLnNoZWV0.display_name": {
-          "source": "Excel Workbook (xlsx)",
+          "source": "Excel workbook (xlsx)",
           "message": "Excel Workbook (xlsx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5zcHJlYWRzaGVldG1sLnNoZWV0.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Zošit Microsoft Excel `xlsx`; k dispozícii pre Tabuľky"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5wcmVzZW50YXRpb25tbC5wcmVzZW50YXRpb24.display_name": {
-          "source": "PowerPoint Presentation (pptx)",
+          "source": "PowerPoint presentation (pptx)",
           "message": "PowerPoint Presentation (pptx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5wcmVzZW50YXRpb25tbC5wcmVzZW50YXRpb24.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Hodnoty oddelené čiarkou; k dispozícii pre Tabuľky a exportuje iba prvý hárok"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Čistý text"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.short_desc": {
@@ -712,7 +712,7 @@
           "message": "Súbor na nahratie vrátane jeho názvu, obsahu a MIME typu"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Náhradný obsah"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "Názov pre nový priečinok"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2ZvbGRlcl9pZA.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID nadradeného priečinka"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2ZvbGRlcl9pZA.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Identifikátor súboru na kopírovanie v službe Drive"
         },
         "app.R29vZ2xlRHJpdmU.action.Y29weS1maWxl.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Nový názov"
         },
         "app.R29vZ2xlRHJpdmU.action.Y29weS1maWxl.option.bmFtZQ.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Identifikátor súboru na premenovanie v službe Drive; súbor si zachová svoje ID, umiestnenie aj nastavenia zdieľania"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVuYW1lLWZpbGU.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Nový názov"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVuYW1lLWZpbGU.option.bmFtZQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Identifikátor súboru v službe Drive, ktorý sa má vymazať"
         },
         "app.R29vZ2xlRHJpdmU.action.ZGVsZXRlLWZpbGU.option.cGVybWFuZW50bHlfZGVsZXRl.display_name": {
-          "source": "Permanently Delete",
+          "source": "Permanently delete",
           "message": "Natrvalo odstrániť"
         },
         "app.R29vZ2xlRHJpdmU.action.ZGVsZXRlLWZpbGU.option.cGVybWFuZW50bHlfZGVsZXRl.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Môže zobrazovať a meniť súbor"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.dHlwZQ.display_name": {
-          "source": "Grantee Type",
+          "source": "Grantee type",
           "message": "Typ príjemcu"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.dHlwZQ.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "Doména, ktorej sa má udeliť prístup; povinné, keď `type` je `domain`"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.c2VuZF9ub3RpZmljYXRpb24.display_name": {
-          "source": "Send Notification",
+          "source": "Send notification",
           "message": "Odoslať oznámenie"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.c2VuZF9ub3RpZmljYXRpb24.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "Názov odkazu; nemusí sa zhodovať s názvom súboru, na ktorý odkazuje"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXNob3J0Y3V0.option.dGFyZ2V0X2lk.display_name": {
-          "source": "Target File ID",
+          "source": "Target file ID",
           "message": "ID cieľového súboru"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXNob3J0Y3V0.option.dGFyZ2V0X2lk.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "Hľadať iba súbory tohto typu MIME; na čítanie priečinkov použite `application/vnd.google-apps.folder`"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.display_name": {
-          "source": "Include Trashed",
+          "source": "Include trashed",
           "message": "Zahrnúť položky v koši"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "Poradie zoradenia výsledkov ako výraz `orderBy` pre Disk"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive",
+          "source": "Shared drive",
           "message": "Zdieľaný disk"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.ZHJpdmVfaWQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "Súbory, ktorých je používateľ vlastníkom alebo ktoré s ním boli priamo zdieľané, v jeho vlastnom `My Drive`"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "One Shared Drive",
+          "source": "One shared drive",
           "message": "Jeden zdieľaný disk"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Súbory umiestnené na zdieľanom disku uvedenom v `drive_id`, ktorý musí byť nastavený"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.display_name": {
-          "source": "My Drive and All Shared Drives",
+          "source": "My Drive and all shared drives",
           "message": "Môj disk a všetky zdieľané disky"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Súbory zdieľané s celou doménou používateľa; vyžaduje účet Google Workspace"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.display_name": {
-          "source": "Include Shared Drives",
+          "source": "Include shared drives",
           "message": "Zahrnúť zdieľané disky"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Hlásiť iba položky umiestnené priamo v tomto priečinku.\n\nKanál zmien služby Drive pokrýva celý disk a nemožno ho zúžiť na strane servera, takže toto filtruje prichádzajúce položky namiesto načítavaných. Ak chcete sledovať všetko, čo pripojenie vidí, nechajte pole nevyplnené"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
+          "source": "Shared drive ID",
           "message": "ID zdieľaného disku"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
@@ -1996,7 +1996,7 @@
           "message": "Hlásiť iba položky umiestnené priamo v tomto priečinku.\n\nKanál zmien služby Drive pokrýva celý disk a nemožno ho zúžiť na strane servera, takže toto filtruje prichádzajúce položky namiesto načítavaných. Ak chcete sledovať všetko, čo pripojenie vidí, nechajte pole nevyplnené"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
+          "source": "Shared drive ID",
           "message": "ID zdieľaného disku"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {

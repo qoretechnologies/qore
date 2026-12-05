@@ -122,7 +122,7 @@ public class GmailModifyMessageLabelsRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "addLabelIds": {
-                "display_name": "Labels to Add",
+                "display_name": "Labels to add",
                 "type": new SoftListDataType(StringType, True),
                 "short_desc": "The IDs of the labels to add to the message",
                 "desc": "The IDs of the labels to add to the message; a label is identified by its ID (ex: "
@@ -132,7 +132,7 @@ public class GmailModifyMessageLabelsRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "removeLabelIds": {
-                "display_name": "Labels to Remove",
+                "display_name": "Labels to remove",
                 "type": new SoftListDataType(StringType, True),
                 "short_desc": "The IDs of the labels to remove from the message",
                 "desc": "The IDs of the labels to remove from the message; a label is identified by its ID (ex: "

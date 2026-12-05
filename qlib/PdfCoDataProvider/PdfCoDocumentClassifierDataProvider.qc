@@ -46,7 +46,7 @@ public class PdfCoDocumentClassifierRequestDataType inherits HashDataType {
             },
             "caseSensitive": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Case Sensitive",
+                "display_name": "Case sensitive",
                 "short_desc": "Case-sensitive keyword matching",
                 "desc": "Set to `True` for case-sensitive keyword matching (default: `True`)",
             },

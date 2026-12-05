@@ -448,7 +448,7 @@
           "message": "1ページで返すレコード数。Xeroのデフォルトは100、最大値は1000です。"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "更新日時以降"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -3624,7 +3624,7 @@
           "message": "1ページで返すレコード数。Xeroのデフォルトは100、最大値は1000です。"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "更新日時以降"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -12760,7 +12760,7 @@
           "message": "定期請求書テンプレートを作成または更新します。\n\n`Schedule`は定期実行の設定（期間、単位、次回予定日）であり、`Status`によってXeroが各請求書を送信するか（`AUTHORISED`）、下書きのままにするか（`DRAFT`）が決まります。"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.display_name": {
-          "source": "Repeating Invoices",
+          "source": "Repeating invoices",
           "message": "定期請求書"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.short_desc": {
@@ -17288,7 +17288,7 @@
           "message": "1ページで返すレコード数。Xeroのデフォルトは100、最大値は1000です。"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "更新日時以降"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -29188,7 +29188,7 @@
           "message": "支払いの任意の説明（例: 口座引き落とし）"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "クレジットノート"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.short_desc": {
@@ -29236,7 +29236,7 @@
           "message": "コンタクト"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.field.Q3JlZGl0Tm90ZUlE.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "クレジットノート"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.field.Q3JlZGl0Tm90ZUlE.short_desc": {
@@ -32412,7 +32412,7 @@
           "message": "1ページで返すレコード数。Xeroのデフォルトは100、最大値は1000です。"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "更新日時以降"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -32436,7 +32436,7 @@
           "message": "1 つ以上の請求書にクレジットノートを適用します。\n\n`Allocations` は割り当てが 1 つの場合でも**配列**であり、それぞれ適用対象の `Invoice` と適用される `Amount` を指定します。クレジットノートに十分な残高があり、請求書が `AUTHORISED` である必要があります。"
         },
         "app.WGVybw.action.Y3JlYXRlQ3JlZGl0Tm90ZUFsbG9jYXRpb24.option.Q3JlZGl0Tm90ZUlE.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "クレジットノート"
         },
         "app.WGVybw.action.Y3JlYXRlQ3JlZGl0Tm90ZUFsbG9jYXRpb24.option.Q3JlZGl0Tm90ZUlE.short_desc": {
@@ -43500,7 +43500,7 @@
           "message": "1ページで返すレコード数。Xeroのデフォルトは100、最大値は1000です。"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "更新日時以降"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -43524,7 +43524,7 @@
           "message": "銀行取引を作成または更新します。\n\n`BankTransactions`は1件の場合でも**配列**です。それぞれに`Type`（`SPEND`または`RECEIVE`）、`Contact`、`BankAccount`、`LineItems`が必要です。\n\n銀行口座はタイプ`BANK`の口座（ドロップダウンに表示されるもの）である必要があります。明細項目には転記先のアカウントを指定するための`AccountCode`または`AccountID`が必要です。"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.display_name": {
-          "source": "Bank Transactions",
+          "source": "Bank transactions",
           "message": "銀行取引"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.short_desc": {
@@ -43532,11 +43532,11 @@
           "message": "作成または更新する取引（1件の場合でも配列）"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.QmFua0FjY291bnQ.display_name": {
-          "source": "Bank Account",
+          "source": "Bank account",
           "message": "銀行口座"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6QWNjb3VudCMzMTIwOTgzZWJhNjdkM2ZkMjE0YmEyYjZhMDMxNjZmMTYzZTNhMWZjN2JkOWQyMmI2NTU4NzkzYjk0OGNhYzg2.field.QWNjb3VudElE.display_name": {
-          "source": "Bank Account",
+          "source": "Bank account",
           "message": "銀行口座"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6QWNjb3VudCMzMTIwOTgzZWJhNjdkM2ZkMjE0YmEyYjZhMDMxNjZmMTYzZTNhMWZjN2JkOWQyMmI2NTU4NzkzYjk0OGNhYzg2.field.QWNjb3VudElE.short_desc": {
@@ -48900,7 +48900,7 @@
           "message": "例: unitdp=4 – （単価の小数点以下桁数）単価に小数点以下4桁を使用するように選択できます"
         },
         "app.WGVybw.action.Z2V0SXRlbXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "更新日時以降"
         },
         "app.WGVybw.action.Z2V0SXRlbXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49216,7 +49216,7 @@
           "message": "任意の要素で並び替え"
         },
         "app.WGVybw.action.Z2V0QWNjb3VudHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "更新日時以降"
         },
         "app.WGVybw.action.Z2V0QWNjb3VudHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49368,7 +49368,7 @@
           "message": "1ページで返すレコード数。Xeroのデフォルトは100、最大値は1000です。"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "更新日時以降"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49588,7 +49588,7 @@
           "message": "NON_CHARGEABLE"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.dGFza0lkcw.display_name": {
-          "source": "Task ids",
+          "source": "Task IDs",
           "message": "タスク ID"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.dGFza0lkcw.short_desc": {

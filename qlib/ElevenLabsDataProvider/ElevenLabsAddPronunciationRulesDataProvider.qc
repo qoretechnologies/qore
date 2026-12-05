@@ -128,7 +128,7 @@ public class ElevenLabsAddPronunciationRulesResponseType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "version_rules_num": {
-                "display_name": "Total Rules",
+                "display_name": "Total rules",
                 "short_desc": "Total number of rules in the new version",
                 "desc": "The total number of rules in the new dictionary version",
                 "type": AbstractDataProviderTypeMap."int",

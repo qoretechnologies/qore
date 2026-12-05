@@ -400,7 +400,7 @@
           "message": "バケット所有者のみがアクセス権を持ちます。デフォルトかつ推奨される値です"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFk.display_name": {
-          "source": "Public Read",
+          "source": "Public read",
           "message": "パブリック読み取り"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFk.short_desc": {
@@ -412,7 +412,7 @@
           "message": "インターネット上の誰もがバケットの内容を読み取ることができます。バケット内のすべてのオブジェクトが公開されるため、**注意して使用**してください"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFkLXdyaXRl.display_name": {
-          "source": "Public Read/Write",
+          "source": "Public read/write",
           "message": "パブリック読み取り/書き込み"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFkLXdyaXRl.short_desc": {
@@ -424,7 +424,7 @@
           "message": "インターネット上の誰もがバケットの内容を読み取りおよび書き込みできます。誰でもアカウント所有者の負担でオブジェクトを保存できるようになるため、**強く非推奨**です"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOmF1dGhlbnRpY2F0ZWQtcmVhZA.display_name": {
-          "source": "Authenticated Read",
+          "source": "Authenticated read",
           "message": "認証済み読み取り"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOmF1dGhlbnRpY2F0ZWQtcmVhZA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "このアカウントのユーザーだけでなく、認証されたすべての AWS ユーザーがバケットの内容を読み取ることができます"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.b2JqZWN0X2xvY2tfZW5hYmxlZA.display_name": {
-          "source": "Object Lock Enabled",
+          "source": "Object lock enabled",
           "message": "オブジェクトロックの有効化"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.b2JqZWN0X2xvY2tfZW5hYmxlZA.short_desc": {
@@ -496,7 +496,7 @@
           "message": "この文字が最初に出現するまでのプレフィックスを共有するキーをグループ化します。`prefix` とともに `/` に設定すると、配下のすべてのキーではなくキー階層の1レベル分のみを一覧表示できます"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.bWF4X2tleXM.display_name": {
-          "source": "Maximum Keys",
+          "source": "Maximum keys",
           "message": "最大キー数"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.bWF4X2tleXM.short_desc": {
@@ -520,7 +520,7 @@
           "message": "このキーの後から一覧表示を開始します。キーは昇順で返されます"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.Y29udGludWF0aW9uX3Rva2Vu.display_name": {
-          "source": "Continuation Token",
+          "source": "Continuation token",
           "message": "継続トークン"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.Y29udGludWF0aW9uX3Rva2Vu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "オブジェクトを保持する S3 バケットの名前"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "オブジェクトキー"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.b2JqZWN0X2tleQ.short_desc": {
@@ -568,7 +568,7 @@
           "message": "プレフィックスを含むバケット内のオブジェクトの完全なキー。S3のキーはフラットな文字列であるため、`/` 文字はディレクトリ区切り文字ではなくキーの一部となります"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.aW5jbHVkZV9jb250ZW50.display_name": {
-          "source": "Include Content",
+          "source": "Include content",
           "message": "コンテンツを含める"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.aW5jbHVkZV9jb250ZW50.short_desc": {
@@ -616,7 +616,7 @@
           "message": "オブジェクトを保持する S3 バケットの名前"
         },
         "app.QW1hem9uUzM.action.ZG93bmxvYWQtZmlsZQ.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "オブジェクトキー"
         },
         "app.QW1hem9uUzM.action.ZG93bmxvYWQtZmlsZQ.option.b2JqZWN0X2tleQ.short_desc": {
@@ -676,7 +676,7 @@
           "message": "アップロードするファイル (名前、コンテンツ、MIME タイプを含む)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -796,7 +796,7 @@
           "message": "ファイル名"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "オブジェクトキー"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.b2JqZWN0X2tleQ.short_desc": {
@@ -808,7 +808,7 @@
           "message": "オブジェクトを保存するキー。設定されていない場合はファイル名が使用されます"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "ストレージクラス"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -916,7 +916,7 @@
           "message": "オブジェクトに保存するユーザー定義メタデータ。各キーは `x-amz-meta-<key>` ヘッダーとして送信され、オブジェクト取得時に返されます"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.display_name": {
-          "source": "Server-Side Encryption",
+          "source": "Server-side encryption",
           "message": "サーバー側暗号化"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.short_desc": {
@@ -928,7 +928,7 @@
           "message": "選択した方式で保管時のオブジェクトを暗号化します。\n\n設定しない場合はバケットのデフォルト暗号化設定が適用されます。ここで設定すると、このオブジェクトに対してその設定が上書きされます"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.display_name": {
-          "source": "S3-Managed Keys (SSE-S3)",
+          "source": "S3-managed keys (SSE-S3)",
           "message": "S3管理キー (SSE-S3)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Amazon S3が完全に管理するキーでオブジェクトを暗号化します。追加の設定は不要です"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.display_name": {
-          "source": "KMS Keys (SSE-KMS)",
+          "source": "KMS keys (SSE-KMS)",
           "message": "KMSキー (SSE-KMS)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.short_desc": {
@@ -952,7 +952,7 @@
           "message": "AWS KMSキーでオブジェクトを暗号化します。\n\n`kms_key_id` でキーを指定します。設定されていない場合はバケットのデフォルトKMSキーが使用されます。認証情報にキーの使用権限がない場合、バケットへの書き込み権限があってもアップロードは失敗します"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.display_name": {
-          "source": "Dual-Layer KMS (DSSE-KMS)",
+          "source": "Dual-layer KMS (DSSE-KMS)",
           "message": "2重レイヤーKMS (DSSE-KMS)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.short_desc": {
@@ -964,7 +964,7 @@
           "message": "要件の対象となるデータに対して、AWS KMSキーによる2つの独立した暗号化レイヤーを適用します"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.a21zX2tleV9pZA.display_name": {
-          "source": "KMS Key ID",
+          "source": "KMS key ID",
           "message": "KMS キー ID"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.a21zX2tleV9pZA.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "オブジェクトを保持する S3 バケットの名前"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "オブジェクトキー"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "オブジェクトと一緒に保存する MIME タイプ"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "ストレージクラス"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "オブジェクトとともに保存するユーザー定義メタデータ"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.display_name": {
-          "source": "Server-Side Encryption",
+          "source": "Server-side encryption",
           "message": "サーバー側暗号化"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "選択した方式で保管時のオブジェクトを暗号化します。\n\n設定しない場合はバケットのデフォルト暗号化設定が適用されます。ここで設定すると、このオブジェクトに対してその設定が上書きされます"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.display_name": {
-          "source": "S3-Managed Keys (SSE-S3)",
+          "source": "S3-managed keys (SSE-S3)",
           "message": "S3管理キー (SSE-S3)"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Amazon S3が完全に管理するキーでオブジェクトを暗号化します。追加の設定は不要です"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.display_name": {
-          "source": "KMS Keys (SSE-KMS)",
+          "source": "KMS keys (SSE-KMS)",
           "message": "KMSキー (SSE-KMS)"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "AWS KMSキーでオブジェクトを暗号化します。\n\n`kms_key_id` でキーを指定します。設定されていない場合はバケットのデフォルトKMSキーが使用されます。認証情報にキーの使用権限がない場合、バケットへの書き込み権限があってもアップロードは失敗します"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.display_name": {
-          "source": "Dual-Layer KMS (DSSE-KMS)",
+          "source": "Dual-layer KMS (DSSE-KMS)",
           "message": "2重レイヤーKMS (DSSE-KMS)"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "要件の対象となるデータに対して、AWS KMSキーによる2つの独立した暗号化レイヤーを適用します"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.a21zX2tleV9pZA.display_name": {
-          "source": "KMS Key ID",
+          "source": "KMS key ID",
           "message": "KMS キー ID"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.a21zX2tleV9pZA.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "オブジェクトを保持する S3 バケットの名前"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "オブジェクトキー"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "クライアントを経由してコンテンツを転送することなく、バケット内またはバケット間でオブジェクトをコピーします。\n\n両方のバケットは接続の認証情報でアクセス可能である必要があります。"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
+          "source": "Source bucket",
           "message": "ソースバケット"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "コピーするオブジェクトを保持するバケット"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2tleQ.display_name": {
-          "source": "Source Key",
+          "source": "Source key",
           "message": "ソースキー"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2tleQ.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "コピーするオブジェクトのキー"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.YnVja2V0.display_name": {
-          "source": "Target Bucket",
+          "source": "Target bucket",
           "message": "ターゲットバケット"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.YnVja2V0.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "オブジェクトのコピー先バケット"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Target Key",
+          "source": "Target key",
           "message": "ターゲットキー"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "オブジェクトのコピー先キー"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "ストレージクラス"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1432,7 +1432,7 @@
           "message": "オブジェクトを保持する S3 バケットの名前"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "オブジェクトキー"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "保持者はキーにコンテンツをアップロードし、**既存のコンテンツを置き換える**ことができます"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.bWV0aG9k.allowed-value.c3RyaW5nOkhFQUQ.display_name": {
-          "source": "Metadata Only (HEAD)",
+          "source": "Metadata only (HEAD)",
           "message": "メタデータのみ (HEAD)"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.bWV0aG9k.allowed-value.c3RyaW5nOkhFQUQ.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "保持者はオブジェクトを削除できます。**バージョニングが設定されていないバケットでは取り消すことができません**"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.ZXhwaXJhdGlvbl9zZWNvbmRz.display_name": {
-          "source": "Valid For (seconds)",
+          "source": "Valid for (seconds)",
           "message": "有効期間 (秒)"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.ZXhwaXJhdGlvbl9zZWNvbmRz.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Amazon S3 がダウンロード時に配信すべき `Content-Type`。オブジェクトに保存されているタイプをオーバーライドします"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Response Content Disposition",
+          "source": "Response content disposition",
           "message": "レスポンス Content-Disposition"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "オブジェクトを保持する S3 バケットの名前"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.b2JqZWN0X2tleXM.display_name": {
-          "source": "Object Keys",
+          "source": "Object keys",
           "message": "オブジェクトキー"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.b2JqZWN0X2tleXM.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "処理されたすべてのキーではなく、失敗したキーのみを報告します。大量の一括削除時に役立ちます"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.YnlwYXNzX2dvdmVybmFuY2VfcmV0ZW50aW9u.display_name": {
-          "source": "Bypass Governance Retention",
+          "source": "Bypass governance retention",
           "message": "ガバナンス保持のバイパス"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.YnlwYXNzX2dvdmVybmFuY2VfcmV0ZW50aW9u.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "オブジェクトを別のキー、別のバケット、またはその両方に移動します。\n\nAmazon S3 には移動操作がないため、オブジェクトをコピーしてから元のオブジェクトを削除します。コピーは Amazon S3 自体によって実行されるためコンテンツがこのシステムを経由することはなく、**コピーが確認された後にのみ元のオブジェクトが削除されます**。処理の途中で障害が発生してもオブジェクトが失われることはなく残ります。"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
+          "source": "Source bucket",
           "message": "ソースバケット"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "移動するオブジェクトが存在するバケット"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2tleQ.display_name": {
-          "source": "Source Key",
+          "source": "Source key",
           "message": "ソースキー"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2tleQ.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "移動するオブジェクトのキー"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.YnVja2V0.display_name": {
-          "source": "Target Bucket",
+          "source": "Target bucket",
           "message": "ターゲットバケット"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.YnVja2V0.short_desc": {
@@ -1660,7 +1660,7 @@
           "message": "オブジェクトの移動先バケット。移動元バケットと同じでも構いません"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Target Key",
+          "source": "Target key",
           "message": "ターゲットキー"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "オブジェクトの移動先キー"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "ストレージクラス"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "オブジェクトを保持する S3 バケットの名前"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "オブジェクトキー"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "オブジェクトを保持する S3 バケットの名前"
         },
         "app.QW1hem9uUzM.action.cHV0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "オブジェクトキー"
         },
         "app.QW1hem9uUzM.action.cHV0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "この文字列で始まるキーのみを一覧表示します"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.bWF4X2tleXM.display_name": {
-          "source": "Maximum Versions",
+          "source": "Maximum versions",
           "message": "最大バージョン数"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.bWF4X2tleXM.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "1ページあたりに返すバージョンの最大数。Amazon S3 の上限は `1000` です"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.a2V5X21hcmtlcg.display_name": {
-          "source": "Key Marker",
+          "source": "Key marker",
           "message": "キーマーカー"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.a2V5X21hcmtlcg.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "前回の切り詰められた一覧表示によって返された `next_key_marker` の値"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.dmVyc2lvbl9pZF9tYXJrZXI.display_name": {
-          "source": "Version ID Marker",
+          "source": "Version ID marker",
           "message": "バージョン ID マーカー"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.dmVyc2lvbl9pZF9tYXJrZXI.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "この文字列で始まるキーのみを監視します。\n\nプレフィックスは一覧を受信した後ではなく Amazon S3 側で適用されるため、大規模なバケットを絞り込むことで、調査対象だけでなく各ポーリングの転送量とコストも削減できます"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.bWF4X3NjYW5fa2V5cw.display_name": {
-          "source": "Maximum Keys Scanned",
+          "source": "Maximum keys scanned",
           "message": "スキャンする最大キー数"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.bWF4X3NjYW5fa2V5cw.short_desc": {

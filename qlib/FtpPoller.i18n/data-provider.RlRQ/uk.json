@@ -28,7 +28,7 @@
           "message": "Реагувати на файли, завантажені на FTP-сервер; конфігурація дії визначає, чи містить подія самі дані файлу або посилання на розташування файлу в локальній файловій системі. У будь-якому разі подія вказує на те, що дані файлу вже завантажено і вони доступні локально. Задайте для remote_file_disposition значення DELETE або MOVE, щоб після обробки прибрати файл із віддаленого каталогу. Для NONE діє таке правило. Обробник має перемістити, перейменувати або видалити файл, інакше під час наступного опитування його буде доставлено повторно."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.display_name": {
-          "source": "Glob Mask",
+          "source": "Glob mask",
           "message": "Маска Glob"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Маска glob для збігу файлів під час опитування; оброблятиметься як регулярний вираз, якщо `regex` має значення `true`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
-          "source": "Atomic File Transfer",
+          "source": "Atomic file transfer",
           "message": "Атомарна передача файлів"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Використовувати механізм атомарного перенесення з `local_dir`, за якого віддалені файли спочатку переміщуються в тимчасове розташування (вказане в `tempfile_template`), а потім переміщуються до остаточного розташування після їхнього повного передавання.\n\nЦе гарантує, що файли ніколи не будуть прочитані до повного завершення їхнього передавання"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
-          "source": "Local Directory",
+          "source": "Local directory",
           "message": "Локальний каталог"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Локальний каталог, який використовуватиметься для отримання файлів"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "Мінімальний вік опитування"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Інтервал у секундах між опитуваннями файлів"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.display_name": {
-          "source": "Error Retry Delay",
+          "source": "Error retry delay",
           "message": "Затримка повторної спроби після помилки"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Кількість секунд очікування перед повторним опитуванням після помилки FTP і після відхиленого файлу; помилка записується в журнал на рівні error, після чого опитування продовжується після цієї затримки.\n\nТимчасові проблеми, такі як збій мережі або перезапуск сервера, є звичайним явищем для FTP; низьке значення забезпечує швидке відновлення після таких проблем, тоді як високе значення зменшує навантаження на сервер із постійними збоями.\n\n**ПРИМІТКА**: під час дії цієї затримки файли не опитуються"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "Збіг за регулярним виразом"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Якщо `true`, то `mask` розглядається як регулярний вираз замість шаблону glob"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.display_name": {
-          "source": "Remote File Disposition",
+          "source": "Remote file disposition",
           "message": "Дія з віддаленим файлом"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Залишити файл без змін після обробки; файл потрібно перемістити або видалити вручну під час постобробки, інакше він з’являтиметься і в наступних опитуваннях"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.display_name": {
-          "source": "Remote File Move Target",
+          "source": "Remote file move target",
           "message": "Ціль переміщення віддаленого файлу"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Цільовий шаблон для віддаленого файлу після обробки; використовуйте `%s` для початкового імені файлу. Цей параметр використовується лише тоді, коли `remote_file_disposition` має значення `MOVE`, інакше він ігнорується"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "Параметри регулярного виразу"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Бітове поле параметрів регулярного виразу (`1` = ігнорувати регістр, `2` = вважати EOL звичайним символом); ігнорується, якщо `regex` не є `true`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "Сортувати за спаданням"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Або `name`, або `date` для даних, які використовуються для сортування"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.display_name": {
-          "source": "Temporary Filename Template",
+          "source": "Temporary filename template",
           "message": "Шаблон тимчасового імені файлу"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.short_desc": {

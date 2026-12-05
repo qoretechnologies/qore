@@ -1963,6 +1963,15 @@ private:
 /** The session is replaced or cleared by the thread that owns the connection while other threads copy the reference
     (for example, the I/O thread that closes the socket), and a plain @c std::shared_ptr is not safe for that.  The
     lock is a leaf: nothing else is acquired while it is held.
+
+    When a session leaves the holder (take(), reset(), or a replacement by another session), the holder keeps the
+    records of the close frames of the session's WebSocket streams in the same step, until the next session leaves
+    it, so that a stream context created after the session ended still gets its stream's record
+    (getWebSocketCloseRecord(), #6077): with no step between the two, there is no moment in which neither the session
+    nor the holder answers for the records (qore#8476).  The records kept are looked up by stream ID only: they
+    answer for the streams of the connection whose session left the holder last, which is the connection of a server
+    socket; a client socket whose next connection has no session yet would find the records of its previous one
+    for stream IDs that the two connections share.
 */
 class H2SessionHolder {
 public:
@@ -1986,11 +1995,14 @@ public:
     }
 
     DLLLOCAL H2SessionHolder& operator=(Http2SessionPtr n) {
-        // the previous session is released after the lock
+        // the previous session and records are released after the lock
         Http2SessionPtr old;
+        std::shared_ptr<Http2WebSocketCloseRecords> old_records;
         {
             std::lock_guard<std::mutex> lck(m);
-            old.swap(p);
+            if (p != n) {
+                retireLocked(old, old_records);
+            }
             p = std::move(n);
         }
         return *this;
@@ -1998,26 +2010,65 @@ public:
 
     //! Releases the reference
     DLLLOCAL void reset() {
-        Http2SessionPtr old;
-        {
-            std::lock_guard<std::mutex> lck(m);
-            old.swap(p);
-        }
+        take();
     }
 
     //! Returns the reference and leaves the holder empty
     DLLLOCAL Http2SessionPtr take() {
         Http2SessionPtr old;
+        std::shared_ptr<Http2WebSocketCloseRecords> old_records;
         {
             std::lock_guard<std::mutex> lck(m);
-            old.swap(p);
+            retireLocked(old, old_records);
         }
         return old;
+    }
+
+    //! Returns the record of the close frame of a WebSocket stream (#6077)
+    /** The record comes from the session if the holder has one, or else from the records of the last session that
+        left the holder; both are read in one step, so a session that leaves the holder meanwhile is answered for by
+        one of them.
+
+        @param stream_id the stream ID
+        @param create true to create the record if the stream has none (when the frame state is registered); only
+        with a session
+
+        @return a reference to the stream's record, or an empty reference if it has none (or there is no session
+        and \a create is true)
+    */
+    DLLLOCAL WebSocketCloseRecordRef getWebSocketCloseRecord(int32_t stream_id, bool create) const {
+        Http2SessionPtr session;
+        std::shared_ptr<Http2WebSocketCloseRecords> records;
+        {
+            std::lock_guard<std::mutex> lck(m);
+            if (p) {
+                session = p;
+            } else if (!create) {
+                records = ended_ws_close_records;
+            }
+        }
+        if (session) {
+            return session->getWebSocketCloseRecord(stream_id, create);
+        }
+        return records ? records->get(stream_id) : WebSocketCloseRecordRef();
     }
 
 private:
     mutable std::mutex m;
     Http2SessionPtr p;
+    //! The records of the close frames of the WebSocket streams of the last session that left the holder
+    std::shared_ptr<Http2WebSocketCloseRecords> ended_ws_close_records;
+
+    //! Moves the session to \a old and, if there is one, keeps its records in place of the ones before, which are
+    //! moved to \a old_records; the lock must be held, and the caller releases both after it
+    DLLLOCAL void retireLocked(Http2SessionPtr& old, std::shared_ptr<Http2WebSocketCloseRecords>& old_records)
+            noexcept {
+        if (p) {
+            old_records = std::move(ended_ws_close_records);
+            ended_ws_close_records = p->getWebSocketCloseRecords();
+        }
+        old.swap(p);
+    }
 };
 
 struct qore_socket_private : public QoreReferenceCounter {
@@ -2370,6 +2421,11 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! Debug-only: the next SSL write fails with SSL_ERROR_SSL while errno holds a peer-close error (a stale errno);
     //! one-shot, set with QoreSocketObject::dbgForceSslErrorSslAtNextWrite()
     std::atomic<bool> dbg_force_ssl_error_ssl{false};
+
+    //! Debug-only: the next SSL read fails with SSL_ERROR_SSL and an empty error queue, as OpenSSL 4.0 refuses an
+    //! operation on a connection that an earlier fatal error ended (qore#8477); one-shot, set with
+    //! QoreSocketObject::dbgForceSslReadRefused()
+    std::atomic<bool> dbg_force_ssl_read_refused{false};
 
     //! Debug-only: the next TLS write that can stage its ciphertext finds the socket buffer full, stages it, and the
     //! drain of the staged ciphertext then fails as when the peer reset the connection; one-shot, set with
@@ -2773,14 +2829,6 @@ public:
     H2SessionHolder h2_session;
 
     mutable QoreThreadLock h2_session_lock;
-
-    //! The records of the close frames of the WebSocket streams of the HTTP/2 session that the socket released when
-    //! it closed (Http2Session::takeWebSocketCloseRecords(), #6077); a stream context created after the session
-    //! ended gets its record from here.  Replaced at the next close, so bounded by the streams of one connection.
-    // an ordered map: it keeps a record of each WebSocket stream of the session (qore#7750)
-    std::map<int32_t, WebSocketCloseRecordRef> h2_ws_close_records;
-    //! protects h2_ws_close_records
-    mutable std::mutex h2_ws_close_records_lock;
 
     //! Maximum size for chunked HTTP body reads (0 = unlimited)
     /** When set, chunked body readers raise an HTTP-BODY-TOO-LARGE exception
@@ -3803,15 +3851,8 @@ public:
             }
         }
 
-        if (old_h2_session) {
-            // the records of the session's WebSocket streams outlive it (#6077); no socket lock is held here
-            std::map<int32_t, WebSocketCloseRecordRef> recs = old_h2_session->takeWebSocketCloseRecords();
-            if (!recs.empty()) {
-                std::lock_guard<std::mutex> lg(h2_ws_close_records_lock);
-                h2_ws_close_records.swap(recs);
-            }
-            // the records replaced are released here, outside the lock
-        }
+        // the records of the session's WebSocket streams outlive it: h2_session kept them when it was taken (#6077,
+        // qore#8476)
         old_h2_session.reset();
         old_h2_stream_complete_callback = nullptr;
         if (old_remote_cert) {
@@ -6509,21 +6550,23 @@ public:
         return tls_cipher_name_set ? new QoreStringNode(tls_cipher_name) : nullptr;
     }
 
-    DLLLOCAL void setSslVerifyMode(int mode) {
+    DLLLOCAL int setSslVerifyMode(int mode, ExceptionSink* xsink = nullptr) {
         //printd(5, "qore_socket_private::setSslVerifyMode() this: %p mode: %d\n", this, mode);
         ssl_verify_mode = mode;
         if (SslRef s = getSsl()) {
-            QoreOpenSSLErrorScope err_scope;
-            s->setVerifyMode(ssl_verify_mode, ssl_accept_all_certs, client_target);
+            return s->applyVerifyMode(xsink, "setSslVerifyMode", ssl_verify_mode, ssl_accept_all_certs,
+                client_target);
         }
+        return 0;
     }
 
-    DLLLOCAL void acceptAllCertificates(bool accept_all = true) {
+    DLLLOCAL int acceptAllCertificates(bool accept_all = true, ExceptionSink* xsink = nullptr) {
         ssl_accept_all_certs = accept_all;
         if (SslRef s = getSsl()) {
-            QoreOpenSSLErrorScope err_scope;
-            s->setVerifyMode(ssl_verify_mode, ssl_accept_all_certs, client_target);
+            return s->applyVerifyMode(xsink, "acceptAllCertificates", ssl_verify_mode, ssl_accept_all_certs,
+                client_target);
         }
+        return 0;
     }
 
     DLLLOCAL void setSslErrorString(QoreStringNode* err_str) {

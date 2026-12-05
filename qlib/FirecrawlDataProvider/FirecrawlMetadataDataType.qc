@@ -77,13 +77,13 @@ public class FirecrawlMetadataDataType inherits HashDataType {
                 "type": StringOrNothingType,
             },
             "ogTitle": {
-                "display_name": "OG Title",
+                "display_name": "OG title",
                 "short_desc": "Open Graph title",
                 "desc": "The Open Graph title (`og:title`) meta tag value",
                 "type": StringOrNothingType,
             },
             "ogDescription": {
-                "display_name": "OG Description",
+                "display_name": "OG description",
                 "short_desc": "Open Graph description",
                 "desc": "The Open Graph description (`og:description`) meta tag value",
                 "type": StringOrNothingType,
@@ -95,19 +95,19 @@ public class FirecrawlMetadataDataType inherits HashDataType {
                 "type": StringOrNothingType,
             },
             "ogImage": {
-                "display_name": "OG Image",
+                "display_name": "OG image",
                 "short_desc": "Open Graph image URL",
                 "desc": "The Open Graph image URL (`og:image`) meta tag value",
                 "type": StringOrNothingType,
             },
             "ogSiteName": {
-                "display_name": "OG Site Name",
+                "display_name": "OG site name",
                 "short_desc": "Open Graph site name",
                 "desc": "The Open Graph site name (`og:site_name`) meta tag value",
                 "type": StringOrNothingType,
             },
             "ogLocaleAlternate": {
-                "display_name": "OG Locale Alternate",
+                "display_name": "OG locale alternate",
                 "short_desc": "Alternate locale variants",
                 "desc": "List of alternate locale variants from Open Graph tags",
                 "type": SoftListOrNothingType,

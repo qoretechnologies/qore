@@ -376,8 +376,8 @@
           "message": "Gemini conversation history; each entry is a hash with `role` (`user` / `model`) and `parts` (list of `{text: \"...\"}`, `{inlineData: {mimeType, data}}`, or `{functionCall: ...}` / `{functionResponse: ...}` parts)"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
-          "message": "System Instruction"
+          "source": "System instruction",
+          "message": "System instruction"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
           "source": "Optional system-instruction block",
@@ -388,8 +388,8 @@
           "message": "Optional system-instruction block: `{parts: ({text: \"...\"},)}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.display_name": {
-          "source": "Generation Config",
-          "message": "Generation Config"
+          "source": "Generation config",
+          "message": "Generation config"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.short_desc": {
           "source": "Generation knobs",
@@ -412,8 +412,8 @@
           "message": "Function-calling tools: list of `{functionDeclarations: ({name, description, parameters},)}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbENvbmZpZw.display_name": {
-          "source": "Tool Config",
-          "message": "Tool Config"
+          "source": "Tool config",
+          "message": "Tool config"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbENvbmZpZw.short_desc": {
           "source": "Tool-selection policy",
@@ -424,8 +424,8 @@
           "message": "Tool selection policy: `{functionCallingConfig: {mode: \"AUTO\"|\"ANY\"|\"NONE\"}}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.display_name": {
-          "source": "Safety Settings",
-          "message": "Safety Settings"
+          "source": "Safety settings",
+          "message": "Safety settings"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.short_desc": {
           "source": "Safety-filter thresholds",
@@ -436,8 +436,8 @@
           "message": "Per-category safety-filter thresholds; list of `{category: HARM_CATEGORY_*, threshold: BLOCK_*}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y2FjaGVkQ29udGVudA.display_name": {
-          "source": "Cached Content",
-          "message": "Cached Content"
+          "source": "Cached content",
+          "message": "Cached content"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y2FjaGVkQ29udGVudA.short_desc": {
           "source": "Vertex context-caching reference",

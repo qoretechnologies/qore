@@ -264,19 +264,19 @@ module WaveDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "taxNumber": <ActionOptionInfo>{
-                    "display_name": "Tax Number",
+                    "display_name": "Tax number",
                     "short_desc": "The tax number",
                     "desc": "The tax registration number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "isCompound": <ActionOptionInfo>{
-                    "display_name": "Is Compound",
+                    "display_name": "Is compound",
                     "short_desc": "Whether the tax is compound",
                     "desc": "Whether the tax is a compound tax (calculated on top of other taxes)",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
                 "isRecoverable": <ActionOptionInfo>{
-                    "display_name": "Is Recoverable",
+                    "display_name": "Is recoverable",
                     "short_desc": "Whether the tax is recoverable",
                     "desc": "Whether the tax is recoverable (can be claimed back)",
                     "type": AbstractDataProviderTypeMap."*bool",
@@ -537,7 +537,7 @@ module WaveDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "poNumber": <ActionOptionInfo>{
-                    "display_name": "PO Number",
+                    "display_name": "PO number",
                     "short_desc": "The purchase order number",
                     "desc": "The purchase order number associated with the invoice",
                     "type": AbstractDataProviderTypeMap."*string",

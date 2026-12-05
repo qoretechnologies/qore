@@ -39,7 +39,7 @@ public class TableauCreateUserRequestDataType inherits HashDataType {
             },
             "site_role": {
                 "type": StringType,
-                "display_name": "Site Role",
+                "display_name": "Site role",
                 "short_desc": "The site role for the user",
                 "desc": "The site role for the user",
                 "required": True,
@@ -55,7 +55,7 @@ public class TableauCreateUserRequestDataType inherits HashDataType {
             },
             "auth_setting": {
                 "type": StringOrNothingType,
-                "display_name": "Auth Setting",
+                "display_name": "Auth setting",
                 "short_desc": "The authentication setting",
                 "desc": "The authentication setting for the user",
                 "example_value": "ServerDefault",

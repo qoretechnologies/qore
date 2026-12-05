@@ -57,9 +57,9 @@ public class HuggingFaceListRequestDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "downloads", "display_name": "Downloads"},
                     <AllowedValueInfo>{"value": "likes", "display_name": "Likes"},
-                    <AllowedValueInfo>{"value": "lastModified", "display_name": "Last Modified"},
+                    <AllowedValueInfo>{"value": "lastModified", "display_name": "Last modified"},
                     <AllowedValueInfo>{"value": "trendingScore", "display_name": "Trending"},
-                    <AllowedValueInfo>{"value": "createdAt", "display_name": "Created At"},
+                    <AllowedValueInfo>{"value": "createdAt", "display_name": "Created at"},
                 ),
             },
             "direction": {
@@ -82,7 +82,7 @@ public class HuggingFaceListRequestDataType inherits HashDataType {
                 "example_value": 10,
             },
             "full": {
-                "display_name": "Include Full Data",
+                "display_name": "Include full data",
                 "short_desc": "Fetch all metadata",
                 "desc": "Whether to fetch all metadata including last modified time, SHA, files, and tags",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -100,9 +100,9 @@ public const HuggingFaceListRequestDataType = new HuggingFaceListRequestDataType
 #! Sort values for Spaces (excludes "downloads" which is not supported for Spaces)
 public const HuggingFaceSpaceSortValues = (
     <AllowedValueInfo>{"value": "likes", "display_name": "Likes"},
-    <AllowedValueInfo>{"value": "lastModified", "display_name": "Last Modified"},
+    <AllowedValueInfo>{"value": "lastModified", "display_name": "Last modified"},
     <AllowedValueInfo>{"value": "trendingScore", "display_name": "Trending"},
-    <AllowedValueInfo>{"value": "createdAt", "display_name": "Created At"},
+    <AllowedValueInfo>{"value": "createdAt", "display_name": "Created at"},
 );
 
 #! Request type for listing Spaces (sort excludes "downloads")
@@ -127,7 +127,7 @@ public class HuggingFaceModelListRequestDataType inherits HashDataType {
     public {
         const Fields = HuggingFaceListRequestDataType::Fields + {
             "pipeline_tag": {
-                "display_name": "Pipeline Tag",
+                "display_name": "Pipeline tag",
                 "short_desc": "Filter by ML task type",
                 "desc": "Filter models by their pipeline task type (e.g. `text-generation`, "
                     "`text-classification`, `image-classification`)",
@@ -135,13 +135,13 @@ public class HuggingFaceModelListRequestDataType inherits HashDataType {
                 "example_value": "text-generation",
             },
             "config": {
-                "display_name": "Include Config",
+                "display_name": "Include config",
                 "short_desc": "Include model configuration",
                 "desc": "Whether to also fetch the model configuration files",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "cardData": {
-                "display_name": "Include Card Data",
+                "display_name": "Include card data",
                 "short_desc": "Include model card metadata",
                 "desc": "Whether to include model card metadata such as carbon emissions, metrics, "
                     "and dataset tags",
@@ -315,14 +315,14 @@ public class HuggingFaceSpaceCreateRequestDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": "cpu-performance", "display_name": "CPU Performance"},
                     <AllowedValueInfo>{"value": "cpu-xl", "display_name": "CPU XL"},
                     <AllowedValueInfo>{"value": "zero-a10g", "display_name": "ZeroGPU A10G"},
-                    <AllowedValueInfo>{"value": "t4-small", "display_name": "T4 Small"},
-                    <AllowedValueInfo>{"value": "t4-medium", "display_name": "T4 Medium"},
+                    <AllowedValueInfo>{"value": "t4-small", "display_name": "T4 small"},
+                    <AllowedValueInfo>{"value": "t4-medium", "display_name": "T4 medium"},
                     <AllowedValueInfo>{"value": "l4x1", "display_name": "L4 x1"},
                     <AllowedValueInfo>{"value": "l4x4", "display_name": "L4 x4"},
                     <AllowedValueInfo>{"value": "l40sx1", "display_name": "L40S x1"},
                     <AllowedValueInfo>{"value": "l40sx4", "display_name": "L40S x4"},
                     <AllowedValueInfo>{"value": "l40sx8", "display_name": "L40S x8"},
-                    <AllowedValueInfo>{"value": "a10g-small", "display_name": "A10G Small"},
+                    <AllowedValueInfo>{"value": "a10g-small", "display_name": "A10G small"},
                     <AllowedValueInfo>{"value": "a10g-large", "display_name": "A10G Large"},
                     <AllowedValueInfo>{"value": "a10g-largex2", "display_name": "A10G Large x2"},
                     <AllowedValueInfo>{"value": "a10g-largex4", "display_name": "A10G Large x4"},
@@ -363,13 +363,13 @@ public const HuggingFaceRepoUpdateFieldsBase = {
         "desc": "Gating mode for the repository",
         "type": AbstractDataProviderTypeMap."*string",
         "allowed_values": (
-            <AllowedValueInfo>{"value": "false", "display_name": "Not Gated"},
+            <AllowedValueInfo>{"value": "false", "display_name": "Not gated"},
             <AllowedValueInfo>{"value": "auto", "display_name": "Auto"},
             <AllowedValueInfo>{"value": "manual", "display_name": "Manual"},
         ),
     },
     "discussionsDisabled": {
-        "display_name": "Disable Discussions",
+        "display_name": "Disable discussions",
         "short_desc": "Disable discussions on the repository",
         "desc": "Whether to disable the discussions feature on this repository",
         "type": AbstractDataProviderTypeMap."*bool",
@@ -395,13 +395,13 @@ public const HuggingFaceSpaceUpdateFieldsBase = {
         "desc": "Gating mode for the Space",
         "type": AbstractDataProviderTypeMap."*string",
         "allowed_values": (
-            <AllowedValueInfo>{"value": "false", "display_name": "Not Gated"},
+            <AllowedValueInfo>{"value": "false", "display_name": "Not gated"},
             <AllowedValueInfo>{"value": "auto", "display_name": "Auto"},
             <AllowedValueInfo>{"value": "manual", "display_name": "Manual"},
         ),
     },
     "discussionsDisabled": {
-        "display_name": "Disable Discussions",
+        "display_name": "Disable discussions",
         "short_desc": "Disable discussions on the Space",
         "desc": "Whether to disable the discussions feature on this Space",
         "type": AbstractDataProviderTypeMap."*bool",

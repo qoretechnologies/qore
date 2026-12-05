@@ -35,7 +35,7 @@ public class ImapClientDataProviderBase inherits DataProvider::AbstractDataProvi
         #! Constructor arguments
         const ConstructorOptions = {
             "auth_mechanism": <DataProviderOptionInfo>{
-                "display_name": "Auth Mechanism",
+                "display_name": "Auth mechanism",
                 "short_desc": "Forces a specific SASL authentication mechanism",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Forces a specific SASL authentication mechanism instead of selecting one from "
@@ -68,21 +68,21 @@ public class ImapClientDataProviderBase inherits DataProvider::AbstractDataProvi
                 ),
             },
             "connect_timeout": <DataProviderOptionInfo>{
-                "display_name": "Connect Timeout",
+                "display_name": "Connect timeout",
                 "short_desc": "The connect timeout in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The connect timeout in milliseconds",
                 "default_value": ImapClient::DefaultConnectTimeout.durationMilliseconds(),
             },
             "io_timeout": <DataProviderOptionInfo>{
-                "display_name": "I/O Timeout",
+                "display_name": "I/O timeout",
                 "short_desc": "The I/O timeout in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The I/O timeout in milliseconds",
                 "default_value": ImapClient::DefaultIoTimeout.durationMilliseconds(),
             },
             "max_response_size": <DataProviderOptionInfo>{
-                "display_name": "Maximum Response Size",
+                "display_name": "Maximum response size",
                 "short_desc": "The maximum accepted size of a single IMAP response in bytes",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The maximum accepted size of a single IMAP response in bytes.\n\n"
@@ -105,7 +105,7 @@ public class ImapClientDataProviderBase inherits DataProvider::AbstractDataProvi
                     "ignored when the `imaps` scheme is used, since that connection is already secure",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Authorization Token",
+                "display_name": "Authorization token",
                 "short_desc": "An OAuth2 bearer token for SASL XOAUTH2 / OAUTHBEARER logins",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "An OAuth2 bearer token to use for authentication.\n\n"

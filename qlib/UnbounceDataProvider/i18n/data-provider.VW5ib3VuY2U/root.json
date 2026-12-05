@@ -456,8 +456,8 @@
           "message": "Parent account ID"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1zdWItYWNjb3VudHM.option.c3ViX2FjY291bnRfaWQ.display_name": {
-          "source": "Sub Account ID",
-          "message": "Sub Account ID"
+          "source": "Sub account ID",
+          "message": "Sub account ID"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1zdWItYWNjb3VudHM.option.c3ViX2FjY291bnRfaWQ.short_desc": {
           "source": "Filter by sub-account ID",
@@ -532,8 +532,8 @@
           "message": "Retrieve a single sub-account by ID"
         },
         "app.VW5ib3VuY2U.action.Z2V0LXN1Yi1hY2NvdW50.option.c3ViX2FjY291bnRfaWQ.display_name": {
-          "source": "Sub Account ID",
-          "message": "Sub Account ID"
+          "source": "Sub account ID",
+          "message": "Sub account ID"
         },
         "app.VW5ib3VuY2U.action.Z2V0LXN1Yi1hY2NvdW50.option.c3ViX2FjY291bnRfaWQ.short_desc": {
           "source": "The sub-account ID",
@@ -552,8 +552,8 @@
           "message": "List all domains for a given sub-account"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1kb21haW5z.option.c3ViX2FjY291bnRfaWQ.display_name": {
-          "source": "Sub Account ID",
-          "message": "Sub Account ID"
+          "source": "Sub account ID",
+          "message": "Sub account ID"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1kb21haW5z.option.c3ViX2FjY291bnRfaWQ.short_desc": {
           "source": "Sub-account to list domains for",
@@ -656,8 +656,8 @@
           "message": "List all page groups for a given sub-account"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlLWdyb3Vwcw.option.c3ViX2FjY291bnRfaWQ.display_name": {
-          "source": "Sub Account ID",
-          "message": "Sub Account ID"
+          "source": "Sub account ID",
+          "message": "Sub account ID"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlLWdyb3Vwcw.option.c3ViX2FjY291bnRfaWQ.short_desc": {
           "source": "Sub-account to list page groups for",
@@ -740,8 +740,8 @@
           "message": "Filter by page ID"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlcw.option.d2l0aF9zdGF0cw.display_name": {
-          "source": "With Stats",
-          "message": "With Stats"
+          "source": "With stats",
+          "message": "With stats"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlcw.option.d2l0aF9zdGF0cw.short_desc": {
           "source": "Include page statistics",
@@ -1012,8 +1012,8 @@
           "message": "The ID of the page to create the lead on"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQ.option.Zm9ybV9zdWJtaXNzaW9u.display_name": {
-          "source": "Form Submission",
-          "message": "Form Submission"
+          "source": "Form submission",
+          "message": "Form submission"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQ.option.Zm9ybV9zdWJtaXNzaW9u.short_desc": {
           "source": "Form submission data",
@@ -1140,8 +1140,8 @@
           "message": "Page ID"
         },
         "app.VW5ib3VuY2U.action.Z2V0LWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.ZGVsZXRpb25fcmVxdWVzdF9pZA.display_name": {
-          "source": "Deletion Request ID",
-          "message": "Deletion Request ID"
+          "source": "Deletion request ID",
+          "message": "Deletion request ID"
         },
         "app.VW5ib3VuY2U.action.Z2V0LWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.ZGVsZXRpb25fcmVxdWVzdF9pZA.short_desc": {
           "source": "Deletion request ID",
@@ -1184,8 +1184,8 @@
           "message": "A list of specific lead IDs to delete. If not provided, use `all_leads` or date range filters instead"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.YWxsX2xlYWRz.display_name": {
-          "source": "All Leads",
-          "message": "All Leads"
+          "source": "All leads",
+          "message": "All leads"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.YWxsX2xlYWRz.short_desc": {
           "source": "Delete all leads",

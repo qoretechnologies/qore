@@ -44,7 +44,7 @@ public class FileDataType inherits AbstractDataProviderType {
             }),
             "content": new QoreDataField({
                 "name": "content",
-                "display_name": "File Data",
+                "display_name": "File data",
                 "short_desc": "Base64-encoded file data or raw data to be encoded with base64 encoding",
                 "desc": "Base64-encoded file data or raw data to be encoded with base64 encoding",
                 "type": DataType,

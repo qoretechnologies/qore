@@ -57,7 +57,7 @@ public class ChargebeeCreateCouponRequestDataType inherits HashDataType {
             },
             "discount_percentage": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Discount Percentage",
+                "display_name": "Discount percentage",
                 "short_desc": "Percentage discount value",
                 "desc": "The discount percentage (applicable when discount_type is `percentage`)",
             },
@@ -82,7 +82,7 @@ public class ChargebeeCreateCouponRequestDataType inherits HashDataType {
             },
             "apply_on": {
                 "type": StringOrNothingType,
-                "display_name": "Apply On",
+                "display_name": "Apply on",
                 "short_desc": "What the coupon applies to",
                 "desc": "Specifies what the coupon discount is applied on",
                 "allowed_values": (
@@ -92,13 +92,13 @@ public class ChargebeeCreateCouponRequestDataType inherits HashDataType {
             },
             "valid_till": {
                 "type": IntOrNothingType,
-                "display_name": "Valid Till",
+                "display_name": "Valid till",
                 "short_desc": "Coupon expiry timestamp",
                 "desc": "The date until which the coupon is valid (Unix timestamp in seconds)",
             },
             "max_redemptions": {
                 "type": IntOrNothingType,
-                "display_name": "Max Redemptions",
+                "display_name": "Max redemptions",
                 "short_desc": "Maximum number of redemptions",
                 "desc": "The maximum number of times the coupon can be redeemed",
             },

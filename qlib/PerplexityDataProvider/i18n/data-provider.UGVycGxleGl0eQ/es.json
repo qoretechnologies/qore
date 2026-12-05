@@ -484,7 +484,7 @@
           "message": "El autor del mensaje es un asistente"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "Modo de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX21vZGU.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Buscar presentaciones regulatorias de la SEC de EE. UU."
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "Filtro de antigüedad de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Filtrar los resultados de búsqueda para incluir solo fuentes de un período de tiempo específico"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "Última hora"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Incluir solo fuentes de la última hora"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "Último día"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Incluir solo fuentes del último día"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "Última semana"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Incluir solo fuentes de la última semana"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "El mes pasado"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Incluir solo fuentes del último mes"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "Último año"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
@@ -616,7 +616,7 @@
           "message": "El número máximo de tokens que se pueden generar en la compleción del chat. Admite hasta 128 000 tokens"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Temperatura de muestreo"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Si se establece en `True`, los deltas parciales de mensajes se enviarán como eventos enviados por el servidor de solo datos a medida que estén disponibles, terminando la transmisión con un mensaje `data: [DONE]`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
+          "source": "Disable search?",
           "message": "¿Desactivar búsqueda?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Si se establece en `True`, el modelo no buscará en la web y solo utilizará sus datos de entrenamiento para generar una respuesta"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
+          "source": "Return images?",
           "message": "¿Devolver imágenes?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX2ltYWdlcw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Si se establece en `True`, los resultados de imágenes de la búsqueda web se incluirán en la respuesta"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
+          "source": "Return related questions?",
           "message": "¿Devolver preguntas relacionadas?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Si se establece en `True`, la respuesta incluirá preguntas de seguimiento sugeridas"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "Filtro de dominio de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Una lista de dominios para incluir o excluir de los resultados de búsqueda. Prefije con `-` para excluir. Máximo de 20 dominios"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "Filtro de idioma de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -736,7 +736,7 @@
           "message": "La definición de esquema JSON cuando `type` se establece en `json_schema`. Define la estructura a la que debe ajustarse la salida del modelo"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmJYVnNkR2t0WTJoaGRBOlBlcnBsZXhpdHlKc29uU2NoZW1hRGF0YVR5cGU6KlBlcnBsZXhpdHlKc29uU2NoZW1hI2Y0ZjM2ZWM1ZTViNzIzZGJjNmQwNDBmYWVkY2VmOWNmMDJmYjEyZGM2Zjc2ODAxN2ZmZjBmNDQwZjJjZjAzMmM.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Nombre del esquema"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmJYVnNkR2t0WTJoaGRBOlBlcnBsZXhpdHlKc29uU2NoZW1hRGF0YVR5cGU6KlBlcnBsZXhpdHlKc29uU2NoZW1hI2Y0ZjM2ZWM1ZTViNzIzZGJjNmQwNDBmYWVkY2VmOWNmMDJmYjEyZGM2Zjc2ODAxN2ZmZjBmNDQwZjJjZjAzMmM.field.bmFtZQ.short_desc": {
@@ -760,7 +760,7 @@
           "message": "El objeto JSON Schema que define la estructura de la salida. Esto sigue la especificación estándar de JSON Schema"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "Tipo de formato"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Comportamiento predeterminado"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
+          "source": "Web search options",
           "message": "Opciones de búsqueda web"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Opciones avanzadas de configuración de búsqueda web, como el tamaño del contexto de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "Tamaño del contexto de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Máximo contexto web para respuestas completas"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Secuencias de parada"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RvcA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Hasta 4 secuencias en las que la API dejará de generar más tokens"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "Esfuerzo de razonamiento"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Esfuerzo de razonamiento máximo para un análisis exhaustivo"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
+          "source": "Stream mode",
           "message": "Modo de transmisión"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RyZWFtX21vZGU.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Proporciona eventos de razonamiento independientes durante el streaming"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
+          "source": "Search after date",
           "message": "Fecha de búsqueda posterior a"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
@@ -976,7 +976,7 @@
           "message": "Incluir solo fuentes publicadas después de esta fecha. Formato: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
+          "source": "Search before date",
           "message": "Fecha de búsqueda anterior a"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
@@ -988,7 +988,7 @@
           "message": "Incluir solo fuentes publicadas antes de esta fecha. Formato: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
+          "source": "Last updated after",
           "message": "Última actualización posterior a"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Incluir solo fuentes que se actualizaron por última vez después de esta fecha. Formato: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
+          "source": "Last updated before",
           "message": "Última actualización anterior a"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Incluir solo fuentes que se actualizaron por última vez antes de esta fecha. Formato: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
+          "source": "Enable search classifier?",
           "message": "¿Habilitar clasificador de búsqueda?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Si se establece en `True`, utiliza un clasificador para determinar si se necesita una búsqueda web para la consulta antes de realizarla"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
+          "source": "Image format filter",
           "message": "Filtro de formato de imagen"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Una lista de formatos de imagen que se incluirán en los resultados de imágenes (p. ej., `png`, `jpg`). Solo se aplica cuando `return_images` está establecido en `True`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
+          "source": "Image domain filter",
           "message": "Filtro de dominio de imagen"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "Una lista de dominios a los que limitar los resultados de búsqueda de imágenes. Solo se aplica cuando `return_images` está establecido en `True`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
+          "source": "Language preference",
           "message": "Preferencia de idioma"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "El contenido del mensaje"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "Modo de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX21vZGU.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Buscar presentaciones regulatorias de la SEC de EE. UU."
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "Filtro de antigüedad de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Filtrar los resultados de búsqueda para incluir solo fuentes de un período de tiempo específico"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "Última hora"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Incluir solo fuentes de la última hora"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "Último día"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Incluir solo fuentes del último día"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "Última semana"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Incluir solo fuentes de la última semana"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "El mes pasado"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Incluir solo fuentes del último mes"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "Último año"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "El número máximo de tokens que se pueden generar en la compleción del chat. Admite hasta 128 000 tokens"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Temperatura de muestreo"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Si se establece en `True`, los deltas parciales de mensajes se enviarán como eventos enviados por el servidor de solo datos a medida que estén disponibles, terminando la transmisión con un mensaje `data: [DONE]`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
+          "source": "Disable search?",
           "message": "¿Desactivar búsqueda?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Si se establece en `True`, el modelo no buscará en la web y solo utilizará sus datos de entrenamiento para generar una respuesta"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
+          "source": "Return images?",
           "message": "¿Devolver imágenes?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "Si se establece en `True`, los resultados de imágenes de la búsqueda web se incluirán en la respuesta"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
+          "source": "Return related questions?",
           "message": "¿Devolver preguntas relacionadas?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
@@ -1396,7 +1396,7 @@
           "message": "Si se establece en `True`, la respuesta incluirá preguntas de seguimiento sugeridas"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "Filtro de dominio de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "Una lista de dominios para incluir o excluir de los resultados de búsqueda. Prefije con `-` para excluir. Máximo de 20 dominios"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "Filtro de idioma de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "La definición de esquema JSON cuando `type` se establece en `json_schema`. Define la estructura a la que debe ajustarse la salida del modelo"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMybHRjR3hsTFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Nombre del esquema"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMybHRjR3hsTFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "El objeto JSON Schema que define la estructura de la salida. Esto sigue la especificación estándar de JSON Schema"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "Tipo de formato"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "Comportamiento predeterminado"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
+          "source": "Web search options",
           "message": "Opciones de búsqueda web"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Opciones avanzadas de configuración de búsqueda web, como el tamaño del contexto de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "Tamaño del contexto de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "Máximo contexto web para respuestas completas"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Secuencias de parada"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RvcA.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Hasta 4 secuencias en las que la API dejará de generar más tokens"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "Esfuerzo de razonamiento"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Esfuerzo de razonamiento máximo para un análisis exhaustivo"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
+          "source": "Stream mode",
           "message": "Modo de transmisión"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX21vZGU.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "Proporciona eventos de razonamiento independientes durante el streaming"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
+          "source": "Search after date",
           "message": "Fecha de búsqueda posterior a"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "Incluir solo fuentes publicadas después de esta fecha. Formato: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
+          "source": "Search before date",
           "message": "Fecha de búsqueda anterior a"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "Incluir solo fuentes publicadas antes de esta fecha. Formato: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
+          "source": "Last updated after",
           "message": "Última actualización posterior a"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
@@ -1708,7 +1708,7 @@
           "message": "Incluir solo fuentes que se actualizaron por última vez después de esta fecha. Formato: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
+          "source": "Last updated before",
           "message": "Última actualización anterior a"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "Incluir solo fuentes que se actualizaron por última vez antes de esta fecha. Formato: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
+          "source": "Enable search classifier?",
           "message": "¿Habilitar clasificador de búsqueda?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "Si se establece en `True`, utiliza un clasificador para determinar si se necesita una búsqueda web para la consulta antes de realizarla"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
+          "source": "Image format filter",
           "message": "Filtro de formato de imagen"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "Una lista de formatos de imagen que se incluirán en los resultados de imágenes (p. ej., `png`, `jpg`). Solo se aplica cuando `return_images` está establecido en `True`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
+          "source": "Image domain filter",
           "message": "Filtro de dominio de imagen"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
@@ -1756,7 +1756,7 @@
           "message": "Una lista de dominios a los que limitar los resultados de búsqueda de imágenes. Solo se aplica cuando `return_images` está establecido en `True`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
+          "source": "Language preference",
           "message": "Preferencia de idioma"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "El autor del mensaje es un asistente"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "Modo de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX21vZGU.short_desc": {
@@ -1960,7 +1960,7 @@
           "message": "Buscar presentaciones regulatorias de la SEC de EE. UU."
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "Filtro de antigüedad de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Filtrar los resultados de búsqueda para incluir solo fuentes de un período de tiempo específico"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "Última hora"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "Incluir solo fuentes de la última hora"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "Último día"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -1996,7 +1996,7 @@
           "message": "Incluir solo fuentes del último día"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "Última semana"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "Incluir solo fuentes de la última semana"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "El mes pasado"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "Incluir solo fuentes del último mes"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "Último año"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "El número máximo de tokens que se pueden generar en la compleción del chat. Admite hasta 128 000 tokens"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Temperatura de muestreo"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Una alternativa al muestreo con temperatura, llamada muestreo de núcleo, donde el modelo considera los resultados de los tokens con una masa de probabilidad `top_p`. Por lo tanto, `0.1` significa que solo se consideran los tokens que componen el 10% superior de la masa de probabilidad"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
+          "source": "Disable search?",
           "message": "¿Desactivar búsqueda?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "Si se establece en `True`, el modelo no buscará en la web y solo utilizará sus datos de entrenamiento para generar una respuesta"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
+          "source": "Return images?",
           "message": "¿Devolver imágenes?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "Si se establece en `True`, los resultados de imágenes de la búsqueda web se incluirán en la respuesta"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
+          "source": "Return related questions?",
           "message": "¿Devolver preguntas relacionadas?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "Si se establece en `True`, la respuesta incluirá preguntas de seguimiento sugeridas"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "Filtro de dominio de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Una lista de dominios para incluir o excluir de los resultados de búsqueda. Prefije con `-` para excluir. Máximo de 20 dominios"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "Filtro de idioma de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "La definición de esquema JSON cuando `type` se establece en `json_schema`. Define la estructura a la que debe ajustarse la salida del modelo"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMzUnlaV0Z0TFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Nombre del esquema"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMzUnlaV0Z0TFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "El objeto JSON Schema que define la estructura de la salida. Esto sigue la especificación estándar de JSON Schema"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "Tipo de formato"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "Comportamiento predeterminado"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
+          "source": "Web search options",
           "message": "Opciones de búsqueda web"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "Opciones avanzadas de configuración de búsqueda web, como el tamaño del contexto de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "Tamaño del contexto de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "Máximo contexto web para respuestas completas"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Secuencias de parada"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RvcA.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "Hasta 4 secuencias en las que la API dejará de generar más tokens"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "Esfuerzo de razonamiento"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -2344,7 +2344,7 @@
           "message": "Esfuerzo de razonamiento máximo para un análisis exhaustivo"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
+          "source": "Stream mode",
           "message": "Modo de transmisión"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RyZWFtX21vZGU.short_desc": {
@@ -2380,7 +2380,7 @@
           "message": "Proporciona eventos de razonamiento independientes durante el streaming"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
+          "source": "Search after date",
           "message": "Fecha de búsqueda posterior a"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
@@ -2392,7 +2392,7 @@
           "message": "Incluir solo fuentes publicadas después de esta fecha. Formato: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
+          "source": "Search before date",
           "message": "Fecha de búsqueda anterior a"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
@@ -2404,7 +2404,7 @@
           "message": "Incluir solo fuentes publicadas antes de esta fecha. Formato: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
+          "source": "Last updated after",
           "message": "Última actualización posterior a"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
@@ -2416,7 +2416,7 @@
           "message": "Incluir solo fuentes que se actualizaron por última vez después de esta fecha. Formato: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
+          "source": "Last updated before",
           "message": "Última actualización anterior a"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "Incluir solo fuentes que se actualizaron por última vez antes de esta fecha. Formato: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
+          "source": "Enable search classifier?",
           "message": "¿Habilitar clasificador de búsqueda?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "Si se establece en `True`, utiliza un clasificador para determinar si se necesita una búsqueda web para la consulta antes de realizarla"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
+          "source": "Image format filter",
           "message": "Filtro de formato de imagen"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
@@ -2452,7 +2452,7 @@
           "message": "Una lista de formatos de imagen que se incluirán en los resultados de imágenes (p. ej., `png`, `jpg`). Solo se aplica cuando `return_images` está establecido en `True`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
+          "source": "Image domain filter",
           "message": "Filtro de dominio de imagen"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "Una lista de dominios a los que limitar los resultados de búsqueda de imágenes. Solo se aplica cuando `return_images` está establecido en `True`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
+          "source": "Language preference",
           "message": "Preferencia de idioma"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
@@ -2500,7 +2500,7 @@
           "message": "La cadena de consulta de búsqueda; se envuelve automáticamente en un arreglo para la API"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "Resultados máximos"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -2524,7 +2524,7 @@
           "message": "Máximo de tokens por respuesta de búsqueda. Predeterminado: 10,000, máximo: 1,000,000"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vuc19wZXJfcGFnZQ.display_name": {
-          "source": "Max Tokens Per Page",
+          "source": "Max tokens per page",
           "message": "Tokens máximos por página"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vuc19wZXJfcGFnZQ.short_desc": {
@@ -2548,7 +2548,7 @@
           "message": "Código de país ISO para localizar los resultados de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "Filtro de dominio de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "Una lista de dominios para incluir o excluir de los resultados de búsqueda. Use el prefijo `-` para excluir"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "Filtro de idioma de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -2572,7 +2572,7 @@
           "message": "Una lista de códigos de idioma ISO 639-1 para filtrar los resultados de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "Filtro de antigüedad de búsqueda"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -2584,7 +2584,7 @@
           "message": "Filtrar los resultados de búsqueda para incluir solo fuentes de un período de tiempo específico"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "Última hora"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "Incluir solo fuentes de la última hora"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "Último día"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "Incluir solo fuentes del último día"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "Última semana"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "Incluir solo fuentes de la última semana"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "El mes pasado"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -2632,7 +2632,7 @@
           "message": "Incluir solo fuentes del último mes"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "Último año"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {

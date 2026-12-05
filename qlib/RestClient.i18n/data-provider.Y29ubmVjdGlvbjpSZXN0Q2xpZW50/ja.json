@@ -8,7 +8,7 @@
           "message": "RESTサーバーへの接続"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "REST Connection",
+          "source": "REST connection",
           "message": "REST接続"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y29udGVudF9lbmNvZGluZw.allowed_values.c3RyaW5nOmJ6aXAy.desc": {
@@ -492,7 +492,7 @@
           "message": "トークンリクエストの実行時にクライアント ID およびクライアントシークレットによる基本認証を使用する"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.display_name": {
-          "source": "OAuth2 token use Basic auth?",
+          "source": "OAuth2 token use basic auth?",
           "message": "OAuth2 トークンで基本認証を使用しますか？"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.short_desc": {

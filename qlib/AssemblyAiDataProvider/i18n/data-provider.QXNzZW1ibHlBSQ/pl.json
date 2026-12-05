@@ -2420,7 +2420,7 @@
           "message": "Identyfikator transkrypcji"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LXN1YnRpdGxlcw.option.c3VidGl0bGVfZm9ybWF0.display_name": {
-          "source": "Subtitle Format",
+          "source": "Subtitle format",
           "message": "Format napisów"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LXN1YnRpdGxlcw.option.c3VidGl0bGVfZm9ybWF0.short_desc": {
@@ -3132,7 +3132,7 @@
           "message": "Pobierz agenta według identyfikatora. Wartości nagłówka tajnego narzędzia są maskowane przez usługę."
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Agent głosowy"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LWFnZW50.option.YWdlbnRfaWQ.short_desc": {
@@ -3156,7 +3156,7 @@
           "message": "Aktualizuj tylko podane pola agenta. Pominięte pola zachowują swoje dotychczasowe wartości."
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Agent głosowy"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLWFnZW50.option.YWdlbnRfaWQ.short_desc": {
@@ -3676,7 +3676,7 @@
           "message": "Usuń wybranego agenta. Pomyślne żądanie nie zwraca żadnej treści."
         },
         "app.QXNzZW1ibHlBSQ.action.ZGVsZXRlLWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Agent głosowy"
         },
         "app.QXNzZW1ibHlBSQ.action.ZGVsZXRlLWFnZW50.option.YWdlbnRfaWQ.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Zwróć tylko sesje z tym statusem."
         },
         "app.QXNzZW1ibHlBSQ.action.bGlzdC1zZXNzaW9ucw.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Agent głosowy"
         },
         "app.QXNzZW1ibHlBSQ.action.bGlzdC1zZXNzaW9ucw.option.YWdlbnRfaWQ.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "Ta akcja zwraca ukończoną odpowiedź. Użyj natywnego klienta dla zdarzeń wysyłanych przez serwer."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c3RyZWFt.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Completed Response",
+          "source": "Completed response",
           "message": "Ukończona odpowiedź"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.dG9vbHM.display_name": {
@@ -4736,7 +4736,7 @@
           "message": "Zdarzenia"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Klucz tajny podpisywania"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.c2VjcmV0.short_desc": {
@@ -4748,7 +4748,7 @@
           "message": "Sekret podpisu, 32–256 drukowalnych znaków ASCII (bez białych znaków). Tylko do zapisu; nigdy nie wrócił."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Agent głosowy"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.YWdlbnRfaWQ.short_desc": {
@@ -4824,7 +4824,7 @@
           "message": "Zdarzenia"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLXdlYmhvb2s.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Klucz tajny podpisywania"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLXdlYmhvb2s.option.ZW5hYmxlZA.display_name": {
@@ -4872,7 +4872,7 @@
           "message": "Bajty audio w formacie WAV lub surowy 16-bitowy plik Little-endian PCM z częstotliwością próbkowania i konfiguracją kanałów."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dane pliku"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -5124,7 +5124,7 @@
           "message": "Określa, czy obliczać znaczniki czasu `start`/`end` dla każdego słowa. Gdy `false` (domyślnie) nie są obliczane żadne znaczniki czasu, a `start`/`end` są pomijane w obiektach `words`. Gdy `true`, dla każdego słowa obliczane są dokładne czasy, co wiąże się z dodatkowym kosztem opóźnienia. Słowa, których nie można dopasować, zostały `start`/`end` pominięte, a nie oszacowane. Dokładność jest najlepsza w przypadku dźwięku angielskiego."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.display_name": {
-          "source": "Speech Model",
+          "source": "Speech model",
           "message": "Model mowy"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.short_desc": {
@@ -5296,7 +5296,7 @@
           "message": "Bajty audio w formacie WAV lub surowy 16-bitowy plik Little-endian PCM z częstotliwością próbkowania i konfiguracją kanałów."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dane pliku"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -5416,7 +5416,7 @@
           "message": "Nazwa pliku"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.display_name": {
-          "source": "Speech Model",
+          "source": "Speech model",
           "message": "Model mowy"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.short_desc": {
@@ -5540,7 +5540,7 @@
           "message": "Bajty audio w formacie WAV lub surowy 16-bitowy plik Little-endian PCM z częstotliwością próbkowania i konfiguracją kanałów."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dane pliku"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -7544,7 +7544,7 @@
           "message": "Do tego parametru nie jest obecnie przypisana żadna funkcja."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Polling Interval",
+          "source": "Polling interval",
           "message": "Interwał odpytywania"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -7556,7 +7556,7 @@
           "message": "Dodatni odstęp między kontrolami stanu. Domyślnie trzy sekundy."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.display_name": {
-          "source": "Overall Transcription Timeout",
+          "source": "Overall transcription timeout",
           "message": "Całkowity limit czasu transkrypcji"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.short_desc": {

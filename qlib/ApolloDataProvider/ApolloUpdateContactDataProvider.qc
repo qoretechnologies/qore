@@ -56,7 +56,7 @@ public class ApolloUpdateContactRequestDataType inherits HashDataType {
             },
             "title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "The contact's job title",
                 "desc": "The new job title of the contact",
             },
@@ -80,7 +80,7 @@ public class ApolloUpdateContactRequestDataType inherits HashDataType {
             },
             "present_raw_address": {
                 "type": StringOrNothingType,
-                "display_name": "Present Address",
+                "display_name": "Present address",
                 "short_desc": "The contact's current location",
                 "desc": "The new current location or address of the contact",
             },

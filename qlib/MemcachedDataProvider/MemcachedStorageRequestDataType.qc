@@ -53,7 +53,7 @@ public class MemcachedStorageRequestDataType inherits DataProvider::HashDataType
             },
             "exptime": {
                 "type": IntOrNothingType,
-                "display_name": "Expiration Time",
+                "display_name": "Expiration time",
                 "short_desc": "TTL in seconds",
                 "desc": "Expiration time in seconds. 0 means never expire. Values over 30 days "
                     "(2592000 seconds) are treated as absolute UNIX timestamps",

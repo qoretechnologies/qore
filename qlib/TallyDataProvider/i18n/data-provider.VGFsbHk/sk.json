@@ -352,7 +352,7 @@
           "message": "Vytvoriť nový formulár s blokmi obsahu a nastaveniami, voliteľne na základe šablóny alebo v rámci konkrétneho pracovného priestoru"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.dGl0bGU.display_name": {
-          "source": "Form Title",
+          "source": "Form title",
           "message": "Názov formulára"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.dGl0bGU.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Konfiguračný objekt špecifický pre typ, ktorého štruktúra závisí od bloku `type`.\n\n**Bežné polia** (väčšina vstupných blokov): `isRequired` (logická hodnota), `isHidden` (logická hodnota), `placeholder` (reťazec), `hasDefaultAnswer` (logická hodnota), `defaultAnswer`, `name` (reťazec)\n\n**Textové bloky** (`INPUT_TEXT`, `TEXTAREA`): `hasMinCharacters`, `minCharacters`, `hasMaxCharacters`, `maxCharacters`\n\n**Bloky výberu** (`MULTIPLE_CHOICE`, `CHECKBOX`, `DROPDOWN`): `index` (číslo), `isFirst` (logická hodnota), `isLast` (logická hodnota), `allowMultiple`, `hasOtherOption`, `randomize`, `image`, `text`\n\n**Hodnotenie/škála** (`RATING`): `stars`; (`LINEAR_SCALE`): `start`, `end`, `step`, `leftLabel`, `rightLabel`\n\n**Nahrávanie súboru** (`FILE_UPLOAD`): `hasMultipleFiles`, `maxFiles`, `maxFileSize`, `allowedFiles`\n\n**Bohatý text** (`TEXT`, `TITLE`, nadpisy): `html` (reťazec s bohatým textom)\n\n**Príklad** (`INPUT_TEXT`):\n```json\n{\"isRequired\": false, \"isHidden\": false, \"placeholder\": \"Enter your name\"}\n```"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.display_name": {
-          "source": "Block Type",
+          "source": "Block type",
           "message": "Typ blokovania"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Diskriminátor typu bloku, ktorý určuje správanie a štruktúru dát bloku"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZPUk1fVElUTEU.display_name": {
-          "source": "Form Title",
+          "source": "Form title",
           "message": "Názov formulára"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFQ.display_name": {
@@ -480,7 +480,7 @@
           "message": "Rozdelovač"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBR0VfQlJFQUs.display_name": {
-          "source": "Page Break",
+          "source": "Page break",
           "message": "Pretrh stránky"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklNQUdF.display_name": {
@@ -492,11 +492,11 @@
           "message": "Vložiť"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX1ZJREVP.display_name": {
-          "source": "Embed Video",
+          "source": "Embed video",
           "message": "Vložiť video"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX0FVRElP.display_name": {
-          "source": "Embed Audio",
+          "source": "Embed audio",
           "message": "Vložiť zvuk"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlFVRVNUSU9O.display_name": {
@@ -508,43 +508,43 @@
           "message": "Matica"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RFWFQ.display_name": {
-          "source": "Text Input",
+          "source": "Text input",
           "message": "Textové vstupné pole"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX05VTUJFUg.display_name": {
-          "source": "Number Input",
+          "source": "Number input",
           "message": "Číselné vstupné pole"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0VNQUlM.display_name": {
-          "source": "Email Input",
+          "source": "Email input",
           "message": "Vstup e-mailu"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0xJTks.display_name": {
-          "source": "Link Input",
+          "source": "Link input",
           "message": "Vstup odkazu"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1BIT05FX05VTUJFUg.display_name": {
-          "source": "Phone Number Input",
+          "source": "Phone number input",
           "message": "Vstup telefónneho čísla"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0RBVEU.display_name": {
-          "source": "Date Input",
+          "source": "Date input",
           "message": "Vstup dátumu"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RJTUU.display_name": {
-          "source": "Time Input",
+          "source": "Time input",
           "message": "Vstup času"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFRBUkVB.display_name": {
-          "source": "Text Area",
+          "source": "Text area",
           "message": "Textová oblasť"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZJTEVfVVBMT0FE.display_name": {
-          "source": "File Upload",
+          "source": "File upload",
           "message": "Nahratie súboru"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkxJTkVBUl9TQ0FMRQ.display_name": {
-          "source": "Linear Scale",
+          "source": "Linear scale",
           "message": "Lineárna škála"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBVElORw.display_name": {
@@ -552,11 +552,11 @@
           "message": "Hodnotenie"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkhJRERFTl9GSUVMRFM.display_name": {
-          "source": "Hidden Fields",
+          "source": "Hidden fields",
           "message": "Skryté polia"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJUExFX0NIT0lDRV9PUFRJT04.display_name": {
-          "source": "Multiple Choice Option",
+          "source": "Multiple choice option",
           "message": "Možnosť viacnásobného výberu"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNIRUNLQk9Y.display_name": {
@@ -564,15 +564,15 @@
           "message": "Zaškrtávacie políčko"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkRST1BET1dOX09QVElPTg.display_name": {
-          "source": "Dropdown Option",
+          "source": "Dropdown option",
           "message": "Možnosť zoznamu"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBTktJTkdfT1BUSU9O.display_name": {
-          "source": "Ranking Option",
+          "source": "Ranking option",
           "message": "Možnosť triedenia"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJX1NFTEVDVF9PUFRJT04.display_name": {
-          "source": "Multi Select Option",
+          "source": "Multi select option",
           "message": "Možnosť viacnásobného výberu"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBWU1FTlQ.display_name": {
@@ -584,23 +584,23 @@
           "message": "Podpis"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9ST1c.display_name": {
-          "source": "Matrix Row",
+          "source": "Matrix row",
           "message": "Riadok matice"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9DT0xVTU4.display_name": {
-          "source": "Matrix Column",
+          "source": "Matrix column",
           "message": "Stĺpec matice"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOldBTExFVF9DT05ORUNU.display_name": {
-          "source": "Wallet Connect",
+          "source": "Wallet connect",
           "message": "Wallet Connect"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNPTkRJVElPTkFMX0xPR0lD.display_name": {
-          "source": "Conditional Logic",
+          "source": "Conditional logic",
           "message": "Podmienená logika"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBTENVTEFURURfRklFTERT.display_name": {
-          "source": "Calculated Fields",
+          "source": "Calculated fields",
           "message": "Vypočítané polia"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBUFRDSEE.display_name": {
@@ -608,7 +608,7 @@
           "message": "Captcha"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJFU1BPTkRFTlRfQ09VTlRSWQ.display_name": {
-          "source": "Respondent Country",
+          "source": "Respondent country",
           "message": "Krajina respondentov"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dXVpZA.display_name": {
@@ -660,7 +660,7 @@
           "message": "Konfigurácia formulára vrátane uzavretia, oznámení a možností zobrazenia"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.display_name": {
-          "source": "Close Date",
+          "source": "Close date",
           "message": "Dátum uzatvorenia"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.short_desc": {
@@ -672,7 +672,7 @@
           "message": "Dátum, keď sa formulár automaticky zatvorí, v `YYYY-MM-DD` formáte (napr. `2025-12-31`)"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.display_name": {
-          "source": "Close Message Description",
+          "source": "Close message description",
           "message": "Popis zatváracieho správy"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.short_desc": {
@@ -684,7 +684,7 @@
           "message": "Popis zobrazený, keď sa používateľ pokúsi pristúpiť k uzavretému formuláru"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.display_name": {
-          "source": "Close Message Title",
+          "source": "Close message title",
           "message": "Názov zatváracieho správy"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Názov zobrazený, keď sa používateľ pokúsi pristúpiť k uzatvorenému formuláru"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.display_name": {
-          "source": "Close Time",
+          "source": "Close time",
           "message": "Čas zatvorenia"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.short_desc": {
@@ -708,7 +708,7 @@
           "message": "Čas, keď sa formulár automaticky zatvorí, v 24-hodinovom formáte `HH:mm` (napr. `23:59`)"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.display_name": {
-          "source": "Close Timezone",
+          "source": "Close timezone",
           "message": "Časové pásmo zatvorenia"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.short_desc": {
@@ -720,7 +720,7 @@
           "message": "Časové pásmo pre plánovaný čas zatvorenia formulára"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.display_name": {
-          "source": "Has Partial Submissions",
+          "source": "Has partial submissions",
           "message": "Má čiastkové odovzdané"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.short_desc": {
@@ -732,7 +732,7 @@
           "message": "`True` ukladať čiastkové odoslané odpovede, ak respondent formulár nevyplní úplne"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.display_name": {
-          "source": "Has Progress Bar",
+          "source": "Has progress bar",
           "message": "Má indikátor pokroku"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.short_desc": {
@@ -744,7 +744,7 @@
           "message": "`True` zobraziť pokročilý ukazovateľ v mnohstránkových formulároch"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Respondent Email Notifications",
+          "source": "Respondent email notifications",
           "message": "Oznámenia emailu respondentov"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -756,7 +756,7 @@
           "message": "`True` odoslať potvrzovacie e-maily respondentom po odoslaní"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Self Email Notifications",
+          "source": "Self email notifications",
           "message": "Vlastné e-mailové upozornenia"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -768,7 +768,7 @@
           "message": "`True` odoslať e-mailové upozornenia majiteľovi formulára pri nových odoslaných odpovediach"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.display_name": {
-          "source": "Is Closed",
+          "source": "Is closed",
           "message": "Je uzavreté"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.short_desc": {
@@ -792,7 +792,7 @@
           "message": "Jazykový kód formulára (max. 12 znakov)"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.display_name": {
-          "source": "Page Auto Jump",
+          "source": "Page auto jump",
           "message": "Automatické skok na stránku"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.short_desc": {
@@ -816,7 +816,7 @@
           "message": "Voliteľné heslo potrebné na prístup k formuláru"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.display_name": {
-          "source": "Redirect on Completion",
+          "source": "Redirect on completion",
           "message": "Presmerovanie po dokončení"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.short_desc": {
@@ -828,7 +828,7 @@
           "message": "URL, na ktorú sa preusmeruje respondent po odoslaní formulára"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.display_name": {
-          "source": "Respondent Email Body",
+          "source": "Respondent email body",
           "message": "Telo emailu respondentov"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.short_desc": {
@@ -840,7 +840,7 @@
           "message": "Obsah tela e-mailu pre potvrdenie odoslaného formulára"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Respondent Email From Name",
+          "source": "Respondent email from name",
           "message": "Meno odosielateľa emailu respondentov"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.short_desc": {
@@ -852,7 +852,7 @@
           "message": "Zobrazované meno odosielateľa pre e-maily potvrdenia od odosielateľa"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Respondent Email Reply-To",
+          "source": "Respondent email Reply-To",
           "message": "Emailová adresa odpovede respondentov"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.short_desc": {
@@ -864,7 +864,7 @@
           "message": "E-mailová adresa pre odpoveď pre potvrzovacie e-maily od odosielateľa"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.display_name": {
-          "source": "Respondent Email Subject",
+          "source": "Respondent email subject",
           "message": "Predmet emailu respondentov"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.short_desc": {
@@ -876,7 +876,7 @@
           "message": "Predmetový riadok pre e-maily potvrdenia od odosielateľa"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.display_name": {
-          "source": "Respondent Email To",
+          "source": "Respondent email to",
           "message": "Emailová adresa príjemcu respondentov"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.short_desc": {
@@ -888,7 +888,7 @@
           "message": "E-mailová adresa, na ktorú sa pošlú potvrzovacie e-maily od odosielateľa"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.display_name": {
-          "source": "Save for Later",
+          "source": "Save for later",
           "message": "Uložiť na neskôr"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.short_desc": {
@@ -900,7 +900,7 @@
           "message": "`True` povoliť respondentom ukladať pokrok a neskôr sa vrátiť"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.display_name": {
-          "source": "Self Email Body",
+          "source": "Self email body",
           "message": "Vlastný e-mailový obsah"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.short_desc": {
@@ -912,7 +912,7 @@
           "message": "Obsah tela e-mailu pre odozvu vlastníka formulára"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Self Email From Name",
+          "source": "Self email from name",
           "message": "Vlastný e-mailový odosielateľ"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.short_desc": {
@@ -924,7 +924,7 @@
           "message": "Zobrazované meno odosielateľa pre e-maily o notifikácii vlastníka formulára"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Self Email Reply-To",
+          "source": "Self email Reply-To",
           "message": "Vlastný e-mailový odpoveď na"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.short_desc": {
@@ -936,7 +936,7 @@
           "message": "E-mailová adresa pre odpoveď pre e-maily o ovládaní vlastníka"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.display_name": {
-          "source": "Self Email Subject",
+          "source": "Self email subject",
           "message": "Vlastný e-mailový predmet"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.short_desc": {
@@ -948,7 +948,7 @@
           "message": "Predmetový riadok pre e-maily o notifikácii vlastníka formulára"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.display_name": {
-          "source": "Self Email To",
+          "source": "Self email to",
           "message": "Vlastný e-mailový príjemca"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.short_desc": {
@@ -972,7 +972,7 @@
           "message": "Vlastné štýly CSS aplikované na formulár"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.display_name": {
-          "source": "Data Retention Duration",
+          "source": "Data retention duration",
           "message": "Doba uchovávania údajov"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.short_desc": {
@@ -984,7 +984,7 @@
           "message": "Hodnota doby, počas ktorej sa údaje o odoslaní budú uchovávať"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.display_name": {
-          "source": "Data Retention Unit",
+          "source": "Data retention unit",
           "message": "Jednotka doby uchovávania údajov"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "Roky"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.display_name": {
-          "source": "Submissions Limit",
+          "source": "Submissions limit",
           "message": "Limit odoslaní"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "Maximálny počet odoslaní, ktoré sú povolené, kým sa formulár automaticky nezatvorí"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.display_name": {
-          "source": "Unique Submission Key",
+          "source": "Unique submission key",
           "message": "Jedinečný kľúč odoslaného"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Konfiguračný objekt špecifický pre typ, ktorého štruktúra závisí od bloku `type`.\n\n**Bežné polia** (väčšina vstupných blokov): `isRequired` (logická hodnota), `isHidden` (logická hodnota), `placeholder` (reťazec), `hasDefaultAnswer` (logická hodnota), `defaultAnswer`, `name` (reťazec)\n\n**Textové bloky** (`INPUT_TEXT`, `TEXTAREA`): `hasMinCharacters`, `minCharacters`, `hasMaxCharacters`, `maxCharacters`\n\n**Bloky výberu** (`MULTIPLE_CHOICE`, `CHECKBOX`, `DROPDOWN`): `index` (číslo), `isFirst` (logická hodnota), `isLast` (logická hodnota), `allowMultiple`, `hasOtherOption`, `randomize`, `image`, `text`\n\n**Hodnotenie/škála** (`RATING`): `stars`; (`LINEAR_SCALE`): `start`, `end`, `step`, `leftLabel`, `rightLabel`\n\n**Nahrávanie súboru** (`FILE_UPLOAD`): `hasMultipleFiles`, `maxFiles`, `maxFileSize`, `allowedFiles`\n\n**Bohatý text** (`TEXT`, `TITLE`, nadpisy): `html` (reťazec s bohatým textom)\n\n**Príklad** (`INPUT_TEXT`):\n```json\n{\"isRequired\": false, \"isHidden\": false, \"placeholder\": \"Enter your name\"}\n```"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.display_name": {
-          "source": "Block Type",
+          "source": "Block type",
           "message": "Typ blokovania"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Diskriminátor typu bloku, ktorý určuje správanie a štruktúru dát bloku"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZPUk1fVElUTEU.display_name": {
-          "source": "Form Title",
+          "source": "Form title",
           "message": "Názov formulára"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFQ.display_name": {
@@ -1224,7 +1224,7 @@
           "message": "Rozdelovač"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBR0VfQlJFQUs.display_name": {
-          "source": "Page Break",
+          "source": "Page break",
           "message": "Pretrh stránky"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklNQUdF.display_name": {
@@ -1236,11 +1236,11 @@
           "message": "Vložiť"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX1ZJREVP.display_name": {
-          "source": "Embed Video",
+          "source": "Embed video",
           "message": "Vložiť video"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX0FVRElP.display_name": {
-          "source": "Embed Audio",
+          "source": "Embed audio",
           "message": "Vložiť zvuk"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlFVRVNUSU9O.display_name": {
@@ -1252,43 +1252,43 @@
           "message": "Matica"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RFWFQ.display_name": {
-          "source": "Text Input",
+          "source": "Text input",
           "message": "Textové vstupné pole"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX05VTUJFUg.display_name": {
-          "source": "Number Input",
+          "source": "Number input",
           "message": "Číselné vstupné pole"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0VNQUlM.display_name": {
-          "source": "Email Input",
+          "source": "Email input",
           "message": "Vstup e-mailu"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0xJTks.display_name": {
-          "source": "Link Input",
+          "source": "Link input",
           "message": "Vstup odkazu"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1BIT05FX05VTUJFUg.display_name": {
-          "source": "Phone Number Input",
+          "source": "Phone number input",
           "message": "Vstup telefónneho čísla"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0RBVEU.display_name": {
-          "source": "Date Input",
+          "source": "Date input",
           "message": "Vstup dátumu"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RJTUU.display_name": {
-          "source": "Time Input",
+          "source": "Time input",
           "message": "Vstup času"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFRBUkVB.display_name": {
-          "source": "Text Area",
+          "source": "Text area",
           "message": "Textová oblasť"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZJTEVfVVBMT0FE.display_name": {
-          "source": "File Upload",
+          "source": "File upload",
           "message": "Nahratie súboru"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkxJTkVBUl9TQ0FMRQ.display_name": {
-          "source": "Linear Scale",
+          "source": "Linear scale",
           "message": "Lineárna škála"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBVElORw.display_name": {
@@ -1296,11 +1296,11 @@
           "message": "Hodnotenie"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkhJRERFTl9GSUVMRFM.display_name": {
-          "source": "Hidden Fields",
+          "source": "Hidden fields",
           "message": "Skryté polia"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJUExFX0NIT0lDRV9PUFRJT04.display_name": {
-          "source": "Multiple Choice Option",
+          "source": "Multiple choice option",
           "message": "Možnosť viacnásobného výberu"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNIRUNLQk9Y.display_name": {
@@ -1308,15 +1308,15 @@
           "message": "Zaškrtávacie políčko"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkRST1BET1dOX09QVElPTg.display_name": {
-          "source": "Dropdown Option",
+          "source": "Dropdown option",
           "message": "Možnosť zoznamu"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBTktJTkdfT1BUSU9O.display_name": {
-          "source": "Ranking Option",
+          "source": "Ranking option",
           "message": "Možnosť triedenia"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJX1NFTEVDVF9PUFRJT04.display_name": {
-          "source": "Multi Select Option",
+          "source": "Multi select option",
           "message": "Možnosť viacnásobného výberu"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBWU1FTlQ.display_name": {
@@ -1328,23 +1328,23 @@
           "message": "Podpis"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9ST1c.display_name": {
-          "source": "Matrix Row",
+          "source": "Matrix row",
           "message": "Riadok matice"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9DT0xVTU4.display_name": {
-          "source": "Matrix Column",
+          "source": "Matrix column",
           "message": "Stĺpec matice"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOldBTExFVF9DT05ORUNU.display_name": {
-          "source": "Wallet Connect",
+          "source": "Wallet connect",
           "message": "Wallet Connect"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNPTkRJVElPTkFMX0xPR0lD.display_name": {
-          "source": "Conditional Logic",
+          "source": "Conditional logic",
           "message": "Podmienená logika"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBTENVTEFURURfRklFTERT.display_name": {
-          "source": "Calculated Fields",
+          "source": "Calculated fields",
           "message": "Vypočítané polia"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBUFRDSEE.display_name": {
@@ -1352,7 +1352,7 @@
           "message": "Captcha"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJFU1BPTkRFTlRfQ09VTlRSWQ.display_name": {
-          "source": "Respondent Country",
+          "source": "Respondent country",
           "message": "Krajina respondentov"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dXVpZA.display_name": {
@@ -1380,7 +1380,7 @@
           "message": "Aktualizovaná konfigurácia formulára"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.display_name": {
-          "source": "Close Date",
+          "source": "Close date",
           "message": "Dátum uzatvorenia"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.short_desc": {
@@ -1392,7 +1392,7 @@
           "message": "Dátum, keď sa formulár automaticky zatvorí, v `YYYY-MM-DD` formáte (napr. `2025-12-31`)"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.display_name": {
-          "source": "Close Message Description",
+          "source": "Close message description",
           "message": "Popis zatváracieho správy"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "Popis zobrazený, keď sa používateľ pokúsi pristúpiť k uzavretému formuláru"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.display_name": {
-          "source": "Close Message Title",
+          "source": "Close message title",
           "message": "Názov zatváracieho správy"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.short_desc": {
@@ -1416,7 +1416,7 @@
           "message": "Názov zobrazený, keď sa používateľ pokúsi pristúpiť k uzatvorenému formuláru"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.display_name": {
-          "source": "Close Time",
+          "source": "Close time",
           "message": "Čas zatvorenia"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.short_desc": {
@@ -1428,7 +1428,7 @@
           "message": "Čas, keď sa formulár automaticky zatvorí, v 24-hodinovom formáte `HH:mm` (napr. `23:59`)"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.display_name": {
-          "source": "Close Timezone",
+          "source": "Close timezone",
           "message": "Časové pásmo zatvorenia"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.short_desc": {
@@ -1440,7 +1440,7 @@
           "message": "Časové pásmo pre plánovaný čas zatvorenia formulára"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.display_name": {
-          "source": "Has Partial Submissions",
+          "source": "Has partial submissions",
           "message": "Má čiastkové odovzdané"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "`True` ukladať čiastkové odoslané odpovede, ak respondent formulár nevyplní úplne"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.display_name": {
-          "source": "Has Progress Bar",
+          "source": "Has progress bar",
           "message": "Má indikátor pokroku"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "`True` zobraziť pokročilý ukazovateľ v mnohstránkových formulároch"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Respondent Email Notifications",
+          "source": "Respondent email notifications",
           "message": "Oznámenia emailu respondentov"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "`True` odoslať potvrzovacie e-maily respondentom po odoslaní"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Self Email Notifications",
+          "source": "Self email notifications",
           "message": "Vlastné e-mailové upozornenia"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "`True` odoslať e-mailové upozornenia majiteľovi formulára pri nových odoslaných odpovediach"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.display_name": {
-          "source": "Is Closed",
+          "source": "Is closed",
           "message": "Je uzavreté"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "Jazykový kód formulára (max. 12 znakov)"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.display_name": {
-          "source": "Page Auto Jump",
+          "source": "Page auto jump",
           "message": "Automatické skok na stránku"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "Voliteľné heslo potrebné na prístup k formuláru"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.display_name": {
-          "source": "Redirect on Completion",
+          "source": "Redirect on completion",
           "message": "Presmerovanie po dokončení"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "URL, na ktorú sa preusmeruje respondent po odoslaní formulára"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.display_name": {
-          "source": "Respondent Email Body",
+          "source": "Respondent email body",
           "message": "Telo emailu respondentov"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.short_desc": {
@@ -1560,7 +1560,7 @@
           "message": "Obsah tela e-mailu pre potvrdenie odoslaného formulára"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Respondent Email From Name",
+          "source": "Respondent email from name",
           "message": "Meno odosielateľa emailu respondentov"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "Zobrazované meno odosielateľa pre e-maily potvrdenia od odosielateľa"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Respondent Email Reply-To",
+          "source": "Respondent email Reply-To",
           "message": "Emailová adresa odpovede respondentov"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.short_desc": {
@@ -1584,7 +1584,7 @@
           "message": "E-mailová adresa pre odpoveď pre potvrzovacie e-maily od odosielateľa"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.display_name": {
-          "source": "Respondent Email Subject",
+          "source": "Respondent email subject",
           "message": "Predmet emailu respondentov"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.short_desc": {
@@ -1596,7 +1596,7 @@
           "message": "Predmetový riadok pre e-maily potvrdenia od odosielateľa"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.display_name": {
-          "source": "Respondent Email To",
+          "source": "Respondent email to",
           "message": "Emailová adresa príjemcu respondentov"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.short_desc": {
@@ -1608,7 +1608,7 @@
           "message": "E-mailová adresa, na ktorú sa pošlú potvrzovacie e-maily od odosielateľa"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.display_name": {
-          "source": "Save for Later",
+          "source": "Save for later",
           "message": "Uložiť na neskôr"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.short_desc": {
@@ -1620,7 +1620,7 @@
           "message": "`True` povoliť respondentom ukladať pokrok a neskôr sa vrátiť"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.display_name": {
-          "source": "Self Email Body",
+          "source": "Self email body",
           "message": "Vlastný e-mailový obsah"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "Obsah tela e-mailu pre odozvu vlastníka formulára"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Self Email From Name",
+          "source": "Self email from name",
           "message": "Vlastný e-mailový odosielateľ"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "Zobrazované meno odosielateľa pre e-maily o notifikácii vlastníka formulára"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Self Email Reply-To",
+          "source": "Self email Reply-To",
           "message": "Vlastný e-mailový odpoveď na"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.short_desc": {
@@ -1656,7 +1656,7 @@
           "message": "E-mailová adresa pre odpoveď pre e-maily o ovládaní vlastníka"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.display_name": {
-          "source": "Self Email Subject",
+          "source": "Self email subject",
           "message": "Vlastný e-mailový predmet"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "Predmetový riadok pre e-maily o notifikácii vlastníka formulára"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.display_name": {
-          "source": "Self Email To",
+          "source": "Self email to",
           "message": "Vlastný e-mailový príjemca"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "Vlastné štýly CSS aplikované na formulár"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.display_name": {
-          "source": "Data Retention Duration",
+          "source": "Data retention duration",
           "message": "Doba uchovávania údajov"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.short_desc": {
@@ -1704,7 +1704,7 @@
           "message": "Hodnota doby, počas ktorej sa údaje o odoslaní budú uchovávať"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.display_name": {
-          "source": "Data Retention Unit",
+          "source": "Data retention unit",
           "message": "Jednotka doby uchovávania údajov"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.short_desc": {
@@ -1740,7 +1740,7 @@
           "message": "Roky"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.display_name": {
-          "source": "Submissions Limit",
+          "source": "Submissions limit",
           "message": "Limit odoslaní"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "Maximálny počet odoslaní, ktoré sú povolené, kým sa formulár automaticky nezatvorí"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.display_name": {
-          "source": "Unique Submission Key",
+          "source": "Unique submission key",
           "message": "Jedinečný kľúč odoslaného"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.short_desc": {
@@ -2076,7 +2076,7 @@
           "message": "Cieľová adresa URL, na ktorú sa budú doručovať udalosti webhooku"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "Typy udalostí"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.short_desc": {
@@ -2088,11 +2088,11 @@
           "message": "Zoznam typov udalostí na odber; jedinou platnou hodnotou je `FORM_RESPONSE`"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.allowed-value.c3RyaW5nOkZPUk1fUkVTUE9OU0U.display_name": {
-          "source": "Form Response",
+          "source": "Form response",
           "message": "Odpoveď na formulár"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Podpisový tajný kľúč"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "Voliteľný tajný kľúč používaný na podpisovanie dát webhooku na účely overenia"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "Hlavičky HTTP"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Voliteľný zoznam vlastných objektov hlavičiek HTTP (dvojíc názov/hodnota) odosielaných s požiadavkami webhooku"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.display_name": {
-          "source": "Header Name",
+          "source": "Header name",
           "message": "Názov hlavičky"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Názov vlastného HTTP hlavičky"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.display_name": {
-          "source": "Header Value",
+          "source": "Header value",
           "message": "Hodnota hlavičky"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "Hodnota vlastného HTTP hlavičky"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXh0ZXJuYWxTdWJzY3JpYmVy.display_name": {
-          "source": "External Subscriber",
+          "source": "External subscriber",
           "message": "Externý odberateľ"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXh0ZXJuYWxTdWJzY3JpYmVy.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "Cieľová adresa URL, na ktorú sa budú doručovať udalosti webhooku"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "Typy udalostí"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.short_desc": {
@@ -2212,11 +2212,11 @@
           "message": "Zoznam typov udalostí na odber; jedinou platnou hodnotou je `FORM_RESPONSE`"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.allowed-value.c3RyaW5nOkZPUk1fUkVTUE9OU0U.display_name": {
-          "source": "Form Response",
+          "source": "Form response",
           "message": "Odpoveď na formulár"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aXNFbmFibGVk.display_name": {
-          "source": "Is Enabled",
+          "source": "Is enabled",
           "message": "Je povolené"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aXNFbmFibGVk.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "Nastavte na `True` pre povolenie alebo `False` pre zakázanie webhooku"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Podpisový tajný kľúč"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "Aktualizovaný tajný kľúč na podpisovanie dát"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "Hlavičky HTTP"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "Aktualizovaný zoznam vlastných objektov HTTP hlavičiek"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.display_name": {
-          "source": "Header Name",
+          "source": "Header name",
           "message": "Názov hlavičky"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.short_desc": {
@@ -2264,7 +2264,7 @@
           "message": "Názov vlastného HTTP hlavičky"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.display_name": {
-          "source": "Header Value",
+          "source": "Header value",
           "message": "Hodnota hlavičky"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.short_desc": {

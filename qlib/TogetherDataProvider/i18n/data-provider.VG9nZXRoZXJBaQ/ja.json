@@ -3432,7 +3432,7 @@
           "message": "アップロードされたファイルのコンテンツ"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -5100,7 +5100,7 @@
           "message": "オーディオファイルアップロードまたは公開 HTTP/HTTPS ページの先頭へ サポートされているフォーマット: .wav, .mp3, .m4a, .webm, .flac, .ogg, .opus, .aac. 最大時間 4 時間; 長いオーディオが拒否されます。 `audio_too_long`. バイナリのアップロードは80メガバイト(80メガバイト)で追加されます。HTTP 413); URL-fetched の音声は 1 GB でおおわれます。"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -5364,7 +5364,7 @@
           "message": "オーディオファイルアップロードまたは公開 HTTP/HTTPS ページの先頭へ サポートされているフォーマット: .wav, .mp3, .m4a, .webm, .flac, .ogg, .opus, .aac. 最大時間 4 時間; 長いオーディオが拒否されます。 `audio_too_long`. バイナリのアップロードは80メガバイト(80メガバイト)で追加されます。HTTP 413); URL-fetched の音声は 1 GB でおおわれます。"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {

@@ -53,7 +53,7 @@ public class Cin7CoreSalePaymentsDataProvider inherits Cin7CoreDataProviderBase 
                 "preselected": True,
             },
             "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return payments modified after this date/time",

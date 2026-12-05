@@ -55,19 +55,19 @@ public class CircleCommunityDataType inherits HashDataType {
             },
             "is_private": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Private",
+                "display_name": "Is private",
                 "short_desc": "Whether the community is private",
                 "desc": "Whether the community is private",
             },
             "white_label": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "White Label",
+                "display_name": "White label",
                 "short_desc": "Whether white labeling is enabled",
                 "desc": "Whether white labeling is enabled for the community",
             },
             "weekly_digest_enabled": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Weekly Digest Enabled",
+                "display_name": "Weekly digest enabled",
                 "short_desc": "Whether weekly digest is enabled",
                 "desc": "Whether the weekly digest email is enabled for the community",
             },

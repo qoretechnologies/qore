@@ -137,7 +137,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                     "- `type` (optional): the data type for the output placeholder buffer (e.g. `number`)",
             },
             "block_size": <DataProviderOptionInfo>{
-                "display_name": "Block Size",
+                "display_name": "Block size",
                 "short_desc": "Maximum rows per bulk insert operation",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Maximum number of rows to submit in each bulk insert operation. Dense columnar input is "
@@ -157,34 +157,34 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         */
         const UpsertOptions = {
             "upsert_strategy": <DataProviderOptionInfo>{
-                "display_name": "Upsert Strategy",
+                "display_name": "Upsert strategy",
                 "short_desc": "The upsert strategy to use",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "Indicates the upsert strategy to use",
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "UpsertInsertFirst",
-                        "display_name": "Insert First",
+                        "display_name": "Insert first",
                         "desc": "Try to insert first, if it fails, try updating",
                     },
                     <AllowedValueInfo>{
                         "value": "UpsertUpdateFirst",
-                        "display_name": "Update First",
+                        "display_name": "Update first",
                         "desc": "Try to update first, if it fails, try inserting",
                     },
                     <AllowedValueInfo>{
                         "value": "UpsertSelectFirst",
-                        "display_name": "Select First",
+                        "display_name": "Select first",
                         "desc": "Try to select first, if it fails, insert, if it succeeds, update if necessary",
                     },
                     <AllowedValueInfo>{
                         "value": "UpsertInsertOnly",
-                        "display_name": "Insert Only",
+                        "display_name": "Insert only",
                         "desc": "Only insert, never update",
                     },
                      <AllowedValueInfo>{
                         "value": "UpsertUpdateOnly",
-                        "display_name": "Update Only",
+                        "display_name": "Update only",
                         "desc": "Only update, never insert",
                     },
                      <AllowedValueInfo>{
@@ -196,7 +196,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                 "default_value": "UpsertAuto",
             },
             "omit_update": <DataProviderOptionInfo>{
-                "display_name": "Omit Columns In Update",
+                "display_name": "Omit columns in update",
                 "short_desc": "Ignore the given columns when updating",
                 "type": AbstractDataProviderType::get(new Type("softlist<string>")),
                 "desc": "Allows for an asymmetrical upsert where the complete set of column values is inserted, but "
@@ -204,7 +204,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                     "value of this option should be set to the columns to omit in the update clause",
             },
             "block_size": <DataProviderOptionInfo>{
-                "display_name": "Block Size",
+                "display_name": "Block size",
                 "short_desc": "Maximum rows per bulk upsert operation",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Maximum number of rows to submit in each bulk upsert operation. Dense columnar input is "
@@ -272,7 +272,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                     "`GROUPBY` argument for the query expression",
             },
             "having": <DataProviderOptionInfo>{
-                "display_name": "Having Clause",
+                "display_name": "Having clause",
                 "short_desc": "A 'having' clause for the select expression",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "A `having` clause for the select expression",
@@ -284,13 +284,13 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                 "desc": "Fields to order the query result by; the `ORDERBY` argument for the query expression",
             },
             "forupdate": <DataProviderOptionInfo>{
-                "display_name": "For Update",
+                "display_name": "For update",
                 "short_desc": "Uses 'FOR UPDATE' with the query to lock records selected",
                 "type": AbstractDataProviderType::get(SoftBoolType),
                 "desc": "Uses `FOR UPDATE` with the query to lock records selected",
             },
             "allow_client_side_filter": <DataProviderOptionInfo>{
-                "display_name": "Allow Client-Side Filter",
+                "display_name": "Allow client-side filter",
                 "short_desc": "Allow non-pushdownable expression predicates to be evaluated on returned rows",
                 "type": AbstractDataProviderType::get(SoftBoolType),
                 "desc": "If `True`, expression predicates without a native implementation in the current database "
@@ -302,7 +302,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                 "default_value": False,
             },
             "recursive": <DataProviderOptionInfo>{
-                "display_name": "Recursive Query",
+                "display_name": "Recursive query",
                 "short_desc": "Search the rows of a recursive query (a recursive common table expression)",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "The rows searched are those of a recursive query: the common table expression given by "

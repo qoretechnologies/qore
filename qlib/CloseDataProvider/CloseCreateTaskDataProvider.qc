@@ -39,7 +39,7 @@ public class CloseCreateTaskRequestDataType inherits HashDataType {
             },
             "_type": {
                 "type": StringType,
-                "display_name": "Task Type",
+                "display_name": "Task type",
                 "short_desc": "The task type",
                 "desc": "The type of the task to create: `lead` or `outgoing_call`",
                 "required": True,
@@ -52,7 +52,7 @@ public class CloseCreateTaskRequestDataType inherits HashDataType {
                         "value": "lead",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Outgoing Call",
+                        "display_name": "Outgoing call",
                         "short_desc": "Outgoing call task",
                         "desc": "Create an outgoing call task",
                         "value": "outgoing_call",

@@ -392,8 +392,8 @@
           "message": "Forecasts monthly revenue, daily server load, or weekly inventory needs by learning trends and seasonal patterns from historical data. For example, with `period=12` (monthly data), it learns that revenue peaks every December and grows 5%% annually, then forecasts next month's value. After an initial learning period of 2 x `period` records, each new record produces a forecast.\n\nEach record receives:\n- `forecast` — predicted next value\n- `trend` — long-term direction\n- `seasonal` — cyclical component"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
-          "message": "Field Names"
+          "source": "Field names",
+          "message": "Field names"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.short_desc": {
           "source": "Field names to analyze",
@@ -1200,8 +1200,8 @@
           "message": "Answers 'is this increase real growth or just a seasonal spike?' by separating a time series into its component parts. For example, monthly sales of $120K might decompose into $100K trend + $25K seasonal holiday boost - $5K random dip.\n\nRecords accumulate per field in a window; when full, all values are decomposed. Each record receives:\n- `trend` — long-term direction\n- `seasonal` — cyclical pattern (e.g., holiday shopping cycles)\n- `residual` — random noise remaining after removing trend and seasonal"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
-          "message": "Field Names"
+          "source": "Field names",
+          "message": "Field names"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.short_desc": {
           "source": "Field names to analyze",

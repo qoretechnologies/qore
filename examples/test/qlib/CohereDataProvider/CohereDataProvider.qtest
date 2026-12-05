@@ -458,7 +458,7 @@ public class CohereDataProviderTest inherits QUnit::Test {
         assertEq(("Required", "None"), map $1.display_name, chat.tool_choice.getAllowedValues());
         assertEq(("search_document", "search_query", "classification", "clustering", "image"),
             map $1.value, embed.input_type.getAllowedValues());
-        assertEq("Search Document - text to be indexed", embed.input_type.getAllowedValues()[0].display_name);
+        assertEq("Search document - text to be indexed", embed.input_type.getAllowedValues()[0].display_name);
         assertEq(("float", "int8", "uint8", "binary", "ubinary"),
             map $1.value, embed.embedding_types.getElementAllowedValues());
         assertTrue(CohereSchema::getActionSet().getOperationEx("parse").getRequestType()

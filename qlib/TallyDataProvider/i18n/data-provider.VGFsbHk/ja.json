@@ -352,7 +352,7 @@
           "message": "コンテンツブロックと設定を含む新しいフォームを作成します（オプションでテンプレートに基づき、または特定のワークスペース内に作成可能）"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.dGl0bGU.display_name": {
-          "source": "Form Title",
+          "source": "Form title",
           "message": "フォームタイトル"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.dGl0bGU.short_desc": {
@@ -436,7 +436,7 @@
           "message": "ブロック `type` に依存するタイプ固有の構成オブジェクト。\n\n**共通フィールド**（ほとんどの入力ブロック）: `isRequired` (boolean), `isHidden` (boolean), `placeholder` (string), `hasDefaultAnswer` (boolean), `defaultAnswer`, `name` (string)\n\n**テキストブロック** (`INPUT_TEXT`, `TEXTAREA`): `hasMinCharacters`, `minCharacters`, `hasMaxCharacters`, `maxCharacters`\n\n**選択ブロック** (`MULTIPLE_CHOICE`, `CHECKBOX`, `DROPDOWN`): `index` (number), `isFirst` (boolean), `isLast` (boolean), `allowMultiple`, `hasOtherOption`, `randomize`, `image`, `text`\n\n**評価/スケール** (`RATING`): `stars`; (`LINEAR_SCALE`): `start`, `end`, `step`, `leftLabel`, `rightLabel`\n\n**ファイルアップロード** (`FILE_UPLOAD`): `hasMultipleFiles`, `maxFiles`, `maxFileSize`, `allowedFiles`\n\n**リッチテキスト** (`TEXT`, `TITLE`, ヘッディング): `html` (リッチテキストコンテンツを含む文字列)\n\n**例** (`INPUT_TEXT`):\n```json\n{\"isRequired\": false, \"isHidden\": false, \"placeholder\": \"Enter your name\"}\n```"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.display_name": {
-          "source": "Block Type",
+          "source": "Block type",
           "message": "ブロックタイプ"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.short_desc": {
@@ -448,7 +448,7 @@
           "message": "ブロックの振る舞いとペイロード構造を決定するブロックタイプ識別子"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZPUk1fVElUTEU.display_name": {
-          "source": "Form Title",
+          "source": "Form title",
           "message": "フォームタイトル"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFQ.display_name": {
@@ -480,7 +480,7 @@
           "message": "区切り線"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBR0VfQlJFQUs.display_name": {
-          "source": "Page Break",
+          "source": "Page break",
           "message": "ページ区切り"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklNQUdF.display_name": {
@@ -492,11 +492,11 @@
           "message": "埋め込み"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX1ZJREVP.display_name": {
-          "source": "Embed Video",
+          "source": "Embed video",
           "message": "動画埋め込み"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX0FVRElP.display_name": {
-          "source": "Embed Audio",
+          "source": "Embed audio",
           "message": "オーディオ埋め込み"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlFVRVNUSU9O.display_name": {
@@ -508,43 +508,43 @@
           "message": "マトリクス"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RFWFQ.display_name": {
-          "source": "Text Input",
+          "source": "Text input",
           "message": "テキスト入力"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX05VTUJFUg.display_name": {
-          "source": "Number Input",
+          "source": "Number input",
           "message": "数値入力"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0VNQUlM.display_name": {
-          "source": "Email Input",
+          "source": "Email input",
           "message": "メール入力"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0xJTks.display_name": {
-          "source": "Link Input",
+          "source": "Link input",
           "message": "リンク入力"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1BIT05FX05VTUJFUg.display_name": {
-          "source": "Phone Number Input",
+          "source": "Phone number input",
           "message": "電話番号入力"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0RBVEU.display_name": {
-          "source": "Date Input",
+          "source": "Date input",
           "message": "日付入力"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RJTUU.display_name": {
-          "source": "Time Input",
+          "source": "Time input",
           "message": "時間入力"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFRBUkVB.display_name": {
-          "source": "Text Area",
+          "source": "Text area",
           "message": "テキストエリア"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZJTEVfVVBMT0FE.display_name": {
-          "source": "File Upload",
+          "source": "File upload",
           "message": "ファイルアップロード"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkxJTkVBUl9TQ0FMRQ.display_name": {
-          "source": "Linear Scale",
+          "source": "Linear scale",
           "message": "線形スケール"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBVElORw.display_name": {
@@ -552,11 +552,11 @@
           "message": "評価"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkhJRERFTl9GSUVMRFM.display_name": {
-          "source": "Hidden Fields",
+          "source": "Hidden fields",
           "message": "非表示フィールド"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJUExFX0NIT0lDRV9PUFRJT04.display_name": {
-          "source": "Multiple Choice Option",
+          "source": "Multiple choice option",
           "message": "複数選択オプション"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNIRUNLQk9Y.display_name": {
@@ -564,15 +564,15 @@
           "message": "チェックボックス"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkRST1BET1dOX09QVElPTg.display_name": {
-          "source": "Dropdown Option",
+          "source": "Dropdown option",
           "message": "ドロップダウンオプション"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBTktJTkdfT1BUSU9O.display_name": {
-          "source": "Ranking Option",
+          "source": "Ranking option",
           "message": "ランクオプション"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJX1NFTEVDVF9PUFRJT04.display_name": {
-          "source": "Multi Select Option",
+          "source": "Multi select option",
           "message": "複数選択オプション"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBWU1FTlQ.display_name": {
@@ -584,23 +584,23 @@
           "message": "署名"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9ST1c.display_name": {
-          "source": "Matrix Row",
+          "source": "Matrix row",
           "message": "マトリクス行"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9DT0xVTU4.display_name": {
-          "source": "Matrix Column",
+          "source": "Matrix column",
           "message": "マトリクス列"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOldBTExFVF9DT05ORUNU.display_name": {
-          "source": "Wallet Connect",
+          "source": "Wallet connect",
           "message": "ウォレットコネクト"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNPTkRJVElPTkFMX0xPR0lD.display_name": {
-          "source": "Conditional Logic",
+          "source": "Conditional logic",
           "message": "条件付き論理"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBTENVTEFURURfRklFTERT.display_name": {
-          "source": "Calculated Fields",
+          "source": "Calculated fields",
           "message": "計算フィールド"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBUFRDSEE.display_name": {
@@ -608,7 +608,7 @@
           "message": "キャプチャ"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJFU1BPTkRFTlRfQ09VTlRSWQ.display_name": {
-          "source": "Respondent Country",
+          "source": "Respondent country",
           "message": "回答者国"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dXVpZA.display_name": {
@@ -660,7 +660,7 @@
           "message": "クローズ、通知、表示オプションを含むフォーム設定"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.display_name": {
-          "source": "Close Date",
+          "source": "Close date",
           "message": "クローズ日"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.short_desc": {
@@ -672,7 +672,7 @@
           "message": "フォームが自動的に閉じられる日時（`YYYY-MM-DD`形式、例: `2025-12-31`）"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.display_name": {
-          "source": "Close Message Description",
+          "source": "Close message description",
           "message": "メッセージの閉じる説明"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.short_desc": {
@@ -684,7 +684,7 @@
           "message": "ユーザーが閉じたフォームにアクセスしようとしたときに表示される説明"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.display_name": {
-          "source": "Close Message Title",
+          "source": "Close message title",
           "message": "メッセージの閉じるタイトル"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.short_desc": {
@@ -696,7 +696,7 @@
           "message": "ユーザーが閉じたフォームにアクセスしようとしたときに表示されるタイトル。"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.display_name": {
-          "source": "Close Time",
+          "source": "Close time",
           "message": "閉じる時刻"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.short_desc": {
@@ -708,7 +708,7 @@
           "message": "フォームが自動的に閉じられる時刻（24時間制`HH:mm`形式、例：`23:59`）。"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.display_name": {
-          "source": "Close Timezone",
+          "source": "Close timezone",
           "message": "閉じるタイムゾーン"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.short_desc": {
@@ -720,7 +720,7 @@
           "message": "スケジュールされたフォーム閉鎖日時のタイムゾーン。"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.display_name": {
-          "source": "Has Partial Submissions",
+          "source": "Has partial submissions",
           "message": "部分送信有無"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.short_desc": {
@@ -732,7 +732,7 @@
           "message": "`True` は応答者がフォームを完了しなかった場合に部分的な提出を保存する場合"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.display_name": {
-          "source": "Has Progress Bar",
+          "source": "Has progress bar",
           "message": "進捗バー有無"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.short_desc": {
@@ -744,7 +744,7 @@
           "message": "`True` は複数ページフォームに進捗バーを表示する場合"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Respondent Email Notifications",
+          "source": "Respondent email notifications",
           "message": "回答者メール通知"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -756,7 +756,7 @@
           "message": "`True` は提出後に応答者に確認メールを送信する場合"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Self Email Notifications",
+          "source": "Self email notifications",
           "message": "自身のメール通知"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -768,7 +768,7 @@
           "message": "`True` は新しい提出時にフォーム所有者にメール通知を送信する場合"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.display_name": {
-          "source": "Is Closed",
+          "source": "Is closed",
           "message": "閉じられた"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.short_desc": {
@@ -792,7 +792,7 @@
           "message": "フォームの言語コード（最大12文字）"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.display_name": {
-          "source": "Page Auto Jump",
+          "source": "Page auto jump",
           "message": "ページ自動ジャンプ"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.short_desc": {
@@ -816,7 +816,7 @@
           "message": "フォームにアクセスするためのオプションのパスワード"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.display_name": {
-          "source": "Redirect on Completion",
+          "source": "Redirect on completion",
           "message": "完了時のリダイレクト"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.short_desc": {
@@ -828,7 +828,7 @@
           "message": "フォーム送信後に応答者をリダイレクトする URL"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.display_name": {
-          "source": "Respondent Email Body",
+          "source": "Respondent email body",
           "message": "回答者メール本文"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.short_desc": {
@@ -840,7 +840,7 @@
           "message": "回答者確認メールの本文"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Respondent Email From Name",
+          "source": "Respondent email from name",
           "message": "回答者メール送信者名"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.short_desc": {
@@ -852,7 +852,7 @@
           "message": "回答者確認メールの送信者表示名"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Respondent Email Reply-To",
+          "source": "Respondent email Reply-To",
           "message": "回答者メール返信先"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.short_desc": {
@@ -864,7 +864,7 @@
           "message": "回答者確認メールの返信先メールアドレス"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.display_name": {
-          "source": "Respondent Email Subject",
+          "source": "Respondent email subject",
           "message": "回答者メール件名"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.short_desc": {
@@ -876,7 +876,7 @@
           "message": "回答者確認メールの件名。"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.display_name": {
-          "source": "Respondent Email To",
+          "source": "Respondent email to",
           "message": "回答者メール宛先"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.short_desc": {
@@ -888,7 +888,7 @@
           "message": "回答者確認メールを送信するメールアドレス"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.display_name": {
-          "source": "Save for Later",
+          "source": "Save for later",
           "message": "後で保存"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.short_desc": {
@@ -900,7 +900,7 @@
           "message": "`True` は応答者が進捗を保存して後で戻って提出できるようにする場合"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.display_name": {
-          "source": "Self Email Body",
+          "source": "Self email body",
           "message": "自身のメール本文"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.short_desc": {
@@ -912,7 +912,7 @@
           "message": "フォーム所有者通知メールの本文"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Self Email From Name",
+          "source": "Self email from name",
           "message": "自身のメール送信者名"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.short_desc": {
@@ -924,7 +924,7 @@
           "message": "フォーム所有者通知メールの送信者表示名"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Self Email Reply-To",
+          "source": "Self email Reply-To",
           "message": "自身のメール返信先"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.short_desc": {
@@ -936,7 +936,7 @@
           "message": "所有者通知メールの返信先メールアドレス"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.display_name": {
-          "source": "Self Email Subject",
+          "source": "Self email subject",
           "message": "自身のメール件名"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.short_desc": {
@@ -948,7 +948,7 @@
           "message": "フォーム所有者通知メールの件名。"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.display_name": {
-          "source": "Self Email To",
+          "source": "Self email to",
           "message": "自身のメール送信先"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.short_desc": {
@@ -972,7 +972,7 @@
           "message": "フォームに適用されるカスタムCSSスタイル"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.display_name": {
-          "source": "Data Retention Duration",
+          "source": "Data retention duration",
           "message": "データ保持期間"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.short_desc": {
@@ -984,7 +984,7 @@
           "message": "提出データの保持期間（期間値）"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.display_name": {
-          "source": "Data Retention Unit",
+          "source": "Data retention unit",
           "message": "データ保持単位"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "年"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.display_name": {
-          "source": "Submissions Limit",
+          "source": "Submissions limit",
           "message": "提出制限"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "フォームが自動的に閉じるまでの最大提出回数"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.display_name": {
-          "source": "Unique Submission Key",
+          "source": "Unique submission key",
           "message": "一意の提出キー"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "ブロック `type` に依存するタイプ固有の構成オブジェクト。\n\n**共通フィールド**（ほとんどの入力ブロック）: `isRequired` (boolean), `isHidden` (boolean), `placeholder` (string), `hasDefaultAnswer` (boolean), `defaultAnswer`, `name` (string)\n\n**テキストブロック** (`INPUT_TEXT`, `TEXTAREA`): `hasMinCharacters`, `minCharacters`, `hasMaxCharacters`, `maxCharacters`\n\n**選択ブロック** (`MULTIPLE_CHOICE`, `CHECKBOX`, `DROPDOWN`): `index` (number), `isFirst` (boolean), `isLast` (boolean), `allowMultiple`, `hasOtherOption`, `randomize`, `image`, `text`\n\n**評価/スケール** (`RATING`): `stars`; (`LINEAR_SCALE`): `start`, `end`, `step`, `leftLabel`, `rightLabel`\n\n**ファイルアップロード** (`FILE_UPLOAD`): `hasMultipleFiles`, `maxFiles`, `maxFileSize`, `allowedFiles`\n\n**リッチテキスト** (`TEXT`, `TITLE`, ヘッディング): `html` (リッチテキストコンテンツを含む文字列)\n\n**例** (`INPUT_TEXT`):\n```json\n{\"isRequired\": false, \"isHidden\": false, \"placeholder\": \"Enter your name\"}\n```"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.display_name": {
-          "source": "Block Type",
+          "source": "Block type",
           "message": "ブロックタイプ"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "ブロックの振る舞いとペイロード構造を決定するブロックタイプ識別子"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZPUk1fVElUTEU.display_name": {
-          "source": "Form Title",
+          "source": "Form title",
           "message": "フォームタイトル"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFQ.display_name": {
@@ -1224,7 +1224,7 @@
           "message": "区切り線"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBR0VfQlJFQUs.display_name": {
-          "source": "Page Break",
+          "source": "Page break",
           "message": "ページ区切り"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklNQUdF.display_name": {
@@ -1236,11 +1236,11 @@
           "message": "埋め込み"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX1ZJREVP.display_name": {
-          "source": "Embed Video",
+          "source": "Embed video",
           "message": "動画埋め込み"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX0FVRElP.display_name": {
-          "source": "Embed Audio",
+          "source": "Embed audio",
           "message": "オーディオ埋め込み"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlFVRVNUSU9O.display_name": {
@@ -1252,43 +1252,43 @@
           "message": "マトリクス"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RFWFQ.display_name": {
-          "source": "Text Input",
+          "source": "Text input",
           "message": "テキスト入力"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX05VTUJFUg.display_name": {
-          "source": "Number Input",
+          "source": "Number input",
           "message": "数値入力"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0VNQUlM.display_name": {
-          "source": "Email Input",
+          "source": "Email input",
           "message": "メール入力"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0xJTks.display_name": {
-          "source": "Link Input",
+          "source": "Link input",
           "message": "リンク入力"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1BIT05FX05VTUJFUg.display_name": {
-          "source": "Phone Number Input",
+          "source": "Phone number input",
           "message": "電話番号入力"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0RBVEU.display_name": {
-          "source": "Date Input",
+          "source": "Date input",
           "message": "日付入力"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RJTUU.display_name": {
-          "source": "Time Input",
+          "source": "Time input",
           "message": "時間入力"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFRBUkVB.display_name": {
-          "source": "Text Area",
+          "source": "Text area",
           "message": "テキストエリア"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZJTEVfVVBMT0FE.display_name": {
-          "source": "File Upload",
+          "source": "File upload",
           "message": "ファイルアップロード"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkxJTkVBUl9TQ0FMRQ.display_name": {
-          "source": "Linear Scale",
+          "source": "Linear scale",
           "message": "線形スケール"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBVElORw.display_name": {
@@ -1296,11 +1296,11 @@
           "message": "評価"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkhJRERFTl9GSUVMRFM.display_name": {
-          "source": "Hidden Fields",
+          "source": "Hidden fields",
           "message": "非表示フィールド"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJUExFX0NIT0lDRV9PUFRJT04.display_name": {
-          "source": "Multiple Choice Option",
+          "source": "Multiple choice option",
           "message": "複数選択オプション"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNIRUNLQk9Y.display_name": {
@@ -1308,15 +1308,15 @@
           "message": "チェックボックス"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkRST1BET1dOX09QVElPTg.display_name": {
-          "source": "Dropdown Option",
+          "source": "Dropdown option",
           "message": "ドロップダウンオプション"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBTktJTkdfT1BUSU9O.display_name": {
-          "source": "Ranking Option",
+          "source": "Ranking option",
           "message": "ランクオプション"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJX1NFTEVDVF9PUFRJT04.display_name": {
-          "source": "Multi Select Option",
+          "source": "Multi select option",
           "message": "複数選択オプション"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBWU1FTlQ.display_name": {
@@ -1328,23 +1328,23 @@
           "message": "署名"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9ST1c.display_name": {
-          "source": "Matrix Row",
+          "source": "Matrix row",
           "message": "マトリクス行"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9DT0xVTU4.display_name": {
-          "source": "Matrix Column",
+          "source": "Matrix column",
           "message": "マトリクス列"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOldBTExFVF9DT05ORUNU.display_name": {
-          "source": "Wallet Connect",
+          "source": "Wallet connect",
           "message": "ウォレットコネクト"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNPTkRJVElPTkFMX0xPR0lD.display_name": {
-          "source": "Conditional Logic",
+          "source": "Conditional logic",
           "message": "条件付き論理"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBTENVTEFURURfRklFTERT.display_name": {
-          "source": "Calculated Fields",
+          "source": "Calculated fields",
           "message": "計算フィールド"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBUFRDSEE.display_name": {
@@ -1352,7 +1352,7 @@
           "message": "キャプチャ"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJFU1BPTkRFTlRfQ09VTlRSWQ.display_name": {
-          "source": "Respondent Country",
+          "source": "Respondent country",
           "message": "回答者国"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dXVpZA.display_name": {
@@ -1380,7 +1380,7 @@
           "message": "更新されたフォーム構成"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.display_name": {
-          "source": "Close Date",
+          "source": "Close date",
           "message": "クローズ日"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.short_desc": {
@@ -1392,7 +1392,7 @@
           "message": "フォームが自動的に閉じられる日時（`YYYY-MM-DD`形式、例: `2025-12-31`）"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.display_name": {
-          "source": "Close Message Description",
+          "source": "Close message description",
           "message": "メッセージの閉じる説明"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "ユーザーが閉じたフォームにアクセスしようとしたときに表示される説明"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.display_name": {
-          "source": "Close Message Title",
+          "source": "Close message title",
           "message": "メッセージの閉じるタイトル"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.short_desc": {
@@ -1416,7 +1416,7 @@
           "message": "ユーザーが閉じたフォームにアクセスしようとしたときに表示されるタイトル。"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.display_name": {
-          "source": "Close Time",
+          "source": "Close time",
           "message": "閉じる時刻"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.short_desc": {
@@ -1428,7 +1428,7 @@
           "message": "フォームが自動的に閉じられる時刻（24時間制`HH:mm`形式、例：`23:59`）。"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.display_name": {
-          "source": "Close Timezone",
+          "source": "Close timezone",
           "message": "閉じるタイムゾーン"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.short_desc": {
@@ -1440,7 +1440,7 @@
           "message": "スケジュールされたフォーム閉鎖日時のタイムゾーン。"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.display_name": {
-          "source": "Has Partial Submissions",
+          "source": "Has partial submissions",
           "message": "部分送信有無"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "`True` は応答者がフォームを完了しなかった場合に部分的な提出を保存する場合"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.display_name": {
-          "source": "Has Progress Bar",
+          "source": "Has progress bar",
           "message": "進捗バー有無"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "`True` は複数ページフォームに進捗バーを表示する場合"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Respondent Email Notifications",
+          "source": "Respondent email notifications",
           "message": "回答者メール通知"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "`True` は提出後に応答者に確認メールを送信する場合"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Self Email Notifications",
+          "source": "Self email notifications",
           "message": "自身のメール通知"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "`True` は新しい提出時にフォーム所有者にメール通知を送信する場合"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.display_name": {
-          "source": "Is Closed",
+          "source": "Is closed",
           "message": "閉じられた"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "フォームの言語コード（最大12文字）"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.display_name": {
-          "source": "Page Auto Jump",
+          "source": "Page auto jump",
           "message": "ページ自動ジャンプ"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "フォームにアクセスするためのオプションのパスワード"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.display_name": {
-          "source": "Redirect on Completion",
+          "source": "Redirect on completion",
           "message": "完了時のリダイレクト"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "フォーム送信後に応答者をリダイレクトする URL"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.display_name": {
-          "source": "Respondent Email Body",
+          "source": "Respondent email body",
           "message": "回答者メール本文"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.short_desc": {
@@ -1560,7 +1560,7 @@
           "message": "回答者確認メールの本文"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Respondent Email From Name",
+          "source": "Respondent email from name",
           "message": "回答者メール送信者名"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "回答者確認メールの送信者表示名"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Respondent Email Reply-To",
+          "source": "Respondent email Reply-To",
           "message": "回答者メール返信先"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.short_desc": {
@@ -1584,7 +1584,7 @@
           "message": "回答者確認メールの返信先メールアドレス"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.display_name": {
-          "source": "Respondent Email Subject",
+          "source": "Respondent email subject",
           "message": "回答者メール件名"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.short_desc": {
@@ -1596,7 +1596,7 @@
           "message": "回答者確認メールの件名。"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.display_name": {
-          "source": "Respondent Email To",
+          "source": "Respondent email to",
           "message": "回答者メール宛先"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.short_desc": {
@@ -1608,7 +1608,7 @@
           "message": "回答者確認メールを送信するメールアドレス"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.display_name": {
-          "source": "Save for Later",
+          "source": "Save for later",
           "message": "後で保存"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.short_desc": {
@@ -1620,7 +1620,7 @@
           "message": "`True` は応答者が進捗を保存して後で戻って提出できるようにする場合"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.display_name": {
-          "source": "Self Email Body",
+          "source": "Self email body",
           "message": "自身のメール本文"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "フォーム所有者通知メールの本文"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Self Email From Name",
+          "source": "Self email from name",
           "message": "自身のメール送信者名"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "フォーム所有者通知メールの送信者表示名"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Self Email Reply-To",
+          "source": "Self email Reply-To",
           "message": "自身のメール返信先"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.short_desc": {
@@ -1656,7 +1656,7 @@
           "message": "所有者通知メールの返信先メールアドレス"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.display_name": {
-          "source": "Self Email Subject",
+          "source": "Self email subject",
           "message": "自身のメール件名"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "フォーム所有者通知メールの件名。"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.display_name": {
-          "source": "Self Email To",
+          "source": "Self email to",
           "message": "自身のメール送信先"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "フォームに適用されるカスタムCSSスタイル"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.display_name": {
-          "source": "Data Retention Duration",
+          "source": "Data retention duration",
           "message": "データ保持期間"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.short_desc": {
@@ -1704,7 +1704,7 @@
           "message": "提出データの保持期間（期間値）"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.display_name": {
-          "source": "Data Retention Unit",
+          "source": "Data retention unit",
           "message": "データ保持単位"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.short_desc": {
@@ -1740,7 +1740,7 @@
           "message": "年"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.display_name": {
-          "source": "Submissions Limit",
+          "source": "Submissions limit",
           "message": "提出制限"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "フォームが自動的に閉じるまでの最大提出回数"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.display_name": {
-          "source": "Unique Submission Key",
+          "source": "Unique submission key",
           "message": "一意の提出キー"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.short_desc": {
@@ -2076,7 +2076,7 @@
           "message": "Webhook イベントが配信される送信先 URL"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "イベントタイプ"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.short_desc": {
@@ -2088,11 +2088,11 @@
           "message": "購読するイベントタイプのリスト。有効な値は `FORM_RESPONSE` のみです"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.allowed-value.c3RyaW5nOkZPUk1fUkVTUE9OU0U.display_name": {
-          "source": "Form Response",
+          "source": "Form response",
           "message": "フォームの回答"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "署名シークレット"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "検証用に Webhook ペイロードの署名に使用されるオプションのシークレット"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "HTTP ヘッダー"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Webhook リクエストとともに送信されるカスタム HTTP ヘッダーオブジェクト（名前/値のペア）のオプションのリスト"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.display_name": {
-          "source": "Header Name",
+          "source": "Header name",
           "message": "ヘッダー名"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "カスタムHTTPヘッダーの名前"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.display_name": {
-          "source": "Header Value",
+          "source": "Header value",
           "message": "ヘッダーバリュー"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "カスタムHTTPヘッダーの値"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXh0ZXJuYWxTdWJzY3JpYmVy.display_name": {
-          "source": "External Subscriber",
+          "source": "External subscriber",
           "message": "外部サブスクライバー"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXh0ZXJuYWxTdWJzY3JpYmVy.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "Webhook イベントが配信される送信先 URL"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "イベントタイプ"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.short_desc": {
@@ -2212,11 +2212,11 @@
           "message": "購読するイベントタイプのリスト。有効な値は `FORM_RESPONSE` のみです"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.allowed-value.c3RyaW5nOkZPUk1fUkVTUE9OU0U.display_name": {
-          "source": "Form Response",
+          "source": "Form response",
           "message": "フォームの回答"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aXNFbmFibGVk.display_name": {
-          "source": "Is Enabled",
+          "source": "Is enabled",
           "message": "有効"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aXNFbmFibGVk.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "Webhookを有効にするには`True`、無効にするには`False`を設定します"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "署名シークレット"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "ペイロード署名用の更新されたシークレット"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "HTTP ヘッダー"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "カスタムHTTPヘッダーオブジェクトの更新されたリスト"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.display_name": {
-          "source": "Header Name",
+          "source": "Header name",
           "message": "ヘッダー名"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.short_desc": {
@@ -2264,7 +2264,7 @@
           "message": "カスタムHTTPヘッダーの名前"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.display_name": {
-          "source": "Header Value",
+          "source": "Header value",
           "message": "ヘッダーバリュー"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.short_desc": {

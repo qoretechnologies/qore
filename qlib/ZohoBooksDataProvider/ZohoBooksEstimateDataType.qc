@@ -140,7 +140,7 @@ public class ZohoBooksEstimateDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "terms": {
-                "display_name": "Terms & Conditions",
+                "display_name": "Terms & conditions",
                 "short_desc": "Terms and conditions",
                 "desc": "Terms and conditions to display on the estimate",
                 "type": SoftStringOrNothingType,

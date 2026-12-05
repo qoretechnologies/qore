@@ -592,7 +592,7 @@
           "message": "Wartość identyfikatora głównego"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3R5cGU.display_name": {
-          "source": "Secondary Type",
+          "source": "Secondary type",
           "message": "Typ pomocniczy"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3R5cGU.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Identyfikator Customer.io"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3ZhbHVl.display_name": {
-          "source": "Secondary Value",
+          "source": "Secondary value",
           "message": "Wartość pomocnicza"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3ZhbHVl.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Filtr odbiorców dla transmisji"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "Adresy e-mail"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.ZW1haWxz.short_desc": {
@@ -976,7 +976,7 @@
           "message": "Lista identyfikatorów klientów, do których zostanie wysłana transmisja"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.cGVyX3VzZXJfZGF0YQ.display_name": {
-          "source": "Per-User Data",
+          "source": "Per-user data",
           "message": "Dane dla poszczególnych użytkowników"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.cGVyX3VzZXJfZGF0YQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Lista identyfikatorów klientów, do których ma zostać wysłana transmisja"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cGVyX3VzZXJfZGF0YQ.display_name": {
-          "source": "Per-User Data",
+          "source": "Per-user data",
           "message": "Dane dla poszczególnych użytkowników"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cGVyX3VzZXJfZGF0YQ.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Tablica danych dla poszczególnych użytkowników dla transmisji"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.aWRfaWdub3JlX21pc3Npbmc.display_name": {
-          "source": "Ignore Missing IDs",
+          "source": "Ignore missing IDs",
           "message": "Ignoruj brakujące identyfikatory"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.aWRfaWdub3JlX21pc3Npbmc.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "Wyślij transakcyjną wiadomość e-mail przez Customer.io przy użyciu wstępnie zdefiniowanego szablonu wiadomości transakcyjnej."
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.display_name": {
-          "source": "Transactional Message ID",
+          "source": "Transactional message ID",
           "message": "Identyfikator wiadomości transakcyjnej"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Unikalny identyfikator klienta w Twoim systemie"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.bWVzc2FnZV9kYXRh.display_name": {
-          "source": "Message Data",
+          "source": "Message data",
           "message": "Dane wiadomości"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.bWVzc2FnZV9kYXRh.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Zastąp adres e-mail nadawcy"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.cmVwbHlfdG8.display_name": {
-          "source": "Reply To",
+          "source": "Reply to",
           "message": "Odpowiedz do"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.cmVwbHlfdG8.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Wyślij transakcyjne powiadomienie push za pośrednictwem Customer.io przy użyciu predefiniowanego szablonu wiadomości transakcyjnej."
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.display_name": {
-          "source": "Transactional Message ID",
+          "source": "Transactional message ID",
           "message": "Identyfikator wiadomości transakcyjnej"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Unikalny identyfikator klienta w Twoim systemie"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.bWVzc2FnZV9kYXRh.display_name": {
-          "source": "Message Data",
+          "source": "Message data",
           "message": "Dane wiadomości"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.bWVzc2FnZV9kYXRh.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Zastąp tytuł powiadomienia push"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "Treść tekstowa"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.Ym9keV90ZXh0.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Pobierz szczegóły fragmentu z Customer.io na podstawie nazwy fragmentu."
         },
         "app.Q3VzdG9tZXJJbw.action.Z2V0LXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
+          "source": "Snippet name",
           "message": "Nazwa fragmentu"
         },
         "app.Q3VzdG9tZXJJbw.action.Z2V0LXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Zaktualizuj istniejący fragment kodu (snippet) w Customer.io."
         },
         "app.Q3VzdG9tZXJJbw.action.dXBkYXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
+          "source": "Snippet name",
           "message": "Nazwa fragmentu"
         },
         "app.Q3VzdG9tZXJJbw.action.dXBkYXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "Usuń fragment z Customer.io. Tej operacji nie można cofnąć."
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
+          "source": "Snippet name",
           "message": "Nazwa fragmentu"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Utwórz nowy eksport danych w Customer.io dla klientów lub dostaw."
         },
         "app.Q3VzdG9tZXJJbw.action.Y3JlYXRlLWV4cG9ydA.option.ZXhwb3J0X3R5cGU.display_name": {
-          "source": "Export Type",
+          "source": "Export type",
           "message": "Typ eksportu"
         },
         "app.Q3VzdG9tZXJJbw.action.Y3JlYXRlLWV4cG9ydA.option.ZXhwb3J0X3R5cGU.short_desc": {
@@ -1800,7 +1800,7 @@
           "message": "Niepowodzenie powiadomienia push"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.c3RhcnQ.display_name": {
-          "source": "Start Timestamp",
+          "source": "Start timestamp",
           "message": "Początkowy znacznik czasu"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.c3RhcnQ.short_desc": {
@@ -1812,7 +1812,7 @@
           "message": "Filtruj wiadomości wysłane w tym znaczniku czasu Unix lub później"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.ZW5k.display_name": {
-          "source": "End Timestamp",
+          "source": "End timestamp",
           "message": "Końcowy znacznik czasu"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.ZW5k.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "Pobierz listę aktywności z Customer.io z opcjonalnym filtrowaniem według typu, identyfikatora klienta i zakresu dat."
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.display_name": {
-          "source": "Activity Type",
+          "source": "Activity type",
           "message": "Typ aktywności"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.short_desc": {
@@ -1884,7 +1884,7 @@
           "message": "Filtruj aktywności według identyfikatora klienta"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.c3RhcnQ.display_name": {
-          "source": "Start Timestamp",
+          "source": "Start timestamp",
           "message": "Początkowy znacznik czasu"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.c3RhcnQ.short_desc": {
@@ -1896,7 +1896,7 @@
           "message": "Filtruj aktywności w tym uniksowym znaczniku czasu lub po nim"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.ZW5k.display_name": {
-          "source": "End Timestamp",
+          "source": "End timestamp",
           "message": "Końcowy znacznik czasu"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.ZW5k.short_desc": {
@@ -1992,7 +1992,7 @@
           "message": "Unikalny identyfikator klienta"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.bmFtZQ.display_name": {
-          "source": "Event Name",
+          "source": "Event name",
           "message": "Nazwa zdarzenia"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.bmFtZQ.short_desc": {
@@ -2004,7 +2004,7 @@
           "message": "Nazwa zdarzenia"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.ZGF0YQ.display_name": {
-          "source": "Event Data",
+          "source": "Event data",
           "message": "Dane zdarzenia"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.ZGF0YQ.short_desc": {
@@ -2040,7 +2040,7 @@
           "message": "Śledź anonimowe zdarzenie w Customer.io, które nie jest powiązane z konkretnym klientem."
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.bmFtZQ.display_name": {
-          "source": "Event Name",
+          "source": "Event name",
           "message": "Nazwa zdarzenia"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.bmFtZQ.short_desc": {
@@ -2052,7 +2052,7 @@
           "message": "Nazwa zdarzenia"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.ZGF0YQ.display_name": {
-          "source": "Event Data",
+          "source": "Event data",
           "message": "Dane zdarzenia"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.ZGF0YQ.short_desc": {
@@ -2124,7 +2124,7 @@
           "message": "Adres URL wyświetlonej strony"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stcGFnZS12aWV3.option.ZGF0YQ.display_name": {
-          "source": "Page View Data",
+          "source": "Page view data",
           "message": "Dane wyświetlenia strony"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stcGFnZS12aWV3.option.ZGF0YQ.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "Urządzenie z systemem Android"
         },
         "app.Q3VzdG9tZXJJbw.action.YWRkLWRldmljZQ.option.bGFzdF91c2Vk.display_name": {
-          "source": "Last Used",
+          "source": "Last used",
           "message": "Ostatnio użyte"
         },
         "app.Q3VzdG9tZXJJbw.action.YWRkLWRldmljZQ.option.bGFzdF91c2Vk.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "Unikalny identyfikator klienta"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLWRldmljZQ.option.ZGV2aWNlX3Rva2Vu.display_name": {
-          "source": "Device Token",
+          "source": "Device token",
           "message": "Token urządzenia"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLWRldmljZQ.option.ZGV2aWNlX3Rva2Vu.short_desc": {

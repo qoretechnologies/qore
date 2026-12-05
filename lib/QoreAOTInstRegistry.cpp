@@ -561,6 +561,14 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::ReadReferenceThrough, {G::Base}},
     // the release on a path of a debugger's request in debug IR, with the request as an optional operand (qore#7625)
     {O::HandlerAbandonReturn, {G::Base}},
+    {O::PushImplicitLoopContext, {G::Base}},
+    {O::SetImplicitLoopElement, {G::Base}},
+    {O::ClearImplicitLoopElement, {G::Base}},
+    {O::PopImplicitLoopContext, {G::Base}},
+    // the pin of the member that a call through a call reference to a member holding code calls (qore#8409)
+    {O::PinCallTarget, {G::Base, G::Expr}, true},
+    // the pin of the member that a direct call of a member holding code calls (qore#8419)
+    {O::PinMemberCallTarget, {G::Base, G::Expr}, true},
 };
 
 constexpr bool aotOpcodeLayoutsIndexed() {

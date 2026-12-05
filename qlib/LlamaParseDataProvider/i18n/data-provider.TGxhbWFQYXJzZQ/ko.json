@@ -392,7 +392,7 @@
           "message": "Fast"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dGllcg.allowed-value.c3RyaW5nOmNvc3RfZWZmZWN0aXZl.display_name": {
-          "source": "Cost Effective",
+          "source": "Cost effective",
           "message": "비용 효율"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dGllcg.allowed-value.c3RyaW5nOmFnZW50aWM.display_name": {
@@ -404,7 +404,7 @@
           "message": "Agentic Plus"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dmVyc2lvbg.display_name": {
-          "source": "Tier Version",
+          "source": "Tier version",
           "message": "등급 버전"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dmVyc2lvbg.short_desc": {
@@ -416,7 +416,7 @@
           "message": "선택한 등급의 어느 날짜 버전을 실행할지 지정합니다. `latest`는 최신 버전을 따르고, 날짜 버전은 동작을 고정합니다. **구문 분석 버전 나열**은 각 등급이 현재 받아들이는 버전을 알려 주며, 그중 어느 것이든 여기에 지정할 수 있습니다. 제시되는 값은 고정된 API 설명에 있는 것들입니다."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "저장된 구성"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -440,7 +440,7 @@
           "message": "이 작업에 붙일 임의의 키/값 태그입니다. 작업을 조회할 때 반환됩니다. 검색은 되지 않습니다. 항목 수와 키·값 길이에 제한이 있으며, 너무 큰 메타데이터는 거부됩니다."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "저장된 웹후크 구성"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "1기준 인덱싱을 사용하여 처리할 특정 페이지의 쉼표로 구분된 목록. 개별 페이지와 범위를 지원합니다. 예: '1,3,5' (페이지 1, 3, 5), '1-5' (페이지 1부터 5까지 포함), '1,3,5-8,10' (페이지 1, 3, 5-8, 10). 페이지는 자동으로 정렬되고 중복 제거됩니다. 중복 페이지는 오류를 유발합니다"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.ZGlzYWJsZV9jYWNoZQ.display_name": {
-          "source": "Bypass Cache",
+          "source": "Bypass cache",
           "message": "캐시 우회"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.ZGlzYWJsZV9jYWNoZQ.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "페이지당 추가 타임아웃 (초 단위, 최대 300 = 5분). 총 타임아웃 = 기본값 + (이 값 × 페이지 수)"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.aHR0cF9wcm94eQ.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "HTTP 프록시"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.aHR0cF9wcm94eQ.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "작업할 조직입니다. 설정하지 않으면 API 키가 속한 조직이 사용됩니다."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "생성 시작일"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "이 타임스탬프 이후(같은 시점 포함)에 생성된 항목을 포함합니다"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "생성 종료일"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "구문 분석 작업을 반환합니다. 그 자체로는 작업의 상태뿐이며, 구문 분석된 콘텐츠는 `expand`로 요청할 때 반환됩니다.\n\n문서 전체는 `markdown` 또는 `text`, 페이지 단위 내용은 `items`, 콘텐츠 자체 대신 다운로드 URL이 필요하면 `..._content_metadata` 값을 요청하세요. 결과가 너무 커서 응답에 담을 수 없을 때는 후자를 사용합니다."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.am9iX2lk.display_name": {
-          "source": "Parse Job",
+          "source": "Parse job",
           "message": "구문 분석 작업"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.am9iX2lk.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "응답에 포함할 출력 형식입니다. 이를 지정하지 않으면 작업은 상태만 반환되고 구문 분석된 콘텐츠는 포함되지 않습니다."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "일반 텍스트"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
@@ -2384,7 +2384,7 @@
           "message": "Markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOml0ZW1z.display_name": {
-          "source": "Structured Items",
+          "source": "Structured items",
           "message": "구조화된 항목"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1ldGFkYXRh.display_name": {
@@ -2396,7 +2396,7 @@
           "message": "양식"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmpvYl9tZXRhZGF0YQ.display_name": {
-          "source": "Job Metadata",
+          "source": "Job metadata",
           "message": "작업 메타데이터"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnVzYWdl.display_name": {
@@ -2404,43 +2404,43 @@
           "message": "사용량"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnRleHRfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Plain Text Download URL",
+          "source": "Plain text download URL",
           "message": "일반 텍스트 다운로드 URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1hcmtkb3duX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Markdown Download URL",
+          "source": "Markdown download URL",
           "message": "마크다운 다운로드 URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOml0ZW1zX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Structured Items Download URL",
+          "source": "Structured items download URL",
           "message": "구조화된 항목 다운로드 URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1ldGFkYXRhX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Metadata Download URL",
+          "source": "Metadata download URL",
           "message": "메타데이터 다운로드 URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmZvcm1zX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Forms Download URL",
+          "source": "Forms download URL",
           "message": "양식 다운로드 URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnJhd193b3Jkc19jb250ZW50X21ldGFkYXRh.display_name": {
-          "source": "Raw Words Download URL",
+          "source": "Raw words download URL",
           "message": "원시 단어 다운로드 URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnhsc3hfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Spreadsheet Download URL",
+          "source": "Spreadsheet download URL",
           "message": "스프레드시트 다운로드 URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm91dHB1dF9wZGZfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Output PDF Download URL",
+          "source": "Output PDF download URL",
           "message": "출력 PDF 다운로드 URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmltYWdlc19jb250ZW50X21ldGFkYXRh.display_name": {
-          "source": "Images Download URL",
+          "source": "Images download URL",
           "message": "이미지 다운로드 URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.aW1hZ2VfZmlsZW5hbWVz.display_name": {
-          "source": "Image Filenames",
+          "source": "Image filenames",
           "message": "이미지 파일 이름"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.aW1hZ2VfZmlsZW5hbWVz.short_desc": {
@@ -2488,7 +2488,7 @@
           "message": "대기 중이거나 실행 중인 구문 분석 작업을 취소합니다. 이미 완료·실패·취소된 작업은 다시 취소할 수 없습니다."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXBhcnNlLWpvYg.option.am9iX2lk.display_name": {
-          "source": "Parse Job",
+          "source": "Parse job",
           "message": "구문 분석 작업"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXBhcnNlLWpvYg.option.am9iX2lk.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "ID(오름차순)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmNyZWF0ZWRfYXQ.display_name": {
-          "source": "Newest First",
+          "source": "Newest first",
           "message": "최신순"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZXhwYW5k.display_name": {
@@ -2792,7 +2792,7 @@
           "message": "내려받을 파일"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWZpbGUtY29udGVudC11cmw.option.ZXhwaXJlc19hdF9zZWNvbmRz.display_name": {
-          "source": "Expires In",
+          "source": "Expires in",
           "message": "만료 시간"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWZpbGUtY29udGVudC11cmw.option.ZXhwaXJlc19hdF9zZWNvbmRz.short_desc": {
@@ -3040,7 +3040,7 @@
           "message": "추출 대상이 되는 파일 또는 완료된 구문 분석 작업입니다. 파일 ID는 `dfl-`, 구문 분석 작업 ID는 `pjb-`로 시작합니다."
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "저장된 구성"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3260,7 +3260,7 @@
           "message": "'latest'를 선택한 계층의 최신 릴리스로 사용하거나 YYYY-MM-DD 형식의 날짜 문자열을 지정하여 해당 날짜 이전의 가장 가까운 릴리스에 고정할 수 있습니다. 작업 응답은 항상 작업 생성 시 고정된 실제 해결된 버전을 보고합니다; 저장된 구성은 제공된 값을 유지합니다."
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "저장된 웹후크 구성"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -3500,11 +3500,11 @@
           "message": "포함할 추가 필드: configuration, extract_metadata"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.ZXhwYW5k.allowed-value.c3RyaW5nOmNvbmZpZ3VyYXRpb24.display_name": {
-          "source": "Configuration Used",
+          "source": "Configuration used",
           "message": "사용된 구성"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.ZXhwYW5k.allowed-value.c3RyaW5nOmV4dHJhY3RfbWV0YWRhdGE.display_name": {
-          "source": "Per-Field Metadata",
+          "source": "Per-field metadata",
           "message": "필드별 메타데이터"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cHJvamVjdF9pZA.display_name": {
@@ -3532,7 +3532,7 @@
           "message": "작업할 조직입니다. 설정하지 않으면 API 키가 속한 조직이 사용됩니다."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "저장된 구성"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3544,7 +3544,7 @@
           "message": "구성 ID로 거릅니다"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "생성 시작일"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -3556,7 +3556,7 @@
           "message": "이 타임스탬프 이후(같은 시점 포함)에 생성된 항목을 포함합니다"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "생성 종료일"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "추출 작업을 반환하며, 완료된 뒤에는 그것이 생성한 구조화된 데이터도 포함됩니다."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "추출 작업"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "대기 중이거나 실행 중인 추출 작업을 취소합니다. 종료 상태인 작업은 취소할 수 없습니다."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "추출 작업"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3680,7 +3680,7 @@
           "message": "추출 작업과 그것이 추출한 데이터를 삭제합니다. 대상이 된 문서는 삭제되지 않습니다."
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "추출 작업"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "추출할 데이터 구조에 대한 자연어 설명"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2VuZXJhdGUtZXh0cmFjdC1zY2hlbWE.option.ZmlsZV9pZA.display_name": {
-          "source": "Example Document",
+          "source": "Example document",
           "message": "예시 문서"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2VuZXJhdGUtZXh0cmFjdC1zY2hlbWE.option.ZmlsZV9pZA.short_desc": {
@@ -3844,7 +3844,7 @@
           "message": "분류할 파일 또는 완료된 구문 분석 작업입니다. 파일 ID는 `dfl-`, 구문 분석 작업 ID는 `pjb-`로 시작합니다."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "저장된 구성"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3968,7 +3968,7 @@
           "message": "규칙이 일치할 때 할당할 문서 유형"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "저장된 웹후크 구성"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -4052,7 +4052,7 @@
           "message": "웹훅 POST 알림을 수신할 URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.display_name": {
-          "source": "Idempotency Key",
+          "source": "Idempotency key",
           "message": "멱등성 키"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.short_desc": {
@@ -4192,7 +4192,7 @@
           "message": "작업할 조직입니다. 설정하지 않으면 API 키가 속한 조직이 사용됩니다."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "저장된 구성"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -4204,7 +4204,7 @@
           "message": "구성 ID로 거릅니다"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "생성 시작일"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -4216,7 +4216,7 @@
           "message": "이 타임스탬프 이후(같은 시점 포함)에 생성된 항목을 포함합니다"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "생성 종료일"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "분류 작업을 반환하며, 완료된 뒤에는 일치한 문서 유형, 신뢰도 점수, 판단 근거도 포함됩니다."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWNsYXNzaWZ5LWpvYg.option.am9iX2lk.display_name": {
-          "source": "Classification Job",
+          "source": "Classification job",
           "message": "분류 작업"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWNsYXNzaWZ5LWpvYg.option.am9iX2lk.short_desc": {
@@ -4284,7 +4284,7 @@
           "message": "대기 중이거나 실행 중인 분류 작업을 취소합니다. 종료 상태인 작업은 취소할 수 없습니다."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWNsYXNzaWZ5LWpvYg.option.am9iX2lk.display_name": {
-          "source": "Classification Job",
+          "source": "Classification job",
           "message": "분류 작업"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWNsYXNzaWZ5LWpvYg.option.am9iX2lk.short_desc": {
@@ -4340,7 +4340,7 @@
           "message": "파일 ID 또는 구문 분석 작업 ID"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "저장된 구성"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -4460,7 +4460,7 @@
           "message": "세그먼트당 최소 페이지 수. 더 짧은 세그먼트는 인접한 세그먼트와 병합됩니다. 1로 설정하면 병합이 비활성화됩니다."
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.display_name": {
-          "source": "Idempotency Key",
+          "source": "Idempotency key",
           "message": "멱등성 키"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "프로젝트 범위의 멱등성 키입니다. 같은 키를 다시 쓰면 원래 작업이 반환되고, 새 요청 본문은 무시됩니다."
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "저장된 웹후크 구성"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -4676,7 +4676,7 @@
           "message": "이전 응답의 next_page_token"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "생성 시작일"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -4688,7 +4688,7 @@
           "message": "이 타임스탬프 이후(같은 시점 포함)에 생성된 항목을 포함합니다"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "생성 종료일"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -4712,7 +4712,7 @@
           "message": "분할 작업을 반환하며, 완료된 뒤에는 식별한 하위 문서들도 포함됩니다."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "분할 작업"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4756,7 +4756,7 @@
           "message": "대기 중이거나 처리 중인 분할 작업을 취소합니다."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "분할 작업"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4800,7 +4800,7 @@
           "message": "분할 작업과 그것이 식별한 부분들을 삭제합니다. 대상이 된 문서는 삭제되지 않습니다."
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "분할 작업"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4844,7 +4844,7 @@
           "message": "소스 디렉터리의 모든 파일을 하나의 구성으로 처리하고 시작된 배치를 반환합니다.\n\n이렇게 하면 문서마다 요청을 보내지 않고도 폴더 전체를 같은 처리 과정에 통과시킬 수 있습니다. 배치가 `COMPLETED`에 도달했다는 것은 각 파일이 작업에 대응되었다는 뜻이며, 각 파일이 성공했다는 뜻은 아닙니다. 파일별 결과는 `results`를 읽으세요."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.c291cmNlX2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Source Directory",
+          "source": "Source directory",
           "message": "소스 디렉터리"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.c291cmNlX2RpcmVjdG9yeV9pZA.short_desc": {
@@ -4904,7 +4904,7 @@
           "message": "각 소스 디렉터리 파일에 대해 실행할 제품 작업 유형."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "저장된 웹후크 구성"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -5064,7 +5064,7 @@
           "message": "이전 응답의 next_page_token"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "생성 시작일"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -5072,7 +5072,7 @@
           "message": "이 날짜 이후에 생성된 배치만 반환합니다"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "생성 종료일"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -5112,7 +5112,7 @@
           "message": "취소됨"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.c291cmNlX2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Source Directory",
+          "source": "Source directory",
           "message": "소스 디렉터리"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.c291cmNlX2RpcmVjdG9yeV9pZA.short_desc": {
@@ -5152,7 +5152,7 @@
           "message": "확장할 필드입니다. 지원되는 값: results."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWJhdGNo.option.ZXhwYW5k.allowed-value.c3RyaW5nOnJlc3VsdHM.display_name": {
-          "source": "Per-File Results",
+          "source": "Per-file results",
           "message": "파일별 결과"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWJhdGNo.option.cHJvamVjdF9pZA.display_name": {
@@ -7404,7 +7404,7 @@
           "message": "선택한 티어의 버전. `latest`을 사용하거나 해당 티어의 날짜가 지정된 버전 중 하나를 고정하세요.\n\n현재 티어별 `latest`:\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\n전체 목록: `GET /api/v2/parse/versions`."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjOGZjZjcxMWE3N2NkNjBlNjkyODVjODMxZGFhYmNlMjkxYmU4MjI3ZjlmY2QzYmVjYTAwZTcwMThmZTViMTFjMQ.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Webhook configuration ids",
+          "source": "Webhook configuration IDs",
           "message": "웹훅 구성 ID 목록"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjOGZjZjcxMWE3N2NkNjBlNjkyODVjODMxZGFhYmNlMjkxYmU4MjI3ZjlmY2QzYmVjYTAwZTcwMThmZTViMTFjMQ.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -7760,7 +7760,7 @@
           "message": "페이지 나누기 토큰입니다."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.bGF0ZXN0X29ubHk.display_name": {
-          "source": "Latest Version Only",
+          "source": "Latest version only",
           "message": "최신 버전만"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.bGF0ZXN0X29ubHk.short_desc": {
@@ -10028,7 +10028,7 @@
           "message": "선택한 티어의 버전. `latest`을 사용하거나 해당 티어의 날짜가 지정된 버전 중 하나를 고정하세요.\n\n현재 티어별 `latest`:\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\n전체 목록: `GET /api/v2/parse/versions`."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzIwZjJiOTEzOGQ5MTljMzE1ZWRlNDQ5NjY3MDMyZjc5YWFlYjM4NWNiMzdiN2VkNGYxMmUxZmI5ODQ3YzY1MTA.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Webhook configuration ids",
+          "source": "Webhook configuration IDs",
           "message": "웹훅 구성 ID 목록"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzIwZjJiOTEzOGQ5MTljMzE1ZWRlNDQ5NjY3MDMyZjc5YWFlYjM4NWNiMzdiN2VkNGYxMmUxZmI5ODQ3YzY1MTA.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -10872,7 +10872,7 @@
           "message": "이 이름으로 표시되는 파일만 반환합니다"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1lX2NvbnRhaW5z.display_name": {
-          "source": "Name Contains",
+          "source": "Name contains",
           "message": "이름에 포함"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1lX2NvbnRhaW5z.short_desc": {
@@ -10916,7 +10916,7 @@
           "message": "이전 응답의 next_page_token"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Updated Since",
+          "source": "Updated since",
           "message": "변경 시작일"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -10928,7 +10928,7 @@
           "message": "이 타임스탬프 이후(같은 시점 포함)에 업데이트된 항목을 포함합니다"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "변경 종료일"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -11056,7 +11056,7 @@
           "message": "업데이트된 표시 이름입니다."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.dGFyZ2V0X2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Move to Directory",
+          "source": "Move to directory",
           "message": "디렉터리로 이동"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.dGFyZ2V0X2RpcmVjdG9yeV9pZA.short_desc": {
@@ -11336,7 +11336,7 @@
           "message": "문서를 LlamaParse에 업로드하고 저장된 파일을 반환합니다.\n\n작업마다 URL을 넘기는 대신 업로드를 따로 해 두는 편이 낫습니다. 문서는 한 번 저장되고 이후에는 ID로 참조되므로, 같은 문서를 구문 분석·추출·분류하는 데 드는 전송이 세 번이 아니라 한 번입니다. 공개 URL로 접근할 수 없는 문서를 보내는 방법이기도 합니다.\n\n문서는 `file_data`에 직접 지정하거나 `file_path`로 지정하세요."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File Contents",
+          "source": "File contents",
           "message": "파일 내용"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.short_desc": {
@@ -11404,11 +11404,11 @@
           "message": "스프레드시트"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmFnZW50X2FwcA.display_name": {
-          "source": "Agent Application",
+          "source": "Agent application",
           "message": "에이전트 애플리케이션"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOnVzZXJfZGF0YQ.display_name": {
-          "source": "User Data",
+          "source": "User data",
           "message": "사용자 데이터"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
@@ -11488,7 +11488,7 @@
           "message": "마크다운"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "일반 텍스트"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.allowed-value.c3RyaW5nOmpzb24.display_name": {
@@ -11496,7 +11496,7 @@
           "message": "JSON"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cGFyc2luZ19pbnN0cnVjdGlvbg.display_name": {
-          "source": "Parsing Instruction",
+          "source": "Parsing instruction",
           "message": "파싱 지침"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cGFyc2luZ19pbnN0cnVjdGlvbg.short_desc": {
@@ -11520,7 +11520,7 @@
           "message": "문서 언어 힌트입니다."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cG9sbF9pbnRlcnZhbF9tcw.display_name": {
-          "source": "Poll Interval (ms)",
+          "source": "Poll interval (ms)",
           "message": "폴링 간격(ms)"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cG9sbF9pbnRlcnZhbF9tcw.short_desc": {
@@ -11532,7 +11532,7 @@
           "message": "추출 작업이 완료될 때까지 대기하는 동안의 폴링 간격(밀리초)입니다."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.am9iX3RpbWVvdXQ.display_name": {
-          "source": "Job Timeout",
+          "source": "Job timeout",
           "message": "작업 제한 시간"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.am9iX3RpbWVvdXQ.short_desc": {

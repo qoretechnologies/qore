@@ -132,7 +132,7 @@ public class OpenSearchIndexDeleteRequestDataType inherits DataProvider::HashDat
             },
             "allow_no_indices": {
                 "type": SoftBoolStringType,
-                "display_name": "Allow No Indices?",
+                "display_name": "Allow no indices?",
                 "short_desc": "Allow no matching indices",
                 "desc": "If `false` (default `true`), the request returns an error if any wildcard expression, index "
                     "alias, or `_all` value targets only missing or closed indices. This behavior applies even if "
@@ -142,7 +142,7 @@ public class OpenSearchIndexDeleteRequestDataType inherits DataProvider::HashDat
             },
             "expand_wildcards": {
                 "type": StringOrNothingType,
-                "display_name": "Expand Wildcards",
+                "display_name": "Expand wildcards",
                 "short_desc": "Wildcard expansion mode",
                 "desc": "Type of index that wildcard patterns can match. If the request can target data streams, "
                     "this argument determines whether wildcard expressions match hidden data streams. Supports "
@@ -158,7 +158,7 @@ public class OpenSearchIndexDeleteRequestDataType inherits DataProvider::HashDat
             },
             "ignore_unavailable": {
                 "type": SoftBoolStringType,
-                "display_name": "Ignore Unavailable?",
+                "display_name": "Ignore unavailable?",
                 "short_desc": "Ignore missing indices",
                 "desc": "If `false`, the request returns an error if it targets a missing or closed "
                     "index. Defaults to `false`",
@@ -166,7 +166,7 @@ public class OpenSearchIndexDeleteRequestDataType inherits DataProvider::HashDat
             },
             "master_timeout": {
                 "type": StringOrNothingType,
-                "display_name": "Master Timeout",
+                "display_name": "Master timeout",
                 "short_desc": "Master node timeout",
                 "desc": "Period to wait for a connection to the master node (default `30s`). If no response is "
                     "received before the timeout expires, the request fails and returns an error",

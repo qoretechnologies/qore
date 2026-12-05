@@ -40,14 +40,14 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
         #! Base constructor options for Apollo data providers
         const BaseConstructorOptions = {
             "apollorestclient": <DataProviderOptionInfo>{
-                "display_name": "Apollo REST Client",
+                "display_name": "Apollo REST client",
                 "short_desc": "The ApolloRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("ApolloRestClient::ApolloRestClientIo")),
                 "desc": "The `ApolloRestClientIo` object to use for API calls",
             },
             "apollorestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Apollo REST Client Options",
+                "display_name": "Apollo REST client options",
                 "short_desc": "Options for creating an ApolloRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating an `ApolloRestClientIo` object if one is not provided "

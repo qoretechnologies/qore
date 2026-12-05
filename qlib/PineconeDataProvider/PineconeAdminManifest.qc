@@ -140,13 +140,13 @@ public class PineconeAdminManifest {
                         "example_value": "chatbot-prod",
                     },
                     "max_pods": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Max Pods",
-                        "short_desc": "Max Pods",
+                        "display_name": "Max pods",
+                        "short_desc": "Max pods",
                         "desc": "The maximum number of Pods that can be created in the project. Default is `0` (serverless only).",
                     },
                     "force_encryption_with_cmek": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Force Encryption With CMEK",
-                        "short_desc": "Force Encryption With CMEK",
+                        "display_name": "Force encryption with CMEK",
+                        "short_desc": "Force encryption with CMEK",
                         "desc": "Whether to force encryption with a customer-managed encryption key (CMEK). Default is `false`.",
                     },
                 },
@@ -190,10 +190,10 @@ public class PineconeAdminManifest {
                                         "display_name": "Active",
                                     }, <AllowedValueInfo>{
                                         "value": "PaymentPending",
-                                        "display_name": "Payment Pending",
+                                        "display_name": "Payment pending",
                                     }, <AllowedValueInfo>{
                                         "value": "PastDue",
-                                        "display_name": "Past Due",
+                                        "display_name": "Past due",
                                     }, <AllowedValueInfo>{
                                         "value": "Restricted",
                                         "display_name": "Restricted",
@@ -301,13 +301,13 @@ public class PineconeAdminManifest {
                         "example_value": "chatbot-prod",
                     },
                     "max_pods": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Max Pods",
-                        "short_desc": "Max Pods",
+                        "display_name": "Max pods",
+                        "short_desc": "Max pods",
                         "desc": "The maximum number of Pods that can be created in the project.",
                     },
                     "force_encryption_with_cmek": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Force Encryption With CMEK",
-                        "short_desc": "Force Encryption With CMEK",
+                        "display_name": "Force encryption with CMEK",
+                        "short_desc": "Force encryption with CMEK",
                         "desc": "Whether to force encryption with a customer-managed encryption key (CMEK). Once enabled, CMEK encryption cannot be disabled.",
                     },
                 },
@@ -357,10 +357,10 @@ public class PineconeAdminManifest {
                                 "display_name": "Active",
                             }, <AllowedValueInfo>{
                                 "value": "PaymentPending",
-                                "display_name": "Payment Pending",
+                                "display_name": "Payment pending",
                             }, <AllowedValueInfo>{
                                 "value": "PastDue",
-                                "display_name": "Past Due",
+                                "display_name": "Past due",
                             }, <AllowedValueInfo>{
                                 "value": "Restricted",
                                 "display_name": "Restricted",
@@ -464,10 +464,10 @@ public class PineconeAdminManifest {
                                 "display_name": "Active",
                             }, <AllowedValueInfo>{
                                 "value": "PaymentPending",
-                                "display_name": "Payment Pending",
+                                "display_name": "Payment pending",
                             }, <AllowedValueInfo>{
                                 "value": "PastDue",
-                                "display_name": "Past Due",
+                                "display_name": "Past due",
                             }, <AllowedValueInfo>{
                                 "value": "Restricted",
                                 "display_name": "Restricted",
@@ -525,22 +525,22 @@ public class PineconeAdminManifest {
                             "roles": <RestSchemaFieldOverlayInfo>{
                                 "element_allowed_values": (<AllowedValueInfo>{
                                         "value": "ProjectEditor",
-                                        "display_name": "Project Editor",
+                                        "display_name": "Project editor",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectViewer",
-                                        "display_name": "Project Viewer",
+                                        "display_name": "Project viewer",
                                     }, <AllowedValueInfo>{
                                         "value": "ControlPlaneEditor",
-                                        "display_name": "Control Plane Editor",
+                                        "display_name": "Control plane editor",
                                     }, <AllowedValueInfo>{
                                         "value": "ControlPlaneViewer",
-                                        "display_name": "Control Plane Viewer",
+                                        "display_name": "Control plane viewer",
                                     }, <AllowedValueInfo>{
                                         "value": "DataPlaneEditor",
-                                        "display_name": "Data Plane Editor",
+                                        "display_name": "Data plane editor",
                                     }, <AllowedValueInfo>{
                                         "value": "DataPlaneViewer",
-                                        "display_name": "Data Plane Viewer",
+                                        "display_name": "Data plane viewer",
                                     }),
                             },
                         },
@@ -581,22 +581,22 @@ public class PineconeAdminManifest {
                         "desc": "The roles to create the API key with. Default is `[\"ProjectEditor\"]`.",
                         "element_allowed_values": (<AllowedValueInfo>{
                                 "value": "ProjectEditor",
-                                "display_name": "Project Editor",
+                                "display_name": "Project editor",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectViewer",
-                                "display_name": "Project Viewer",
+                                "display_name": "Project viewer",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneEditor",
-                                "display_name": "Control Plane Editor",
+                                "display_name": "Control plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneViewer",
-                                "display_name": "Control Plane Viewer",
+                                "display_name": "Control plane viewer",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneEditor",
-                                "display_name": "Data Plane Editor",
+                                "display_name": "Data plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneViewer",
-                                "display_name": "Data Plane Viewer",
+                                "display_name": "Data plane viewer",
                             }),
                     },
                 },
@@ -606,22 +606,22 @@ public class PineconeAdminManifest {
                             "roles": <RestSchemaFieldOverlayInfo>{
                                 "element_allowed_values": (<AllowedValueInfo>{
                                         "value": "ProjectEditor",
-                                        "display_name": "Project Editor",
+                                        "display_name": "Project editor",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectViewer",
-                                        "display_name": "Project Viewer",
+                                        "display_name": "Project viewer",
                                     }, <AllowedValueInfo>{
                                         "value": "ControlPlaneEditor",
-                                        "display_name": "Control Plane Editor",
+                                        "display_name": "Control plane editor",
                                     }, <AllowedValueInfo>{
                                         "value": "ControlPlaneViewer",
-                                        "display_name": "Control Plane Viewer",
+                                        "display_name": "Control plane viewer",
                                     }, <AllowedValueInfo>{
                                         "value": "DataPlaneEditor",
-                                        "display_name": "Data Plane Editor",
+                                        "display_name": "Data plane editor",
                                     }, <AllowedValueInfo>{
                                         "value": "DataPlaneViewer",
-                                        "display_name": "Data Plane Viewer",
+                                        "display_name": "Data plane viewer",
                                     }),
                             },
                         },
@@ -658,22 +658,22 @@ public class PineconeAdminManifest {
                     "roles": <RestSchemaFieldOverlayInfo>{
                         "element_allowed_values": (<AllowedValueInfo>{
                                 "value": "ProjectEditor",
-                                "display_name": "Project Editor",
+                                "display_name": "Project editor",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectViewer",
-                                "display_name": "Project Viewer",
+                                "display_name": "Project viewer",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneEditor",
-                                "display_name": "Control Plane Editor",
+                                "display_name": "Control plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneViewer",
-                                "display_name": "Control Plane Viewer",
+                                "display_name": "Control plane viewer",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneEditor",
-                                "display_name": "Data Plane Editor",
+                                "display_name": "Data plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneViewer",
-                                "display_name": "Data Plane Viewer",
+                                "display_name": "Data plane viewer",
                             }),
                     },
                 },
@@ -736,22 +736,22 @@ public class PineconeAdminManifest {
                         "desc": "A new set of roles for the API key. Existing roles will be removed if not included.\nIf this field is omitted, the roles will not be updated.",
                         "element_allowed_values": (<AllowedValueInfo>{
                                 "value": "ProjectEditor",
-                                "display_name": "Project Editor",
+                                "display_name": "Project editor",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectViewer",
-                                "display_name": "Project Viewer",
+                                "display_name": "Project viewer",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneEditor",
-                                "display_name": "Control Plane Editor",
+                                "display_name": "Control plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneViewer",
-                                "display_name": "Control Plane Viewer",
+                                "display_name": "Control plane viewer",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneEditor",
-                                "display_name": "Data Plane Editor",
+                                "display_name": "Data plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneViewer",
-                                "display_name": "Data Plane Viewer",
+                                "display_name": "Data plane viewer",
                             }),
                     },
                 },
@@ -759,22 +759,22 @@ public class PineconeAdminManifest {
                     "roles": <RestSchemaFieldOverlayInfo>{
                         "element_allowed_values": (<AllowedValueInfo>{
                                 "value": "ProjectEditor",
-                                "display_name": "Project Editor",
+                                "display_name": "Project editor",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectViewer",
-                                "display_name": "Project Viewer",
+                                "display_name": "Project viewer",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneEditor",
-                                "display_name": "Control Plane Editor",
+                                "display_name": "Control plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneViewer",
-                                "display_name": "Control Plane Viewer",
+                                "display_name": "Control plane viewer",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneEditor",
-                                "display_name": "Data Plane Editor",
+                                "display_name": "Data plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneViewer",
-                                "display_name": "Data Plane Viewer",
+                                "display_name": "Data plane viewer",
                             }),
                     },
                 },
@@ -806,8 +806,8 @@ public class PineconeAdminManifest {
                         "desc": "The number of results to return per page. When omitted, the server defaults to 100. Out-of-range values return `400 OUT_OF_RANGE`.",
                     },
                     "paginationToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Pagination Token",
-                        "short_desc": "Pagination Token",
+                        "display_name": "Pagination token",
+                        "short_desc": "Pagination token",
                         "desc": "Cursor from `pagination.next` of a prior response. Must be reused with the same query context (path parameters, filters, and `limit`).",
                     },
                 },
@@ -881,8 +881,8 @@ public class PineconeAdminManifest {
                         "desc": "The number of results to return per page. When omitted, the server defaults to 100. Out-of-range values return `400 OUT_OF_RANGE`.",
                     },
                     "paginationToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Pagination Token",
-                        "short_desc": "Pagination Token",
+                        "display_name": "Pagination token",
+                        "short_desc": "Pagination token",
                         "desc": "Cursor from `pagination.next` of a prior response. Must be reused with the same query context (path parameters, filters, and `limit`).",
                     },
                 },
@@ -926,8 +926,8 @@ public class PineconeAdminManifest {
                         "example_value": "newhire@acme.com",
                     },
                     "role_bindings": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Role Bindings",
-                        "short_desc": "Role Bindings",
+                        "display_name": "Role bindings",
+                        "short_desc": "Role bindings",
                         "desc": "Role bindings for the invitee. Must include at least one `organization`-scoped binding that grants organization membership (`OrgOwner`, `OrgManager`, `OrgBillingAdmin`, or `OrgMember`); `project`-scoped bindings are optional. Not returned in the response.",
                         "fields": {
                             "resource_type": <RestSchemaFieldOverlayInfo>{
@@ -957,43 +957,43 @@ public class PineconeAdminManifest {
                                 "desc": "A role assigned to a principal at a resource scope.",
                                 "allowed_values": (<AllowedValueInfo>{
                                         "value": "OrgOwner",
-                                        "display_name": "Organization Owner",
+                                        "display_name": "Organization owner",
                                     }, <AllowedValueInfo>{
                                         "value": "OrgManager",
-                                        "display_name": "Organization Manager",
+                                        "display_name": "Organization manager",
                                     }, <AllowedValueInfo>{
                                         "value": "OrgMember",
-                                        "display_name": "Organization Member",
+                                        "display_name": "Organization member",
                                     }, <AllowedValueInfo>{
                                         "value": "OrgBillingAdmin",
-                                        "display_name": "Organization Billing Admin",
+                                        "display_name": "Organization billing admin",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectOwner",
-                                        "display_name": "Project Owner",
+                                        "display_name": "Project owner",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectManager",
-                                        "display_name": "Project Manager",
+                                        "display_name": "Project manager",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectMember",
-                                        "display_name": "Project Member",
+                                        "display_name": "Project member",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectEditor",
-                                        "display_name": "Project Editor",
+                                        "display_name": "Project editor",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectViewer",
-                                        "display_name": "Project Viewer",
+                                        "display_name": "Project viewer",
                                     }, <AllowedValueInfo>{
                                         "value": "ControlPlaneEditor",
-                                        "display_name": "Control Plane Editor",
+                                        "display_name": "Control plane editor",
                                     }, <AllowedValueInfo>{
                                         "value": "ControlPlaneViewer",
-                                        "display_name": "Control Plane Viewer",
+                                        "display_name": "Control plane viewer",
                                     }, <AllowedValueInfo>{
                                         "value": "DataPlaneEditor",
-                                        "display_name": "Data Plane Editor",
+                                        "display_name": "Data plane editor",
                                     }, <AllowedValueInfo>{
                                         "value": "DataPlaneViewer",
-                                        "display_name": "Data Plane Viewer",
+                                        "display_name": "Data plane viewer",
                                     }),
                                 "example_value": "ProjectOwner",
                             },
@@ -1136,8 +1136,8 @@ public class PineconeAdminManifest {
                         "desc": "The number of results to return per page. When omitted, the server defaults to 100. Out-of-range values return `400 OUT_OF_RANGE`.",
                     },
                     "paginationToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Pagination Token",
-                        "short_desc": "Pagination Token",
+                        "display_name": "Pagination token",
+                        "short_desc": "Pagination token",
                         "desc": "Cursor from `pagination.next` of a prior response. Must be reused with the same query context (path parameters, filters, and `limit`).",
                     },
                 },
@@ -1172,8 +1172,8 @@ public class PineconeAdminManifest {
                         "example_value": "ci-prod",
                     },
                     "role_bindings": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Role Bindings",
-                        "short_desc": "Role Bindings",
+                        "display_name": "Role bindings",
+                        "short_desc": "Role bindings",
                         "desc": "Optional initial role bindings. Omitting the field or passing an empty array creates the service account with no role bindings; roles can be added later via the role binding endpoints. A service account may be granted any organization- or project-scoped role. Not returned in the response.",
                         "fields": {
                             "resource_type": <RestSchemaFieldOverlayInfo>{
@@ -1203,43 +1203,43 @@ public class PineconeAdminManifest {
                                 "desc": "A role assigned to a principal at a resource scope.",
                                 "allowed_values": (<AllowedValueInfo>{
                                         "value": "OrgOwner",
-                                        "display_name": "Organization Owner",
+                                        "display_name": "Organization owner",
                                     }, <AllowedValueInfo>{
                                         "value": "OrgManager",
-                                        "display_name": "Organization Manager",
+                                        "display_name": "Organization manager",
                                     }, <AllowedValueInfo>{
                                         "value": "OrgMember",
-                                        "display_name": "Organization Member",
+                                        "display_name": "Organization member",
                                     }, <AllowedValueInfo>{
                                         "value": "OrgBillingAdmin",
-                                        "display_name": "Organization Billing Admin",
+                                        "display_name": "Organization billing admin",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectOwner",
-                                        "display_name": "Project Owner",
+                                        "display_name": "Project owner",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectManager",
-                                        "display_name": "Project Manager",
+                                        "display_name": "Project manager",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectMember",
-                                        "display_name": "Project Member",
+                                        "display_name": "Project member",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectEditor",
-                                        "display_name": "Project Editor",
+                                        "display_name": "Project editor",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectViewer",
-                                        "display_name": "Project Viewer",
+                                        "display_name": "Project viewer",
                                     }, <AllowedValueInfo>{
                                         "value": "ControlPlaneEditor",
-                                        "display_name": "Control Plane Editor",
+                                        "display_name": "Control plane editor",
                                     }, <AllowedValueInfo>{
                                         "value": "ControlPlaneViewer",
-                                        "display_name": "Control Plane Viewer",
+                                        "display_name": "Control plane viewer",
                                     }, <AllowedValueInfo>{
                                         "value": "DataPlaneEditor",
-                                        "display_name": "Data Plane Editor",
+                                        "display_name": "Data plane editor",
                                     }, <AllowedValueInfo>{
                                         "value": "DataPlaneViewer",
-                                        "display_name": "Data Plane Viewer",
+                                        "display_name": "Data plane viewer",
                                     }),
                                 "example_value": "ProjectOwner",
                             },
@@ -1398,15 +1398,15 @@ public class PineconeAdminManifest {
                         "connection_option": "headers",
                     },
                     "principal_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Principal Type",
-                        "short_desc": "Principal Type",
+                        "display_name": "Principal type",
+                        "short_desc": "Principal type",
                         "desc": "Filter by principal type. Required when `principal_id` is set.",
                         "allowed_values": (<AllowedValueInfo>{
                                 "value": "user",
                                 "display_name": "User",
                             }, <AllowedValueInfo>{
                                 "value": "service_account",
-                                "display_name": "Service Account",
+                                "display_name": "Service account",
                             }, <AllowedValueInfo>{
                                 "value": "api_key",
                                 "display_name": "API Key",
@@ -1450,43 +1450,43 @@ public class PineconeAdminManifest {
                         "desc": "Filter by role.",
                         "allowed_values": (<AllowedValueInfo>{
                                 "value": "OrgOwner",
-                                "display_name": "Organization Owner",
+                                "display_name": "Organization owner",
                             }, <AllowedValueInfo>{
                                 "value": "OrgManager",
-                                "display_name": "Organization Manager",
+                                "display_name": "Organization manager",
                             }, <AllowedValueInfo>{
                                 "value": "OrgMember",
-                                "display_name": "Organization Member",
+                                "display_name": "Organization member",
                             }, <AllowedValueInfo>{
                                 "value": "OrgBillingAdmin",
-                                "display_name": "Organization Billing Admin",
+                                "display_name": "Organization billing admin",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectOwner",
-                                "display_name": "Project Owner",
+                                "display_name": "Project owner",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectManager",
-                                "display_name": "Project Manager",
+                                "display_name": "Project manager",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectMember",
-                                "display_name": "Project Member",
+                                "display_name": "Project member",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectEditor",
-                                "display_name": "Project Editor",
+                                "display_name": "Project editor",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectViewer",
-                                "display_name": "Project Viewer",
+                                "display_name": "Project viewer",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneEditor",
-                                "display_name": "Control Plane Editor",
+                                "display_name": "Control plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneViewer",
-                                "display_name": "Control Plane Viewer",
+                                "display_name": "Control plane viewer",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneEditor",
-                                "display_name": "Data Plane Editor",
+                                "display_name": "Data plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneViewer",
-                                "display_name": "Data Plane Viewer",
+                                "display_name": "Data plane viewer",
                             }),
                         "example_value": "ProjectOwner",
                     },
@@ -1497,8 +1497,8 @@ public class PineconeAdminManifest {
                         "desc": "The number of results to return per page. When omitted, the server defaults to 100. Out-of-range values return `400 OUT_OF_RANGE`.",
                     },
                     "paginationToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Pagination Token",
-                        "short_desc": "Pagination Token",
+                        "display_name": "Pagination token",
+                        "short_desc": "Pagination token",
                         "desc": "Cursor from `pagination.next` of a prior response. Must be reused with the same query context (path parameters, filters, and `limit`).",
                     },
                 },
@@ -1511,7 +1511,7 @@ public class PineconeAdminManifest {
                                         "display_name": "User",
                                     }, <AllowedValueInfo>{
                                         "value": "service_account",
-                                        "display_name": "Service Account",
+                                        "display_name": "Service account",
                                     }, <AllowedValueInfo>{
                                         "value": "api_key",
                                         "display_name": "API Key",
@@ -1532,43 +1532,43 @@ public class PineconeAdminManifest {
                             "role": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
                                         "value": "OrgOwner",
-                                        "display_name": "Organization Owner",
+                                        "display_name": "Organization owner",
                                     }, <AllowedValueInfo>{
                                         "value": "OrgManager",
-                                        "display_name": "Organization Manager",
+                                        "display_name": "Organization manager",
                                     }, <AllowedValueInfo>{
                                         "value": "OrgMember",
-                                        "display_name": "Organization Member",
+                                        "display_name": "Organization member",
                                     }, <AllowedValueInfo>{
                                         "value": "OrgBillingAdmin",
-                                        "display_name": "Organization Billing Admin",
+                                        "display_name": "Organization billing admin",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectOwner",
-                                        "display_name": "Project Owner",
+                                        "display_name": "Project owner",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectManager",
-                                        "display_name": "Project Manager",
+                                        "display_name": "Project manager",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectMember",
-                                        "display_name": "Project Member",
+                                        "display_name": "Project member",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectEditor",
-                                        "display_name": "Project Editor",
+                                        "display_name": "Project editor",
                                     }, <AllowedValueInfo>{
                                         "value": "ProjectViewer",
-                                        "display_name": "Project Viewer",
+                                        "display_name": "Project viewer",
                                     }, <AllowedValueInfo>{
                                         "value": "ControlPlaneEditor",
-                                        "display_name": "Control Plane Editor",
+                                        "display_name": "Control plane editor",
                                     }, <AllowedValueInfo>{
                                         "value": "ControlPlaneViewer",
-                                        "display_name": "Control Plane Viewer",
+                                        "display_name": "Control plane viewer",
                                     }, <AllowedValueInfo>{
                                         "value": "DataPlaneEditor",
-                                        "display_name": "Data Plane Editor",
+                                        "display_name": "Data plane editor",
                                     }, <AllowedValueInfo>{
                                         "value": "DataPlaneViewer",
-                                        "display_name": "Data Plane Viewer",
+                                        "display_name": "Data plane viewer",
                                     }),
                             },
                         },
@@ -1590,15 +1590,15 @@ public class PineconeAdminManifest {
                         "connection_option": "headers",
                     },
                     "principal_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Principal Type",
-                        "short_desc": "Principal Type",
+                        "display_name": "Principal type",
+                        "short_desc": "Principal type",
                         "desc": "The kind of principal that receives permissions from a role binding.\nPossible values: `user`, `service_account`, `api_key`, `invite`.",
                         "allowed_values": (<AllowedValueInfo>{
                                 "value": "user",
                                 "display_name": "User",
                             }, <AllowedValueInfo>{
                                 "value": "service_account",
-                                "display_name": "Service Account",
+                                "display_name": "Service account",
                             }, <AllowedValueInfo>{
                                 "value": "api_key",
                                 "display_name": "API Key",
@@ -1644,43 +1644,43 @@ public class PineconeAdminManifest {
                         "desc": "A role assigned to a principal at a resource scope.",
                         "allowed_values": (<AllowedValueInfo>{
                                 "value": "OrgOwner",
-                                "display_name": "Organization Owner",
+                                "display_name": "Organization owner",
                             }, <AllowedValueInfo>{
                                 "value": "OrgManager",
-                                "display_name": "Organization Manager",
+                                "display_name": "Organization manager",
                             }, <AllowedValueInfo>{
                                 "value": "OrgMember",
-                                "display_name": "Organization Member",
+                                "display_name": "Organization member",
                             }, <AllowedValueInfo>{
                                 "value": "OrgBillingAdmin",
-                                "display_name": "Organization Billing Admin",
+                                "display_name": "Organization billing admin",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectOwner",
-                                "display_name": "Project Owner",
+                                "display_name": "Project owner",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectManager",
-                                "display_name": "Project Manager",
+                                "display_name": "Project manager",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectMember",
-                                "display_name": "Project Member",
+                                "display_name": "Project member",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectEditor",
-                                "display_name": "Project Editor",
+                                "display_name": "Project editor",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectViewer",
-                                "display_name": "Project Viewer",
+                                "display_name": "Project viewer",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneEditor",
-                                "display_name": "Control Plane Editor",
+                                "display_name": "Control plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneViewer",
-                                "display_name": "Control Plane Viewer",
+                                "display_name": "Control plane viewer",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneEditor",
-                                "display_name": "Data Plane Editor",
+                                "display_name": "Data plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneViewer",
-                                "display_name": "Data Plane Viewer",
+                                "display_name": "Data plane viewer",
                             }),
                         "example_value": "ProjectOwner",
                     },
@@ -1692,7 +1692,7 @@ public class PineconeAdminManifest {
                                 "display_name": "User",
                             }, <AllowedValueInfo>{
                                 "value": "service_account",
-                                "display_name": "Service Account",
+                                "display_name": "Service account",
                             }, <AllowedValueInfo>{
                                 "value": "api_key",
                                 "display_name": "API Key",
@@ -1713,43 +1713,43 @@ public class PineconeAdminManifest {
                     "role": <RestSchemaFieldOverlayInfo>{
                         "allowed_values": (<AllowedValueInfo>{
                                 "value": "OrgOwner",
-                                "display_name": "Organization Owner",
+                                "display_name": "Organization owner",
                             }, <AllowedValueInfo>{
                                 "value": "OrgManager",
-                                "display_name": "Organization Manager",
+                                "display_name": "Organization manager",
                             }, <AllowedValueInfo>{
                                 "value": "OrgMember",
-                                "display_name": "Organization Member",
+                                "display_name": "Organization member",
                             }, <AllowedValueInfo>{
                                 "value": "OrgBillingAdmin",
-                                "display_name": "Organization Billing Admin",
+                                "display_name": "Organization billing admin",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectOwner",
-                                "display_name": "Project Owner",
+                                "display_name": "Project owner",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectManager",
-                                "display_name": "Project Manager",
+                                "display_name": "Project manager",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectMember",
-                                "display_name": "Project Member",
+                                "display_name": "Project member",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectEditor",
-                                "display_name": "Project Editor",
+                                "display_name": "Project editor",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectViewer",
-                                "display_name": "Project Viewer",
+                                "display_name": "Project viewer",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneEditor",
-                                "display_name": "Control Plane Editor",
+                                "display_name": "Control plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneViewer",
-                                "display_name": "Control Plane Viewer",
+                                "display_name": "Control plane viewer",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneEditor",
-                                "display_name": "Data Plane Editor",
+                                "display_name": "Data plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneViewer",
-                                "display_name": "Data Plane Viewer",
+                                "display_name": "Data plane viewer",
                             }),
                     },
                 },
@@ -1769,8 +1769,8 @@ public class PineconeAdminManifest {
                         "connection_option": "headers",
                     },
                     "role_binding_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Role Binding ID",
-                        "short_desc": "Role Binding ID",
+                        "display_name": "Role binding ID",
+                        "short_desc": "Role binding ID",
                         "desc": "Role binding ID",
                         "ref_data": "pinecone-admin-role-bindings",
                         "supports_custom_values": True,
@@ -1784,7 +1784,7 @@ public class PineconeAdminManifest {
                                 "display_name": "User",
                             }, <AllowedValueInfo>{
                                 "value": "service_account",
-                                "display_name": "Service Account",
+                                "display_name": "Service account",
                             }, <AllowedValueInfo>{
                                 "value": "api_key",
                                 "display_name": "API Key",
@@ -1805,43 +1805,43 @@ public class PineconeAdminManifest {
                     "role": <RestSchemaFieldOverlayInfo>{
                         "allowed_values": (<AllowedValueInfo>{
                                 "value": "OrgOwner",
-                                "display_name": "Organization Owner",
+                                "display_name": "Organization owner",
                             }, <AllowedValueInfo>{
                                 "value": "OrgManager",
-                                "display_name": "Organization Manager",
+                                "display_name": "Organization manager",
                             }, <AllowedValueInfo>{
                                 "value": "OrgMember",
-                                "display_name": "Organization Member",
+                                "display_name": "Organization member",
                             }, <AllowedValueInfo>{
                                 "value": "OrgBillingAdmin",
-                                "display_name": "Organization Billing Admin",
+                                "display_name": "Organization billing admin",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectOwner",
-                                "display_name": "Project Owner",
+                                "display_name": "Project owner",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectManager",
-                                "display_name": "Project Manager",
+                                "display_name": "Project manager",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectMember",
-                                "display_name": "Project Member",
+                                "display_name": "Project member",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectEditor",
-                                "display_name": "Project Editor",
+                                "display_name": "Project editor",
                             }, <AllowedValueInfo>{
                                 "value": "ProjectViewer",
-                                "display_name": "Project Viewer",
+                                "display_name": "Project viewer",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneEditor",
-                                "display_name": "Control Plane Editor",
+                                "display_name": "Control plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "ControlPlaneViewer",
-                                "display_name": "Control Plane Viewer",
+                                "display_name": "Control plane viewer",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneEditor",
-                                "display_name": "Data Plane Editor",
+                                "display_name": "Data plane editor",
                             }, <AllowedValueInfo>{
                                 "value": "DataPlaneViewer",
-                                "display_name": "Data Plane Viewer",
+                                "display_name": "Data plane viewer",
                             }),
                     },
                 },
@@ -1861,8 +1861,8 @@ public class PineconeAdminManifest {
                         "connection_option": "headers",
                     },
                     "role_binding_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Role Binding ID",
-                        "short_desc": "Role Binding ID",
+                        "display_name": "Role binding ID",
+                        "short_desc": "Role binding ID",
                         "desc": "Role binding ID",
                         "ref_data": "pinecone-admin-role-bindings",
                         "supports_custom_values": True,

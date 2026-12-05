@@ -115,19 +115,19 @@ public class UnleashedCreateCreditNoteRequestDataType inherits HashDataType {
             },
             "CreditNoteNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Credit Note Number",
+                "display_name": "Credit note number",
                 "short_desc": "Credit note number",
                 "desc": "The credit note number",
             },
             "CreditNoteDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Credit Note Date",
+                "display_name": "Credit note date",
                 "short_desc": "Credit note date",
                 "desc": "The credit note date",
             },
             "CreditNoteLines": {
                 "type": new ListDataType("CreditNoteLines", new UnleashedCreditNoteLineDataType(), True),
-                "display_name": "Credit Note Lines",
+                "display_name": "Credit note lines",
                 "short_desc": "Credit note line items",
                 "desc": "List of line items for this credit note",
                 "preselected": True,

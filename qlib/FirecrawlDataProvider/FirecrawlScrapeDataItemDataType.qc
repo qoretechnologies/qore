@@ -100,7 +100,7 @@ public class FirecrawlScrapeDataItemDataType inherits HashDataType {
                 "type": StringOrNothingType,
             },
             "changeTracking": {
-                "display_name": "Change Tracking",
+                "display_name": "Change tracking",
                 "short_desc": "Change tracking information",
                 "desc": "Change tracking information for the page. Available when "
                     "`changeTracking` is in `formats`",

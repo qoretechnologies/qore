@@ -32,7 +32,7 @@ public class BitlyBitlinkClicksDataType inherits HashDataType {
         const Fields = {
             "total_clicks": {
                 "type": SoftIntType,
-                "display_name": "Total Clicks",
+                "display_name": "Total clicks",
                 "short_desc": "Total number of clicks",
                 "desc": "The aggregate number of clicks for the specified time period",
             },

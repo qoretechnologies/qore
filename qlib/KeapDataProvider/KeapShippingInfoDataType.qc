@@ -77,7 +77,7 @@ public class KeapShippingInfoDataType inherits HashDataType {
             },
             "region": {
                 "type": StringOrNothingType,
-                "display_name": "State/Province",
+                "display_name": "State/province",
                 "short_desc": "The shipping state or province",
                 "desc": "The state or province of the shipping address",
                 "example_value": "California",
@@ -91,7 +91,7 @@ public class KeapShippingInfoDataType inherits HashDataType {
             },
             "zip_code": {
                 "type": StringOrNothingType,
-                "display_name": "ZIP Code",
+                "display_name": "ZIP code",
                 "short_desc": "The shipping postal code",
                 "desc": "The ZIP or postal code of the shipping address",
                 "example_value": "94105",

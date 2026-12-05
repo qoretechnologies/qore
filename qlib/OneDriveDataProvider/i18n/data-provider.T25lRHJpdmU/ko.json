@@ -376,7 +376,7 @@
           "message": "항목을 나열할 폴더의 ID입니다. 생략하면 드라이브 루트의 항목을 나열합니다."
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "검색 쿼리"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -436,7 +436,7 @@
           "message": "검색할 항목의 고유 식별자입니다. `id` 또는 `path` 중 하나를 제공하세요."
         },
         "app.T25lRHJpdmU.action.Z2V0LWl0ZW0.option.cGF0aA.display_name": {
-          "source": "Item Path",
+          "source": "Item path",
           "message": "항목 경로"
         },
         "app.T25lRHJpdmU.action.Z2V0LWl0ZW0.option.cGF0aA.short_desc": {
@@ -460,7 +460,7 @@
           "message": "OneDrive에 새 폴더를 생성하며, 선택적으로 특정 상위 폴더 내에 생성할 수 있습니다."
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
+          "source": "Folder name",
           "message": "폴더 이름"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
@@ -484,7 +484,7 @@
           "message": "폴더에 대한 선택적 설명"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "상위 폴더 ID"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.short_desc": {
@@ -496,7 +496,7 @@
           "message": "상위 폴더의 ID입니다. 생략하면 폴더가 드라이브 루트에 생성됩니다."
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "충돌 동작"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -556,7 +556,7 @@
           "message": "OneDrive에 업로드할 파일(파일명, 콘텐츠, MIME 타입 포함)입니다. 4MB보다 큰 파일의 경우 `create-upload-session` 액션을 대신 사용하세요."
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -676,7 +676,7 @@
           "message": "파일 이름"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "상위 폴더 ID"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.short_desc": {
@@ -712,7 +712,7 @@
           "message": "업로드할 파일의 이름(예: `large-file.zip`)"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "상위 폴더 ID"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.short_desc": {
@@ -724,7 +724,7 @@
           "message": "상위 폴더의 ID입니다. 생략하면 파일이 드라이브 루트에 업로드됩니다."
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "충돌 동작"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -832,7 +832,7 @@
           "message": "업데이트할 항목의 고유 식별자"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "새 이름"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -856,7 +856,7 @@
           "message": "사용자에게 표시되는 항목 설명을 제공합니다."
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.display_name": {
-          "source": "New Parent Folder ID",
+          "source": "New parent folder ID",
           "message": "새 상위 폴더 ID"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.short_desc": {
@@ -892,7 +892,7 @@
           "message": "복사할 파일 또는 폴더의 고유 식별자"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "새 이름"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.bmFtZQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "복사된 항목의 새 이름입니다. 제공하지 않으면 원본과 동일한 이름이 사용됩니다."
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2lk.display_name": {
-          "source": "Destination Folder ID",
+          "source": "Destination folder ID",
           "message": "대상 폴더 ID"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2lk.short_desc": {
@@ -916,7 +916,7 @@
           "message": "대상 폴더의 ID입니다. 생략하면 항목이 드라이브 루트로 복사됩니다."
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.display_name": {
-          "source": "Destination Drive ID",
+          "source": "Destination drive ID",
           "message": "대상 드라이브 ID"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.short_desc": {
@@ -928,7 +928,7 @@
           "message": "대상 드라이브의 고유 식별자입니다. 다른 드라이브로 복사할 때 필요합니다."
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "충돌 동작"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -988,7 +988,7 @@
           "message": "공유 링크를 생성할 항목의 고유 식별자"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.display_name": {
-          "source": "Link Type",
+          "source": "Link type",
           "message": "링크 유형"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "임베드 가능 링크"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.display_name": {
-          "source": "Link Scope",
+          "source": "Link scope",
           "message": "링크 범위"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.short_desc": {

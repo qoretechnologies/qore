@@ -103,8 +103,8 @@ int QoreRegexSubst::parseRT(const char* pstr, size_t len, ExceptionSink* xsink) 
 
     // \C matches one byte, which can be part of a character, and so gives a string that is not valid UTF-8: it is
     // refused when the pattern is compiled (qore#6554)
-    p = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pstr), len, options | PCRE2_NEVER_BACKSLASH_C, &errorcode, &eo,
-        nullptr);
+    p = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pstr), len, options | PCRE2_NEVER_BACKSLASH_C
+        | qore_pcre2_compile_options(), &errorcode, &eo, nullptr);
     if (!p) {
         PCRE2_UCHAR buffer[qore_pcre2_errorbuf_size];
         pcre2_get_error_message(errorcode, buffer, sizeof(buffer));
@@ -348,6 +348,8 @@ QoreStringNode* QoreRegexSubst::exec(const QoreString* target, const QoreString*
     uint32_t match_options = 0;
 
     //printd(5, "QoreRegexSubst::exec(%s) this=%p: global=%s\n", ptr, this, global ? "true" : "false");
+    // the matches of the loop look for the code unit that a match needs once (qore#8508)
+    QorePcre2SubjectScan scan;
     while (true) {
         // a global substitution over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression substitution")) {
@@ -359,7 +361,7 @@ QoreStringNode* QoreRegexSubst::exec(const QoreString* target, const QoreString*
             break;
         }
         int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(subject), subject_len, offset,
-            match_options, md);
+            match_options, md, &scan);
         //int rc = pcre_exec(p, 0, subject, t->strlen(), offset, 0, ovector, SUBST_OVECSIZE);
 
         //printd(5, "QoreRegexSubst::exec() prec_exec() rc: %d ovector[0]: %d\n", rc, ovector[0]);
@@ -463,6 +465,8 @@ QoreStringNode* QoreRegexSubst::execWithCallback(const QoreString* target,
     // making substitutions with many matches quadratic in the subject size.
     uint32_t match_options = 0;
 
+    // the matches of the loop look for the code unit that a match needs once (qore#8508)
+    QorePcre2SubjectScan scan;
     while (true) {
         // a global substitution over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression substitution with callback")) {
@@ -474,7 +478,7 @@ QoreStringNode* QoreRegexSubst::execWithCallback(const QoreString* target,
             break;
         }
         int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(subject), subject_len, offset,
-            match_options, md);
+            match_options, md, &scan);
         if (rc < 1) {
             // a subject that is not valid UTF-8 is not given back unchanged as if nothing matched (qore#6553)
             if (qore_pcre2_invalid_utf_error(rc)) {

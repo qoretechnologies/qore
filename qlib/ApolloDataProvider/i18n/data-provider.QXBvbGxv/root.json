@@ -388,24 +388,24 @@
           "message": "The contact's email address"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.dGl0bGU.display_name": {
-          "source": "Job Title",
-          "message": "Job Title"
+          "source": "Job title",
+          "message": "Job title"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.dGl0bGU.short_desc": {
           "source": "Contact job title",
           "message": "Contact job title"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX25hbWU.display_name": {
-          "source": "Organization Name",
-          "message": "Organization Name"
+          "source": "Organization name",
+          "message": "Organization name"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX25hbWU.short_desc": {
           "source": "The company name",
           "message": "The company name"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.display_name": {
-          "source": "Phone Number",
-          "message": "Phone Number"
+          "source": "Phone number",
+          "message": "Phone number"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.short_desc": {
           "source": "Contact phone number",
@@ -476,16 +476,16 @@
           "message": "Contact email address"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.dGl0bGU.display_name": {
-          "source": "Job Title",
-          "message": "Job Title"
+          "source": "Job title",
+          "message": "Job title"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.dGl0bGU.short_desc": {
           "source": "Contact job title",
           "message": "Contact job title"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX25hbWU.display_name": {
-          "source": "Organization Name",
-          "message": "Organization Name"
+          "source": "Organization name",
+          "message": "Organization name"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX25hbWU.short_desc": {
           "source": "The company name",
@@ -500,16 +500,16 @@
           "message": "Owner user ID"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.display_name": {
-          "source": "Phone Number",
-          "message": "Phone Number"
+          "source": "Phone number",
+          "message": "Phone number"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.short_desc": {
           "source": "Contact phone number",
           "message": "Contact phone number"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.cHJlc2VudF9yYXdfYWRkcmVzcw.display_name": {
-          "source": "Present Address",
-          "message": "Present Address"
+          "source": "Present address",
+          "message": "Present address"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.cHJlc2VudF9yYXdfYWRkcmVzcw.short_desc": {
           "source": "Contact current location",
@@ -800,8 +800,8 @@
           "message": "Deal amount"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWRlYWw.option.Y2xvc2VkX2RhdGU.display_name": {
-          "source": "Close Date",
-          "message": "Close Date"
+          "source": "Close date",
+          "message": "Close date"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWRlYWw.option.Y2xvc2VkX2RhdGU.short_desc": {
           "source": "Expected close date",
@@ -884,8 +884,8 @@
           "message": "Deal amount"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWRlYWw.option.Y2xvc2VkX2RhdGU.display_name": {
-          "source": "Close Date",
-          "message": "Close Date"
+          "source": "Close date",
+          "message": "Close date"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWRlYWw.option.Y2xvc2VkX2RhdGU.short_desc": {
           "source": "Expected close date",
@@ -1004,8 +1004,8 @@
           "message": "Person last name"
         },
         "app.QXBvbGxv.action.ZW5yaWNoLXBlcnNvbg.option.b3JnYW5pemF0aW9uX25hbWU.display_name": {
-          "source": "Organization Name",
-          "message": "Organization Name"
+          "source": "Organization name",
+          "message": "Organization name"
         },
         "app.QXBvbGxv.action.ZW5yaWNoLXBlcnNvbg.option.b3JnYW5pemF0aW9uX25hbWU.short_desc": {
           "source": "Person company name",
@@ -1112,8 +1112,8 @@
           "message": "Search Apollo's global database of 210M+ people"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.option.cGVyc29uX3RpdGxlcw.display_name": {
-          "source": "Job Titles",
-          "message": "Job Titles"
+          "source": "Job titles",
+          "message": "Job titles"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.option.cGVyc29uX3RpdGxlcw.short_desc": {
           "source": "Filter by job titles",
@@ -1156,8 +1156,8 @@
           "message": "Search keywords"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.option.b3JnYW5pemF0aW9uX2RvbWFpbnM.display_name": {
-          "source": "Organization Domains",
-          "message": "Organization Domains"
+          "source": "Organization domains",
+          "message": "Organization domains"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.option.b3JnYW5pemF0aW9uX2RvbWFpbnM.short_desc": {
           "source": "Filter by company domains",
@@ -1212,8 +1212,8 @@
           "message": "Filter by locations"
         },
         "app.QXBvbGxv.action.c2VhcmNoLW9yZ2FuaXphdGlvbnM.option.b3JnYW5pemF0aW9uX251bV9lbXBsb3llZXNfcmFuZ2Vz.display_name": {
-          "source": "Employee Ranges",
-          "message": "Employee Ranges"
+          "source": "Employee ranges",
+          "message": "Employee ranges"
         },
         "app.QXBvbGxv.action.c2VhcmNoLW9yZ2FuaXphdGlvbnM.option.b3JnYW5pemF0aW9uX251bV9lbXBsb3llZXNfcmFuZ2Vz.short_desc": {
           "source": "Filter by employee count",

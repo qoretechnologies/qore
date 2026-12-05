@@ -16,7 +16,7 @@ public class BaseLinkerSetOrderReturnStatusRequestDataType inherits HashDataType
                 "ref_data": "order_returns",
             },
             "status_id": {
-                "display_name": "Return Status ID",
+                "display_name": "Return status ID",
                 "short_desc": "Target return status",
                 "type": SoftIntType,
                 "required": True,

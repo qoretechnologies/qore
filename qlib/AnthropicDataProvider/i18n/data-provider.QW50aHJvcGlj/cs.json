@@ -400,7 +400,7 @@
           "message": "Volitelný obrázek nebo PDF k připojení ke zprávě. Obrázky jsou odesílány jako bloky `image` a PDF jako bloky `document`. Podporované typy obrázků: `image/jpeg`, `image/png`, `image/gif`, `image/webp`. Podporované typy dokumentů: `application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Maximální počet tokenů k vygenerování před zastavením. Vyžadováno rozhraním Anthropic API"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "Systémový prompt"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3lzdGVt.short_desc": {
@@ -608,7 +608,7 @@
           "message": "Vybírat vzorky pouze z horních K možností pro každý následující token. Používá se k odstranění nepravděpodobných odpovědí z dlouhého chvostu"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sekvence pro zastavení"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -620,7 +620,7 @@
           "message": "Vlastní textové sekvence, které způsobí, že model přestane generovat. Model se zastaví, jakmile narazí na kteroukoli ze zadaných sekvencí"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Úroveň služby"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Automaticky vybrat nejlepší dostupnou úroveň"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
-          "source": "Standard Only",
+          "source": "Standard only",
           "message": "Pouze standardní"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.short_desc": {
@@ -684,7 +684,7 @@
           "message": "Definice vlastností. Použijte jednoduché názvy typů jako hodnoty (např. `city`: `string`, `temperature`: `number`) – automaticky se převedou na správný formát JSON Schema"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.display_name": {
-          "source": "Required Properties",
+          "source": "Required properties",
           "message": "Vyžadované vlastnosti"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Seznam názvů vlastností, které jsou povinné"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.display_name": {
-          "source": "Schema Type",
+          "source": "Schema type",
           "message": "Typ schématu"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.short_desc": {
@@ -784,7 +784,7 @@
           "message": "Maximální úsilí a důkladnost"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "Režim přemýšlení"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Model rozhoduje o použití přemýšlení na základě úlohy"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "Rozpočet tokenů pro přemýšlení"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -856,7 +856,7 @@
           "message": "ID kontejneru pro opakované použití kontextu napříč více požadavky. Kontejner ukládá stav konverzace na serveru pro efektivní vícekrokové interakce"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "Klíč konverzace"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Volitelný obrázek nebo PDF k připojení ke zprávě. Obrázky jsou odesílány jako bloky `image` a PDF jako bloky `document`. Podporované typy obrázků: `image/jpeg`, `image/png`, `image/gif`, `image/webp`. Podporované typy dokumentů: `application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOmMzUnlaV0Z0TFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOmMzUnlaV0Z0TFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "Maximální počet tokenů k vygenerování před zastavením. Vyžadováno rozhraním Anthropic API"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "Systémový prompt"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3lzdGVt.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "Vybírat vzorky pouze z horních K možností pro každý následující token. Používá se k odstranění nepravděpodobných odpovědí z dlouhého chvostu"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sekvence pro zastavení"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Vlastní textové sekvence, které způsobí, že model přestane generovat. Model se zastaví, jakmile narazí na kteroukoli ze zadaných sekvencí"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Úroveň služby"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Automaticky vybrat nejlepší dostupnou úroveň"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
-          "source": "Standard Only",
+          "source": "Standard only",
           "message": "Pouze standardní"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Definice vlastností. Použijte jednoduché názvy typů jako hodnoty (např. `city`: `string`, `temperature`: `number`) – automaticky se převedou na správný formát JSON Schema"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.display_name": {
-          "source": "Required Properties",
+          "source": "Required properties",
           "message": "Vyžadované vlastnosti"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.short_desc": {
@@ -1224,7 +1224,7 @@
           "message": "Seznam názvů vlastností, které jsou povinné"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.display_name": {
-          "source": "Schema Type",
+          "source": "Schema type",
           "message": "Typ schématu"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Maximální úsilí a důkladnost"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "Režim přemýšlení"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Model rozhoduje o použití přemýšlení na základě úlohy"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "Rozpočet tokenů pro přemýšlení"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "ID kontejneru pro opakované použití kontextu napříč více požadavky. Kontejner ukládá stav konverzace na serveru pro efektivní vícekrokové interakce"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "Klíč konverzace"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "Volitelný obrázek nebo PDF k připojení ke zprávě. Obrázky jsou odesílány jako bloky `image` a PDF jako bloky `document`. Podporované typy obrázků: `image/jpeg`, `image/png`, `image/gif`, `image/webp`. Podporované typy dokumentů: `application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "Zpráva od asistenta"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "Systémový prompt"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.c3lzdGVt.short_desc": {
@@ -1616,7 +1616,7 @@
           "message": "Systémový prompt, který se má zahrnout do počtu tokenů"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "Režim přemýšlení"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -1652,7 +1652,7 @@
           "message": "Model rozhoduje o použití přemýšlení na základě úlohy"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "Rozpočet tokenů pro přemýšlení"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -1796,7 +1796,7 @@
           "message": "ID kontejneru pro opakované použití kontextu napříč více požadavky. Kontejner ukládá stav konverzace na serveru pro efektivní vícekrokové interakce"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "Klíč konverzace"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Volitelný obrázek nebo PDF k připojení ke zprávě. Obrázky jsou odesílány jako bloky `image` a PDF jako bloky `document`. Podporované typy obrázků: `image/jpeg`, `image/png`, `image/gif`, `image/webp`. Podporované typy dokumentů: `application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2084,7 +2084,7 @@
           "message": "Model, který doplní váš prompt (např. `claude-sonnet-4-6-20250514`)"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.b3V0cHV0X2NvbmZpZw.display_name": {
-          "source": "Output Config",
+          "source": "Output config",
           "message": "Konfigurace výstupu"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.b3V0cHV0X2NvbmZpZw.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "Definice vlastností. Použijte jednoduché názvy typů jako hodnoty (např. `city`: `string`, `temperature`: `number`) – automaticky se převedou na správný formát JSON Schema"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.cmVxdWlyZWQ.display_name": {
-          "source": "Required Properties",
+          "source": "Required properties",
           "message": "Vyžadované vlastnosti"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.cmVxdWlyZWQ.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "Seznam názvů vlastností, které jsou povinné"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.dHlwZQ.display_name": {
-          "source": "Schema Type",
+          "source": "Schema type",
           "message": "Typ schématu"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.dHlwZQ.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "Objekt JSON Schema, který omezuje výstup modelu tak, aby odpovídal zadané struktuře. Umožňuje strukturované, strojově čitelné odpovědi. Poznámka: pro typy `object` musí být `additionalProperties` nastaveno na `false`.\n\nPříklad:\n```\ntype: object\nproperties:\n  sentiment:\n    type: string\n    description: The sentiment of the text\n  score:\n    type: number\n    description: Confidence score from 0 to 1\nrequired:\n  - sentiment\n  - score\nadditionalProperties: false\n```"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Úroveň služby"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "Automaticky vybrat nejlepší dostupnou úroveň"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
-          "source": "Standard Only",
+          "source": "Standard only",
           "message": "Pouze standardní"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "Dovednost agenta, kterou chcete pro tento požadavek použít. Dovednosti rozšiřují schopnosti modelu Claude o specializovanou expertízu pro úkoly, jako je vytváření dokumentů (pptx, xlsx, docx, pdf) nebo vlastní pracovní postupy. Když je dovednost vybrána, požadovaný nástroj pro spouštění kódu a beta hlavičky se automaticky nakonfigurují.\n\nFormát: `{type}/{skill_id}` (např. `anthropic/pptx`, `custom/skill_abc123`). Pokud není zadána žádná předpona typu, předpokládá se `custom`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sekvence pro zastavení"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -2340,7 +2340,7 @@
           "message": "Zda inkrementálně streamovat odpověď pomocí Server-Sent Events (SSE)"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "Systémový prompt"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3lzdGVt.short_desc": {
@@ -2364,7 +2364,7 @@
           "message": "Míra náhodnosti vnesená do odpovědi. V rozsahu od `0.0` do `1.0`. Použijte `temperature` blíže k `0.0` pro analytické úlohy / úlohy s výběrem odpovědí a blíže k `1.0` pro kreativní a generativní úlohy. Výchozí: `1.0`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmc.display_name": {
-          "source": "Extended Thinking",
+          "source": "Extended thinking",
           "message": "Rozšířené myšlení"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmc.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "Konfigurace pro rozšířené myšlení. Rozpočet musí být alespoň `1024` a méně než `max_tokens`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVGhpbmtpbmdDb25maWdEYXRhVHlwZToqaGFzaDxhdXRvPiM4NTQ3ZTBhZjU0ZjYzYjgxMWViNDE3NGMxNzZjMjFhOGZiYTBhNWNhMTNjYjk1N2E1NGJmYWJlZTNiMTFhNDE2.field.YnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Budget Tokens",
+          "source": "Budget tokens",
           "message": "Tokeny rozpočtu"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVGhpbmtpbmdDb25maWdEYXRhVHlwZToqaGFzaDxhdXRvPiM4NTQ3ZTBhZjU0ZjYzYjgxMWViNDE3NGMxNzZjMjFhOGZiYTBhNWNhMTNjYjk1N2E1NGJmYWJlZTNiMTFhNDE2.field.YnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -2424,7 +2424,7 @@
           "message": "Model rozhoduje o použití přemýšlení na základě úlohy"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "Rozpočet tokenů pro přemýšlení"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -2436,7 +2436,7 @@
           "message": "Maximální počet tokenů k použití pro rozšířené přemýšlení. Musí být alespoň `1024` a méně než `max_tokens`. Platí pouze tehdy, když je režim přemýšlení `enabled`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "Režim přemýšlení"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "Model rozhoduje o použití přemýšlení na základě úlohy"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Volba nástroje"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dG9vbF9jaG9pY2U.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "Jak má model používat poskytnuté nástroje. Nastavte `type` pro ovládání chování použití nástrojů"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.ZGlzYWJsZV9wYXJhbGxlbF90b29sX3VzZQ.display_name": {
-          "source": "Disable Parallel Tool Use",
+          "source": "Disable parallel tool use",
           "message": "Zakázat paralelní použití nástrojů"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.ZGlzYWJsZV9wYXJhbGxlbF90b29sX3VzZQ.short_desc": {
@@ -2496,7 +2496,7 @@
           "message": "Zda zakázat paralelní použití nástrojů. Výchozí hodnota je `False`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.bmFtZQ.display_name": {
-          "source": "Tool Name",
+          "source": "Tool name",
           "message": "Název nástroje"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.bmFtZQ.short_desc": {
@@ -2536,7 +2536,7 @@
           "message": "Model musí použít nástroj"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.dHlwZQ.allowed-value.c3RyaW5nOnRvb2w.display_name": {
-          "source": "Specific Tool",
+          "source": "Specific tool",
           "message": "Konkrétní nástroj"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.dHlwZQ.allowed-value.c3RyaW5nOnRvb2w.short_desc": {
@@ -2588,7 +2588,7 @@
           "message": "Objekt JSON Schema definující očekávané parametry nástroje. Musí obsahovat `type`, `properties` a volitelně `required`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbERlZmluaXRpb25EYXRhVHlwZTpoYXNoPGF1dG8-I2ZmMzMzODcyMGM1ZGNmMjkxZGJkZWRjM2QzOWUzMzA5NzI3N2UzN2MxNzkxMTJhZjRlNGI5YTE3ODM1ZGM0Zjg.field.bmFtZQ.display_name": {
-          "source": "Tool Name",
+          "source": "Tool name",
           "message": "Název nástroje"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbERlZmluaXRpb25EYXRhVHlwZTpoYXNoPGF1dG8-I2ZmMzMzODcyMGM1ZGNmMjkxZGJkZWRjM2QzOWUzMzA5NzI3N2UzN2MxNzkxMTJhZjRlNGI5YTE3ODM1ZGM0Zjg.field.bmFtZQ.short_desc": {
@@ -2744,7 +2744,7 @@
           "message": "Soubor k nahrání do Anthropic pro opakované použití napříč voláními API. Podporuje soubory PDF, textové a obrázkové soubory do 500 MB"
         },
         "app.QW50aHJvcGlj.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QW50aHJvcGlj.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3008,7 +3008,7 @@
           "message": "Identifikátor dovednosti použitý ve frontmatter souboru SKILL.md. Maximálně 64 znaků, pouze malá písmena, číslice a pomlčky. Nesmí obsahovat vyhrazená slova jako `anthropic` nebo `claude`"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.display_name": {
-          "source": "Display Title",
+          "source": "Display title",
           "message": "Zobrazovaný název"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.short_desc": {
@@ -3068,7 +3068,7 @@
           "message": "Maximální počet dovedností vrácených na stránku. Výchozí: `20`, max.: `100`"
         },
         "app.QW50aHJvcGlj.action.bGlzdC1za2lsbHM.option.c291cmNl.display_name": {
-          "source": "Source Filter",
+          "source": "Source filter",
           "message": "Filtr zdroje"
         },
         "app.QW50aHJvcGlj.action.bGlzdC1za2lsbHM.option.c291cmNl.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "Identifikátor dovednosti použitý ve frontmatter souboru SKILL.md. Maximálně 64 znaků, pouze malá písmena, číslice a pomlčky. Nesmí obsahovat vyhrazená slova jako `anthropic` nebo `claude`"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.display_name": {
-          "source": "Display Title",
+          "source": "Display title",
           "message": "Zobrazovaný název"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.short_desc": {

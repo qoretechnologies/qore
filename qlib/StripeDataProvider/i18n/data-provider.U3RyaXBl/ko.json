@@ -536,7 +536,7 @@
           "message": "총액, Stripe 수수료 및 잔액에 도달한 순액을 표시하는 단일 잔액 거래를 검색합니다.\n\n`source` 필드는 청구, 환불 또는 분쟁 등 이를 유발한 원인으로 다시 연결됩니다."
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.display_name": {
-          "source": "Balance Transaction",
+          "source": "Balance transaction",
           "message": "잔액 거래"
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.short_desc": {
@@ -656,7 +656,7 @@
           "message": "계정이 결제를 수락하거나 지급을 받기 전에 Stripe에 여전히 필요한 정보인 `requirements`을(를) 포함하여 연결된 계정을 검색합니다.\n\n`requirements.currently_due`을(를) 확인하는 것은 온보딩 흐름에서 계정 소유자에게 다음에 요청할 사항을 파악하는 방법입니다."
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "연결된 계정"
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.ZXhwYW5k.display_name": {
@@ -684,7 +684,7 @@
           "message": "연결된 계정을 업데이트합니다. 제공된 필드만 변경되고 나머지는 그대로 유지됩니다.\n\n온보딩 플로우는 이 방식으로 `business_profile`, `company` 또는 `individual`과(와) 같이 계정의 `requirements`에서 Stripe가 요청한 세부 정보를 제출합니다."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "연결된 계정"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.ZW1haWw.display_name": {
@@ -2252,7 +2252,7 @@
           "message": "인보이스"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.ZGVmYXVsdF9hY2NvdW50X3RheF9pZHM.display_name": {
-          "source": "Default account tax ids",
+          "source": "Default account tax IDs",
           "message": "기본 계정 세금 식별자 목록"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.aG9zdGVkX3BheW1lbnRfbWV0aG9kX3NhdmU.display_name": {
@@ -2428,7 +2428,7 @@
           "message": "연결된 계정을 삭제합니다.\n\n**이 작업은 취소할 수 없습니다.** Stripe에서는 플랫폼이 직접 생성하고 잔액이 남아 있지 않은 계정에 대해서만 이 작업을 허용합니다. 자금을 보유한 계정은 먼저 지급을 완료해야 합니다."
         },
         "app.U3RyaXBl.action.ZGVsZXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "연결된 계정"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.display_name": {
@@ -2444,7 +2444,7 @@
           "message": "연결된 계정 소유자를 Stripe 호스팅 온보딩으로 보내 Stripe에서 요구하는 신원 및 은행 세부정보를 입력할 수 있도록 하는 일회용 URL을 생성합니다.\n\n링크는 **생성 후 몇 분이 지나면 만료**되며 한 번만 사용할 수 있으므로 저장해 두지 말고 사용자가 리디렉션될 준비가 된 시점에 생성하세요. 만료된 경우 Stripe가 사용자를 보낼 위치는 `refresh_url`이며, 완료 시 도달하는 위치는 `return_url`입니다."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "연결된 계정"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "연결된 계정 소유자가 Express 대시보드에 로그인하여 지급 내역을 확인하고 세부 정보를 업데이트할 수 있는 일회용 URL을 생성합니다.\n\nExpress 계정에서만 작동합니다. 링크의 유효 기간이 짧으므로 미리 생성하지 말고 사용자가 클릭할 때 생성하십시오."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "연결된 계정"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.ZXhwYW5k.display_name": {
@@ -2608,7 +2608,7 @@
           "message": "연결된 계정이 지급받는 은행 계좌 및 직불 카드 목록을 조회합니다.\n\n한 종류만 보려면 `object`을(를) `bank_account` 또는 `card`(으)로 설정하세요."
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "연결된 계정"
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.b2JqZWN0.display_name": {
@@ -2692,7 +2692,7 @@
           "message": "은행 계좌 또는 직불카드를 정산 대상지로 연결된 계정에 연결합니다.\n\n세부 정보가 자체 시스템을 거치지 않도록 은행 계좌 또는 카드 번호 원시값 대신 Stripe 클라이언트 라이브러리에서 생성한 토큰을 제공하세요. 해당 통화의 정산 대상지로 설정하려면 `default_for_currency`을 설정하세요."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "연결된 계정"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.ZXh0ZXJuYWxfYWNjb3VudA.display_name": {
@@ -2840,7 +2840,7 @@
           "message": "연결된 계정의 법인에 대해 Stripe가 보유한 구성원(이사, 소유자, 임원 및 대표자)을 나열합니다.\n\n규정에 따라 계정 대금을 지급하기 전에 이들을 식별해야 하므로 온보딩 흐름에서 여전히 누락된 사람이 누구인지 확인하기 위해 이를 읽습니다."
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "연결된 계정"
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.cmVsYXRpb25zaGlw.display_name": {
@@ -2940,7 +2940,7 @@
           "message": "연결된 계정의 법인에 개인을 추가하고 이사, 소유자, 임원 또는 대리인과 같은 해당 개인의 `relationship`을(를) 기록합니다.\n\nStripe에서 요구하는 세부정보는 국가와 개인의 관계에 따라 다릅니다. 계정의 `requirements`에 아직 처리되지 않은 항목이 표시됩니다."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "연결된 계정"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.Zmlyc3RfbmFtZQ.display_name": {
@@ -6876,7 +6876,7 @@
           "message": "모든 인보이스는 지정된 설정을 사용하여 청구됩니다."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "계정 세금 ID"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.Y3VzdG9tX2ZpZWxkcw.display_name": {
@@ -7824,7 +7824,7 @@
           "message": "객체에 연결할 수 있는 [키-값 쌍](https://docs.stripe.com/api/metadata) 세트입니다. 구조화된 형식으로 객체에 대한 추가 정보를 저장하는 데 유용할 수 있습니다. 개별 키는 빈 값을 게시하여 설정을 해제할 수 있습니다. 모든 키는 `metadata`에 빈 값을 게시하여 설정을 해제할 수 있습니다."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "계정 세금 ID"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {
@@ -8820,7 +8820,7 @@
           "message": "객체에 연결할 수 있는 [키-값 쌍](https://docs.stripe.com/api/metadata) 세트입니다. 구조화된 형식으로 객체에 대한 추가 정보를 저장하는 데 유용할 수 있습니다. 개별 키는 빈 값을 게시하여 설정을 해제할 수 있습니다. 모든 키는 `metadata`에 빈 값을 게시하여 설정을 해제할 수 있습니다."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "계정 세금 ID"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {

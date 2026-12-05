@@ -352,7 +352,7 @@
           "message": "在 Deel 中建立新的承攬人或員工合約"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.dHlwZQ.display_name": {
-          "source": "Contract Type",
+          "source": "Contract type",
           "message": "合約類型"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.dHlwZQ.short_desc": {
@@ -392,7 +392,7 @@
           "message": "合約的描述性標題"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.d29ya2VyX2VtYWls.display_name": {
-          "source": "Worker Email",
+          "source": "Worker email",
           "message": "工作者電子郵件"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.d29ya2VyX2VtYWls.short_desc": {
@@ -440,7 +440,7 @@
           "message": "合約的金額（費率或固定金額）"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.cGF5bWVudF9jeWNsZQ.display_name": {
-          "source": "Payment Cycle",
+          "source": "Payment cycle",
           "message": "付款週期"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.cGF5bWVudF9jeWNsZQ.short_desc": {
@@ -464,7 +464,7 @@
           "message": "雙週（每兩週）付款"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.display_name": {
-          "source": "Scope of Work",
+          "source": "Scope of work",
           "message": "工作範圍"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.short_desc": {
@@ -536,7 +536,7 @@
           "message": "要終止的合約的唯一識別碼"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.dGVybWluYXRpb25fcmVhc29u.display_name": {
-          "source": "Termination Reason",
+          "source": "Termination reason",
           "message": "終止原因"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.dGVybWluYXRpb25fcmVhc29u.short_desc": {
@@ -548,7 +548,7 @@
           "message": "終止合約的原因"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.bGFzdF9kYXlfb2Zfd29yaw.display_name": {
-          "source": "Last Day of Work",
+          "source": "Last day of work",
           "message": "最後工作日"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.bGFzdF9kYXlfb2Zfd29yaw.short_desc": {
@@ -636,7 +636,7 @@
           "message": "已終止的合約"
         },
         "app.RGVlbA.action.c2VhcmNoLWNvbnRyYWN0cw.option.Y29udHJhY3RfdHlwZQ.display_name": {
-          "source": "Contract Type",
+          "source": "Contract type",
           "message": "合約類型"
         },
         "app.RGVlbA.action.c2VhcmNoLWNvbnRyYWN0cw.option.Y29udHJhY3RfdHlwZQ.short_desc": {
@@ -760,7 +760,7 @@
           "message": "合約更新後的金額"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.display_name": {
-          "source": "Scope of Work",
+          "source": "Scope of work",
           "message": "工作範圍"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.short_desc": {
@@ -808,7 +808,7 @@
           "message": "此工時表所屬合約的唯一識別碼"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.ZGF0ZV9zdWJtaXR0ZWQ.display_name": {
-          "source": "Date Submitted",
+          "source": "Date submitted",
           "message": "提交日期"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.ZGF0ZV9zdWJtaXR0ZWQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "此工時表項目的日期（格式為 YYYY-MM-DD）"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.cXVhbnRpdHk.display_name": {
-          "source": "Hours (Quantity)",
+          "source": "Hours (quantity)",
           "message": "時數（數量）"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.cXVhbnRpdHk.short_desc": {
@@ -868,7 +868,7 @@
           "message": "要更新的時間表記錄的唯一識別碼"
         },
         "app.RGVlbA.action.dXBkYXRlLXRpbWVzaGVldA.option.cXVhbnRpdHk.display_name": {
-          "source": "Hours (Quantity)",
+          "source": "Hours (quantity)",
           "message": "時數（數量）"
         },
         "app.RGVlbA.action.dXBkYXRlLXRpbWVzaGVldA.option.cXVhbnRpdHk.short_desc": {
@@ -940,7 +940,7 @@
           "message": "要拒絕的工時表項目的唯一識別碼"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWVzaGVldA.option.cmVqZWN0aW9uX3JlYXNvbg.display_name": {
-          "source": "Rejection Reason",
+          "source": "Rejection reason",
           "message": "拒絕原因"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWVzaGVldA.option.cmVqZWN0aW9uX3JlYXNvbg.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "已拒絕的工時表"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV9mcm9t.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "開始日期"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV9mcm9t.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "篩選自此日期起的工時表（格式為 YYYY-MM-DD）"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV90bw.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "結束日期"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV90bw.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "ISO 4217 貨幣代碼（例如 `USD`、`EUR`）"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.ZGF0ZV9zdWJtaXR0ZWQ.display_name": {
-          "source": "Date Submitted",
+          "source": "Date submitted",
           "message": "提交日期"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.ZGF0ZV9zdWJtaXR0ZWQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "要審查之發票調整的唯一識別碼"
         },
         "app.RGVlbA.action.cmV2aWV3LWludm9pY2UtYWRqdXN0bWVudA.option.c3RhdHVz.display_name": {
-          "source": "Review Status",
+          "source": "Review status",
           "message": "審查狀態"
         },
         "app.RGVlbA.action.cmV2aWV3LWludm9pY2UtYWRqdXN0bWVudA.option.c3RhdHVz.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "依國家/地區代碼篩選工作者（ISO 3166-1 alpha-2）"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.ZW1wbG95bWVudF9zdGF0dXM.display_name": {
-          "source": "Employment Status",
+          "source": "Employment status",
           "message": "僱用狀態"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.ZW1wbG95bWVudF9zdGF0dXM.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "此休假申請之合約的唯一識別碼"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.dHlwZV9pZA.display_name": {
-          "source": "Time-Off Type ID",
+          "source": "Time-off type ID",
           "message": "休假類型 ID"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.dHlwZV9pZA.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "已取消的發票"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV9mcm9t.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "開始日期"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV9mcm9t.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "篩選自此日期起的發票 (YYYY-MM-DD 格式)"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV90bw.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "結束日期"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV90bw.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "要拒絕的休假請求的唯一識別碼"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWUtb2ZmLXJlcXVlc3Q.option.cmVqZWN0aW9uX3JlYXNvbg.display_name": {
-          "source": "Rejection Reason",
+          "source": "Rejection reason",
           "message": "拒絕原因"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWUtb2ZmLXJlcXVlc3Q.option.cmVqZWN0aW9uX3JlYXNvbg.short_desc": {

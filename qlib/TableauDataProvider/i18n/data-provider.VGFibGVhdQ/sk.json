@@ -456,7 +456,7 @@
           "message": "ID projektu, do ktorého sa má zdroj údajov presunúť"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.aXNfY2VydGlmaWVk.display_name": {
-          "source": "Is Certified",
+          "source": "Is certified",
           "message": "Je certifikovaný"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.aXNfY2VydGlmaWVk.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Či je zdroj údajov certifikovaný"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.Y2VydGlmaWNhdGlvbl9ub3Rl.display_name": {
-          "source": "Certification Note",
+          "source": "Certification note",
           "message": "Poznámka k certifikácii"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.Y2VydGlmaWNhdGlvbl9ub3Rl.short_desc": {
@@ -716,7 +716,7 @@
           "message": "ID nadradeného projektu, ak sa vytvára vnorený projekt"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.display_name": {
-          "source": "Content Permissions",
+          "source": "Content permissions",
           "message": "Oprávnenia obsahu"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.short_desc": {
@@ -728,15 +728,15 @@
           "message": "Režim oprávnení obsahu pre projekt"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOk1hbmFnZWRCeU93bmVy.display_name": {
-          "source": "Managed By Owner",
+          "source": "Managed by owner",
           "message": "Spravované vlastníkom"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdA.display_name": {
-          "source": "Locked To Project",
+          "source": "Locked to project",
           "message": "Uzamknuté na projekt"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdFdpdGhvdXROZXN0ZWQ.display_name": {
-          "source": "Locked To Project Without Nested",
+          "source": "Locked to project without nested",
           "message": "Uzamknuté na projekt bez vnorených"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.display_name": {
@@ -800,7 +800,7 @@
           "message": "Nové ID nadradeného projektu na presun projektu"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.display_name": {
-          "source": "Content Permissions",
+          "source": "Content permissions",
           "message": "Oprávnenia obsahu"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.short_desc": {
@@ -812,15 +812,15 @@
           "message": "Režim oprávnení obsahu pre projekt"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOk1hbmFnZWRCeU93bmVy.display_name": {
-          "source": "Managed By Owner",
+          "source": "Managed by owner",
           "message": "Spravované vlastníkom"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdA.display_name": {
-          "source": "Locked To Project",
+          "source": "Locked to project",
           "message": "Uzamknuté na projekt"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdFdpdGhvdXROZXN0ZWQ.display_name": {
-          "source": "Locked To Project Without Nested",
+          "source": "Locked to project without nested",
           "message": "Uzamknuté na projekt bez vnorených"
         },
         "app.VGFibGVhdQ.action.ZGVsZXRlLXByb2plY3Q.display_name": {
@@ -884,7 +884,7 @@
           "message": "Filtrovať používateľov podľa mena"
         },
         "app.VGFibGVhdQ.action.c2VhcmNoLXVzZXJz.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
+          "source": "Site role",
           "message": "Rola na lokalite"
         },
         "app.VGFibGVhdQ.action.c2VhcmNoLXVzZXJz.option.c2l0ZV9yb2xl.short_desc": {
@@ -980,7 +980,7 @@
           "message": "Používateľské meno pre nového používateľa"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
+          "source": "Site role",
           "message": "Rola na lokalite"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.c2l0ZV9yb2xl.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "Čitateľ"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.display_name": {
-          "source": "Auth Setting",
+          "source": "Auth setting",
           "message": "Nastavenie autentifikácie"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "Nová e-mailová adresa používateľa"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
+          "source": "Site role",
           "message": "Rola na lokalite"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.c2l0ZV9yb2xl.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "Čitateľ"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.display_name": {
-          "source": "Auth Setting",
+          "source": "Auth setting",
           "message": "Nastavenie autentifikácie"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.short_desc": {

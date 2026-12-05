@@ -392,7 +392,7 @@
           "message": "Prognozuje miesięczne przychody, dzienne obciążenie serwera lub tygodniowe zapotrzebowanie na zapasy, ucząc się trendów i wzorców sezonowych z danych historycznych. Na przykład przy `period=12` (dane miesięczne) uczy się, że przychody osiągają szczyt w każdym grudniu i rosną o 5%% rocznie, a następnie prognozuje wartość na kolejny miesiąc. Po początkowym okresie uczenia wynoszącym 2 x `period` rekordów, każdy nowy rekord generuje prognozę.\n\nKażdy rekord otrzymuje:\n- `forecast` — przewidywaną kolejną wartość\n- `trend` — kierunek długoterminowy\n- `seasonal` — składową cykliczną"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nazwy pól"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Odpowiada na pytanie „czy ten wzrost to rzeczywisty rozwój, czy tylko skok sezonowy?”, rozdzielając szereg czasowy na jego składowe. Na przykład miesięczna sprzedaż na poziomie 120 tys. USD może zostać zdekomponowana na 100 tys. USD trendu + 25 tys. USD sezonowego wzrostu świątecznego - 5 tys. USD losowego spadku.\n\nRekordy gromadzą się w oknie dla każdego pola; po zapełnieniu wszystkie wartości są dekomponowane. Każdy rekord otrzymuje:\n- `trend` — kierunek długoterminowy\n- `seasonal` — wzorzec cykliczny (np. świąteczne cykle zakupowe)\n- `residual` — losowy szum pozostały po usunięciu trendu i sezonowości"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nazwy pól"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.short_desc": {

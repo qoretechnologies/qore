@@ -86,7 +86,7 @@ public class SquareRefundDataType inherits HashDataType {
             },
             "processing_fee": {
                 "type": AutoListOrNothingType,
-                "display_name": "Processing Fees",
+                "display_name": "Processing fees",
                 "short_desc": "Processing fee details",
                 "desc": "List of processing fees associated with the refund",
             },

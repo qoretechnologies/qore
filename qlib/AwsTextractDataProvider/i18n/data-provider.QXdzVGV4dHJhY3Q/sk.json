@@ -352,7 +352,7 @@
           "message": "Volá rozhranie Textract's `DetectDocumentText` API na extrahovanie textového obsahu dokumentu. Synchrónne vstupy PDF a TIFF musia mať jednu stranu. Vráti zoznam objektov `Block` (`PAGE`, `LINE`, `WORD`) s textom, spoľahlivosťou a geometriou ohraničovacieho rámčeka.\n\n**Odovzdajte dokument jedným z:**\n- `document_bytes` – nespracované bajty (PNG / JPEG / PDF / TIFF, max 10 MB)\n- `document_path` — lokálna cesta k súboru (čítanie a nahrávanie ako bajty)\n- `s3_bucket` + `s3_name` — referencia objektu S3 (tiež obmedzená na 10 MB)"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
+          "source": "Document bytes",
           "message": "Bajty dokumentu"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Cesta k lokálnemu súboru. Súbor sa načíta a nahrá ako `Bytes`. Vzájomne sa vylučuje s poľom `document_bytes` a poľami `s3_*`."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfYnVja2V0.display_name": {
-          "source": "S3 Bucket",
+          "source": "S3 bucket",
           "message": "S3 bucket"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfYnVja2V0.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Názov S3 bucketu obsahujúceho dokument. Použite spolu s `s3_name`. Vzájomne sa vylučuje s poľami `document_bytes` a `document_path`."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfbmFtZQ.display_name": {
-          "source": "S3 Object Name",
+          "source": "S3 object name",
           "message": "Názov S3 objektu"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfbmFtZQ.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Kľúč S3 objektu (cesta v rámci bucketu)."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfdmVyc2lvbg.display_name": {
-          "source": "S3 Object Version",
+          "source": "S3 object version",
           "message": "Verzia S3 objektu"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfdmVyc2lvbg.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Volá API `AnalyzeDocument` služby Textract na extrakciu textu a štrukturálnych prvkov. `feature_types` vyberá, ktoré funkcie sa majú extrahovať — zadajte aspoň jednu z hodnôt `TABLES`, `FORMS`, `SIGNATURES`, `LAYOUT`, `QUERIES`.\n\nKeď je zahrnuté `QUERIES`, zadajte aj zoznam `queries` — každá požiadavka má pole `Text` s otázkou, ktorú chcete položiť."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZmVhdHVyZV90eXBlcw.display_name": {
-          "source": "Feature Types",
+          "source": "Feature types",
           "message": "Typy prvkov"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZmVhdHVyZV90eXBlcw.short_desc": {
@@ -504,7 +504,7 @@
           "message": "Otázka na zodpovedanie, napríklad `What is the invoice total?`."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
+          "source": "Document bytes",
           "message": "Bajty dokumentu"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
@@ -528,7 +528,7 @@
           "message": "Cesta k lokálnemu súboru. Súbor sa načíta a nahrá ako `Bytes`."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfYnVja2V0.display_name": {
-          "source": "S3 Bucket",
+          "source": "S3 bucket",
           "message": "S3 bucket"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfYnVja2V0.short_desc": {
@@ -540,7 +540,7 @@
           "message": "Názov S3 bucketu obsahujúceho dokument."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfbmFtZQ.display_name": {
-          "source": "S3 Object Name",
+          "source": "S3 object name",
           "message": "Názov S3 objektu"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfbmFtZQ.short_desc": {
@@ -552,7 +552,7 @@
           "message": "Kľúč S3 objektu (cesta v rámci bucketu)."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfdmVyc2lvbg.display_name": {
-          "source": "S3 Object Version",
+          "source": "S3 object version",
           "message": "Verzia S3 objektu"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfdmVyc2lvbg.short_desc": {
@@ -564,7 +564,7 @@
           "message": "Voliteľné ID verzie S3 objektu pre verzované buckety."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.aHVtYW5fbG9vcF9jb25maWc.display_name": {
-          "source": "Human Review",
+          "source": "Human review",
           "message": "Ľudská kontrola"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.aHVtYW5fbG9vcF9jb25maWc.short_desc": {

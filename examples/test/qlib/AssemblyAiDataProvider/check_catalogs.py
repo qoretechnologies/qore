@@ -41,9 +41,9 @@ for locale, signing in zip(LOCALES, SIGNING):
         assert source.count('AssemblyAI') == text.count('AssemblyAI'), (locale, key, 'product name changed')
         if source in PRODUCTS:
             assert text == source, (locale, key, 'technical literal changed')
-        if source == 'Signing Secret':
+        if source == 'Signing secret':
             assert text == signing, (locale, key, 'reviewed signing label changed')
-        if source in ('Disfluencies', 'Redact PII Return Unredacted', 'Redact PII Sub',
-                      'Create Voice Agent', 'Completed Response'):
+        if source in ('Disfluencies', 'Redact PII return unredacted', 'Redact PII sub',
+                      'Create voice agent', 'Completed response'):
             assert text != source, (locale, key, 'untranslated UI label')
     print(f'{locale}: {len(entries)} messages; exact parity and translation regressions passed')

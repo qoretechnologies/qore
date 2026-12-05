@@ -31,7 +31,7 @@ public class InstantlyCreateBlockListEntryRequestDataType inherits HashDataType 
         const Fields = {
             "bl_value": {
                 "type": StringType,
-                "display_name": "Block List Value",
+                "display_name": "Block list value",
                 "short_desc": "Email or domain to block",
                 "desc": "The email address or domain to add to the block list",
                 "required": True,

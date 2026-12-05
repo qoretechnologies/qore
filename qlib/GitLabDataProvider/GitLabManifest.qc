@@ -379,7 +379,7 @@ public class GitLabManifest {
 
         #! Overlay for a deploy key ID in the selected project
         const DeployKeyOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Deploy Key",
+            "display_name": "Deploy key",
             "ref_data": RefDeployKey,
             "depends_on": ("id",),
             "supports_custom_values": True,
@@ -402,7 +402,7 @@ public class GitLabManifest {
 
         #! Overlay for a merge request IID in the selected project
         const MergeRequestIidOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Merge Request",
+            "display_name": "Merge request",
             "short_desc": "The project-relative merge request IID, as shown in the web UI",
             "desc": "The merge request's **IID**: the project-relative number shown in the web UI and "
                 "written `!7`, not the instance-wide `id`.",
@@ -544,12 +544,12 @@ public class GitLabManifest {
                 "fields": {
                     "id": ProjectOverlay,
                     "branch": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Branch Name",
+                        "display_name": "Branch name",
                         "short_desc": "The name to give the new branch",
                         "preselected": True,
                     },
                     "ref": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Start From",
+                        "display_name": "Start from",
                         "short_desc": "The branch, tag or commit SHA the new branch starts from",
                         "ref_data": RefBranch,
                         "depends_on": ("id",),
@@ -627,7 +627,7 @@ public class GitLabManifest {
                 "fields": PagingOverlay + {
                     "id": ProjectOverlay,
                     "ref_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Branch or Tag",
+                        "display_name": "Branch or tag",
                         "short_desc": "The branch or tag to list commits from",
                         "ref_data": RefBranch,
                         "depends_on": ("id",),
@@ -725,7 +725,7 @@ public class GitLabManifest {
                 "fields": {
                     "id": ProjectOverlay,
                     "key": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Public Key",
+                        "display_name": "Public key",
                         "short_desc": "The SSH public key, ex: \"ssh-ed25519 AAAA… deploy@example.com\"",
                         "preselected": True,
                     },
@@ -799,7 +799,7 @@ public class GitLabManifest {
                     # the key being enabled is by definition not yet enabled here, so it cannot be listed
                     # from this project
                     "key_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deploy Key",
+                        "display_name": "Deploy key",
                         "short_desc": "The ID of a deploy key already enabled for another project",
                         "preselected": True,
                     },
@@ -853,7 +853,7 @@ public class GitLabManifest {
                         "preselected": True,
                     },
                     "parent_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Parent Group",
+                        "display_name": "Parent group",
                         "short_desc": "Create the group under this group, making it a subgroup",
                         "ref_data": RefGroup,
                         "supports_custom_values": True,
@@ -931,10 +931,10 @@ public class GitLabManifest {
                     "author_id": UserRefOverlay,
                     "closed_by_id": UserRefOverlay,
                     "not[assignee_id]": UserRefOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Not Assigned To",
+                        "display_name": "Not assigned to",
                     },
                     "not[author_id]": UserRefOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Not Authored By",
+                        "display_name": "Not authored by",
                     },
                     "scope": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Scope",
@@ -975,17 +975,17 @@ public class GitLabManifest {
                         "display_name": "Author",
                     },
                     "closed_by_id": ProjectMemberOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Closed By",
+                        "display_name": "Closed by",
                     },
                     "milestone_id": MilestoneOverlay,
                     "not[assignee_id]": ProjectMemberOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Not Assigned To",
+                        "display_name": "Not assigned to",
                     },
                     "not[author_id]": ProjectMemberOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Not Authored By",
+                        "display_name": "Not authored by",
                     },
                     "not[milestone_id]": MilestoneOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Not In Milestone",
+                        "display_name": "Not in milestone",
                     },
                     "state": <RestSchemaFieldOverlayInfo>{
                         "display_name": "State",
@@ -1079,7 +1079,7 @@ public class GitLabManifest {
                     },
                     "milestone_id": MilestoneOverlay,
                     "state_event": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "State Change",
+                        "display_name": "State change",
                         "short_desc": "\"close\" to close the issue, \"reopen\" to reopen it",
                         "preselected": True,
                     },
@@ -1217,7 +1217,7 @@ public class GitLabManifest {
                         "preselected": True,
                     },
                     "access_level": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Access Level",
+                        "display_name": "Access level",
                         "short_desc": "10 Guest, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner",
                         "preselected": True,
                     },
@@ -1253,7 +1253,7 @@ public class GitLabManifest {
                     "id": ProjectOverlay,
                     "user_id": ProjectMemberSubjectOverlay,
                     "access_level": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Access Level",
+                        "display_name": "Access level",
                         "short_desc": "10 Guest, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner",
                         "preselected": True,
                     },
@@ -1311,7 +1311,7 @@ public class GitLabManifest {
                         "preselected": True,
                     },
                     "access_level": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Access Level",
+                        "display_name": "Access level",
                         "short_desc": "10 Guest, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner",
                         "preselected": True,
                     },
@@ -1346,7 +1346,7 @@ public class GitLabManifest {
                     "id": GroupOverlay,
                     "user_id": GroupMemberSubjectOverlay,
                     "access_level": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Access Level",
+                        "display_name": "Access level",
                         "short_desc": "10 Guest, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner",
                         "preselected": True,
                     },
@@ -1399,25 +1399,25 @@ public class GitLabManifest {
                         "display_name": "Reviewer",
                     },
                     "merge_user_id": ProjectMemberOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Merged By",
+                        "display_name": "Merged by",
                     },
                     "not[assignee_id]": ProjectMemberOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Not Assigned To",
+                        "display_name": "Not assigned to",
                     },
                     "not[author_id]": ProjectMemberOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Not Authored By",
+                        "display_name": "Not authored by",
                     },
                     "not[reviewer_id]": ProjectMemberOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Not Reviewed By",
+                        "display_name": "Not reviewed by",
                     },
                     "source_branch": BranchOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Branch",
+                        "display_name": "Source branch",
                     },
                     "target_branch": BranchOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Target Branch",
+                        "display_name": "Target branch",
                     },
                     "source_project_id": ProjectRefOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Project",
+                        "display_name": "Source project",
                     },
                     "state": <RestSchemaFieldOverlayInfo>{
                         "display_name": "State",
@@ -1448,17 +1448,17 @@ public class GitLabManifest {
                 "fields": {
                     "id": ProjectOverlay,
                     "source_branch": BranchOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Branch",
+                        "display_name": "Source branch",
                         "short_desc": "The branch holding the changes",
                         "preselected": True,
                     },
                     "target_branch": BranchOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Target Branch",
+                        "display_name": "Target branch",
                         "short_desc": "The branch the changes are merged into",
                         "preselected": True,
                     },
                     "target_project_id": ProjectRefOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Target Project",
+                        "display_name": "Target project",
                         "short_desc": "Merge into a different project, ex: from a fork upstream",
                     },
                     "assignee_id": ProjectMemberOverlay + <RestSchemaFieldOverlayInfo>{
@@ -1519,7 +1519,7 @@ public class GitLabManifest {
                     "id": ProjectOverlay,
                     "merge_request_iid": MergeRequestIidOverlay,
                     "target_branch": BranchOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Target Branch",
+                        "display_name": "Target branch",
                     },
                     "assignee_id": ProjectMemberOverlay + <RestSchemaFieldOverlayInfo>{
                         "display_name": "Assignee",
@@ -1538,7 +1538,7 @@ public class GitLabManifest {
                     },
                     "milestone_id": MilestoneOverlay,
                     "state_event": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "State Change",
+                        "display_name": "State change",
                         "short_desc": "\"close\" to close the merge request, \"reopen\" to reopen it",
                         "preselected": True,
                     },
@@ -1578,7 +1578,7 @@ public class GitLabManifest {
                     "id": ProjectOverlay,
                     "merge_request_iid": MergeRequestIidOverlay,
                     "sha": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Expected Head SHA",
+                        "display_name": "Expected head SHA",
                         "short_desc": "Approve only if the merge request is still at this commit",
                     },
                 },
@@ -1620,7 +1620,7 @@ public class GitLabManifest {
                     "archived", "page", "per_page"),
                 "fields": PagingOverlay + {
                     "membership": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "My Projects Only",
+                        "display_name": "My projects only",
                         "short_desc": "Return only projects the authenticated user is a member of",
                         "preselected": True,
                     },
@@ -1702,7 +1702,7 @@ public class GitLabManifest {
                 "fields": {
                     "id": ProjectOverlay,
                     "default_branch": BranchOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Default Branch",
+                        "display_name": "Default branch",
                     },
                 },
             },

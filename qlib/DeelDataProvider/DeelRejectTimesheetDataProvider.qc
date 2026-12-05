@@ -39,7 +39,7 @@ public class DeelRejectTimesheetRequestDataType inherits HashDataType {
             },
             "rejection_reason": {
                 "type": StringOrNothingType,
-                "display_name": "Rejection Reason",
+                "display_name": "Rejection reason",
                 "short_desc": "The reason for rejection",
                 "desc": "An explanation for why the timesheet entry was rejected",
                 "example_value": "Incorrect hours reported",

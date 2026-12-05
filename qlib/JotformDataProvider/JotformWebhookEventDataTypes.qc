@@ -48,14 +48,14 @@ public class JotformSubmissionWebhookEventDataType inherits HashDataType {
             },
             "formTitle": {
                 "type": StringOrNothingType,
-                "display_name": "Form Title",
+                "display_name": "Form title",
                 "short_desc": "The title of the form",
                 "desc": "The title of the form that received the submission",
                 "example_value": "Contact Form",
             },
             "ip": {
                 "type": StringOrNothingType,
-                "display_name": "IP Address",
+                "display_name": "IP address",
                 "short_desc": "The submitter's IP address",
                 "desc": "The IP address of the user who submitted the form",
                 "example_value": "192.168.1.100",
@@ -75,7 +75,7 @@ public class JotformSubmissionWebhookEventDataType inherits HashDataType {
             },
             "rawRequest": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Raw Request",
+                "display_name": "Raw request",
                 "short_desc": "The raw webhook request data",
                 "desc": "The complete raw request data sent by JotForm webhook",
             },
@@ -110,14 +110,14 @@ public class JotformPaymentWebhookEventDataType inherits HashDataType {
             },
             "formTitle": {
                 "type": StringOrNothingType,
-                "display_name": "Form Title",
+                "display_name": "Form title",
                 "short_desc": "The title of the form",
                 "desc": "The title of the form that received the payment",
                 "example_value": "Order Form",
             },
             "ip": {
                 "type": StringOrNothingType,
-                "display_name": "IP Address",
+                "display_name": "IP address",
                 "short_desc": "The payer's IP address",
                 "desc": "The IP address of the user who made the payment",
                 "example_value": "192.168.1.100",
@@ -145,7 +145,7 @@ public class JotformPaymentWebhookEventDataType inherits HashDataType {
             },
             "paymentCurrency": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Currency",
+                "display_name": "Payment currency",
                 "short_desc": "The payment currency",
                 "desc": "The currency code for the payment (e.g., USD, EUR)",
                 "example_value": "USD",
@@ -172,7 +172,7 @@ public class JotformPaymentWebhookEventDataType inherits HashDataType {
             },
             "rawRequest": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Raw Request",
+                "display_name": "Raw request",
                 "short_desc": "The raw webhook request data",
                 "desc": "The complete raw request data sent by JotForm webhook",
             },

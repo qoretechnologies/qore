@@ -1,0 +1,21 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires A7858
+
+module B7858 {
+    version = "1.0";
+    desc = "a module whose Program sees the classes of A7858, with A7858's tag (qore#7858)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the definitions of the module
+public namespace B7858 {
+#! returns a new object of the class that this module sees with another module's tag
+public A7858::C sub make() {
+    return new A7858::C();
+}
+}

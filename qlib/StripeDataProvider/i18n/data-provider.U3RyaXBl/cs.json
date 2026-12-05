@@ -536,7 +536,7 @@
           "message": "Získá jednu transakci zůstatku s uvedením hrubé částky, poplatku strženého společností Stripe a čisté částky připsané k zůstatku.\n\nPole `source` odkazuje zpět na příslušnou zdrojovou událost – platbu, refundaci nebo spor."
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.display_name": {
-          "source": "Balance Transaction",
+          "source": "Balance transaction",
           "message": "Transakce zůstatku"
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.short_desc": {
@@ -656,7 +656,7 @@
           "message": "Získá propojený účet včetně jeho `requirements` – informací, které Stripe stále vyžaduje, než bude moci účet přijímat platby nebo výplaty.\n\nKontrola `requirements.currently_due` umožňuje procesu onboardingu zjistit, jaké další údaje má od majitele účtu požadovat."
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Propojený účet"
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.ZXhwYW5k.display_name": {
@@ -684,7 +684,7 @@
           "message": "Aktualizuje propojený účet. Změní se pouze zadaná pole; vše ostatní zůstane beze změny.\n\nTakto proces registrace (onboarding) odesílá údaje požadované službou Stripe v `requirements` účtu, například `business_profile`, `company` nebo `individual`."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Propojený účet"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.ZW1haWw.display_name": {
@@ -2252,7 +2252,7 @@
           "message": "Faktury"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.ZGVmYXVsdF9hY2NvdW50X3RheF9pZHM.display_name": {
-          "source": "Default account tax ids",
+          "source": "Default account tax IDs",
           "message": "Výchozí ID daňových účtů účtu"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.aG9zdGVkX3BheW1lbnRfbWV0aG9kX3NhdmU.display_name": {
@@ -2428,7 +2428,7 @@
           "message": "Smaže propojený účet.\n\n**Tuto akci nelze vrátit zpět.** Stripe toto umožňuje pouze u účtů, které platforma sama vytvořila a na kterých nezbývá žádný zůstatek; účet s peněžními prostředky musí být nejprve vyplacen."
         },
         "app.U3RyaXBl.action.ZGVsZXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Propojený účet"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.display_name": {
@@ -2444,7 +2444,7 @@
           "message": "Vytvoří jednorázovou URL adresu, která přesměruje držitele propojeného účtu do hostovaného onboardingu Stripe, kde zadá identifikační a bankovní údaje požadované službou Stripe.\n\nOdkaz **vyprší několik minut po vytvoření** a lze jej použít pouze jednou, proto jej vytvořte až ve chvíli, kdy je uživatel připraven k přesměrování, místo abyste jej ukládali. `refresh_url` je místo, kam je Stripe přesměruje, pokud odkaz vypršel, a `return_url` je místo, kam se dostanou po dokončení."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Propojený účet"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "Vytvoří jednorázovou URL adresu, která přihlásí držitele propojeného účtu do jeho řídicího panelu Express, kde může vidět své výplaty a aktualizovat své údaje.\n\nFunguje pouze pro účty Express. Odkaz má krátkou platnost, proto jej generujte až ve chvíli, kdy uživatel klikne, nikoli předem."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Propojený účet"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.ZXhwYW5k.display_name": {
@@ -2608,7 +2608,7 @@
           "message": "Vypíše bankovní účty a debetní karty, na které jsou vypláceny prostředky propojeného účtu.\n\nNastavte `object` na `bank_account` nebo `card`, chcete-li vidět pouze jeden typ."
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Propojený účet"
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.b2JqZWN0.display_name": {
@@ -2692,7 +2692,7 @@
           "message": "Připojí bankovní účet nebo debetní kartu k propojenému účtu jako cíl výplaty.\n\nMísto přímých čísel bankovních účtů nebo karet zadejte token vytvořený klientskými knihovnami Stripe, aby údaje nikdy neprošly vašimi vlastními systémy. Nastavte `default_for_currency`, aby se stal cílem pro výplaty v dané měně."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Propojený účet"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.ZXh0ZXJuYWxfYWNjb3VudA.display_name": {
@@ -2840,7 +2840,7 @@
           "message": "Vypíše osoby evidované ve Stripe u právnické osoby propojeného účtu – její jednatele/ředitele, vlastníky, vedoucí pracovníky a zástupce.\n\nPředpisy vyžadují jejich identifikaci předtím, než může být účtu provedena výplata, takže z těchto dat onboardingový proces zjišťuje, kdo ještě chybí."
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Propojený účet"
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.cmVsYXRpb25zaGlw.display_name": {
@@ -2940,7 +2940,7 @@
           "message": "Přidá osobu k právnímu subjektu propojeného účtu a zaznamená k němu její `relationship` – ředitel, vlastník, jednatel nebo zástupce.\n\nKteré údaje Stripe vyžaduje, závisí na zemi a vztahu dané osoby; `requirements` účtu uvádí, co ještě zbývá doplnit."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Propojený účet"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.Zmlyc3RfbmFtZQ.display_name": {
@@ -6876,7 +6876,7 @@
           "message": "Všechny faktury budou účtovány podle zadaných nastavení."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "Daňová identifikační čísla účtu"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.Y3VzdG9tX2ZpZWxkcw.display_name": {
@@ -7824,7 +7824,7 @@
           "message": "Sada [dvojic klíč-hodnota](https://docs.stripe.com/api/metadata), které můžete k objektu připojit. To může být užitečné pro ukládání dalších informací o objektu ve strukturovaném formátu. Jednotlivé klíče lze zrušit odesláním prázdné hodnoty. Všechny klíče lze zrušit odesláním prázdné hodnoty do `metadata`."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "Daňová identifikační čísla účtu"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {
@@ -8820,7 +8820,7 @@
           "message": "Sada [dvojic klíč-hodnota](https://docs.stripe.com/api/metadata), které můžete k objektu připojit. To může být užitečné pro ukládání dalších informací o objektu ve strukturovaném formátu. Jednotlivé klíče lze zrušit odesláním prázdné hodnoty. Všechny klíče lze zrušit odesláním prázdné hodnoty do `metadata`."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "Daňová identifikační čísla účtu"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {

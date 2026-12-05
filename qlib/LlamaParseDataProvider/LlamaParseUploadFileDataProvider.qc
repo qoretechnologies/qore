@@ -32,8 +32,8 @@ public const LlamaParseFilePurposeValues = (
     <AllowedValueInfo>{"value": "classify", "display_name": "Classification"},
     <AllowedValueInfo>{"value": "split", "display_name": "Splitting"},
     <AllowedValueInfo>{"value": "sheet", "display_name": "Spreadsheet"},
-    <AllowedValueInfo>{"value": "agent_app", "display_name": "Agent Application"},
-    <AllowedValueInfo>{"value": "user_data", "display_name": "User Data"},
+    <AllowedValueInfo>{"value": "agent_app", "display_name": "Agent application"},
+    <AllowedValueInfo>{"value": "user_data", "display_name": "User data"},
 );
 
 #! Request type for @ref LlamaParseUploadFileDataProvider
@@ -41,7 +41,7 @@ public class LlamaParseUploadFileRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "file_data": {
-                "display_name": "File Contents",
+                "display_name": "File contents",
                 "short_desc": "The document to upload, given inline",
                 "desc": "The document to upload, given inline as binary data.  Supply this or "
                     "`file_path`, not both.",

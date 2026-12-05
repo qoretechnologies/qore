@@ -64,7 +64,7 @@ public class FhirSearchResourcesRequestDataType inherits HashDataType {
             },
             "params": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Search Parameters",
+                "display_name": "Search parameters",
                 "short_desc": "FHIR search parameters",
                 "desc": "FHIR search parameters as a hash. Keys are FHIR parameter names such as `family`, "
                     "`_include`, or `_revinclude`; list values are sent as repeated query parameters.\n\n"
@@ -73,7 +73,7 @@ public class FhirSearchResourcesRequestDataType inherits HashDataType {
             },
             "id": {
                 "type": StringOrNothingType,
-                "display_name": "ID Search",
+                "display_name": "ID search",
                 "short_desc": "FHIR _id search parameter",
                 "desc": "Convenience field mapped to the FHIR `_id` search parameter",
                 "example_value": "example",
@@ -165,7 +165,7 @@ public class FhirSearchAllResourcesRequestDataType inherits HashDataType {
         const Fields = FhirSearchResourcesRequestDataType::Fields + {
             "max_pages": {
                 "type": IntOrNothingType,
-                "display_name": "Maximum Pages",
+                "display_name": "Maximum pages",
                 "short_desc": "Maximum Bundle pages to fetch",
                 "desc": "Maximum number of Bundle pages to fetch by following `next` pagination links",
                 "example_value": 100,
@@ -296,7 +296,7 @@ public class FhirConditionalUpdateResourceRequestDataType inherits HashDataType 
             },
             "search_params": {
                 "type": AutoHashType,
-                "display_name": "Search Parameters",
+                "display_name": "Search parameters",
                 "short_desc": "Conditional update search parameters",
                 "desc": "FHIR search parameters used in the conditional update request URL",
                 "example_value": {"identifier": "http://hospital.example/mrn|12345"},

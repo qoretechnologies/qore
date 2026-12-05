@@ -436,7 +436,7 @@
           "message": "지정된 필드 및 방향(`[ASC]` 또는 `[DESC]`)을 기준으로 반환된 엔티티를 정렬합니다. 예: `?order_by=id[ASC]`.\n\n정렬에 유효한 필드: `id`."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "개수 건너뛰기"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.c2tpcF9jb3VudA.short_desc": {
@@ -896,7 +896,7 @@
           "message": "지정한 필드와 방향(`[ASC]` 또는 `[DESC]`)으로 반환된 엔터티를 정렬합니다. 예: `?order_by=id[ASC]`.\n\n정렬에 사용할 수 있는 필드: `created_at`, `custom_data`, `description`, `id`, `image_url`, `name`, `status`, `tax_category`, 및 `updated_at`."
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "개수 건너뛰기"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.c2tpcF9jb3VudA.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "가격 청구 주기 빈도가 이 값과 일치하는 엔티티를 반환합니다."
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "개수 건너뛰기"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.c2tpcF9jb3VudA.short_desc": {
@@ -3092,7 +3092,7 @@
           "message": "지정된 필드 및 방향(`[ASC]` 또는 `[DESC]`)을 기준으로 반환된 엔티티를 정렬합니다. 예: `?order_by=id[ASC]`.\n\n정렬에 유효한 필드: `id`."
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "개수 건너뛰기"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.c2tpcF9jb3VudA.short_desc": {
@@ -3328,7 +3328,7 @@
           "message": "지정한 필드와 방향(`[ASC]` 또는 `[DESC]`)으로 반환된 엔터티를 정렬합니다. 예: `?order_by=id[ASC]`.\n\n정렬에 사용할 수 있는 필드: `billed_at`, `created_at`, `id`, 및 `updated_at`."
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "개수 건너뛰기"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.c2tpcF9jb3VudA.short_desc": {
@@ -4016,7 +4016,7 @@
           "message": "지정된 필드 및 방향(`[ASC]` 또는 `[DESC]`)을 기준으로 반환된 엔티티를 정렬합니다. 예: `?order_by=id[ASC]`.\n\n정렬에 유효한 필드: `id`."
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "개수 건너뛰기"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.c2tpcF9jb3VudA.short_desc": {

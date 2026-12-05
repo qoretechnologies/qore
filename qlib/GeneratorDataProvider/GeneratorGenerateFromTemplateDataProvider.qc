@@ -36,7 +36,7 @@ public class GeneratorGenerateFromTemplateDataProvider inherits DataProvider::Ab
         #! Constructor options for configuring generation
         const ConstructorOptions = {
             "template": <DataProviderOptionInfo>{
-                "display_name": "Template Record",
+                "display_name": "Template record",
                 "short_desc": "A sample record to use as a template",
                 "desc": "A hash representing a single record whose structure and values will be used as the "
                     "basis for all generated records; field types are inferred from the template values; each "
@@ -45,7 +45,7 @@ public class GeneratorGenerateFromTemplateDataProvider inherits DataProvider::Ab
                 "required": True,
             },
             "count": <DataProviderOptionInfo>{
-                "display_name": "Record Count",
+                "display_name": "Record count",
                 "short_desc": "Number of records to generate",
                 "desc": "The total number of records to generate from the template; must be a non-negative "
                     "integer; defaults to 10",
@@ -54,7 +54,7 @@ public class GeneratorGenerateFromTemplateDataProvider inherits DataProvider::Ab
                 "default_value": 10,
             },
             "strategy": <DataProviderOptionInfo>{
-                "display_name": "Generation Strategy",
+                "display_name": "Generation strategy",
                 "short_desc": "How template values are varied",
                 "desc": "The strategy for varying template values across generated records; `sequential` "
                     "adds the record index to numeric values and appends it as a suffix to strings; "
@@ -73,7 +73,7 @@ public class GeneratorGenerateFromTemplateDataProvider inherits DataProvider::Ab
                 ),
             },
             "include_nulls": <DataProviderOptionInfo>{
-                "display_name": "Include Nulls",
+                "display_name": "Include nulls",
                 "short_desc": "Whether to randomly include null values",
                 "desc": "When `True` and strategy is `random`, approximately 10%% of field values will be "
                     "set to `NOTHING` (null); useful for testing null handling in data pipelines; "
@@ -82,7 +82,7 @@ public class GeneratorGenerateFromTemplateDataProvider inherits DataProvider::Ab
                 "default_value": False,
             },
             "seed": <DataProviderOptionInfo>{
-                "display_name": "Random Seed",
+                "display_name": "Random seed",
                 "short_desc": "Seed for reproducible random generation",
                 "desc": "An integer seed for the random number generator for reproducible output; only "
                     "effective with `random` strategy",

@@ -28,7 +28,7 @@
           "message": "從特定檔案位置讀取 CSV 檔案資料"
         },
         "app.Q3N2.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "CSV Input Location",
+          "source": "CSV input location",
           "message": "CSV 輸入位置"
         },
         "app.Q3N2.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "CSV 資料的位置；與 `stream` 和 `data` 衝突；透過呼叫 [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094) 進行解析"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX25hbWVz.display_name": {
-          "source": "Automatically Detect Headers",
+          "source": "Automatically detect headers",
           "message": "自動偵測標頭"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX25hbWVz.short_desc": {
@@ -64,7 +64,7 @@
           "message": "用於解析 `date` 欄位的預設日期格式；有關此選項的詳細資訊，請參閱 [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask)（例如：`DD/MM/YYYY HH:mm:SS`）"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Input Character Encoding",
+          "source": "Input character encoding",
           "message": "輸入字元編碼"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -92,7 +92,7 @@
           "message": "含位元組順序標記的 Unicode UTF-16，由 *Unicode 文字* 匯出所寫入"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkxF.display_name": {
-          "source": "UTF-16 Little Endian",
+          "source": "UTF-16 little endian",
           "message": "UTF-16 小端序"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkxF.desc": {
@@ -100,7 +100,7 @@
           "message": "Unicode UTF-16，小端序，不含位元組順序標記"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkJF.display_name": {
-          "source": "UTF-16 Big Endian",
+          "source": "UTF-16 big endian",
           "message": "UTF-16 大端序"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkJF.desc": {
@@ -164,7 +164,7 @@
           "message": "7 位元 ASCII"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "編碼錯誤"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -176,7 +176,7 @@
           "message": "在其字元編碼中無效的輸入文字的處理方式：`raise`（預設值）會引發 `INVALID-ENCODING` 錯誤，`latin1` 會將無效的文字（對於逐行讀取的資料則為整行）讀取為 `ISO-8859-1`，`keep` 則不經檢查而保留為輸入編碼"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "引發錯誤"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -192,7 +192,7 @@
           "message": "將無效的文字（對於逐行讀取的資料則為整行）以其位元組讀取為 `ISO-8859-1`"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "不經檢查而保留"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -200,7 +200,7 @@
           "message": "將文字依讀取時的樣子保留為輸入編碼，不經檢查"
         },
         "app.Q3N2.action.cmVhZA.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "行尾字元"
         },
         "app.Q3N2.action.cmVhZA.option.ZW9s.short_desc": {
@@ -236,7 +236,7 @@
           "message": "歸位，如傳統 Mac OS"
         },
         "app.Q3N2.action.cmVhZA.option.ZmllbGRz.display_name": {
-          "source": "Field Descriptions",
+          "source": "Field descriptions",
           "message": "欄位描述"
         },
         "app.Q3N2.action.cmVhZA.option.ZmllbGRz.short_desc": {
@@ -248,7 +248,7 @@
           "message": "描述輸入時 CSV 欄位的 hash。鍵是由 `header_names` 或 `headers` 選項提供的欄位名稱（若皆未使用，欄位名稱為從 `0` 開始的數字）。值為 [field types](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) 或具有下列鍵的 hash：\n- `type`：一個 [field type string](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types)\n- `format`：針對 `date` 類型，為 [date format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting)；針對 `int`、`float` 或 `number` 類型，為數字格式字串：*<thousands_separator>*[*<decimal_separator>*[*<decimals>*]]（例如：`\".,3\"` = `.` 千位分隔符號、`,` 小數點、3 位小數）\n- `mask`：適用於 `date`、`int`、`float` 或 `number` 類型，用來讀取值的遮罩，例如 `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` 或 `€#,##0.00`，讓以遮罩寫入的檔案能以相同遮罩讀回相同的值；不符合遮罩的值會造成錯誤；不能與 `format` 同時指定；遮罩請參閱 [ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/index.html)\n- `timezone`：僅適用於 `date` 類型；傳遞至 [TimeZone::constructor()](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/class_qore_1_1_time_zone.html#ab77972801cee2c9d116a9631dfd631d9) 以解析日期（覆蓋任何預設時區；當不同欄位具有不同時區時使用）\n\n**注意**：設定此值時，若未自動隨 `header_names` 設定，也會設定 `headers`。若未指定欄位類型，預設為 `*string`。此選項中的無效欄位名稱將被忽略。"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX2xpbmVz.display_name": {
-          "source": "Number of Header Lines",
+          "source": "Number of header lines",
           "message": "標頭行數"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX2xpbmVz.short_desc": {
@@ -260,7 +260,7 @@
           "message": "在輸入開頭略過的標頭行數；若 `header_names` 為 `true` 且未設定此選項，則假設有一行標頭"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX3Jlb3JkZXI.display_name": {
-          "source": "Enforce Header Order",
+          "source": "Enforce header order",
           "message": "強制標頭順序"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX3Jlb3JkZXI.short_desc": {
@@ -272,7 +272,7 @@
           "message": "若為 `true`（預設值），且提供了 `headers`，則資料欄位會依照標頭順序重新排序"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVycw.display_name": {
-          "source": "Header Names",
+          "source": "Header names",
           "message": "標頭名稱"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVycw.short_desc": {
@@ -284,7 +284,7 @@
           "message": "逐一反覆運算之資料的標頭 / 欄位名稱清單；若存在此項目，則 `header_names` 必須為 `false`"
         },
         "app.Q3N2.action.cmVhZA.option.aWdub3JlX2VtcHR5.display_name": {
-          "source": "Ignore Empty Lines",
+          "source": "Ignore empty lines",
           "message": "忽略空白行"
         },
         "app.Q3N2.action.cmVhZA.option.aWdub3JlX2VtcHR5.short_desc": {
@@ -296,7 +296,7 @@
           "message": "若為 `true`（預設），會略過空白行；若為 `false`，空白行會以沒有值的記錄傳回"
         },
         "app.Q3N2.action.cmVhZA.option.aWdub3JlX3doaXRlc3BhY2U.display_name": {
-          "source": "Ignore Leading and Trailing Whitespace",
+          "source": "Ignore leading and trailing whitespace",
           "message": "忽略前後空格"
         },
         "app.Q3N2.action.cmVhZA.option.aWdub3JlX3doaXRlc3BhY2U.short_desc": {
@@ -320,7 +320,7 @@
           "message": "`int`、`float` 和 `number` 欄位的預設格式，以字串表示千位分隔符號，後接小數點分隔符號（例如：歐陸數字格式為 `.,`）"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.display_name": {
-          "source": "Quote Char(s)",
+          "source": "Quote char(s)",
           "message": "引號字元"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.short_desc": {
@@ -332,7 +332,7 @@
           "message": "欄位引號字元（預設：`\"`）；加引號欄位中的引號以重複兩次的方式跳脫"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.allowed-value.c3RyaW5nOiI.display_name": {
-          "source": "Double Quote",
+          "source": "Double quote",
           "message": "雙引號"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.allowed-value.c3RyaW5nOiI.desc": {
@@ -340,7 +340,7 @@
           "message": "雙引號（`\"`）；預設值"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.allowed-value.c3RyaW5nOic.display_name": {
-          "source": "Single Quote",
+          "source": "Single quote",
           "message": "單引號"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.allowed-value.c3RyaW5nOic.desc": {
@@ -348,7 +348,7 @@
           "message": "單引號 / 撇號（`'`）"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGVfZXNjYXBl.display_name": {
-          "source": "Quote Escape Char(s)",
+          "source": "Quote escape char(s)",
           "message": "引號逸出字元"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGVfZXNjYXBl.short_desc": {
@@ -360,7 +360,7 @@
           "message": "以引號括住的欄位中 `quote` 字元前面的逸出字元，除了重複引號之外，也會使該引號成為欄位文字的一部分。\n\n預設情況下，以引號括住的欄位中的引號只以重複引號逸出，與試算表程式和大多數應用程式寫入的 RFC 4180 CSV 檔案相同，而反斜線是一般字元，因此 `\"C:\\data\\\"` 會讀取為 `C:\\data\\`。\n\n設為 `\\` 可讀取以反斜線逸出引號（`\\\"`）的檔案，例如 CsvUtil 1.12 之前的 Qore CSV 寫入器以其預設 `quote_escape` 寫入的檔案。"
         },
         "app.Q3N2.action.cmVhZA.option.c2VwYXJhdG9y.display_name": {
-          "source": "Field Separator",
+          "source": "Field separator",
           "message": "欄位分隔符"
         },
         "app.Q3N2.action.cmVhZA.option.c2VwYXJhdG9y.short_desc": {
@@ -404,7 +404,7 @@
           "message": "直線符號（`|`）"
         },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.display_name": {
-          "source": "Timezone Region",
+          "source": "Timezone region",
           "message": "時區地區"
         },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.short_desc": {
@@ -416,7 +416,7 @@
           "message": "解析日期時使用的時區區域（例如：`Europe/Prague`）；有關有效值請參閱 [TZ indentifier](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)"
         },
         "app.Q3N2.action.cmVhZA.option.dG9sd3I.display_name": {
-          "source": "Convert Headers to Lower Case",
+          "source": "Convert headers to lower case",
           "message": "將標頭轉換為小寫"
         },
         "app.Q3N2.action.cmVhZA.option.dG9sd3I.short_desc": {
@@ -428,7 +428,7 @@
           "message": "若為 `true`（預設為 `false`），所有標頭名稱將轉換為小寫字母"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.display_name": {
-          "source": "Verify Columns",
+          "source": "Verify columns",
           "message": "驗證欄位"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.short_desc": {
@@ -452,7 +452,7 @@
           "message": "讀取 CSV 行內資料"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "Input Data",
+          "source": "Input data",
           "message": "輸入資料"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
@@ -464,7 +464,7 @@
           "message": "要處理的 CSV 資料，可為文字或位元組；位元組會以 `encoding` 選項解碼；與 `stream` 和 `path` 衝突"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX25hbWVz.display_name": {
-          "source": "Automatically Detect Headers",
+          "source": "Automatically detect headers",
           "message": "自動偵測標頭"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX25hbWVz.short_desc": {
@@ -488,7 +488,7 @@
           "message": "用於解析 `date` 欄位的預設日期格式；有關此選項的詳細資訊，請參閱 [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask)（例如：`DD/MM/YYYY HH:mm:SS`）"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Input Character Encoding",
+          "source": "Input character encoding",
           "message": "輸入字元編碼"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.short_desc": {
@@ -516,7 +516,7 @@
           "message": "含位元組順序標記的 Unicode UTF-16，由 *Unicode 文字* 匯出所寫入"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkxF.display_name": {
-          "source": "UTF-16 Little Endian",
+          "source": "UTF-16 little endian",
           "message": "UTF-16 小端序"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkxF.desc": {
@@ -524,7 +524,7 @@
           "message": "Unicode UTF-16，小端序，不含位元組順序標記"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkJF.display_name": {
-          "source": "UTF-16 Big Endian",
+          "source": "UTF-16 big endian",
           "message": "UTF-16 大端序"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkJF.desc": {
@@ -588,7 +588,7 @@
           "message": "7 位元 ASCII"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "編碼錯誤"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -600,7 +600,7 @@
           "message": "在其字元編碼中無效的輸入文字的處理方式：`raise`（預設值）會引發 `INVALID-ENCODING` 錯誤，`latin1` 會將無效的文字（對於逐行讀取的資料則為整行）讀取為 `ISO-8859-1`，`keep` 則不經檢查而保留為輸入編碼"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "引發錯誤"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -616,7 +616,7 @@
           "message": "將無效的文字（對於逐行讀取的資料則為整行）以其位元組讀取為 `ISO-8859-1`"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "不經檢查而保留"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -624,7 +624,7 @@
           "message": "將文字依讀取時的樣子保留為輸入編碼，不經檢查"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "行尾字元"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW9s.short_desc": {
@@ -660,7 +660,7 @@
           "message": "歸位，如傳統 Mac OS"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZmllbGRz.display_name": {
-          "source": "Field Descriptions",
+          "source": "Field descriptions",
           "message": "欄位描述"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZmllbGRz.short_desc": {
@@ -672,7 +672,7 @@
           "message": "描述輸入時 CSV 欄位的 hash。鍵是由 `header_names` 或 `headers` 選項提供的欄位名稱（若皆未使用，欄位名稱為從 `0` 開始的數字）。值為 [field types](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) 或具有下列鍵的 hash：\n- `type`：一個 [field type string](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types)\n- `format`：針對 `date` 類型，為 [date format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting)；針對 `int`、`float` 或 `number` 類型，為數字格式字串：*<thousands_separator>*[*<decimal_separator>*[*<decimals>*]]（例如：`\".,3\"` = `.` 千位分隔符號、`,` 小數點、3 位小數）\n- `mask`：適用於 `date`、`int`、`float` 或 `number` 類型，用來讀取值的遮罩，例如 `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` 或 `€#,##0.00`，讓以遮罩寫入的檔案能以相同遮罩讀回相同的值；不符合遮罩的值會造成錯誤；不能與 `format` 同時指定；遮罩請參閱 [ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/index.html)\n- `timezone`：僅適用於 `date` 類型；傳遞至 [TimeZone::constructor()](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/class_qore_1_1_time_zone.html#ab77972801cee2c9d116a9631dfd631d9) 以解析日期（覆蓋任何預設時區；當不同欄位具有不同時區時使用）\n\n**注意**：設定此值時，若未自動隨 `header_names` 設定，也會設定 `headers`。若未指定欄位類型，預設為 `*string`。此選項中的無效欄位名稱將被忽略。"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX2xpbmVz.display_name": {
-          "source": "Number of Header Lines",
+          "source": "Number of header lines",
           "message": "標頭行數"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX2xpbmVz.short_desc": {
@@ -684,7 +684,7 @@
           "message": "在輸入開頭略過的標頭行數；若 `header_names` 為 `true` 且未設定此選項，則假設有一行標頭"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX3Jlb3JkZXI.display_name": {
-          "source": "Enforce Header Order",
+          "source": "Enforce header order",
           "message": "強制標頭順序"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX3Jlb3JkZXI.short_desc": {
@@ -696,7 +696,7 @@
           "message": "若為 `true`（預設值），且提供了 `headers`，則資料欄位會依照標頭順序重新排序"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVycw.display_name": {
-          "source": "Header Names",
+          "source": "Header names",
           "message": "標頭名稱"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVycw.short_desc": {
@@ -708,7 +708,7 @@
           "message": "逐一反覆運算之資料的標頭 / 欄位名稱清單；若存在此項目，則 `header_names` 必須為 `false`"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aWdub3JlX2VtcHR5.display_name": {
-          "source": "Ignore Empty Lines",
+          "source": "Ignore empty lines",
           "message": "忽略空白行"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aWdub3JlX2VtcHR5.short_desc": {
@@ -720,7 +720,7 @@
           "message": "若為 `true`（預設），會略過空白行；若為 `false`，空白行會以沒有值的記錄傳回"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aWdub3JlX3doaXRlc3BhY2U.display_name": {
-          "source": "Ignore Leading and Trailing Whitespace",
+          "source": "Ignore leading and trailing whitespace",
           "message": "忽略前後空格"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aWdub3JlX3doaXRlc3BhY2U.short_desc": {
@@ -744,7 +744,7 @@
           "message": "`int`、`float` 和 `number` 欄位的預設格式，以字串表示千位分隔符號，後接小數點分隔符號（例如：歐陸數字格式為 `.,`）"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.display_name": {
-          "source": "Quote Char(s)",
+          "source": "Quote char(s)",
           "message": "引號字元"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.short_desc": {
@@ -756,7 +756,7 @@
           "message": "欄位引號字元（預設：`\"`）；加引號欄位中的引號以重複兩次的方式跳脫"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.allowed-value.c3RyaW5nOiI.display_name": {
-          "source": "Double Quote",
+          "source": "Double quote",
           "message": "雙引號"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.allowed-value.c3RyaW5nOiI.desc": {
@@ -764,7 +764,7 @@
           "message": "雙引號（`\"`）；預設值"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.allowed-value.c3RyaW5nOic.display_name": {
-          "source": "Single Quote",
+          "source": "Single quote",
           "message": "單引號"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.allowed-value.c3RyaW5nOic.desc": {
@@ -772,7 +772,7 @@
           "message": "單引號 / 撇號（`'`）"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGVfZXNjYXBl.display_name": {
-          "source": "Quote Escape Char(s)",
+          "source": "Quote escape char(s)",
           "message": "引號逸出字元"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGVfZXNjYXBl.short_desc": {
@@ -784,7 +784,7 @@
           "message": "以引號括住的欄位中 `quote` 字元前面的逸出字元，除了重複引號之外，也會使該引號成為欄位文字的一部分。\n\n預設情況下，以引號括住的欄位中的引號只以重複引號逸出，與試算表程式和大多數應用程式寫入的 RFC 4180 CSV 檔案相同，而反斜線是一般字元，因此 `\"C:\\data\\\"` 會讀取為 `C:\\data\\`。\n\n設為 `\\` 可讀取以反斜線逸出引號（`\\\"`）的檔案，例如 CsvUtil 1.12 之前的 Qore CSV 寫入器以其預設 `quote_escape` 寫入的檔案。"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.display_name": {
-          "source": "Field Separator",
+          "source": "Field separator",
           "message": "欄位分隔符"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.short_desc": {
@@ -828,7 +828,7 @@
           "message": "直線符號（`|`）"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.display_name": {
-          "source": "Timezone Region",
+          "source": "Timezone region",
           "message": "時區地區"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.short_desc": {
@@ -840,7 +840,7 @@
           "message": "解析日期時使用的時區區域（例如：`Europe/Prague`）；有關有效值請參閱 [TZ indentifier](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dG9sd3I.display_name": {
-          "source": "Convert Headers to Lower Case",
+          "source": "Convert headers to lower case",
           "message": "將標頭轉換為小寫"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dG9sd3I.short_desc": {
@@ -852,7 +852,7 @@
           "message": "若為 `true`（預設為 `false`），所有標頭名稱將轉換為小寫字母"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.display_name": {
-          "source": "Verify Columns",
+          "source": "Verify columns",
           "message": "驗證欄位"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.short_desc": {
@@ -876,7 +876,7 @@
           "message": "偵測 CSV 資料的格式並描述其版面配置，以便在圍繞這些資料建立整合之前能正確讀取。\n\n**偵測內容：**\n- 分隔符號、字元編碼、位元組順序標記 (BOM) 與行尾\n- 標題列、其上方的標題文字列，以及資料區域\n- 合計列與小計列，以及空白列的間隔\n- 每個欄位的類型，附信賴度與反例\n- 以本地格式儲存為文字的日期與數字，以及帶有前導零的識別碼\n\n範例值預設會遮蔽為其形狀 (`redact`)，因此可以在不包含資料本身的情況下分享分析結果。"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.ZGF0YQ.display_name": {
-          "source": "CSV Data",
+          "source": "CSV data",
           "message": "CSV 資料"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.ZGF0YQ.short_desc": {
@@ -888,7 +888,7 @@
           "message": "要分析的 CSV 內容，可為文字或位元組；不可與 `path` 同時使用"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cGF0aA.display_name": {
-          "source": "CSV Input Location",
+          "source": "CSV input location",
           "message": "CSV 輸入位置"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cGF0aA.short_desc": {
@@ -924,7 +924,7 @@
           "message": "字元編碼；若未指定，會偵測位元組順序標記或有效的 UTF-8，其他資料則以 `ISO-8859-1` 讀取"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cXVvdGU.display_name": {
-          "source": "Quote Character",
+          "source": "Quote character",
           "message": "引號字元"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cXVvdGU.short_desc": {
@@ -936,7 +936,7 @@
           "message": "欄位引號字元（預設：`\"`）；欄位以此字元讀取，偵測分隔符號時不計算加引號欄位中的分隔符號"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.aGVhZGVyX3Jvdw.display_name": {
-          "source": "Header Row",
+          "source": "Header row",
           "message": "標頭列"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.aGVhZGVyX3Jvdw.short_desc": {
@@ -948,7 +948,7 @@
           "message": "包含欄位名稱的列（從 1 起算），若資料沒有則為 `0`；未指定時，會從資料判斷標頭列。當熟悉檔案的人指出欄位名稱所在位置時使用"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.bWF4X3Jvd3M.display_name": {
-          "source": "Maximum Rows",
+          "source": "Maximum rows",
           "message": "最大列數"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.bWF4X3Jvd3M.short_desc": {
@@ -960,7 +960,7 @@
           "message": "讀取並分析的最大列數；仍會回報總列數，且 `partial_profile` 發現會指出檔案還有更多列"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.c2FtcGxlX3Jvd3M.display_name": {
-          "source": "Sample Rows",
+          "source": "Sample rows",
           "message": "範例列"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.c2FtcGxlX3Jvd3M.short_desc": {
@@ -972,7 +972,7 @@
           "message": "傳回的範例資料列數"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cmVkYWN0.display_name": {
-          "source": "Redact Samples",
+          "source": "Redact samples",
           "message": "遮蔽範例"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cmVkYWN0.short_desc": {
@@ -996,7 +996,7 @@
           "message": "將 CSV 檔案資料寫入特定檔案位置"
         },
         "app.Q3N2.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "CSV Output Path",
+          "source": "CSV output path",
           "message": "CSV 輸出路徑"
         },
         "app.Q3N2.action.d3JpdGU.option.cGF0aA.short_desc": {
@@ -1008,7 +1008,7 @@
           "message": "輸出 CSV 資料檔案的位置；與 \"stream\" 互斥；輸出位置由呼叫 [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9) 處理"
         },
         "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output Stream",
+          "source": "Output stream",
           "message": "輸出串流"
         },
         "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "CSV 資料的輸出串流；與 \"path\" 互斥"
         },
         "app.Q3N2.action.d3JpdGU.option.YmxvY2s.display_name": {
-          "source": "Block Size",
+          "source": "Block size",
           "message": "區塊大小"
         },
         "app.Q3N2.action.d3JpdGU.option.YmxvY2s.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "產生批次輸出時的區塊大小"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0YW1hcA.display_name": {
-          "source": "Output Field Name Map",
+          "source": "Output field name map",
           "message": "輸出欄位名稱對應"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0YW1hcA.short_desc": {
@@ -1056,7 +1056,7 @@
           "message": "用於日期值輸出格式化的預設遮罩；有關更多資訊，請參閱 [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting)"
         },
         "app.Q3N2.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "字元編碼"
         },
         "app.Q3N2.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "資料的輸出字元編碼"
         },
         "app.Q3N2.action.d3JpdGU.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "行尾字元"
         },
         "app.Q3N2.action.d3JpdGU.option.ZW9s.short_desc": {
@@ -1080,7 +1080,7 @@
           "message": "行尾 / 記錄結尾字元；若未提供，將使用目前平台的標準"
         },
         "app.Q3N2.action.d3JpdGU.option.ZmllbGRz.display_name": {
-          "source": "Field Descriptions",
+          "source": "Field descriptions",
           "message": "欄位描述"
         },
         "app.Q3N2.action.d3JpdGU.option.ZmllbGRz.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "描述要輸出的 CSV 欄位的雜湊"
         },
         "app.Q3N2.action.d3JpdGU.option.aGVhZGVycw.display_name": {
-          "source": "Header Names",
+          "source": "Header names",
           "message": "標頭名稱"
         },
         "app.Q3N2.action.d3JpdGU.option.aGVhZGVycw.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "資料輸出的欄位 / 標頭名稱清單"
         },
         "app.Q3N2.action.d3JpdGU.option.aGVhZGVyX3Jlb3JkZXI.display_name": {
-          "source": "Enforce Header Order",
+          "source": "Enforce header order",
           "message": "強制標頭順序"
         },
         "app.Q3N2.action.d3JpdGU.option.aGVhZGVyX3Jlb3JkZXI.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "若為 `true`（預設值），且提供了 `headers`，則資料欄位會依照標頭順序重新排序"
         },
         "app.Q3N2.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Output Number Format",
+          "source": "Output number format",
           "message": "輸出數字格式"
         },
         "app.Q3N2.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "`int`、`float` 和 `number` 欄位的預設輸出格式；這是一個包含 1 到 3 個欄位的數字格式字串，格式如下：*<thousands_separator>*[*<decimal_separator>*[*<decimals>*]]；例如：`\".,3\"`（= 千分位分隔符號為 `.`、小數點分隔符號為 `,`，小數點後 3 位數字）"
         },
         "app.Q3N2.action.d3JpdGU.option.b3B0aW1hbF9xdW90ZXM.display_name": {
-          "source": "Optimal Quotes",
+          "source": "Optimal quotes",
           "message": "最佳引號處理"
         },
         "app.Q3N2.action.d3JpdGU.option.b3B0aW1hbF9xdW90ZXM.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "設為 `false` 可停用最佳引號處理；停用最佳引號處理時，無論類型或內容為何，所有欄位都會加上引號；啟用時，只有在需要引號時（即包含引號字元、分隔字元、行尾、歸位字元或換行字元，或以空白開頭或結尾）欄位才會加上引號；預設值為 `true`"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGU.display_name": {
-          "source": "Quote Char(s)",
+          "source": "Quote char(s)",
           "message": "引號字元"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGU.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "用於將欄位加上引號的引號字元（預設值：`\"`）"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfZXNjYXBl.display_name": {
-          "source": "Quote Escape Char(s)",
+          "source": "Quote escape char(s)",
           "message": "引號逸出字元"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfZXNjYXBl.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "寫入以引號括住的欄位中 `quote` 字元前面的逸出字元。\n\n預設情況下（空白值），引號以重複引號逸出，與試算表程式和 CSV 讀取器預設讀取的 RFC 4180 CSV 檔案相同。  僅在接收端預期以反斜線逸出的引號（`\\\"`）時才設為 `\\`；CSV 讀取器在其 `quote_escape` 選項設為 `\\` 時會讀取此類檔案。"
         },
         "app.Q3N2.action.d3JpdGU.option.c2VwYXJhdG9y.display_name": {
-          "source": "Field Separator",
+          "source": "Field separator",
           "message": "欄位分隔符"
         },
         "app.Q3N2.action.d3JpdGU.option.c2VwYXJhdG9y.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "日期以其當地時間寫入的時區地區（例如 `Europe/Prague` 或 `America/New_York`），讓在此時區讀取檔案的讀取者讀到相同的時間點；欄位的 `timezone` 屬性優先。若未指定，日期以其自身的時區寫入，以遮罩（`mask`）寫入的日期則以目前時區寫入"
         },
         "app.Q3N2.action.d3JpdGU.option.dmVyaWZ5X2NvbHVtbnM.display_name": {
-          "source": "Verify Columns",
+          "source": "Verify columns",
           "message": "驗證欄位"
         },
         "app.Q3N2.action.d3JpdGU.option.dmVyaWZ5X2NvbHVtbnM.short_desc": {
@@ -1196,7 +1196,7 @@
           "message": "若設為 `true`（預設值為 `false`），則當解析到某行的欄數與其他行不同時，將拋出 `CSVFILEWRITER-DATA-ERROR` 例外狀況。\n\n請注意，啟用此選項將會影響效能"
         },
         "app.Q3N2.action.d3JpdGU.option.d3JpdGVfaGVhZGVycw.display_name": {
-          "source": "Output Headers",
+          "source": "Output headers",
           "message": "輸出標頭"
         },
         "app.Q3N2.action.d3JpdGU.option.d3JpdGVfaGVhZGVycw.short_desc": {
@@ -1220,7 +1220,7 @@
           "message": "從傳給動作的記錄建立 CSV 資料，並連同記錄數以位元組傳回，例如將資料附加到電子郵件、以其他動作上傳或儲存；不會寫入任何檔案。\n\n資料預設以 RFC 4180 CSV 資料寫入，使用 `encoding` 選項的編碼（預設為 UTF-8），除非 `write_headers` 為 `false`，否則包含來自 `headers` 的標題列。"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.aGVhZGVycw.display_name": {
-          "source": "Header Names",
+          "source": "Header names",
           "message": "標頭名稱"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.aGVhZGVycw.short_desc": {
@@ -1232,7 +1232,7 @@
           "message": "資料輸出的欄位 / 標頭名稱清單"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.YmxvY2s.display_name": {
-          "source": "Block Size",
+          "source": "Block size",
           "message": "區塊大小"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.YmxvY2s.short_desc": {
@@ -1244,7 +1244,7 @@
           "message": "產生批次輸出時的區塊大小"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0YW1hcA.display_name": {
-          "source": "Output Field Name Map",
+          "source": "Output field name map",
           "message": "輸出欄位名稱對應"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0YW1hcA.short_desc": {
@@ -1268,7 +1268,7 @@
           "message": "用於日期值輸出格式化的預設遮罩；有關更多資訊，請參閱 [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "字元編碼"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "資料的輸出字元編碼"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "行尾字元"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZW9s.short_desc": {
@@ -1292,7 +1292,7 @@
           "message": "行尾 / 記錄結尾字元；若未提供，將使用目前平台的標準"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZmllbGRz.display_name": {
-          "source": "Field Descriptions",
+          "source": "Field descriptions",
           "message": "欄位描述"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZmllbGRz.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "描述要輸出的 CSV 欄位的雜湊"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.aGVhZGVyX3Jlb3JkZXI.display_name": {
-          "source": "Enforce Header Order",
+          "source": "Enforce header order",
           "message": "強制標頭順序"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.aGVhZGVyX3Jlb3JkZXI.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "若為 `true`（預設值），且提供了 `headers`，則資料欄位會依照標頭順序重新排序"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Output Number Format",
+          "source": "Output number format",
           "message": "輸出數字格式"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "`int`、`float` 和 `number` 欄位的預設輸出格式；這是一個包含 1 到 3 個欄位的數字格式字串，格式如下：*<thousands_separator>*[*<decimal_separator>*[*<decimals>*]]；例如：`\".,3\"`（= 千分位分隔符號為 `.`、小數點分隔符號為 `,`，小數點後 3 位數字）"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.b3B0aW1hbF9xdW90ZXM.display_name": {
-          "source": "Optimal Quotes",
+          "source": "Optimal quotes",
           "message": "最佳引號處理"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.b3B0aW1hbF9xdW90ZXM.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "設為 `false` 可停用最佳引號處理；停用最佳引號處理時，無論類型或內容為何，所有欄位都會加上引號；啟用時，只有在需要引號時（即包含引號字元、分隔字元、行尾、歸位字元或換行字元，或以空白開頭或結尾）欄位才會加上引號；預設值為 `true`"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGU.display_name": {
-          "source": "Quote Char(s)",
+          "source": "Quote char(s)",
           "message": "引號字元"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGU.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "用於將欄位加上引號的引號字元（預設值：`\"`）"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfZXNjYXBl.display_name": {
-          "source": "Quote Escape Char(s)",
+          "source": "Quote escape char(s)",
           "message": "引號逸出字元"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfZXNjYXBl.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "寫入以引號括住的欄位中 `quote` 字元前面的逸出字元。\n\n預設情況下（空白值），引號以重複引號逸出，與試算表程式和 CSV 讀取器預設讀取的 RFC 4180 CSV 檔案相同。  僅在接收端預期以反斜線逸出的引號（`\\\"`）時才設為 `\\`；CSV 讀取器在其 `quote_escape` 選項設為 `\\` 時會讀取此類檔案。"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.c2VwYXJhdG9y.display_name": {
-          "source": "Field Separator",
+          "source": "Field separator",
           "message": "欄位分隔符"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.c2VwYXJhdG9y.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "日期以其當地時間寫入的時區地區（例如 `Europe/Prague` 或 `America/New_York`），讓在此時區讀取檔案的讀取者讀到相同的時間點；欄位的 `timezone` 屬性優先。若未指定，日期以其自身的時區寫入，以遮罩（`mask`）寫入的日期則以目前時區寫入"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dmVyaWZ5X2NvbHVtbnM.display_name": {
-          "source": "Verify Columns",
+          "source": "Verify columns",
           "message": "驗證欄位"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dmVyaWZ5X2NvbHVtbnM.short_desc": {
@@ -1396,7 +1396,7 @@
           "message": "若設為 `true`（預設值為 `false`），則當解析到某行的欄數與其他行不同時，將拋出 `CSVFILEWRITER-DATA-ERROR` 例外狀況。\n\n請注意，啟用此選項將會影響效能"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.d3JpdGVfaGVhZGVycw.display_name": {
-          "source": "Output Headers",
+          "source": "Output headers",
           "message": "輸出標頭"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.d3JpdGVfaGVhZGVycw.short_desc": {
@@ -1412,7 +1412,7 @@
           "message": "描述要輸出的 CSV 欄位的雜湊。鍵為欄位名稱，值為 [欄位類型](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) 或包含以下鍵的雜湊：\n- `type`：[欄位類型字串](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types)\n- `format`：對於 `date` 類型，為 [日期格式](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting)；對於 `int`、`float` 或 `number` 類型，為數字格式字串：*<thousands_separator>*[*<decimal_separator>*[*<decimals>*]]（例如 `\".,3\"` = 千分位為 `.`、小數點為 `,`、小數點後 3 位）\n- `mask`：適用於 `date`、`int`、`float` 或 `number` 類型，用來寫入值的遮罩，例如 `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` 或 `€#,##0.00`，讓檔案完全依照遮罩的描述寫入，並能以相同遮罩讀回相同的值；不能與 `format` 同時指定；遮罩請參閱 [ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/index.html)\n- `timezone`：僅適用於 `date` 類型，欄位日期以其當地時間寫入的時區地區；優先於 `timezone` 選項\n- `header`：欄位的標頭文字（若不是欄位名稱）\n- `quote`：`true` 表示一律為欄位加上引號，`false` 表示僅在需要時才加上引號；對該欄位優先於 `quote_types`"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfbnVsbA.display_name": {
-          "source": "Quote Empty Values",
+          "source": "Quote empty values",
           "message": "空值加引號"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfbnVsbA.short_desc": {
@@ -1424,7 +1424,7 @@
           "message": "設定沒有值的欄位（無值或 `NULL`）的寫入方式：`true` 會將其寫為加上引號的空欄位（`\"\"`），`false` 則寫為不加引號的空欄位，以便與加上引號寫入的空字串區分（請參閱 `quote_types`）。\n\n若未設定，除非 `optimal_quotes` 為 `false`，否則沒有值的欄位會以不加引號的方式寫入。"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfdHlwZXM.display_name": {
-          "source": "Quoted Field Types",
+          "source": "Quoted field types",
           "message": "加引號的欄位類型"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfdHlwZXM.short_desc": {
@@ -1440,7 +1440,7 @@
           "message": "描述要輸出的 CSV 欄位的雜湊。鍵為欄位名稱，值為 [欄位類型](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) 或包含以下鍵的雜湊：\n- `type`：[欄位類型字串](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types)\n- `format`：對於 `date` 類型，為 [日期格式](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting)；對於 `int`、`float` 或 `number` 類型，為數字格式字串：*<thousands_separator>*[*<decimal_separator>*[*<decimals>*]]（例如 `\".,3\"` = 千分位為 `.`、小數點為 `,`、小數點後 3 位）\n- `mask`：適用於 `date`、`int`、`float` 或 `number` 類型，用來寫入值的遮罩，例如 `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` 或 `€#,##0.00`，讓檔案完全依照遮罩的描述寫入，並能以相同遮罩讀回相同的值；不能與 `format` 同時指定；遮罩請參閱 [ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/index.html)\n- `timezone`：僅適用於 `date` 類型，欄位日期以其當地時間寫入的時區地區；優先於 `timezone` 選項\n- `header`：欄位的標頭文字（若不是欄位名稱）\n- `quote`：`true` 表示一律為欄位加上引號，`false` 表示僅在需要時才加上引號；對該欄位優先於 `quote_types`"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfbnVsbA.display_name": {
-          "source": "Quote Empty Values",
+          "source": "Quote empty values",
           "message": "空值加引號"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfbnVsbA.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "設定沒有值的欄位（無值或 `NULL`）的寫入方式：`true` 會將其寫為加上引號的空欄位（`\"\"`），`false` 則寫為不加引號的空欄位，以便與加上引號寫入的空字串區分（請參閱 `quote_types`）。\n\n若未設定，除非 `optimal_quotes` 為 `false`，否則沒有值的欄位會以不加引號的方式寫入。"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfdHlwZXM.display_name": {
-          "source": "Quoted Field Types",
+          "source": "Quoted field types",
           "message": "加引號的欄位類型"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfdHlwZXM.short_desc": {

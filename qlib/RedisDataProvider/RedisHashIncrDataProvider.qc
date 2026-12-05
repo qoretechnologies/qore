@@ -127,7 +127,7 @@ public class RedisHashIncrRequestDataType inherits DataProvider::HashDataType {
                 "example_value": 5,
             },
             "increment_float": {
-                "display_name": "Float Increment",
+                "display_name": "Float increment",
                 "short_desc": "Floating-point increment",
                 "desc": "The floating-point increment value (uses HINCRBYFLOAT)",
                 "type": FloatOrNothingType,

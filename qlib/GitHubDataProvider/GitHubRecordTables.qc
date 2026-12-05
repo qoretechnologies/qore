@@ -248,7 +248,7 @@ public class GitHubRecordTables {
         #! The pull requests table
         const PullsTable = <RestSchemaRecordTableInfo>{
             "name": "pulls",
-            "display_name": "Pull Requests",
+            "display_name": "Pull requests",
             "short_desc": "GitHub pull requests as records",
             "desc": "GitHub pull requests as records",
             "list_action": "pulls-list",

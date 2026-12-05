@@ -574,7 +574,7 @@ public class GeneratorDataProviderTest inherits QUnit::Test {
         hash<ActionOptionInfo> count_opt = action.options.count;
         assertTrue(count_opt.required, "count should be required");
         assertTrue(count_opt.preselected, "count should be preselected");
-        assertEq("Record Count", count_opt.display_name);
+        assertEq("Record count", count_opt.display_name);
         assertTrue(count_opt.short_desc.val(), "count should have short_desc");
         assertTrue(count_opt.desc.val(), "count should have desc");
         assertEq("int", count_opt.type.getName());
@@ -652,7 +652,7 @@ public class GeneratorDataProviderTest inherits QUnit::Test {
         hash<ActionOptionInfo> tpl_opt = action.options.template;
         assertTrue(tpl_opt.required, "template should be required");
         assertTrue(tpl_opt.preselected, "template should be preselected");
-        assertEq("Template Record", tpl_opt.display_name);
+        assertEq("Template record", tpl_opt.display_name);
         assertTrue(tpl_opt.short_desc.val(), "template should have short_desc");
         assertTrue(tpl_opt.desc.val(), "template should have desc");
 

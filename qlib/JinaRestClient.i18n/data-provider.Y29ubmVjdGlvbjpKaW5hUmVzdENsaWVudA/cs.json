@@ -8,7 +8,7 @@
           "message": "Připojení k REST API [Jina AI](https://jina.ai) pro vektorizaci a přeřazování, klasifikaci, extrakci obsahu a dávkové zpracování.\n\nVyžaduje klíč API pro ověření pomocí Bearer. Získejte svůj klíč API na [panelu Jina AI](https://jina.ai/?sui=apikey).\n\nModely používané při výběru tohoto připojení pro vektorizaci a přeřazování jsou nastaveny nezávisle pomocí možností `embedding-model` a `rerank-model`. Ověření připojení probíhá pomocí malého výpisu účtových dávek bez generování vektorů."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Jina AI REST Connection",
+          "source": "Jina AI REST connection",
           "message": "Připojení k REST API Jina AI"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {

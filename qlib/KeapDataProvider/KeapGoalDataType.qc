@@ -38,20 +38,20 @@ public class KeapGoalDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Goal Name",
+                "display_name": "Goal name",
                 "short_desc": "The goal name",
                 "desc": "The name of the campaign goal",
                 "example_value": "Newsletter Signup",
             },
             "type": {
                 "type": StringOrNothingType,
-                "display_name": "Goal Type",
+                "display_name": "Goal type",
                 "short_desc": "The type of goal",
                 "desc": "The type of the campaign goal",
             },
             "historical_contact_counts": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Historical Counts",
+                "display_name": "Historical counts",
                 "short_desc": "Historical contact counts",
                 "desc": "Historical contact count data for this goal",
             },

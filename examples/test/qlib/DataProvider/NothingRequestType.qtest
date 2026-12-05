@@ -163,7 +163,7 @@ public class NothingRequestTypeTest inherits QUnit::Test {
             TypedRequestProvider prov(type);
             *hash<string, hash<ActionOptionInfo>> opts = prov.tryGetActionOptionsForRequestWithOptions(Action);
             assertTrue(opts.hasKey("request_data"), name);
-            assertEq("API Request Data", opts.request_data.display_name, name);
+            assertEq("API request data", opts.request_data.display_name, name);
             assertEq("The request data", opts.request_data.desc, name);
             assertEq(type, opts.request_data.type, name);
             assertEq("Label", opts.label.display_name, name);

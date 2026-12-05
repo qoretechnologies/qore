@@ -400,7 +400,7 @@
           "message": "Видимо для всіх у LinkedIn та за його межами"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "Лише контакти"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Видимо лише для контактів автентифікованого користувача"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "Розподіл у стрічці"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Місце поширення допису. `NONE` створює допис, який доступний лише за своїм URN і не з'являється в жодній стрічці"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "Головна стрічка"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Допис не поширюється в жодній стрічці; він доступний лише за своїм URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "Вимкнути поширення"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -496,7 +496,7 @@
           "message": "URL-адреса, на яку посилається стаття"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aXRsZQ.display_name": {
-          "source": "Article Title",
+          "source": "Article title",
           "message": "Заголовок статті"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aXRsZQ.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Заголовок, що відображається на картці статті.\n\nLinkedIn **не** зчитує заголовок з URL-адреси автоматично, тому стаття, опублікована без нього, матиме картку без заголовка."
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Article Description",
+          "source": "Article description",
           "message": "Опис статті"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV9kZXNjcmlwdGlvbg.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Видимо для всіх у LinkedIn та за його межами"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "Лише контакти"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Видимо лише для контактів автентифікованого користувача"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aHVtYm5haWw.display_name": {
-          "source": "Thumbnail Image URN",
+          "source": "Thumbnail image URN",
           "message": "URN зображення мініатюри"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aHVtYm5haWw.short_desc": {
@@ -568,7 +568,7 @@
           "message": "URN завантаженого зображення (`urn:li:image:...`) для відображення як мініатюри статті; спочатку завантажте його за допомогою дії **Upload Image**. LinkedIn не витягує зображення з URL-адреси автоматично"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "Розподіл у стрічці"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Місце поширення допису. `NONE` створює допис, який доступний лише за своїм URN і не з'являється в жодній стрічці"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "Головна стрічка"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Допис не поширюється в жодній стрічці; він доступний лише за своїм URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "Вимкнути поширення"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Зображення для публікації; LinkedIn підтримує формати JPG, PNG та GIF із розміром менше ніж 36 152 320 пікселів"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.Y29udGVudA.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Видимо для всіх у LinkedIn та за його межами"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "Лише контакти"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Видимо лише для контактів автентифікованого користувача"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dGl0bGU.display_name": {
-          "source": "Image Title",
+          "source": "Image title",
           "message": "Заголовок зображення"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dGl0bGU.short_desc": {
@@ -832,7 +832,7 @@
           "message": "Заголовок, що відображається разом із зображенням"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "Розподіл у стрічці"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -844,7 +844,7 @@
           "message": "Місце поширення допису. `NONE` створює допис, який доступний лише за своїм URN і не з'являється в жодній стрічці"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "Головна стрічка"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Допис не поширюється в жодній стрічці; він доступний лише за своїм URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "Вимкнути поширення"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Відео для публікації; LinkedIn приймає MP4 розміром від 75 КБ до 500 МБ і тривалістю від 3 секунд до 30 хвилин"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.Y29udGVudA.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Ім’я файлу"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dGl0bGU.display_name": {
-          "source": "Video Title",
+          "source": "Video title",
           "message": "Заголовок відео"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dGl0bGU.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Видимо для всіх у LinkedIn та за його межами"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "Лише контакти"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -1084,7 +1084,7 @@
           "message": "Видимо лише для контактів автентифікованого користувача"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "Розподіл у стрічці"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "Місце поширення допису. `NONE` створює допис, який доступний лише за своїм URN і не з'являється в жодній стрічці"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "Головна стрічка"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "Допис не поширюється в жодній стрічці; він доступний лише за своїм URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "Вимкнути поширення"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Зображення для публікації в порядку їх відображення; LinkedIn вимагає від 2 до 20 зображень"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.Y29udGVudA.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Ім’я файлу"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.YWx0X3RleHRz.display_name": {
-          "source": "Alt Texts",
+          "source": "Alt texts",
           "message": "Альтернативні тексти"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.YWx0X3RleHRz.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Видимо для всіх у LinkedIn та за його межами"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "Лише контакти"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "Видимо лише для контактів автентифікованого користувача"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "Розподіл у стрічці"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Місце поширення допису. `NONE` створює допис, який доступний лише за своїм URN і не з'являється в жодній стрічці"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "Головна стрічка"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Допис не поширюється в жодній стрічці; він доступний лише за своїм URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "Вимкнути поширення"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "Видимо для всіх у LinkedIn та за його межами"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "Лише контакти"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "Видимо лише для контактів автентифікованого користувача"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "Розподіл у стрічці"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "Місце поширення допису. `NONE` створює допис, який доступний лише за своїм URN і не з'являється в жодній стрічці"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "Головна стрічка"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "Допис не поширюється в жодній стрічці; він доступний лише за своїм URN"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "Вимкнути поширення"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "URN допису для отримання"
         },
         "app.TGlua2VkSW4.action.Z2V0LXBvc3Q.option.dmlld19jb250ZXh0.display_name": {
-          "source": "View Context",
+          "source": "View context",
           "message": "Контекст перегляду"
         },
         "app.TGlua2VkSW4.action.Z2V0LXBvc3Q.option.dmlld19jb250ZXh0.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "Зображення для завантаження; LinkedIn приймає JPG, PNG і GIF із менш ніж 36 152 320 пікселів"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.Y29udGVudA.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Відео для завантаження; LinkedIn приймає MP4 розміром від 75 КБ до 500 МБ і тривалістю від 3 секунд до 30 хвилин"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.Y29udGVudA.short_desc": {

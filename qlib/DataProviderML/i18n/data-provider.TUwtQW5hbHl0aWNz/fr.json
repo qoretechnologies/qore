@@ -392,7 +392,7 @@
           "message": "Prévoit les revenus mensuels, la charge quotidienne des serveurs ou les besoins hebdomadaires en stocks en apprenant les tendances et les variations saisonnières à partir des données historiques. Par exemple, avec `period=12` (données mensuelles), il apprend que les revenus culminent chaque mois de décembre et augmentent de 5%% par an, puis prévoit la valeur du mois suivant. Après une période d'apprentissage initiale de 2 x `period` enregistrements, chaque nouvel enregistrement produit une prévision.\n\nChaque enregistrement reçoit :\n- `forecast` — valeur suivante prédite\n- `trend` — direction à long terme\n- `seasonal` — composante cyclique"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Noms des champs"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Répond à la question « cette augmentation est-elle une réelle croissance ou seulement un pic saisonnier ? » en décomposant une série temporelle en ses différentes composantes. Par exemple, des ventes mensuelles de 120 k$ peuvent se décomposer en une tendance de 100 k$ + un pic saisonnier des fêtes de 25 k$ - une baisse aléatoire de 5 k$.\n\nLes enregistrements s'accumulent par champ dans une fenêtre ; lorsqu'elle est pleine, toutes les valeurs sont décomposées. Chaque enregistrement reçoit :\n- `trend` — direction à long terme\n- `seasonal` — motif cyclique (par ex., cycles d'achats des fêtes)\n- `residual` — bruit aléatoire restant après suppression de la tendance et de la saisonnalité"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Noms des champs"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.short_desc": {

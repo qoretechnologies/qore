@@ -992,7 +992,7 @@
           "message": "Numero massimo di token da generare."
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sequenze di arresto"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -1236,11 +1236,11 @@
           "message": "Specifica il tipo di input passato al modello. Necessario per incorporare i modelli v3 e versioni successive.\n\n- `\"search_document\"`: utilizzato per gli incorporamenti archiviati in un database vettoriale per casi d'uso di ricerca.\n- `\"search_query\"`: utilizzato per incorporare query di ricerca eseguite su un DB vettoriale per trovare documenti rilevanti.\n- `\"classification\"`: utilizzato per gli incorporamenti passati attraverso un classificatore di testo.\n- `\"clustering\"`: utilizzato per gli incorporamenti eseguiti tramite un algoritmo di clustering.\n- `\"image\"`: utilizzato per incorporamenti con input di immagini."
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9kb2N1bWVudA.display_name": {
-          "source": "Search Document - text to be indexed",
+          "source": "Search document - text to be indexed",
           "message": "Documento di ricerca - testo da indicizzare"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9xdWVyeQ.display_name": {
-          "source": "Search Query - user query",
+          "source": "Search query - user query",
           "message": "Query di ricerca - query dell'utente"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {
@@ -1364,11 +1364,11 @@
           "message": "Galleggiante"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOmludDg.display_name": {
-          "source": "Signed 8-Bit Integer",
+          "source": "Signed 8-bit integer",
           "message": "Intero a 8 bit con segno"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOnVpbnQ4.display_name": {
-          "source": "Unsigned 8-Bit Integer",
+          "source": "Unsigned 8-bit integer",
           "message": "Intero a 8 bit senza segno"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
@@ -1376,7 +1376,7 @@
           "message": "Binario"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOnViaW5hcnk.display_name": {
-          "source": "Unsigned Binary",
+          "source": "Unsigned binary",
           "message": "Binario senza segno"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.dHJ1bmNhdGU.display_name": {
@@ -1916,7 +1916,7 @@
           "message": "Seleziona la forma del payload della pagina nella risposta. Il valore predefinito è `\"markdown\"`.\n\n- `\"markdown\"`: ogni pagina include contenuti di markdown. Le tabelle sono in linea come\n  HTML e le immagini sono indicate come `![<description>](<image_id>)` con\n  voci corrispondenti in `page.markdown.images`.\n- `\"blocks\"`: ogni pagina include un array ordinato `blocks` di testo, immagine,\n  e le regioni del contenuto della tabella, inclusi i riquadri di delimitazione, ove disponibili."
         },
         "app.Q29oZXJl.action.cGFyc2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOmJsb2Nrcw.display_name": {
-          "source": "Structured Blocks",
+          "source": "Structured blocks",
           "message": "Blocchi strutturati"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
@@ -2052,7 +2052,7 @@
           "message": "L'oggetto del file audio da trascrivere. Le estensioni di file supportate sono flac, mp3, mpeg, mpga, ogg e wav."
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dati File"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -2196,7 +2196,7 @@
           "message": "Il file da caricare"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dati File"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "Un file di valutazione facoltativo da caricare"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZXZhbF9kYXRh.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dati File"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZXZhbF9kYXRh.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2472,51 +2472,51 @@
           "message": "Il tipo di set di dati, utilizzato per convalidare i dati. L'unico tipo valido è `embed-input` utilizzato insieme all'API Embed Jobs.: il tipo del set di dati"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVkLWlucHV0.display_name": {
-          "source": "Embed Input",
+          "source": "Embed input",
           "message": "Incorpora input"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVkLXJlc3VsdA.display_name": {
-          "source": "Embed Result",
+          "source": "Embed result",
           "message": "Incorpora risultato"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmNsdXN0ZXItcmVzdWx0.display_name": {
-          "source": "Cluster Result",
+          "source": "Cluster result",
           "message": "Risultato del cluster"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmNsdXN0ZXItb3V0bGllcnM.display_name": {
-          "source": "Cluster Outliers",
+          "source": "Cluster outliers",
           "message": "Valori anomali del cluster"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOnJlcmFua2VyLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Reranker Finetune Input",
+          "source": "Reranker finetune input",
           "message": "Riclassificazione dell'input di regolazione fine"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOnNpbmdsZS1sYWJlbC1jbGFzc2lmaWNhdGlvbi1maW5ldHVuZS1pbnB1dA.display_name": {
-          "source": "Single Label Classification Finetune Input",
+          "source": "Single label classification finetune input",
           "message": "Input di regolazione fine classificazione etichetta singola"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmNoYXQtZmluZXR1bmUtaW5wdXQ.display_name": {
-          "source": "Chat Finetune Input",
+          "source": "Chat finetune input",
           "message": "Chat Ottimizza input"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOm11bHRpLWxhYmVsLWNsYXNzaWZpY2F0aW9uLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Multi Label Classification Finetune Input",
+          "source": "Multi label classification finetune input",
           "message": "Ingresso per la regolazione fine della classificazione di più etichette"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtaW5wdXQ.display_name": {
-          "source": "Batch Chat Input",
+          "source": "Batch chat input",
           "message": "Ingresso chat batch"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLW9wZW5haS1jaGF0LWlucHV0.display_name": {
-          "source": "Batch OpenAI Chat Input",
+          "source": "Batch OpenAI chat input",
           "message": "Ingresso chat OpenAI in batch"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLWVtYmVkLXYyLWlucHV0.display_name": {
-          "source": "Batch Embed V2 Input",
+          "source": "Batch embed V2 input",
           "message": "Ingresso V2 incorporato in batch"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtdjItaW5wdXQ.display_name": {
-          "source": "Batch Chat V2 Input",
+          "source": "Batch chat V2 input",
           "message": "Ingresso Chat batch V2"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.a2VlcF9vcmlnaW5hbF9maWxl.display_name": {
@@ -2628,51 +2628,51 @@
           "message": "filtro opzionale per tipo di set di dati"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmVtYmVkLWlucHV0.display_name": {
-          "source": "Embed Input",
+          "source": "Embed input",
           "message": "Incorpora input"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmVtYmVkLXJlc3VsdA.display_name": {
-          "source": "Embed Result",
+          "source": "Embed result",
           "message": "Incorpora risultato"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmNsdXN0ZXItcmVzdWx0.display_name": {
-          "source": "Cluster Result",
+          "source": "Cluster result",
           "message": "Risultato del cluster"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmNsdXN0ZXItb3V0bGllcnM.display_name": {
-          "source": "Cluster Outliers",
+          "source": "Cluster outliers",
           "message": "Valori anomali del cluster"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOnJlcmFua2VyLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Reranker Finetune Input",
+          "source": "Reranker finetune input",
           "message": "Riclassificazione dell'input di regolazione fine"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOnNpbmdsZS1sYWJlbC1jbGFzc2lmaWNhdGlvbi1maW5ldHVuZS1pbnB1dA.display_name": {
-          "source": "Single Label Classification Finetune Input",
+          "source": "Single label classification finetune input",
           "message": "Input di regolazione fine classificazione etichetta singola"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmNoYXQtZmluZXR1bmUtaW5wdXQ.display_name": {
-          "source": "Chat Finetune Input",
+          "source": "Chat finetune input",
           "message": "Chat Ottimizza input"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOm11bHRpLWxhYmVsLWNsYXNzaWZpY2F0aW9uLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Multi Label Classification Finetune Input",
+          "source": "Multi label classification finetune input",
           "message": "Ingresso per la regolazione fine della classificazione di più etichette"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtaW5wdXQ.display_name": {
-          "source": "Batch Chat Input",
+          "source": "Batch chat input",
           "message": "Ingresso chat batch"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLW9wZW5haS1jaGF0LWlucHV0.display_name": {
-          "source": "Batch OpenAI Chat Input",
+          "source": "Batch OpenAI chat input",
           "message": "Ingresso chat OpenAI in batch"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLWVtYmVkLXYyLWlucHV0.display_name": {
-          "source": "Batch Embed V2 Input",
+          "source": "Batch embed V2 input",
           "message": "Ingresso V2 incorporato in batch"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtdjItaW5wdXQ.display_name": {
-          "source": "Batch Chat V2 Input",
+          "source": "Batch chat V2 input",
           "message": "Ingresso Chat batch V2"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.YmVmb3Jl.display_name": {
@@ -2900,11 +2900,11 @@
           "message": "Specifica il tipo di input passato al modello. Necessario per incorporare i modelli v3 e versioni successive.\n\n- `\"search_document\"`: utilizzato per gli incorporamenti archiviati in un database vettoriale per casi d'uso di ricerca.\n- `\"search_query\"`: utilizzato per incorporare query di ricerca eseguite su un DB vettoriale per trovare documenti rilevanti.\n- `\"classification\"`: utilizzato per gli incorporamenti passati attraverso un classificatore di testo.\n- `\"clustering\"`: utilizzato per gli incorporamenti eseguiti tramite un algoritmo di clustering.\n- `\"image\"`: utilizzato per incorporamenti con input di immagini."
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9kb2N1bWVudA.display_name": {
-          "source": "Search Document - text to be indexed",
+          "source": "Search document - text to be indexed",
           "message": "Documento di ricerca - testo da indicizzare"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9xdWVyeQ.display_name": {
-          "source": "Search Query - user query",
+          "source": "Search query - user query",
           "message": "Query di ricerca - query dell'utente"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {

@@ -38,7 +38,7 @@ public class KeapCreateOrderRequestDataType inherits HashDataType {
             },
             "order_title": {
                 "type": StringType,
-                "display_name": "Order Title",
+                "display_name": "Order title",
                 "short_desc": "The order title",
                 "desc": "The title of the order",
                 "required": True,
@@ -87,19 +87,19 @@ public class KeapCreateOrderRequestDataType inherits HashDataType {
             },
             "promo_codes": {
                 "type": AutoListOrNothingType,
-                "display_name": "Promo Codes",
+                "display_name": "Promo codes",
                 "short_desc": "Promotional codes",
                 "desc": "List of promotional codes to apply to the order",
             },
             "lead_affiliate_id": {
                 "type": StringOrNothingType,
-                "display_name": "Lead Affiliate ID",
+                "display_name": "Lead affiliate ID",
                 "short_desc": "The lead affiliate",
                 "desc": "The ID of the lead affiliate for the order",
             },
             "sales_affiliate_id": {
                 "type": StringOrNothingType,
-                "display_name": "Sales Affiliate ID",
+                "display_name": "Sales affiliate ID",
                 "short_desc": "The sales affiliate",
                 "desc": "The ID of the sales affiliate for the order",
             },

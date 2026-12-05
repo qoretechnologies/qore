@@ -244,7 +244,7 @@
           "message": "Знаходить записи матеріалізованого подання, які відповідають критеріям пошуку.\n\nЗбережені дані матеріалізованого подання читаються як є, **без його оновлення**; щоб оновити його, скористайтеся дією `refresh-materialized-view`. Його записи не можна створювати, оновлювати чи видаляти."
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Матеріалізоване подання"
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Знаходить єдиний запис матеріалізованого подання, який відповідає критеріям пошуку; більше одного відповідного запису є помилкою.\n\nЗбережені дані матеріалізованого подання читаються як є, **без його оновлення**; щоб оновити його, скористайтеся дією `refresh-materialized-view`. Його записи не можна створювати, оновлювати чи видаляти."
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Матеріалізоване подання"
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Оновлює збережені дані матеріалізованого подання за його визначальним запитом.\n\nПараметри залежать від бази даних:\n- **PostgreSQL**: `concurrent` оновлює без блокування читачів; для цього потрібен унікальний індекс на матеріалізованому поданні\n- **Oracle**: `method` і `atomic_refresh`; оновлення неявно фіксує транзакцію, тому його не можна виконати в транзакції\n\nУ PostgreSQL оновлення фіксується, якщо транзакція ще не виконується."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Матеріалізоване подання"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Назва матеріалізованого подання так, як її перелічує база даних"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.display_name": {
-          "source": "Concurrent Refresh",
+          "source": "Concurrent refresh",
           "message": "Паралельне оновлення"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Лише PostgreSQL: якщо `True`, матеріалізоване подання оновлюється за допомогою `REFRESH MATERIALIZED VIEW CONCURRENTLY`, що не блокує читачів.\n\n**Вимоги:** матеріалізоване подання повинно мати унікальний індекс, який використовує лише назви стовпців і не має речення `WHERE`, і воно повинно бути вже заповнене.\n\nЯкщо `False` (за замовчуванням), оновлення блокує читання матеріалізованого подання до свого завершення."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.display_name": {
-          "source": "Refresh Method",
+          "source": "Refresh method",
           "message": "Метод оновлення"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Застосовуються зміни, записані в журналах матеріалізованого подання після останнього оновлення; матеріалізоване подання повинно підтримувати швидке оновлення"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.display_name": {
-          "source": "Atomic Refresh",
+          "source": "Atomic refresh",
           "message": "Атомарне оновлення"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.short_desc": {

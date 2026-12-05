@@ -71,7 +71,7 @@ public class GeneratedDataOutputDataType inherits HashDataType {
         #! The fields of the generated data output
         const Fields = {
             "data": {
-                "display_name": "Generated Data",
+                "display_name": "Generated data",
                 "short_desc": "The data generated from the created records",
                 "type": BinaryType,
                 "desc": "The data generated from the created records, for example the bytes of a spreadsheet or "

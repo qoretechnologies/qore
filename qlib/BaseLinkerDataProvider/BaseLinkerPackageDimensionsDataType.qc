@@ -31,7 +31,7 @@ public class BaseLinkerPackageDimensionsDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "insurance": {
-                "display_name": "Insurance Amount",
+                "display_name": "Insurance amount",
                 "short_desc": "Declared value for insurance",
                 "type": SoftFloatOrNothingType,
                 "desc": "Insured value in the order currency.",

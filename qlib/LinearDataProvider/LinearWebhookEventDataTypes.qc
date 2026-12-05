@@ -123,7 +123,7 @@ public class LinearWebhookEventBaseDataType inherits HashDataType {
             },
             "webhookTimestamp": {
                 "type": IntOrNothingType,
-                "display_name": "Webhook Timestamp",
+                "display_name": "Webhook timestamp",
                 "short_desc": "UNIX timestamp when webhook was sent",
                 "desc": "UNIX timestamp in milliseconds when the webhook was sent",
                 "example_value": 1706107938084,
@@ -155,14 +155,14 @@ public class LinearIssueWebhookEventDataType inherits LinearWebhookEventBaseData
     constructor() : LinearWebhookEventBaseDataType() {
         addField(new QoreDataField({
             "name": "data",
-            "display_name": "Issue Data",
+            "display_name": "Issue data",
             "short_desc": "The issue data",
             "desc": "The complete issue data from the webhook event",
             "type": new LinearIssueDataType(),
         }));
         addField(new QoreDataField({
             "name": "updatedFrom",
-            "display_name": "Updated From",
+            "display_name": "Updated from",
             "short_desc": "Previous values before update",
             "desc": "A hash containing the previous values of fields that were changed (only present for update actions)",
             "type": AutoHashOrNothingType,
@@ -175,14 +175,14 @@ public class LinearCommentWebhookEventDataType inherits LinearWebhookEventBaseDa
     constructor() : LinearWebhookEventBaseDataType() {
         addField(new QoreDataField({
             "name": "data",
-            "display_name": "Comment Data",
+            "display_name": "Comment data",
             "short_desc": "The comment data",
             "desc": "The complete comment data from the webhook event",
             "type": new LinearCommentDataType(),
         }));
         addField(new QoreDataField({
             "name": "updatedFrom",
-            "display_name": "Updated From",
+            "display_name": "Updated from",
             "short_desc": "Previous values before update",
             "desc": "A hash containing the previous values of fields that were changed (only present for update actions)",
             "type": AutoHashOrNothingType,
@@ -195,14 +195,14 @@ public class LinearProjectWebhookEventDataType inherits LinearWebhookEventBaseDa
     constructor() : LinearWebhookEventBaseDataType() {
         addField(new QoreDataField({
             "name": "data",
-            "display_name": "Project Data",
+            "display_name": "Project data",
             "short_desc": "The project data",
             "desc": "The complete project data from the webhook event",
             "type": new LinearProjectDataType(),
         }));
         addField(new QoreDataField({
             "name": "updatedFrom",
-            "display_name": "Updated From",
+            "display_name": "Updated from",
             "short_desc": "Previous values before update",
             "desc": "A hash containing the previous values of fields that were changed (only present for update actions)",
             "type": AutoHashOrNothingType,
@@ -215,14 +215,14 @@ public class LinearCycleWebhookEventDataType inherits LinearWebhookEventBaseData
     constructor() : LinearWebhookEventBaseDataType() {
         addField(new QoreDataField({
             "name": "data",
-            "display_name": "Cycle Data",
+            "display_name": "Cycle data",
             "short_desc": "The cycle data",
             "desc": "The complete cycle data from the webhook event",
             "type": new LinearCycleDataType(),
         }));
         addField(new QoreDataField({
             "name": "updatedFrom",
-            "display_name": "Updated From",
+            "display_name": "Updated from",
             "short_desc": "Previous values before update",
             "desc": "A hash containing the previous values of fields that were changed (only present for update actions)",
             "type": AutoHashOrNothingType,

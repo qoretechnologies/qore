@@ -142,7 +142,7 @@ public class OpenAiConversationDataType inherits HashDataType {
                 "example_value": "conversation",
             },
             "created_at": {
-                "display_name": "Creation Timestamp",
+                "display_name": "Creation timestamp",
                 "short_desc": "The date and time the conversation was created",
                 "desc": "The date and time the conversation was created",
                 "type": AbstractDataProviderTypeMap."date",
@@ -311,7 +311,7 @@ public class OpenAiConversationItemListDataType inherits HashDataType {
                 "type": new ListDataType("ConversationItemList", OpenAiConversationItemDataType),
             },
             "has_more": {
-                "display_name": "Has More?",
+                "display_name": "Has more?",
                 "short_desc": "Whether there are more items available",
                 "desc": "Whether there are more items available",
                 "type": AbstractDataProviderTypeMap."bool",

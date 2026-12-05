@@ -84,8 +84,8 @@
           "message": "US-ASCII encoding"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
-          "message": "Encoding Errors"
+          "source": "Encoding errors",
+          "message": "Encoding errors"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
           "source": "What text that is not valid in its character encoding gives",
@@ -96,8 +96,8 @@
           "message": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an `INVALID-ENCODING` error, `latin1` reads the invalid text (a whole line, for data read by line) as `ISO-8859-1`, and `keep` keeps it in the input encoding without a check"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
-          "message": "Raise an Error"
+          "source": "Raise an error",
+          "message": "Raise an error"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
           "source": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
@@ -112,8 +112,8 @@
           "message": "Read text that is not valid (a whole line, for data read by line) as `ISO-8859-1`, with its bytes"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
-          "message": "Keep Without a Check"
+          "source": "Keep without a check",
+          "message": "Keep without a check"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
           "source": "Keep the text in the input encoding as read, without a check",
@@ -200,8 +200,8 @@
           "message": "Write records as a standard JSON array to a specific file location.\n\nRecords are accumulated and written as a JSON array when the action completes.\n\n### Key Options\n- `path`: the output file location (required)\n- `pretty_print`: format JSON output with indentation (default: `True`)\n- `encoding`: character encoding (default: `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "Output File Path",
-          "message": "Output File Path"
+          "source": "Output file path",
+          "message": "Output file path"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.short_desc": {
           "source": "The path to the JSON output file",
@@ -256,8 +256,8 @@
           "message": "US-ASCII encoding"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
-          "message": "Pretty Print"
+          "source": "Pretty print",
+          "message": "Pretty print"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.short_desc": {
           "source": "Format JSON with indentation",
@@ -348,8 +348,8 @@
           "message": "US-ASCII encoding"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
-          "message": "Pretty Print"
+          "source": "Pretty print",
+          "message": "Pretty print"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.short_desc": {
           "source": "Format JSON with indentation",

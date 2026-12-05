@@ -325,13 +325,13 @@ module ZohoBooksDataProvider {
                     "ref_data": "vendors",
                 },
                 "bill_number": <ActionOptionInfo>{
-                    "display_name": "Bill Number",
+                    "display_name": "Bill number",
                     "short_desc": "Unique bill identifier",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "A unique sequential identifier for the bill",
                 },
                 "date": <ActionOptionInfo>{
-                    "display_name": "Bill Date",
+                    "display_name": "Bill date",
                     "short_desc": "Bill issue date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Bill issue date in `yyyy-mm-dd` format",
@@ -402,12 +402,12 @@ module ZohoBooksDataProvider {
                     "ref_data": "vendors",
                 },
                 "bill_number": <ActionOptionInfo>{
-                    "display_name": "Bill Number",
+                    "display_name": "Bill number",
                     "short_desc": "Unique bill identifier",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "date": <ActionOptionInfo>{
-                    "display_name": "Bill Date",
+                    "display_name": "Bill date",
                     "short_desc": "Bill issue date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Bill issue date in `yyyy-mm-dd` format",
@@ -620,7 +620,7 @@ module ZohoBooksDataProvider {
                     "desc": "List of invoices with fields: `invoice_id`, `amount_applied`",
                 },
                 "account_id": <ActionOptionInfo>{
-                    "display_name": "Deposit Account",
+                    "display_name": "Deposit account",
                     "short_desc": "Account to deposit payment",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "ID of the account where the payment will be deposited",
@@ -807,7 +807,7 @@ module ZohoBooksDataProvider {
                     "desc": "Legal name of the company (max 200 characters)",
                 },
                 "contact_persons": <ActionOptionInfo>{
-                    "display_name": "Contact Persons",
+                    "display_name": "Contact persons",
                     "short_desc": "List of contact persons",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of contact persons with fields: `salutation`, `first_name`, `last_name`, `email`, `phone`, `mobile`, `designation`, `department`, `is_primary_contact`",
@@ -830,7 +830,7 @@ module ZohoBooksDataProvider {
                     "desc": "Shipping address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Payment terms in days",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "Number of days within which payment must be made",
@@ -898,7 +898,7 @@ module ZohoBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "contact_persons": <ActionOptionInfo>{
-                    "display_name": "Contact Persons",
+                    "display_name": "Contact persons",
                     "short_desc": "List of contact persons",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of contact persons with fields: `salutation`, `first_name`, `last_name`, `email`, `phone`, `mobile`, `designation`, `department`, `is_primary_contact`",
@@ -921,7 +921,7 @@ module ZohoBooksDataProvider {
                     "desc": "Shipping address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Payment terms in days",
                     "type": AbstractDataProviderTypeMap."*int",
                 },

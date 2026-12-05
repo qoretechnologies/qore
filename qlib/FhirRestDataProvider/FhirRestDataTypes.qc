@@ -74,7 +74,7 @@ public class FhirBundleDataType inherits HashDataType {
             },
             "type": {
                 "type": StringOrNothingType,
-                "display_name": "Bundle Type",
+                "display_name": "Bundle type",
                 "short_desc": "FHIR Bundle type",
                 "desc": "FHIR Bundle type, for example `searchset`",
                 "example_value": "searchset",
@@ -153,14 +153,14 @@ public class FhirCapabilityStatementDataType inherits HashDataType {
             },
             "fhirVersion": {
                 "type": StringOrNothingType,
-                "display_name": "FHIR Version",
+                "display_name": "FHIR version",
                 "short_desc": "FHIR version",
                 "desc": "FHIR version reported by the server",
                 "example_value": "4.0.1",
             },
             "rest": {
                 "type": AutoListOrNothingType,
-                "display_name": "REST Metadata",
+                "display_name": "REST metadata",
                 "short_desc": "FHIR REST capabilities",
                 "desc": "FHIR REST capability metadata advertised by the server",
             },
@@ -183,13 +183,13 @@ public class FhirSmartConfigurationDataType inherits HashDataType {
         const Fields = {
             "authorization_endpoint": {
                 "type": StringOrNothingType,
-                "display_name": "Authorization Endpoint",
+                "display_name": "Authorization endpoint",
                 "short_desc": "OAuth2 authorization endpoint",
                 "desc": "SMART on FHIR OAuth2 authorization endpoint",
             },
             "token_endpoint": {
                 "type": StringOrNothingType,
-                "display_name": "Token Endpoint",
+                "display_name": "Token endpoint",
                 "short_desc": "OAuth2 token endpoint",
                 "desc": "SMART on FHIR OAuth2 token endpoint",
             },

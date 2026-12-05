@@ -76,7 +76,7 @@ public class ShippoOrderDataType inherits HashDataType {
             },
             "placed_at": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Placed At",
+                "display_name": "Placed at",
                 "short_desc": "Order placement date",
                 "desc": "ISO 8601 timestamp when the order was placed",
             },
@@ -100,25 +100,25 @@ public class ShippoOrderDataType inherits HashDataType {
             },
             "shipping_cost": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shipping Cost",
+                "display_name": "Shipping cost",
                 "short_desc": "Customer shipping cost",
                 "desc": "The shipping cost charged to the customer",
             },
             "shipping_cost_currency": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shipping Cost Currency",
+                "display_name": "Shipping cost currency",
                 "short_desc": "Currency code",
                 "desc": "Three-letter ISO currency code for shipping cost",
             },
             "shipping_method": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shipping Method",
+                "display_name": "Shipping method",
                 "short_desc": "Selected shipping method",
                 "desc": "The shipping method selected by the customer",
             },
             "shop_app": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shop App",
+                "display_name": "Shop app",
                 "short_desc": "Shop platform",
                 "desc": "The e-commerce platform the order came from (e.g., Shippo, Shopify)",
             },
@@ -130,7 +130,7 @@ public class ShippoOrderDataType inherits HashDataType {
             },
             "total_price": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Total Price",
+                "display_name": "Total price",
                 "short_desc": "Order total",
                 "desc": "The total price of the order",
             },
@@ -198,7 +198,7 @@ public class ShippoLineItemDataType inherits HashDataType {
             },
             "variant_title": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Variant Title",
+                "display_name": "Variant title",
                 "short_desc": "Variant name",
                 "desc": "The variant title (e.g., size, color)",
             },
@@ -216,7 +216,7 @@ public class ShippoLineItemDataType inherits HashDataType {
             },
             "total_price": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Total Price",
+                "display_name": "Total price",
                 "short_desc": "Line item total",
                 "desc": "The total price for this line item",
             },
@@ -240,7 +240,7 @@ public class ShippoLineItemDataType inherits HashDataType {
             },
             "manufacture_country": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Country of Manufacture",
+                "display_name": "Country of manufacture",
                 "short_desc": "Origin country",
                 "desc": "Two-letter ISO country code where the item was manufactured",
             },

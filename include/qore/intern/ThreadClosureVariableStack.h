@@ -310,6 +310,9 @@ public:
             if (!entry.cvv) {
                 return;
             }
+#ifdef DEBUG
+            qore_dbg_note_frame_boundary_leftover(true);
+#endif
             releaseEntry(entry, nullptr);
         }
         assert(false);

@@ -57,7 +57,7 @@ public class GoogleDriveListFilesDataProvider inherits GoogleDriveDataProviderBa
                     "`application/vnd.google-apps.folder` to read folders",
             },
             "include_trashed": <DataProviderOptionInfo>{
-                "display_name": "Include Trashed",
+                "display_name": "Include trashed",
                 "short_desc": "Include files that are in the trash",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Include files that are in the trash; excluded by default",
@@ -79,7 +79,7 @@ public class GoogleDriveListFilesDataProvider inherits GoogleDriveDataProviderBa
                 "example_value": "modifiedTime desc",
             },
             "drive_id": <DataProviderOptionInfo>{
-                "display_name": "Shared Drive",
+                "display_name": "Shared drive",
                 "short_desc": "Read this shared drive rather than My Drive",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Read this shared drive (formerly a \"Team Drive\") rather than the user's own `My "
@@ -94,7 +94,7 @@ public class GoogleDriveListFilesDataProvider inherits GoogleDriveDataProviderBa
                 "allowed_values": CorporaValues,
             },
             "include_shared_drives": <DataProviderOptionInfo>{
-                "display_name": "Include Shared Drives",
+                "display_name": "Include shared drives",
                 "short_desc": "Include files held on shared drives",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Include files held on shared drives in the results",

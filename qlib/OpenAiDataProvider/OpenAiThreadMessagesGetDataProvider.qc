@@ -284,7 +284,7 @@ public class OpenAiThreadMessageDataType inherits HashDataType {
                 "default_value": "thread.message",
             },
             "created_at": {
-                "display_name": "Creation Timestamp",
+                "display_name": "Creation timestamp",
                 "short_desc": "The date and time the message was created",
                 "desc": "The date and time the message was created",
                 "type": AbstractDataProviderTypeMap."date",
@@ -302,7 +302,7 @@ public class OpenAiThreadMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "In Progress",
+                        "display_name": "In progress",
                         "short_desc": "The message is in progress",
                         "desc": "The message is in progress",
                         "value": "in_progress",
@@ -322,19 +322,19 @@ public class OpenAiThreadMessageDataType inherits HashDataType {
                 ),
             },
             "incomplete_details": {
-                "display_name": "Incomplete Details",
+                "display_name": "Incomplete details",
                 "short_desc": "Details on why the message is incomplete",
                 "desc": "Details on why the message is incomplete. Will be `null` if the message is not incomplete",
                 "type": OpenAiIncompleteDetails.getOrNothingType(),
             },
             "completed_at": {
-                "display_name": "Completion Timestamp",
+                "display_name": "Completion timestamp",
                 "short_desc": "The date and time the message was completed",
                 "desc": "The date and time the message was completed",
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "incomplete_at": {
-                "display_name": "Incomplete Timestamp",
+                "display_name": "Incomplete timestamp",
                 "short_desc": "The date and time the message was marked as incomplete",
                 "desc": "The date and time the message was marked as incomplete",
                 "type": AbstractDataProviderTypeMap."*date",

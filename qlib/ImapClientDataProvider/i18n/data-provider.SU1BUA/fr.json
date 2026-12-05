@@ -40,7 +40,7 @@
           "message": "La boîte aux lettres dans laquelle effectuer la recherche ; la boîte aux lettres est sélectionnée avant l'exécution de la recherche"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Critères de recherche"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Un jeu de caractères optionnel pour les critères de recherche ; nécessaire uniquement lorsque les critères contiennent du texte non-ASCII"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.display_name": {
-          "source": "Read Only?",
+          "source": "Read only?",
           "message": "Lecture seule ?"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.short_desc": {
@@ -112,7 +112,7 @@
           "message": "L'UID du message à récupérer, tel que renvoyé par une recherche"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Marquer comme vu ?"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.short_desc": {
@@ -160,7 +160,7 @@
           "message": "L'UID du message contenant la partie"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.display_name": {
-          "source": "MIME Part",
+          "source": "MIME part",
           "message": "Partie MIME"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Le nom de référence ; normalement laissé vide"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.display_name": {
-          "source": "Subscribed Only?",
+          "source": "Subscribed only?",
           "message": "Abonné uniquement ?"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Déplacer ou copier des messages vers une autre boîte aux lettres.\n\nDéplacer le courrier traité vers une boîte d'archive permet de maintenir la boîte de travail petite et d'identifier clairement ce qui a déjà été traité. Les serveurs ne prenant pas en charge la capacité `MOVE` sont gérés avec la séquence équivalente de copie puis suppression"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.display_name": {
-          "source": "Source Mailbox",
+          "source": "Source mailbox",
           "message": "Boîte aux lettres source"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.short_desc": {
@@ -340,7 +340,7 @@
           "message": "Les UID des messages à déplacer"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.display_name": {
-          "source": "Target Mailbox",
+          "source": "Target mailbox",
           "message": "Boîte aux lettres cible"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.short_desc": {
@@ -352,7 +352,7 @@
           "message": "La boîte aux lettres vers laquelle déplacer les messages ; elle doit déjà exister"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.display_name": {
-          "source": "Copy Only?",
+          "source": "Copy only?",
           "message": "Copier uniquement ?"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.short_desc": {
@@ -448,7 +448,7 @@
           "message": "La boîte aux lettres à surveiller pour les nouveaux messages"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Critères de recherche"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Fréquence de vérification des nouveaux messages, en secondes.\n\nSur les serveurs qui prennent en charge `IDLE`, cela limite uniquement le temps d'attente de la connexion avant une nouvelle vérification ; le nouveau courrier est toujours signalé dès que le serveur l'envoie"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Marquer comme vu ?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Définir le drapeau `\\Seen` sur chaque message signalé.\n\nUtile avec un critère `UNSEEN` afin qu'un message ne soit pas pris en compte à nouveau après avoir été traité"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Supprimer les messages ?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "La boîte aux lettres à surveiller pour les nouveaux messages"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Critères de recherche"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Fréquence de vérification des nouveaux messages, en secondes.\n\nSur les serveurs qui prennent en charge `IDLE`, cela limite uniquement le temps d'attente de la connexion avant une nouvelle vérification ; le nouveau courrier est toujours signalé dès que le serveur l'envoie"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Marquer comme vu ?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Définir le drapeau `\\Seen` sur chaque message signalé.\n\nUtile avec un critère `UNSEEN` afin qu'un message ne soit pas pris en compte à nouveau après avoir été traité"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Supprimer les messages ?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Marquer chaque message signalé avec le drapeau `\\Deleted` et le purger une fois son événement déclenché.\n\n**Cela supprime le courrier du serveur de manière permanente** ; préférez `mark_seen` ou un déplacement vers une autre boîte aux lettres, à moins que la boîte aux lettres ne soit une file d'attente destinée à être vidée.\n\nLe message est purgé dès que son événement a été **déclenché**, ce qui n'est pas identique au fait que le consommateur l'ait **traité**. Si le déclenchement de l'événement lève une exception, le message reste en place pour le prochain passage, mais un consommateur qui reçoit l'événement puis échoue, expire ou redémarre en cours de traitement a déjà perdu l'unique copie. Pour une charge de travail qui ne doit pas perdre le message source, laissez cette option désactivée et agissez depuis le consommateur une fois le traitement réussi : chaque événement porte son `uid`, et les actions `set-flags` et `move-messages` le prennent en charge"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "Motif de fichier de pièce jointe"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Un motif de nom de fichier facultatif (glob) pour faire correspondre les pièces jointes.\n\nLorsqu'il n'est pas défini, chaque pièce jointe est signalée ; lorsqu'il est défini, seules les pièces jointes dont le nom de fichier correspond sont signalées, ce qui permet de filtrer une boîte aux lettres contenant des contenus variés pour ne retenir que les fichiers d'intérêt (ex. : `*.csv`)"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Pattern Case?",
+          "source": "Ignore pattern case?",
           "message": "Ignorer la casse du motif ?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Faire correspondre le motif de nom de fichier sans tenir compte de la casse ; ignoré lorsque `attachment_glob` n'est pas défini"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachment Data?",
+          "source": "Retrieve attachment data?",
           "message": "Récupérer les données de la pièce jointe ?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {

@@ -412,11 +412,11 @@
           "message": "引導回應的指示。"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Maximum Output Tokens",
+          "source": "Maximum output tokens",
           "message": "最大輸出標記數"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
-          "source": "Maximum Output Tokens",
+          "source": "Maximum output tokens",
           "message": "最大輸出標記數"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.desc": {
@@ -460,11 +460,11 @@
           "message": "函式、內建瀏覽器或程式碼工具，以及遠端 MCP 伺服器。詳見 [回應指南](https://console.groq.com/docs/responses-api)。"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.YWxsb3dlZF90b29scw.display_name": {
-          "source": "Allowed Tools",
+          "source": "Allowed tools",
           "message": "允許的工具"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.YWxsb3dlZF90b29scw.short_desc": {
-          "source": "Allowed Tools",
+          "source": "Allowed tools",
           "message": "允許的工具"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.YWxsb3dlZF90b29scw.desc": {
@@ -512,11 +512,11 @@
           "message": "說明何時使用此功能。"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aGVhZGVycw.display_name": {
-          "source": "Server Headers",
+          "source": "Server headers",
           "message": "伺服器標頭"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aGVhZGVycw.short_desc": {
-          "source": "Server Headers",
+          "source": "Server headers",
           "message": "伺服器標頭"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aGVhZGVycw.desc": {
@@ -524,11 +524,11 @@
           "message": "Groq 發送至 MCP 伺服器的驗證及其他 HTTP 標頭。"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bmFtZQ.display_name": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "函式名稱"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bmFtZQ.short_desc": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "函式名稱"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bmFtZQ.desc": {
@@ -548,11 +548,11 @@
           "message": "描述函數參數的JSON Schema。"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.cmVxdWlyZV9hcHByb3ZhbA.display_name": {
-          "source": "Require Approval",
+          "source": "Require approval",
           "message": "需要核准"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.cmVxdWlyZV9hcHByb3ZhbA.short_desc": {
-          "source": "Require Approval",
+          "source": "Require approval",
           "message": "需要核准"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.cmVxdWlyZV9hcHByb3ZhbA.desc": {
@@ -568,11 +568,11 @@
           "message": "總是"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2Rlc2NyaXB0aW9u.display_name": {
-          "source": "Server Description",
+          "source": "Server description",
           "message": "伺服器描述"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2Rlc2NyaXB0aW9u.short_desc": {
-          "source": "Server Description",
+          "source": "Server description",
           "message": "伺服器描述"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2Rlc2NyaXB0aW9u.desc": {
@@ -580,11 +580,11 @@
           "message": "協助模型判斷何時呼叫此 MCP 伺服器。"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2xhYmVs.display_name": {
-          "source": "Server Label",
+          "source": "Server label",
           "message": "伺服器標籤"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2xhYmVs.short_desc": {
-          "source": "Server Label",
+          "source": "Server label",
           "message": "伺服器標籤"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2xhYmVs.desc": {
@@ -632,11 +632,11 @@
           "message": "函式"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmJyb3dzZXJfc2VhcmNo.display_name": {
-          "source": "Browser Search",
+          "source": "Browser search",
           "message": "瀏覽器搜尋"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Execution",
+          "source": "Code execution",
           "message": "程式碼執行"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOm1jcA.display_name": {
@@ -644,11 +644,11 @@
           "message": "遠端 MCP 伺服器"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "工具選擇"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.short_desc": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "工具選擇"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.desc": {
@@ -668,11 +668,11 @@
           "message": "必要"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "平行工具呼叫"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "平行工具呼叫"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.desc": {
@@ -744,11 +744,11 @@
           "message": "設定文字或結構化 JSON 輸出。"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "結構名稱"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.bmFtZQ.short_desc": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "結構名稱"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.bmFtZQ.desc": {
@@ -796,7 +796,7 @@
           "message": "文字"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON物件"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fc2NoZW1h.display_name": {
@@ -816,11 +816,11 @@
           "message": "最多可設定十六組資料標記。"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "服務層級"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.short_desc": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "服務層級"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.desc": {
@@ -864,7 +864,7 @@
           "message": "Groq 目前僅支援 `False`。"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c3RvcmU.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Do Not Store",
+          "source": "Do not store",
           "message": "不儲存"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.display_name": {
@@ -892,7 +892,7 @@
           "message": "具有 `name`、原始二進位或 base64 `content`，以及可選的 `mime_type` 的命名檔案。"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1060,11 +1060,11 @@
           "message": "傳回 JSON、帶時間戳的詳細 JSON 或純文字。"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOmpzb24.display_name": {
-          "source": "Json",
+          "source": "JSON",
           "message": "JSON"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZlcmJvc2VfanNvbg.display_name": {
-          "source": "Verbose Json",
+          "source": "Verbose JSON",
           "message": "詳細 JSON"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
@@ -1096,11 +1096,11 @@
           "message": "ISO 639-1 輸入語言代碼；若不指定則自動偵測。"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "時間戳粒度"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "時間戳粒度"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.desc": {
@@ -1140,7 +1140,7 @@
           "message": "具有 `name`、原始二進位或 base64 `content`，以及可選 `mime_type` 的命名檔案。"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1308,11 +1308,11 @@
           "message": "回傳 JSON、帶時間戳的詳細 JSON 或純文字。"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOmpzb24.display_name": {
-          "source": "Json",
+          "source": "JSON",
           "message": "Json"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZlcmJvc2VfanNvbg.display_name": {
-          "source": "Verbose Json",
+          "source": "Verbose JSON",
           "message": "詳細 Json"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
@@ -1380,11 +1380,11 @@
           "message": "所選模型的語音。Orpheus 語音選項請依照發布的模型指南。"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Audio Format",
+          "source": "Audio format",
           "message": "音訊格式"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
-          "source": "Audio Format",
+          "source": "Audio format",
           "message": "音訊格式"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.desc": {
@@ -1488,7 +1488,7 @@
           "message": "具有 `name`、原始二進位或 base64 `content`，以及可選的 `mime_type` 的命名檔案。"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1620,11 +1620,11 @@
           "message": "上傳 `batch` JSONL 輸入，或包含預訓練 LoRA 适配器的 `fine_tuning` ZIP 檔案。**LoRA 需企業版權限。**"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmJhdGNo.display_name": {
-          "source": "Batch Input",
+          "source": "Batch input",
           "message": "批次輸入"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmZpbmVfdHVuaW5n.display_name": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "LoRA 适配器"
         },
         "app.R3JvcQ.action.bGlzdC1maWxlcw.display_name": {
@@ -1724,11 +1724,11 @@
           "message": "提交一個包含推論請求的檔案以進行批次處理。\n\n立即回傳批次。稍後使用 `Get Batch` 檢視進度，並使用 `Download File` 下載其 `output_file_id`。推論用量將依 Groq 計費。"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.display_name": {
-          "source": "Input File",
+          "source": "Input file",
           "message": "輸入檔案"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.short_desc": {
-          "source": "Input File",
+          "source": "Input file",
           "message": "輸入檔案"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.desc": {
@@ -1748,15 +1748,15 @@
           "message": "批次中每個請求所使用的推論作業。"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9jaGF0L2NvbXBsZXRpb25z.display_name": {
-          "source": "Chat Completions",
+          "source": "Chat completions",
           "message": "聊天補全"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2NyaXB0aW9ucw.display_name": {
-          "source": "Audio Transcriptions",
+          "source": "Audio transcriptions",
           "message": "音訊轉錄"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2xhdGlvbnM.display_name": {
-          "source": "Audio Translations",
+          "source": "Audio translations",
           "message": "音訊翻譯"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.display_name": {
@@ -1856,11 +1856,11 @@
           "message": "註冊預訓練的適配器以進行專用推論。\n\n**企業版存取權限需求。** 上傳外部訓練的 LoRA 適配器，並設定 `purpose` 為 `fine_tuning`。Groq 會主機適配器，但不訓練模型。詳見 [LoRA 指南](https://console.groq.com/docs/lora)。"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.aW5wdXRfZmlsZV9pZA.display_name": {
-          "source": "Adapter File",
+          "source": "Adapter file",
           "message": "適配器檔案"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.aW5wdXRfZmlsZV9pZA.short_desc": {
-          "source": "Adapter File",
+          "source": "Adapter file",
           "message": "適配器檔案"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.aW5wdXRfZmlsZV9pZA.desc": {
@@ -1892,11 +1892,11 @@
           "message": "訓練外部適配器時所使用的 Groq 基礎模型版本。"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.dHlwZQ.display_name": {
-          "source": "Adapter Type",
+          "source": "Adapter type",
           "message": "適配器類型"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.dHlwZQ.short_desc": {
-          "source": "Adapter Type",
+          "source": "Adapter type",
           "message": "適配器類型"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.dHlwZQ.desc": {
@@ -1932,11 +1932,11 @@
           "message": "檢視已註冊的適配器及其模型識別碼。\n\n**企業版存取權限需求。** 上傳外部訓練的 LoRA 適配器，並設定 `purpose` 為 `fine_tuning`。Groq 會主機適配器，但不訓練模型。詳見 [LoRA 指南](https://console.groq.com/docs/lora)。"
         },
         "app.R3JvcQ.action.Z2V0LWZpbmUtdHVuaW5n.option.aWQ.display_name": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "LoRA 適配器"
         },
         "app.R3JvcQ.action.Z2V0LWZpbmUtdHVuaW5n.option.aWQ.short_desc": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "LoRA 適配器"
         },
         "app.R3JvcQ.action.Z2V0LWZpbmUtdHVuaW5n.option.aWQ.desc": {
@@ -1956,11 +1956,11 @@
           "message": "從您的組織中移除已註冊的适配器。\n\n**需要企業權限。** 上傳外部訓練的 LoRA 适配器，並設定 `purpose` 為 `fine_tuning`。Groq 會托管适配器，但不訓練模型。詳見 [LoRA 指南](https://console.groq.com/docs/lora)。"
         },
         "app.R3JvcQ.action.ZGVsZXRlLWZpbmUtdHVuaW5n.option.aWQ.display_name": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "LoRA 适配器"
         },
         "app.R3JvcQ.action.ZGVsZXRlLWZpbmUtdHVuaW5n.option.aWQ.short_desc": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "LoRA 适配器"
         },
         "app.R3JvcQ.action.ZGVsZXRlLWZpbmUtdHVuaW5n.option.aWQ.desc": {
@@ -2044,7 +2044,7 @@
           "message": "工具 - 工具呼叫結果"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "工具呼叫 ID"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "當 `role` 為 `tool` 時必需——識別此訊息回傳的是先前助理訊息中哪一個 `tool_calls` 的結果。"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "工具呼叫"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "助理產生的工具呼叫清單。僅在選擇呼叫工具的助理訊息中出現。"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "函式呼叫"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.ZnVuY3Rpb24.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "包含 `name`（字串）與 `arguments`（JSON 編碼字串）的雜湊值，描述模型希望調用的函式。"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.aWQ.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "工具呼叫 ID"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.aWQ.short_desc": {
@@ -2132,11 +2132,11 @@
           "message": "控制輸出的隨機性。範圍介於 `0.0` 至 `2.0`。預設為 `1.0`。"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.display_name": {
-          "source": "Maximum Completion Tokens",
+          "source": "Maximum completion tokens",
           "message": "最大完成標記數"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.short_desc": {
-          "source": "Maximum Completion Tokens",
+          "source": "Maximum completion tokens",
           "message": "最大完成標記數"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.desc": {
@@ -2144,11 +2144,11 @@
           "message": "包含推理與可見輸出的上限標記數。"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "平行工具呼叫"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "平行工具呼叫"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cGFyYWxsZWxfdG9vbF9jYWxscw.desc": {
@@ -2156,11 +2156,11 @@
           "message": "允許在單一回應中進行多個工具呼叫。"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZGlzYWJsZV90b29sX3ZhbGlkYXRpb24.display_name": {
-          "source": "Disable Tool Validation",
+          "source": "Disable tool validation",
           "message": "停用工具驗證"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZGlzYWJsZV90b29sX3ZhbGlkYXRpb24.short_desc": {
-          "source": "Disable Tool Validation",
+          "source": "Disable tool validation",
           "message": "停用工具驗證"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZGlzYWJsZV90b29sX3ZhbGlkYXRpb24.desc": {
@@ -2168,11 +2168,11 @@
           "message": "允許呼叫未包含在 `tools` 中的工具；適用於外部工具分派。"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.aW5jbHVkZV9yZWFzb25pbmc.display_name": {
-          "source": "Include Reasoning",
+          "source": "Include reasoning",
           "message": "包含推理"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.aW5jbHVkZV9yZWFzb25pbmc.short_desc": {
-          "source": "Include Reasoning",
+          "source": "Include reasoning",
           "message": "包含推理"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.aW5jbHVkZV9yZWFzb25pbmc.desc": {
@@ -2180,11 +2180,11 @@
           "message": "在回應中包含推理內容；與 `reasoning_format` 互斥。"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "推理努力程度"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "推理努力程度"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.desc": {
@@ -2224,11 +2224,11 @@
           "message": "最大"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2Zvcm1hdA.display_name": {
-          "source": "Reasoning Format",
+          "source": "Reasoning format",
           "message": "推理格式"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2Zvcm1hdA.short_desc": {
-          "source": "Reasoning Format",
+          "source": "Reasoning format",
           "message": "推理格式"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2Zvcm1hdA.desc": {
@@ -2248,11 +2248,11 @@
           "message": "解析"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "服務等級"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.short_desc": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "服務等級"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.desc": {
@@ -2264,7 +2264,7 @@
           "message": "自動"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOm9uX2RlbWFuZA.display_name": {
-          "source": "On Demand",
+          "source": "On demand",
           "message": "按需"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmZsZXg.display_name": {
@@ -2276,11 +2276,11 @@
           "message": "效能"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29tcG91bmRfY3VzdG9t.display_name": {
-          "source": "Compound Configuration",
+          "source": "Compound configuration",
           "message": "複合組態"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29tcG91bmRfY3VzdG9t.short_desc": {
-          "source": "Compound Configuration",
+          "source": "Compound configuration",
           "message": "複合組態"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29tcG91bmRfY3VzdG9t.desc": {
@@ -2300,11 +2300,11 @@
           "message": "選擇用於回應與推理的模型。"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.YW5zd2VyaW5nX21vZGVs.display_name": {
-          "source": "Answering Model",
+          "source": "Answering model",
           "message": "回應模型"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.YW5zd2VyaW5nX21vZGVs.short_desc": {
-          "source": "Answering Model",
+          "source": "Answering model",
           "message": "回應模型"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.YW5zd2VyaW5nX21vZGVs.desc": {
@@ -2312,11 +2312,11 @@
           "message": "在複合推理中為此角色選擇模型。"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.cmVhc29uaW5nX21vZGVs.display_name": {
-          "source": "Reasoning Model",
+          "source": "Reasoning model",
           "message": "推理模型"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.cmVhc29uaW5nX21vZGVs.short_desc": {
-          "source": "Reasoning Model",
+          "source": "Reasoning model",
           "message": "推理模型"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.cmVhc29uaW5nX21vZGVs.desc": {
@@ -2336,11 +2336,11 @@
           "message": "選擇 Compound 推理可用的工具。"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.display_name": {
-          "source": "Enabled Tools",
+          "source": "Enabled tools",
           "message": "已啟用工具"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.short_desc": {
-          "source": "Enabled Tools",
+          "source": "Enabled tools",
           "message": "已啟用工具"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.desc": {
@@ -2348,15 +2348,15 @@
           "message": "限制 Compound 可執行的工具。`visit_website` 和 `wolfram_alpha` 需要 `latest` 版本的 Compound；請在連接標頭中設定 `Groq-Model-Version`"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "網路搜尋"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOnZpc2l0X3dlYnNpdGU.display_name": {
-          "source": "Visit Website",
+          "source": "Visit website",
           "message": "造訪網站"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Execution",
+          "source": "Code execution",
           "message": "程式碼執行"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOndvbGZyYW1fYWxwaGE.display_name": {
@@ -2364,11 +2364,11 @@
           "message": "Wolfram Alpha"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.d29sZnJhbV9zZXR0aW5ncw.display_name": {
-          "source": "Wolfram Settings",
+          "source": "Wolfram settings",
           "message": "Wolfram 設定"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.d29sZnJhbV9zZXR0aW5ncw.short_desc": {
-          "source": "Wolfram Settings",
+          "source": "Wolfram settings",
           "message": "Wolfram 設定"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.d29sZnJhbV9zZXR0aW5ncw.desc": {
@@ -2376,11 +2376,11 @@
           "message": "Wolfram Alpha 工具的憑證"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FXb2xmcmFtU2V0dGluZ3NEYXRhVHlwZToqaGFzaDxhdXRvPiNjNGRmNDhkMDJjYWE1OTExNzU2YWJkODA4ZTM4NTQ0ODFhZmIxOWU1ZjUyYTAyMjZhZGEzOWEwODAxYWY4ZmI5.field.YXV0aG9yaXphdGlvbg.display_name": {
-          "source": "Wolfram Authorization",
+          "source": "Wolfram authorization",
           "message": "Wolfram 授權"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FXb2xmcmFtU2V0dGluZ3NEYXRhVHlwZToqaGFzaDxhdXRvPiNjNGRmNDhkMDJjYWE1OTExNzU2YWJkODA4ZTM4NTQ0ODFhZmIxOWU1ZjUyYTAyMjZhZGEzOWEwODAxYWY4ZmI5.field.YXV0aG9yaXphdGlvbg.short_desc": {
-          "source": "Wolfram Authorization",
+          "source": "Wolfram authorization",
           "message": "Wolfram 授權"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FXb2xmcmFtU2V0dGluZ3NEYXRhVHlwZToqaGFzaDxhdXRvPiNjNGRmNDhkMDJjYWE1OTExNzU2YWJkODA4ZTM4NTQ0ODFhZmIxOWU1ZjUyYTAyMjZhZGEzOWEwODAxYWY4ZmI5.field.YXV0aG9yaXphdGlvbg.desc": {
@@ -2436,11 +2436,11 @@
           "message": "用於支援答案的文件內容"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FUZXh0RG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzNiOWE4ZTEyNmEyMDhjNTY4NTBlZDkxOGIzNGI3MTRiYTdkNzQ5ZjRiZjEyNjMzOTkwODM0YzAyMGI4N2ZiYWQ.field.dHlwZQ.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "來源類型"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FUZXh0RG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzNiOWE4ZTEyNmEyMDhjNTY4NTBlZDkxOGIzNGI3MTRiYTdkNzQ5ZjRiZjEyNjMzOTkwODM0YzAyMGI4N2ZiYWQ.field.dHlwZQ.short_desc": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "來源類型"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FUZXh0RG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzNiOWE4ZTEyNmEyMDhjNTY4NTBlZDkxOGIzNGI3MTRiYTdkNzQ5ZjRiZjEyNjMzOTkwODM0YzAyMGI4N2ZiYWQ.field.dHlwZQ.desc": {
@@ -2464,11 +2464,11 @@
           "message": "結構化文件內容。"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "來源類型"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.short_desc": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "來源類型"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.desc": {
@@ -2476,15 +2476,15 @@
           "message": "內嵌 JSON 文件。"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb24.display_name": {
-          "source": "Json",
+          "source": "JSON",
           "message": "Json"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.display_name": {
-          "source": "Search Settings",
+          "source": "Search settings",
           "message": "搜尋設定"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.short_desc": {
-          "source": "Search Settings",
+          "source": "Search settings",
           "message": "搜尋設定"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.desc": {
@@ -2504,11 +2504,11 @@
           "message": "用於本地化網路結果的國家代碼。"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "排除網域"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.ZXhjbHVkZV9kb21haW5z.short_desc": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "排除網域"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.ZXhjbHVkZV9kb21haW5z.desc": {
@@ -2516,11 +2516,11 @@
           "message": "從網頁結果中排除這些網域。"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9kb21haW5z.display_name": {
-          "source": "Include Domains",
+          "source": "Include domains",
           "message": "包含網域"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9kb21haW5z.short_desc": {
-          "source": "Include Domains",
+          "source": "Include domains",
           "message": "包含網域"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9kb21haW5z.desc": {
@@ -2528,11 +2528,11 @@
           "message": "將網路搜尋結果限制為這些網域。"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9pbWFnZXM.display_name": {
-          "source": "Include Images",
+          "source": "Include images",
           "message": "包含影像"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9pbWFnZXM.short_desc": {
-          "source": "Include Images",
+          "source": "Include images",
           "message": "包含影像"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9pbWFnZXM.desc": {
@@ -2540,11 +2540,11 @@
           "message": "在搜尋結果中包含影像連結。"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2l0YXRpb25fb3B0aW9ucw.display_name": {
-          "source": "Citation Options",
+          "source": "Citation options",
           "message": "引用選項"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2l0YXRpb25fb3B0aW9ucw.short_desc": {
-          "source": "Citation Options",
+          "source": "Citation options",
           "message": "引用選項"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2l0YXRpb25fb3B0aW9ucw.desc": {
@@ -2584,7 +2584,7 @@
           "message": "核取樣截斷值。範圍為 `0.0` 至 `1.0`。通常保留為 `1.0`。"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止序列"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -2632,11 +2632,11 @@
           "message": "說明模型何時應使用此功能。"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FGdW5jdGlvbkRlZmluaXRpb25EYXRhVHlwZToqaGFzaDxhdXRvPiM4NDgxN2JiNjg5MmI2NDI2M2U5YzNmZmY1Y2IxZmE4YmMwZTY2ZjQ5MTllNzM4ZDMwNDIxYmQwODk0Mjc3YzM2.field.bmFtZQ.display_name": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "函式名稱"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FGdW5jdGlvbkRlZmluaXRpb25EYXRhVHlwZToqaGFzaDxhdXRvPiM4NDgxN2JiNjg5MmI2NDI2M2U5YzNmZmY1Y2IxZmE4YmMwZTY2ZjQ5MTllNzM4ZDMwNDIxYmQwODk0Mjc3YzM2.field.bmFtZQ.short_desc": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "函式名稱"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FGdW5jdGlvbkRlZmluaXRpb25EYXRhVHlwZToqaGFzaDxhdXRvPiM4NDgxN2JiNjg5MmI2NDI2M2U5YzNmZmY1Y2IxZmE4YmMwZTY2ZjQ5MTllNzM4ZDMwNDIxYmQwODk0Mjc3YzM2.field.bmFtZQ.desc": {
@@ -2684,15 +2684,15 @@
           "message": "函式"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmJyb3dzZXJfc2VhcmNo.display_name": {
-          "source": "Browser Search",
+          "source": "Browser search",
           "message": "瀏覽器搜尋"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Interpreter",
+          "source": "Code interpreter",
           "message": "程式碼解譯器"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "工具選取"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -2752,11 +2752,11 @@
           "message": "說明預期的結構化回應。"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uU2NoZW1hRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZGE4M2Q4YWVlYjBmMWNmZmMzNjIzNWVmN2EyZTllY2IxNGIzYzk0ZjMyN2ZlZjhhOGNiNjc0NjE1YjYzYTc0MA.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "結構名稱"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uU2NoZW1hRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZGE4M2Q4YWVlYjBmMWNmZmMzNjIzNWVmN2EyZTllY2IxNGIzYzk0ZjMyN2ZlZjhhOGNiNjc0NjE1YjYzYTc0MA.field.bmFtZQ.short_desc": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "結構名稱"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uU2NoZW1hRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZGE4M2Q4YWVlYjBmMWNmZmMzNjIzNWVmN2EyZTllY2IxNGIzYzk0ZjMyN2ZlZjhhOGNiNjc0NjE1YjYzYTc0MA.field.bmFtZQ.desc": {
@@ -2804,7 +2804,7 @@
           "message": "文字"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON物件"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fc2NoZW1h.display_name": {

@@ -118,6 +118,26 @@ string sub resolved_label(object o) {
     return o.label();
 }
 
+# a method that no code called before its site's first call, which the IR interpreter runs inline there: its call site
+# records the method found in its dispatch cache as well, which the native code of the site reads once the site's
+# function tiers up (qore#8534)
+class Seeded {
+    string label() {
+        return "seeded";
+    }
+}
+
+string sub seeded_label(object o) {
+    return o.label();
+}
+
+# a megamorphic site that no code called before the counts, so that its cache is filled there: the IR interpreter's
+# call site runs the first class's calls inline, and the entry that it records for that class makes room for the fifth
+# class in its full cache (qore#8534)
+string sub mega_seeded_label(object o) {
+    return o.label();
+}
+
 string sub poly_label(object o) {
     return o.label();
 }
@@ -284,11 +304,14 @@ if (ENV.OMC_COUNT == "1" && Option::HAVE_LIBRARY_DEBUGGING) {
     printf("lookups: %d\n", count(\found_label(), (new A(),)));
     # a method that the IR interpreter does not run inline, in every mode: the call site records the method found
     printf("resolved lookups: %d\n", count(\resolved_label(), (new Resolved(),)));
+    printf("seeded lookups: %d\n", count(\seeded_label(), (new Seeded(),)));
     # three classes, which the cache holds: no lookup
     printf("polymorphic lookups: %d\n", count(\poly_label(), (new P0(), new P1(), new P2())));
     # six classes, more than the cache holds: the calls of the four classes that it holds make no lookup, those of the
     # other two only evalMethod()'s
     printf("megamorphic lookups: %d\n", count(\mega_label(),
+        (new P0(), new P1(), new P2(), new P3(), new P4(), new P5())));
+    printf("seeded megamorphic lookups: %d\n", count(\mega_seeded_label(),
         (new P0(), new P1(), new P2(), new P3(), new P4(), new P5())));
     # a static method called on an object, which the IR interpreter does not inline
     printf("static lookups: %d\n", count(\value_of(), (new Static(),)));

@@ -46,7 +46,7 @@ public class CustomerIoActivitiesDataProvider inherits CustomerIoDataProviderBas
         #! Search options
         const SearchOptions = {
             "type": <DataProviderOptionInfo>{
-                "display_name": "Activity Type",
+                "display_name": "Activity type",
                 "short_desc": "Filter by activity type",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter activities by type",
@@ -58,13 +58,13 @@ public class CustomerIoActivitiesDataProvider inherits CustomerIoDataProviderBas
                 "desc": "Filter activities by customer ID",
             },
             "start": <DataProviderOptionInfo>{
-                "display_name": "Start Timestamp",
+                "display_name": "Start timestamp",
                 "short_desc": "Filter from this Unix timestamp",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Filter activities on or after this Unix timestamp",
             },
             "end": <DataProviderOptionInfo>{
-                "display_name": "End Timestamp",
+                "display_name": "End timestamp",
                 "short_desc": "Filter until this Unix timestamp",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Filter activities on or before this Unix timestamp",

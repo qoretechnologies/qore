@@ -62,6 +62,18 @@ DLLLOCAL inline int qore_ssl_set1_host(SSL* ssl, const char* host) {
 #endif
 }
 
+//! 1 if a TLS connection can still be read after a write that failed because the peer closed or reset it
+/** OpenSSL 4.0 refuses every operation on a TLS connection after a fatal error, and a failed write of the transport
+    is one (qore#8477): a TLS socket is then closed after such a write, and what the peer sent before it closed or
+    reset the connection cannot be read; with an earlier OpenSSL, the socket stays open and the data can be read, as
+    for a plain socket (qore#5630)
+*/
+#if OPENSSL_VERSION_NUMBER >= 0x40000000L
+#define QORE_TLS_READ_AFTER_WRITE_FAILURE 0
+#else
+#define QORE_TLS_READ_AFTER_WRITE_FAILURE 1
+#endif
+
 typedef enum {
     READ,
     WRITE,
@@ -241,9 +253,28 @@ public:
     //! Sets the verification mode
     /** @return 0 for success, -1 if the configured CA locations cannot be loaded, or @ref VERIFY_HOST_ERROR if
         \a target cannot be set as the host that the certificate of the peer must be valid for (qore#8464): OpenSSL 4.0
-        refuses some names that earlier versions take, such as a fully qualified name with its trailing dot
+        refuses some names that earlier versions take, such as a fully qualified name with its trailing dot.
+        On failure, installs a fail-closed verification callback and marks @ref verify_setup_failed so that any
+        subsequent verification check rejects the peer (qore#8538).
     */
     DLLLOCAL int setVerifyMode(int mode, bool accept_all_certs, const std::string& target);
+
+    //! Applies the verification mode and raises SOCKET-SSL-ERROR on \a xsink (if non-null) on failure
+    /** @return 0 for success, -1 on failure (with the SSL session left fail-closed)
+    */
+    DLLLOCAL int applyVerifyMode(ExceptionSink* xsink, const char* mname, int mode, bool accept_all_certs,
+            const std::string& target);
+
+#ifdef DEBUG
+    //! Debug-only: invokes the currently installed OpenSSL verify callback on this live SSL session (qore#8538)
+    /** @param preverify_ok the preverify_ok flag passed to the verify callback (0 or 1)
+        @param has_callback set to true if a verify callback is installed on the SSL object
+        @param out_error set to the X509_STORE_CTX error code after the callback returns (X509_V_OK if no callback)
+        @param xsink exception sink for allocation/initialization errors
+        @return callback return value (0 = reject, non-zero = accept), or -1 on error
+    */
+    DLLLOCAL int dbgInvokeVerifyCallback(int preverify_ok, bool& has_callback, int& out_error, ExceptionSink* xsink);
+#endif
 
     DLLLOCAL bool captureRemoteCert() const;
     DLLLOCAL void clearRemoteCertContext() const;
@@ -326,9 +357,10 @@ private:
         size_t* awaiting_drain);
     DLLLOCAL void stopStaging();
 
-    //! True once a write failed because the peer closed or reset the connection and the socket was kept open
+    //! True once a write failed because the peer closed or reset the connection
     /** OpenSSL forbids SSL_shutdown() after a fatal error (SSL_ERROR_SYSCALL), so sendCloseNotify() sends no
-        close_notify alert then.
+        close_notify alert then.  The socket is kept open after the write if @ref QORE_TLS_READ_AFTER_WRITE_FAILURE,
+        and closed otherwise.
 
         @since %Qore 3.0
     */
@@ -339,6 +371,9 @@ private:
     //! staging that dbg_force_staged_write_failure() forces
     bool dbg_fail_next_drain = false;
 #endif
+
+    //! True if the most recent setVerifyMode() call failed to apply the host name or CA configuration (qore#8538)
+    std::atomic<bool> verify_setup_failed{false};
 
     //! The result of the ALPN negotiation, recorded when the handshake completed: 1 for "h2", 0 for another or no
     //! protocol, -1 before the handshake completed (qore#7223)

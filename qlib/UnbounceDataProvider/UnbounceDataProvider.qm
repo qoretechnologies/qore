@@ -169,7 +169,7 @@ module UnbounceDataProvider {
                     "ref_data": "accounts",
                 },
                 "sub_account_id": <ActionOptionInfo>{
-                    "display_name": "Sub Account ID",
+                    "display_name": "Sub account ID",
                     "short_desc": "Filter by sub-account ID",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "sub_accounts",
@@ -221,7 +221,7 @@ module UnbounceDataProvider {
             "action_code": DPAT_FIND_SINGLE,
             "options": {
                 "sub_account_id": <ActionOptionInfo>{
-                    "display_name": "Sub Account ID",
+                    "display_name": "Sub account ID",
                     "short_desc": "The sub-account ID",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -244,7 +244,7 @@ module UnbounceDataProvider {
             "action_code": DPAT_FIND,
             "options": {
                 "sub_account_id": <ActionOptionInfo>{
-                    "display_name": "Sub Account ID",
+                    "display_name": "Sub account ID",
                     "short_desc": "Sub-account to list domains for",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -324,7 +324,7 @@ module UnbounceDataProvider {
             "action_code": DPAT_FIND,
             "options": {
                 "sub_account_id": <ActionOptionInfo>{
-                    "display_name": "Sub Account ID",
+                    "display_name": "Sub account ID",
                     "short_desc": "Sub-account to list page groups for",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -387,7 +387,7 @@ module UnbounceDataProvider {
                     "ref_data": "pages",
                 },
                 "with_stats": <ActionOptionInfo>{
-                    "display_name": "With Stats",
+                    "display_name": "With stats",
                     "short_desc": "Include page statistics",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
@@ -629,7 +629,7 @@ module UnbounceDataProvider {
                     "ref_data": "pages",
                 },
                 "deletion_request_id": <ActionOptionInfo>{
-                    "display_name": "Deletion Request ID",
+                    "display_name": "Deletion request ID",
                     "short_desc": "Deletion request ID",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,

@@ -31,7 +31,7 @@ public class ConstantContactImportContactsRequestDataType inherits HashDataType 
         const Fields = {
             "import_data": {
                 "type": AutoListType,
-                "display_name": "Import Data",
+                "display_name": "Import data",
                 "short_desc": "List of contact data hashes",
                 "desc": "A list of contact data hashes to import",
                 "required": True,

@@ -52,7 +52,7 @@
           "message": "Kódovanie znakov na čítanie dát YAML. Predvolené: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódovanie znakov"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Maximálny počet dokumentov na prečítanie zo streamu. Použite `0` (predvolené) pre neobmedzený počet. Užitočné na vzorkovanie alebo obmedzenie využitia pamäte."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.bWF4X2RvY3VtZW50cw.display_name": {
-          "source": "Max Documents",
+          "source": "Max documents",
           "message": "Maximálny počet dokumentov"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.bWF4X2RvY3VtZW50cw.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Ak je nastavené na `True` (predvolené), dokumenty vyhodnotené ako `NOTHING` sa preskočia. Nastavte na `False` pre zahrnutie prázdnych dokumentov do iterácie."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.display_name": {
-          "source": "Skip Empty Documents",
+          "source": "Skip empty documents",
           "message": "Preskočiť prázdne dokumenty"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Dáta YAML poskytnuté priamo ako reťazec, užitočné pre vložené dáta alebo testovacie scenáre."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "YAML Data",
+          "source": "YAML data",
           "message": "Dáta YAML"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Kódovanie znakov na čítanie dát YAML. Predvolené: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódovanie znakov"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Maximálny počet dokumentov na prečítanie zo streamu. Použite `0` (predvolené) pre neobmedzený počet. Užitočné na vzorkovanie alebo obmedzenie využitia pamäte."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.bWF4X2RvY3VtZW50cw.display_name": {
-          "source": "Max Documents",
+          "source": "Max documents",
           "message": "Maximálny počet dokumentov"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.bWF4X2RvY3VtZW50cw.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Ak je nastavené na `True` (predvolené), dokumenty vyhodnotené ako `NOTHING` sa preskočia. Nastavte na `False` pre zahrnutie prázdnych dokumentov do iterácie."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.display_name": {
-          "source": "Skip Empty Documents",
+          "source": "Skip empty documents",
           "message": "Preskočiť prázdne dokumenty"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Kódovanie znakov na zápis dát YAML. Predvolené: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódovanie znakov"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -256,7 +256,7 @@
           "message": "Prietokový štýl (flow style): kompaktný inline formát (napr. {key: value})"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Prietokový štýl (Flow Style)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Blokový štýl: odsadený formát (predvolené)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Block Style",
+          "source": "Block style",
           "message": "Blokový štýl (Block Style)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Ak je nastavené na `True`, vypisuje YAML v prietokovom (kompaktnom inline) štýle. Ak je nastavené na `False` (predvolené), vypisuje v blokovom (odsadenom) štýle."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Prietokový štýl (Flow Style)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.short_desc": {
@@ -352,7 +352,7 @@
           "message": "Kódovanie znakov na zápis dát YAML. Predvolené: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódovanie znakov"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Prietokový štýl (flow style): kompaktný inline formát (napr. {key: value})"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Prietokový štýl (Flow Style)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Blokový štýl: odsadený formát (predvolené)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Block Style",
+          "source": "Block style",
           "message": "Blokový štýl (Block Style)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Ak je nastavené na `True`, vypisuje YAML v prietokovom (kompaktnom inline) štýle. Ak je nastavené na `False` (predvolené), vypisuje v blokovom (odsadenom) štýle."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Prietokový štýl (Flow Style)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.short_desc": {

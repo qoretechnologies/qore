@@ -1353,8 +1353,8 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
 
     @return new DataFrame object with inferred column types
 
-    The type of each column is inferred from its non-null fields in the first 100 rows (the sample), and every one
-    of them must match the type:
+    The type of each column is inferred from all of its non-null fields across the records read (up to \c max_rows),
+    and every non-null field must match the type:
     - integers → int64
     - integers and decimals → float64
     - the ISO-8601 timestamps that @ref Qore::DataFrame::DataFrame::writeCSV() "DataFrame::writeCSV()" writes →
@@ -1369,22 +1369,32 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     - otherwise → string, with the text of each field
 
     A date without a time (\c 2026-12-04), a timestamp without a time zone (\c 2026-12-04T15:30:00) and any other
-    form of a date or a duration is therefore a string, and a single non-null field in the sample that does not
-    match keeps the whole column a string column of the text of its fields (ex: a column of timestamps with one
-    field \c "soon", or of durations with one field \c "PT1M").  A column that mixes \c true or \c false with any other
-    text is a string column.  Only the lower-case texts \c true and \c false make a bool column: a column of \c True
-    and \c False, or of \c TRUE and \c FALSE, is a string column, and a column of \c 1 and \c 0 is an int column.
-    No column that holds any value (\c auto) is made.  readCSV() takes no option that gives the type
-    of a column, so a column whose sample matches a type cannot be read as a string column.  Empty cells and
-    recognized null strings ("NA", "N/A", "null", "NULL", "None" and the \c null_string option) are treated as null
-    values.
+    form of a date or a duration is therefore a string, and a single non-null field anywhere in the column that does
+    not match widens the column so that no data is silently dropped: an integer column widens to float64 when a
+    later field is a float, provided every integer in the column is within \c +/-2^53 (9007199254740992, the largest
+    integer exactly representable in IEEE 754 binary64); any integer outside the range of an int64, or any column
+    mixing a float with an integer exceeding \c +/-2^53, widens to string instead of losing precision.  Any
+    other mismatch — including an out-of-range float (ex: \c 1e999), a malformed timestamp or duration, or a single
+    stray non-null token (ex: \c "-", \c "?") in a numeric column — widens the column to string, preserving every
+    field's original text; set the \c null_string option if a custom placeholder should be treated as null instead.
+    A column that mixes \c true or \c false with any other text is a string column.  Only the lower-case texts
+    \c true and \c false make a bool column: a column of \c True and \c False, or of \c TRUE and \c FALSE, is a
+    string column, and a column of \c 1 and \c 0 is an int column.  No column that holds any value (\c auto) is made.
+    readCSV() takes no option that gives the type of a column, so a column whose values all match a type cannot be
+    read as a string column.  Empty cells and recognized null strings ("NA", "N/A", "null", "NULL", "None" and the
+    \c null_string option) are treated as null values and skipped during type inference; a column whose cells are all
+    null defaults to float64.
 
-    A field after the sample that is not a value of the type of its column is read as a null cell, with no error:
-    in an int64 column, a field that is not an integer (ex: \c abc, \c 1.5) or that is out of the range of an int64
-    (ex: \c 9223372036854775808); in a float64 column, a field that is not a number or that is out of the range of a
-    double (ex: \c 1e999); in a date column, a field that is not a timestamp as above, or that is not a duration as
-    above in a date column of durations; in a bool column, a field other than \c true and \c false.  Every field of a
-    string column is read as its text.
+    Quoted fields follow RFC 4180: a leading UTF-8 BOM (\c EF \c BB \c BF) at byte offset 0 is stripped before
+    parsing; a field is quoted only when the quote character appears at the start of the field; doubled quote
+    characters inside a quoted field represent a literal quote character, and embedded LF, CR, and CRLF line breaks
+    are preserved verbatim.  Unquoted records may end with LF, CRLF, or bare CR.  Unexpected characters after a
+    closing quote, an unterminated quoted field at end-of-file, a single field exceeding 64 MiB, or invalid
+    \c separator / \c quote_char options (equal to each other, CR, or LF) raise \c DATAFRAME-IO-ERROR.
+
+    @note For regular (seekable) files, readCSV() reads the input twice (inference uses O(columns) memory and exits
+    early once all columns widen to string).  For non-seekable inputs (pipes, FIFOs, \c /dev/stdin), the entire pipe
+    input (up to \c max_rows) is fully buffered in memory during inference and re-parsed in the second pass.
 
     @par Example:
     @code{.py}
@@ -1393,7 +1403,11 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     DataFrame tsv = DataFrame::readCSV("data.tsv", tsv_options);
     @endcode
 
-    @throw DATAFRAME-IO-ERROR if the path has a NUL character or the file cannot be opened
+    @throw DATAFRAME-OPTION-ERROR if \c separator or \c quote_char is CR or LF, or if \c separator equals
+    \c quote_char
+    @throw DATAFRAME-IO-ERROR if the path has a NUL character, the file cannot be opened, seeking a regular file
+    fails between the inference and data passes, a read error occurs, a quoted field is unterminated at end-of-file,
+    unexpected text appears after a closing quote, or a single field exceeds the 64 MiB maximum size
     @throw DATAFRAME-ENCODING-ERROR if the \c null_string option has a character that the default character
     encoding cannot represent
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow the file to be read
@@ -1435,7 +1449,10 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
     or all durations, as a bool column if they are all booleans, and as a string column of their text otherwise;
     an arbitrary-precision number is read as the integer or the float of its text.  A boolean is written as
     \c true or \c false, which readCSV() reads back as a boolean.  A null value is written as an empty field, which is
-    quoted when it is the only field of its row, as readCSV() skips an empty line.
+    quoted when it is the only field of its row, as readCSV() skips an empty line.  Column names and string fields
+    containing the separator, double quote, CR, or LF are enclosed in double quotes with internal double quotes
+    doubled (RFC 4180).  Files are written in binary mode with LF record endings (including on Windows) so that
+    embedded line breaks inside quoted fields are preserved verbatim.
 
     @par Example:
     @code{.py}
@@ -1444,6 +1461,8 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
     df.writeCSV("output.tsv", options);
     @endcode
 
+    @throw DATAFRAME-OPTION-ERROR if \c separator or \c quote_char is CR or LF, or if \c separator equals
+    \c quote_char
     @throw DATAFRAME-IO-ERROR if the path has a NUL character, the file cannot be opened for writing, or a column
     that holds any value has a value of another type (a binary, a list, a hash, an object, ...); the values are
     checked before the file is opened, so a file that exists at the path is then left as it was, and no file is
@@ -1713,6 +1732,30 @@ static list<string> DataFrame::getArrowMemoryBackends() [flags=CONSTANT;dom=EXTE
     return QoreDataFrame::getArrowMemoryBackends();
 }
 
+//! Returns the canonical names of the Parquet compression codecs supported by the linked Apache Arrow library
+/** @return the list of available Parquet compression codec names, always including \c "none" and each of
+    \c "snappy", \c "gzip", \c "brotli", \c "zstd", \c "lz4" and \c "lz4_raw" whose codec is built into the linked
+    Apache Arrow library (\c arrow::util::Codec::IsAvailable())
+
+    @par Example:
+    @code{.py}
+    list<string> codecs = DataFrame::getParquetCompressionCodecs();
+    if (inlist("zstd", codecs)) {
+        df.writeParquet("orders.parquet", {"compression": "zstd"});
+    }
+    @endcode
+
+    @note This is information about the build of the Arrow library, so this method is external information
+    (@ref Qore::PO_NO_EXTERNAL_INFO)
+
+    @see @ref Qore::DataFrame::DataFrame::writeParquet() "DataFrame::writeParquet()"
+
+    @since dataframe 1.0
+*/
+static list<string> DataFrame::getParquetCompressionCodecs() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INFO] {
+    return QoreDataFrame::getParquetCompressionCodecs();
+}
+
 //! Reads a Parquet file into a new DataFrame
 /** @param path the Parquet file path
     @param options optional ParquetReadOptions hash:
@@ -1781,8 +1824,10 @@ static DataFrame DataFrame::readParquet(string path, *hash<ParquetReadOptions> o
     @param options optional ParquetWriteOptions hash:
     - \c compression: \c "none", \c "snappy", \c "gzip", \c "brotli", \c "zstd", \c "lz4" or \c "lz4_raw"; \c "lz4"
       and \c "lz4_raw" both write the Parquet codec \c LZ4_RAW (Parquet has no codec for the LZ4 frame format);
-      readParquet() also reads files whose pages use the deprecated Parquet codec \c LZ4 (Hadoop framing); any other
-      value raises a \c DATAFRAME-IO-ERROR exception
+      readParquet() also reads files whose pages use the deprecated Parquet codec \c LZ4 (Hadoop framing); any
+      unrecognized value or any codec not built into the linked Apache Arrow library (see
+      @ref Qore::DataFrame::DataFrame::getParquetCompressionCodecs() "DataFrame::getParquetCompressionCodecs()")
+      raises a \c DATAFRAME-IO-ERROR exception without creating or modifying the output file
     - \c row_group_size: maximum rows per Parquet row group
     - \c use_dictionary: enables or disables dictionary encoding globally
     - \c write_statistics: enables or disables column statistics
@@ -1803,9 +1848,9 @@ static DataFrame DataFrame::readParquet(string path, *hash<ParquetReadOptions> o
     df.writeParquet("/data/output.parquet", options);
     @endcode
 
-    @throw DATAFRAME-IO-ERROR if the path has a NUL character or the file cannot be opened for writing, or a date or
-    duration does not fit in an int64 of the time unit of its column (a timestamp in nanoseconds after 2262 or
-    before 1677, for example)
+    @throw DATAFRAME-IO-ERROR if the path has a NUL character, the compression codec is unrecognized or not available
+    in the linked Apache Arrow library, the file cannot be opened for writing, or a date or duration does not fit in
+    an int64 of the time unit of its column (a timestamp in nanoseconds after 2262 or before 1677, for example)
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow the file to be written
     @throw SANDBOX-PATH-ERROR if the sandbox of the calling program cannot resolve the path
 */

@@ -70,12 +70,12 @@ public class ConstantContactSegmentsDataProvider inherits ConstantContactDataPro
                     },
                     <AllowedValueInfo>{
                         "value": "modified_date",
-                        "display_name": "Modified Date",
+                        "display_name": "Modified date",
                         "desc": "Sort by last modified date",
                     },
                     <AllowedValueInfo>{
                         "value": "created_date",
-                        "display_name": "Created Date",
+                        "display_name": "Created date",
                         "desc": "Sort by creation date",
                     },
                 ),

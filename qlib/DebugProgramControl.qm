@@ -50,8 +50,9 @@ module DebugProgramControl {
 
     @subsection dc_data_breakpoints Data Breakpoints
 
-    A data breakpoint pauses the thread that changes a local, closure-bound or global variable, a member of an object,
-    or an element or key of its value (see @ref debugging_data_breakpoints).  The data breakpoints are kept by the
+    A data breakpoint pauses the thread that changes a local, closure-bound, global or \c thread_local variable (the
+    value of each thread), a member of an object, or an element or key of its value (see
+    @ref debugging_data_breakpoints).  The data breakpoints are kept by the
     debugger and shared by all clients, whose commands use the \c root and \c path of a value as
     \c thread/variable/get does: \c root is <tt>{"local": name}</tt> or <tt>{"global": name}</tt>, \c path a list of
     hash keys and member names (strings) and list indices (integers); the access type, \c access, can only be
@@ -64,17 +65,18 @@ module DebugProgramControl {
     @ref Qore::DataBreakpointTarget::max_elements "DataBreakpointTarget::max_elements").
 
     |!Command|!Description
-    |\c thread/databreakpoint/create|a command of a stopped thread (\c tid): adds a data breakpoint of a local variable of the frame \c frameid (the current frame by default) or of a global variable; returns the data breakpoint
+    |\c thread/databreakpoint/create|a command of a stopped thread (\c tid): adds a data breakpoint of a local variable of the frame \c frameid (the current frame by default) or of a global or \c thread_local variable; returns the data breakpoint
     |\c thread/databreakpoint/info|a command of a stopped thread: checks whether a variable can be watched, without adding a data breakpoint; returns \c supported, \c description (with the number of elements and keys of a list or hash, as \c "h (3 elements)"), \c accesstypes (<tt>("write",)</tt>), \c canpersist (@ref False), \c local, \c kind, \c elements, and \c reason when it cannot be watched
-    |<tt>program/&lt;id&gt;/databreakpoint//create</tt>|adds a data breakpoint of a global variable, also when no thread is stopped
+    |<tt>program/&lt;id&gt;/databreakpoint//create</tt>|adds a data breakpoint of a global or \c thread_local variable, also when no thread is stopped
     |<tt>program/[&lt;id&gt;]/databreakpoint/[&lt;filter&gt;]/list</tt>|lists the data breakpoints of a program, or of all debugged programs
     |<tt>program/[&lt;id&gt;]/databreakpoint/&lt;dbid&gt;/delete\|enable\|disable</tt>|deletes, enables or disables a data breakpoint; the program can be left out
     |<tt>program/[&lt;id&gt;]/databreakpoint/&lt;dbid&gt;/condition\|hitcondition/get\|set</tt>|gets or sets (\c value; an empty value removes it) the condition or the hit condition of a data breakpoint, as for breakpoints
 
     A data breakpoint is given as a hash with \c id (distinct from the IDs of breakpoints), \c programId, \c var,
-    \c path, \c local, \c kind (\c global, \c local, \c closure or \c member), \c description (as \c "h.a[2]"),
-    \c access, \c enabled, \c active, \c elements, \c maxElements, \c condition, \c hitCondition and \c hits when
-    set, and for a local variable \c tid and \c frame.  The clients get \c "databreakpoint" events
+    \c path, \c local, \c kind (\c global, \c local, \c closure, \c member or \c thread_local), \c description (as
+    \c "h.a[2]"), \c access, \c enabled, \c active, \c elements, \c maxElements, \c condition, \c hitCondition and
+    \c hits when set, for a local variable \c tid and \c frame, and for a \c thread_local variable \c threads and
+    \c lastTid.  The clients get \c "databreakpoint" events
     (@ref DebugUtil::DebugEventCmd "DebugEventCmd::DataBreakpoint") with the change in \c event
     (@ref DebugUtil::DebugDataBreakpointChange "DebugDataBreakpointChange": \c create, \c delete, \c enabled,
     \c disabled, \c options when the condition or the hit condition changed, \c changed with \c old and \c new
@@ -113,6 +115,9 @@ module DebugProgramControl {
       without a timeout
     - a statement can be given as a function name without the types of its parameters when the function has one
       variant (<a href="https://github.com/qoretechnologies/qore/issues/5558">issue 5558</a>)
+    - new commands of stopped threads: \c thread/jump moves the thread to another statement of its current function
+      (\c value: \c id, or \c lineno with \c file and \c column), and \c thread/jump/targets lists the statements
+      of a line with the reason that a jump to them is refused (see @ref debugger_jump)
     - new commands of stopped threads: \c thread/variable/get and \c thread/variable/set read and set the values of
       variables and their elements, keys and members, also private ones, by their paths, and \c thread/evaluate
       (with \c serialize, also the whole value in \c serialized); expressions can refer to all code of the program
@@ -1651,6 +1656,43 @@ public namespace DebugProgramControl {
             throw "DEBUG-HANDLER-ERROR", sprintf("Cannot resolve statement from %y", value);
         }
 
+        #! Returns the file of the statement of a jump: the given file, or the file of the statement of the stop
+        private string jumpFile(ProgramControl pgm, *int statementId, *hash<auto> value) {
+            if (value.file) {
+                return value.file;
+            }
+            if (!statementId) {
+                throw "DEBUG-HANDLER-ERROR", "the thread is not stopped before a statement; give the file of the line";
+            }
+            return pgm.getStatementIdInfo(statementId).file;
+        }
+
+        #! Returns the statement that a stopped thread jumps to: the statement with the given ID, or the first statement
+        #! of the line (and column) that the thread can jump to (qore#5566)
+        /** @throw DEBUG-JUMP-ERROR no statement of the line can be jumped to; the message gives the reasons
+        */
+        private int resolveJumpTarget(ProgramControl pgm, int tid, *int statementId, *hash<auto> value) {
+            if (exists value.id) {
+                return value.id;
+            }
+            if (!exists value.lineno) {
+                throw "DEBUG-HANDLER-ERROR", sprintf("a jump needs the ID of the statement or its line; got %y",
+                    value);
+            }
+            list<hash<JumpTargetInfo>> targets = getJumpTargets(pgm, tid, jumpFile(pgm, statementId, value),
+                value.lineno);
+            foreach hash<JumpTargetInfo> t in (targets) {
+                if (t.allowed && (!exists value.column || t.start_column == value.column)) {
+                    return t.statement_id;
+                }
+            }
+            if (!targets) {
+                throw "DEBUG-JUMP-ERROR", sprintf("line %d has no statement", value.lineno);
+            }
+            throw "DEBUG-JUMP-ERROR", sprintf("cannot jump to line %d: %s", value.lineno,
+                (map $1.reason, targets, !$1.allowed).join("; "));
+        }
+
         #! Returns the ID of the statement of a column of a line
         /** @param pgm the Program
             @param file the file or the label of the source
@@ -2246,12 +2288,14 @@ public namespace DebugProgramControl {
             @param i the data breakpoint, as given by @ref Qore::DebugProgram::getDataBreakpoints() "getDataBreakpoints()"
 
             @return a hash with \c id, \c programId, \c var, \c path, \c local (@ref True for a local or
-            closure-bound variable), \c kind (\c "global", \c "local", \c "closure" or \c "member"), \c description
-            (the target, as \c "h.a[2]"), \c access, \c enabled, \c active (@ref False when it has ended),
-            \c elements (the number of elements and keys of its value), \c maxElements if it was given, \c condition,
-            \c hitCondition and \c hits if a condition or hit condition is set, and for a local or closure-bound
-            variable \c tid and \c frame (its frame in the call stack of the thread, as given by the \c thread/stack
-            command, when the data breakpoint was created)
+            closure-bound variable), \c kind (\c "global", \c "local", \c "closure", \c "member" or
+            \c "thread_local"), \c description (the target, as \c "h.a[2]"), \c access, \c enabled, \c active
+            (@ref False when it has ended), \c elements (the number of elements and keys of its value), \c maxElements
+            if it was given, \c condition, \c hitCondition and \c hits if a condition or hit condition is set, for a
+            local or closure-bound variable \c tid and \c frame (its frame in the call stack of the thread, as given by
+            the \c thread/stack command, when the data breakpoint was created), and for a \c thread_local variable,
+            whose value is watched in each thread, \c threads (the number of threads with a snapshot of their values)
+            and \c lastTid (the thread of the last snapshot, if any)
         */
         private hash<auto> getDataBreakpointInfo(int pgm_id, hash<DataBreakpointInfo> i) {
             *hash<auto> meta = DebugProgramControl::withLock(dataBkptLock, *hash<auto> sub () {
@@ -2262,7 +2306,7 @@ public namespace DebugProgramControl {
                 "programId": pgm_id,
                 "var": i.target.var,
                 "path": i.target.path ?? (),
-                "local": exists i.tid,
+                "local": i.kind == "local" || i.kind == "closure",
                 "description": meta.description
                     ?? DebugProgramControl::formatDataBreakpointTarget(i.target.var, i.target.path),
                 "kind": i.kind,
@@ -2276,7 +2320,14 @@ public namespace DebugProgramControl {
             }
             # the condition, hit condition and number of hits
             rv += meta{"condition", "hitCondition", "hits"};
-            if (exists i.tid) {
+            if (i.kind == "thread_local") {
+                # the value of each thread is watched: the number of threads with a snapshot of their values, and the
+                # thread of the last snapshot
+                rv.threads = i.threads;
+                if (exists i.tid) {
+                    rv.lastTid = i.tid;
+                }
+            } else if (exists i.tid) {
                 rv.tid = i.tid;
                 # the frame as the client gave it; not for a data breakpoint added without the protocol, whose frame
                 # was counted from the code that added it
@@ -2533,7 +2584,8 @@ public namespace DebugProgramControl {
             \c "h.a[2]", with the number of elements and keys of a hash or a list, as <tt>"h (3 elements)"</tt>),
             \c accesstypes (<tt>("write",)</tt>), \c canpersist (@ref False: a data breakpoint is not kept for another
             debug session), \c local (@ref True for a local or closure-bound variable), \c kind (\c "global",
-            \c "local", \c "closure" or \c "member") and \c elements (the number of elements and keys of the value)
+            \c "local", \c "closure", \c "member" or \c "thread_local") and \c elements (the number of elements and
+            keys of the value; for a \c thread_local variable, of the value of the stopped thread)
             when it can be watched, and \c reason, why the variable cannot be watched, when it cannot (also when its
             value has more elements than a data breakpoint allows)
 
@@ -3732,6 +3784,24 @@ public namespace DebugProgramControl {
                                     runToStatementId = resolveStatement(pgm, rd.value);
                                 }
                                 ret = True;
+                                break;
+                            }
+
+                            case 'jump': {
+                                # thread/jump/targets: the statements of a line that the thread can jump to;
+                                # thread/jump: continue at a statement (set next statement, qore#5566)
+                                *string jump_cmd = shift cmd;
+                                if (jump_cmd == "targets") {
+                                    result = getJumpTargets(pgm, tid, jumpFile(pgm, statementId, rd.value),
+                                        rd.value.lineno);
+                                    break;
+                                }
+                                if (exists jump_cmd) {
+                                    throw "DEBUG-HANDLER-ERROR", sprintf("unknown jump command %y", jump_cmd);
+                                }
+                                int target = resolveJumpTarget(pgm, tid, statementId, rd.value);
+                                jumpThread(pgm, tid, target);
+                                result = {"statement_id": target};
                                 break;
                             }
 

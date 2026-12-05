@@ -340,7 +340,7 @@ public class XeroManifest {
 
         #! Overlay for the \c If-Modified-Since header every accounting listing accepts
         const ModifiedSinceOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Modified Since",
+            "display_name": "Modified since",
             "short_desc": "Return only records created or changed since this time",
             "desc": "Return only records created or changed since this time.\n\n"
                 "This is what makes an incremental sweep possible: without it every call reads the whole "
@@ -643,7 +643,7 @@ public class XeroManifest {
                 "field_order": ("RepeatingInvoices", "summarizeErrors"),
                 "fields": AccountingWriteCommon + {
                     "RepeatingInvoices": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Repeating Invoices",
+                        "display_name": "Repeating invoices",
                         "short_desc": "The templates to create or update; an array even for one",
                         "required": True,
                         "preselected": True,
@@ -747,11 +747,11 @@ public class XeroManifest {
                         },
                     },
                     "CreditNote": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Credit Note",
+                        "display_name": "Credit note",
                         "short_desc": "The credit note being paid, instead of an invoice",
                         "fields": {
                             "CreditNoteID": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Credit Note",
+                                "display_name": "Credit note",
                                 "ref_data": RefCreditNote,
                                 "supports_custom_values": True,
                             },
@@ -798,7 +798,7 @@ public class XeroManifest {
                 "field_order": ("CreditNoteID", "Allocations", "summarizeErrors"),
                 "fields": AccountingWriteCommon + {
                     "CreditNoteID": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Credit Note",
+                        "display_name": "Credit note",
                         "ref_data": RefCreditNote,
                         "supports_custom_values": True,
                         "preselected": True,
@@ -856,7 +856,7 @@ public class XeroManifest {
                     "pagination": ResponseOnlyOverlay,
                     "Warnings": ResponseOnlyOverlay,
                     "BankTransactions": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Bank Transactions",
+                        "display_name": "Bank transactions",
                         "short_desc": "The transactions to create or update; an array even for one",
                         "required": True,
                         "preselected": True,
@@ -869,11 +869,11 @@ public class XeroManifest {
                                 },
                             },
                             "BankAccount": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Bank Account",
+                                "display_name": "Bank account",
                                 "preselected": True,
                                 "fields": {
                                     "AccountID": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Bank Account",
+                                        "display_name": "Bank account",
                                         "ref_data": RefBankAccount,
                                         "supports_custom_values": True,
                                         "preselected": True,

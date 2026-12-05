@@ -84,7 +84,7 @@
           "message": "US-ASCII エンコーディング"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "エンコーディングエラー"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -96,7 +96,7 @@
           "message": "文字エンコーディングとして有効でない入力テキストの扱い。`raise`（デフォルト）は `INVALID-ENCODING` エラーを発生させ、`latin1` は無効なテキスト（行単位で読み取るデータでは行全体）を `ISO-8859-1` として読み取り、`keep` はチェックせずに入力エンコーディングのまま保持します"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "エラーを発生させる"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -112,7 +112,7 @@
           "message": "有効でないテキスト（行単位で読み取るデータでは行全体）をそのバイトのまま `ISO-8859-1` として読み取ります"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "チェックせずに保持"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -200,7 +200,7 @@
           "message": "レコードを標準 JSON 配列として特定のファイルロケーションに書き込みます。\n\nレコードは蓄積され、アクションの完了時に JSON 配列として書き込まれます。\n\n### 主なオプション\n- `path`: 出力ファイルロケーション（必須）\n- `pretty_print`: インデントを付けて JSON 出力を整形（デフォルト: `True`）\n- `encoding`: 文字エンコーディング（デフォルト: `UTF-8`）\n"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "Output File Path",
+          "source": "Output file path",
           "message": "出力ファイルパス"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.short_desc": {
@@ -256,7 +256,7 @@
           "message": "US-ASCII エンコーディング"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
+          "source": "Pretty print",
           "message": "整形出力"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.short_desc": {
@@ -348,7 +348,7 @@
           "message": "US-ASCII エンコーディング"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
+          "source": "Pretty print",
           "message": "整形出力"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.short_desc": {

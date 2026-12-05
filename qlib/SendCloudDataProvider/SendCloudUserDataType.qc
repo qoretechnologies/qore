@@ -49,7 +49,7 @@ public class SendCloudUserDataType inherits HashDataType {
             },
             "company_logo": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Company Logo",
+                "display_name": "Company logo",
                 "short_desc": "URL of company logo",
                 "desc": "URL to the company's logo image",
             },
@@ -91,7 +91,7 @@ public class SendCloudUserDataType inherits HashDataType {
             },
             "registered": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Registered At",
+                "display_name": "Registered at",
                 "short_desc": "Account registration timestamp",
                 "desc": "Timestamp when the account was registered",
             },
@@ -127,13 +127,13 @@ public class SendCloudLabelUrlsDataType inherits HashDataType {
         const Fields = {
             "normal_printer": {
                 "type": new ListDataType("SendCloudLabelNormalPrinterUrls", SoftStringType, True),
-                "display_name": "Normal Printer",
+                "display_name": "Normal printer",
                 "short_desc": "A4 label URLs",
                 "desc": "List of URLs for A4-size PDFs (one per `start_from` index in a multi-collo shipment)",
             },
             "label_printer": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Label Printer",
+                "display_name": "Label printer",
                 "short_desc": "A6 thermal label URL",
                 "desc": "URL for the A6 thermal-printer PDF that contains all labels in the shipment",
             },
@@ -155,7 +155,7 @@ public class SendCloudCustomsDeclarationUrlsDataType inherits HashDataType {
         const Fields = {
             "normal_printer": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Normal Printer",
+                "display_name": "Normal printer",
                 "short_desc": "Customs declaration PDF URL",
                 "desc": "URL of the A4 PDF customs declaration document.  Note: the SendCloud "
                     "label endpoint marks the `customs_declaration` field as deprecated; prefer "
@@ -185,7 +185,7 @@ public class SendCloudGetParcelLabelResponseDataType inherits HashDataType {
             },
             "customs_declaration": {
                 "type": new SendCloudCustomsDeclarationUrlsDataType(AutoHashOrNothingType),
-                "display_name": "Customs Declaration",
+                "display_name": "Customs declaration",
                 "short_desc": "Customs declaration document URLs",
                 "desc": "Customs declaration document URL container (only present for international "
                     "shipments).  Marked deprecated by SendCloud; prefer `get-parcel-documents`.",

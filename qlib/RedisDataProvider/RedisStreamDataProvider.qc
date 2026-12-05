@@ -251,13 +251,13 @@ public class RedisStreamRequestDataType inherits DataProvider::HashDataType {
                 "example_value": "mygroup",
             },
             "mkstream": {
-                "display_name": "Make Stream?",
+                "display_name": "Make stream?",
                 "short_desc": "Create stream if not exists",
                 "desc": "Create stream if not exists for XGROUP CREATE",
                 "type": SoftBoolOrNothingType,
             },
             "maxlen": {
-                "display_name": "Max Length",
+                "display_name": "Max length",
                 "short_desc": "Max stream length",
                 "desc": "Max length for XADD/XTRIM",
                 "type": IntOrNothingType,

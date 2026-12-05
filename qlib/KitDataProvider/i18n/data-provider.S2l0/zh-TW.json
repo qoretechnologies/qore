@@ -388,7 +388,7 @@
           "message": "訂閱者的狀態（例如 `active`、`inactive`）"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.ZmllbGRz.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.ZmllbGRz.short_desc": {
@@ -448,7 +448,7 @@
           "message": "訂閱者的電子郵件地址"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.ZmllbGRz.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.ZmllbGRz.short_desc": {
@@ -596,7 +596,7 @@
           "message": "依訂閱者 ID 篩選"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -620,7 +620,7 @@
           "message": "依標籤篩選"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.Y3JlYXRlZF9hZnRlcg.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "建立時間晚於"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.Y3JlYXRlZF9hZnRlcg.short_desc": {
@@ -628,7 +628,7 @@
           "message": "按建立日期篩選"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.Y3JlYXRlZF9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "建立時間早於"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.Y3JlYXRlZF9iZWZvcmU.short_desc": {
@@ -636,7 +636,7 @@
           "message": "按建立日期篩選"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.dXBkYXRlZF9hZnRlcg.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "更新時間晚於"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.dXBkYXRlZF9hZnRlcg.short_desc": {
@@ -644,7 +644,7 @@
           "message": "依更新日期篩選"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.dXBkYXRlZF9iZWZvcmU.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "更新時間早於"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.dXBkYXRlZF9iZWZvcmU.short_desc": {
@@ -652,7 +652,7 @@
           "message": "依更新日期篩選"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.c29ydF9maWVsZA.display_name": {
-          "source": "Sort Field",
+          "source": "Sort field",
           "message": "排序欄位"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.c29ydF9maWVsZA.short_desc": {
@@ -708,7 +708,7 @@
           "message": "在 Kit 中建立新標籤"
         },
         "app.S2l0.action.Y3JlYXRlLXRhZw.option.bmFtZQ.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.S2l0.action.Y3JlYXRlLXRhZw.option.bmFtZQ.short_desc": {
@@ -744,7 +744,7 @@
           "message": "要更新之標籤的唯一識別碼"
         },
         "app.S2l0.action.dXBkYXRlLXRhZw.option.bmFtZQ.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.S2l0.action.dXBkYXRlLXRhZw.option.bmFtZQ.short_desc": {
@@ -920,7 +920,7 @@
           "message": "要列出訂閱者的標籤"
         },
         "app.S2l0.action.bGlzdC10YWctc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcl9zdGF0ZQ.display_name": {
-          "source": "Subscriber State",
+          "source": "Subscriber state",
           "message": "訂閱者狀態"
         },
         "app.S2l0.action.bGlzdC10YWctc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcl9zdGF0ZQ.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "應發佈廣播的時間戳記"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.c2VuZF9hdA.display_name": {
-          "source": "Send At",
+          "source": "Send at",
           "message": "傳送時間"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.c2VuZF9hdA.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "應發送群發廣播的時間戳記；若為草稿請設為 `null`"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.dGh1bWJuYWlsX2FsdA.display_name": {
-          "source": "Thumbnail Alt",
+          "source": "Thumbnail alt",
           "message": "縮圖替代文字"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.dGh1bWJuYWlsX2FsdA.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "廣播縮圖影像的 URL"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.cHJldmlld190ZXh0.display_name": {
-          "source": "Preview Text",
+          "source": "Preview text",
           "message": "預覽文字"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.cHJldmlld190ZXh0.short_desc": {
@@ -1292,7 +1292,7 @@
           "message": "應發佈廣播的時間戳記"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.c2VuZF9hdA.display_name": {
-          "source": "Send At",
+          "source": "Send at",
           "message": "傳送時間"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.c2VuZF9hdA.short_desc": {
@@ -1304,7 +1304,7 @@
           "message": "應發送群發廣播的時間戳記；若為草稿請設為 `null`"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.dGh1bWJuYWlsX2FsdA.display_name": {
-          "source": "Thumbnail Alt",
+          "source": "Thumbnail alt",
           "message": "縮圖替代文字"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.dGh1bWJuYWlsX2FsdA.short_desc": {
@@ -1328,7 +1328,7 @@
           "message": "廣播縮圖影像的 URL"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.cHJldmlld190ZXh0.display_name": {
-          "source": "Preview Text",
+          "source": "Preview text",
           "message": "預覽文字"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.cHJldmlld190ZXh0.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "要列出訂閱者的表單"
         },
         "app.S2l0.action.bGlzdC1mb3JtLXN1YnNjcmliZXJz.option.c3Vic2NyaWJlcl9zdGF0ZQ.display_name": {
-          "source": "Subscriber State",
+          "source": "Subscriber state",
           "message": "訂閱者狀態"
         },
         "app.S2l0.action.bGlzdC1mb3JtLXN1YnNjcmliZXJz.option.c3Vic2NyaWJlcl9zdGF0ZQ.short_desc": {
@@ -1640,7 +1640,7 @@
           "message": "要列出訂閱者的序列"
         },
         "app.S2l0.action.bGlzdC1zZXF1ZW5jZS1zdWJzY3JpYmVycw.option.c3Vic2NyaWJlcl9zdGF0ZQ.display_name": {
-          "source": "Subscriber State",
+          "source": "Subscriber state",
           "message": "訂閱者狀態"
         },
         "app.S2l0.action.bGlzdC1zZXF1ZW5jZS1zdWJzY3JpYmVycw.option.c3Vic2NyaWJlcl9zdGF0ZQ.short_desc": {
@@ -1716,7 +1716,7 @@
           "message": "項目識別碼（在採購單中必須唯一）"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bmFtZQ.display_name": {
-          "source": "Product Name",
+          "source": "Product name",
           "message": "產品名稱"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bmFtZQ.short_desc": {

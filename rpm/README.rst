@@ -27,10 +27,39 @@ the installed tests verify a non-ASCII ISO-8859-2 round trip.
 ``qore-rpm-macros`` supplies the module build environment and automatic RPM
 requirements. Native Qore modules deliberately leave libqore symbols unresolved;
 the generator therefore reads the installed SDK's exact runtime dependency
-and emits the corresponding minimum epoch/version/release and module ABI.
+and emits the corresponding minimum epoch/version/release and module ABI for
+the ``.qmod`` files of ``%{_libdir}/qore-modules`` and
+``%{_datadir}/qore-modules``.
 It runs during binary packaging, never while preparing an SRPM.
 The helpers require Python 3.11 or later; their RPM dependency enforces this
 before module builds begin.
+
+AOT modules additionally require the exact source-contract identity used by
+the runtime loader. The referenced identity string is stored in a read-only,
+allocated ELF section: ``.qore.aot.runtime.v1`` for libqore and
+``.qore.aot.module.v1`` for compiled modules. Normal stripping retains these
+sections. The generator reads them without loading or executing the artifact;
+it rejects malformed metadata, conflicting linked-module identities and old
+AOT modules that lack the identity. Rebuild those modules with the current SDK.
+Native-only modules retain their existing ABI and minimum-version requirements.
+
+For example, an x86_64 AOT module requires
+``qore-aot-runtime(<64-character SHA-256>)(x86-64)``, supplied by its compatible
+libqore. The digest is part of the capability name because RPM version
+comparison does not preserve exact digest equality. A runtime rebuild that
+preserves the identity can satisfy the same requirement; a changed identity
+requires rebuilt AOT modules in the same repository transaction. The SDK also
+requires its matching RPM helper package so an obsolete generator cannot
+silently omit this contract. Core builds bootstrap the same generator with
+RPM's local file attributes and require no previously installed Qore SDK.
+The generator applies to libqore and to the ``.qmod`` files of both module
+directories that the loader searches, ``%{_libdir}/qore-modules`` and
+``%{_datadir}/qore-modules``. The post-install wrapper also validates the
+identities of libqore and of all modules in them after stripping, before RPM
+file processing. This is a mandatory build step:
+RPM's external dependency-generator interface does not propagate generator
+exit codes. Malformed or legacy AOT artifacts therefore stop the build before
+packages can be written, independently of dependency generation.
 
 ``%qore_enable_aot_post`` preserves AOT EOF metadata around the distribution's
 complete post-install pipeline, including find-debuginfo and stripping.

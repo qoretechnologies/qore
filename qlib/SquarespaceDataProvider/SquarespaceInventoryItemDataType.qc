@@ -44,7 +44,7 @@ public class SquarespaceInventoryItemDataType inherits HashDataType {
             },
             "isUnlimited": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Unlimited",
+                "display_name": "Is unlimited",
                 "short_desc": "Whether stock is unlimited",
                 "desc": "Indicates whether the inventory item has unlimited stock",
             },

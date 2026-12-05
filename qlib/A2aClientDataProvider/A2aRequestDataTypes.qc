@@ -184,7 +184,7 @@ public class A2aAgentCardResultDataType inherits HashDataType {
             },
             "supportedInterfaces": {
                 "type": AutoListOrNothingType,
-                "display_name": "Supported Interfaces",
+                "display_name": "Supported interfaces",
                 "short_desc": "Protocol interfaces (v1.0)",
                 "desc": "List of supported protocol interfaces with URL, binding, and version",
             },

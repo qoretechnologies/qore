@@ -23,6 +23,7 @@
 */
 
 %requires qore >= 2.0
+%requires DataProvider
 %requires json
 %requires QoreCrypto
 %requires zip
@@ -321,7 +322,7 @@ public class FhirR4ArtifactGenerator {
         list<hash<auto>> fields = ({
             "name": "resourceType",
             "path": resource_type + ".resourceType",
-            "display_name": "Resource Type",
+            "display_name": "Resource type",
             "short_desc": "FHIR resource type",
             "desc": "FHIR resource type discriminator",
             "min": 1,
@@ -414,7 +415,7 @@ public class FhirR4ArtifactGenerator {
             "name": field_name,
             "source_name": source_name,
             "path": resource_type + "." + source_name,
-            "display_name": FhirR4ArtifactGenerator::getDisplayName(field_name),
+            "display_name": DataProvider::AbstractDataField::getDisplayName(field_name),
             "short_desc": element.short ?? field_name,
             "desc": element.definition ?? element.short ?? field_name,
             "min": min,
@@ -494,18 +495,6 @@ public class FhirR4ArtifactGenerator {
                 return "string";
         }
         return "hash";
-    }
-
-    private static string getDisplayName(string field_name) {
-        string rv = "";
-        for (int i = 0; i < field_name.size(); ++i) {
-            string ch = field_name[i];
-            if (i && ch =~ /^[A-Z]$/) {
-                rv += " ";
-            }
-            rv += i ? ch : ch.upr();
-        }
-        return rv;
     }
 
     private static string renderResourceCatalog(list<string> resources, hash<auto> manifest) {

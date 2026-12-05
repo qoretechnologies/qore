@@ -93,7 +93,7 @@ public class CircleAddMemberToSpaceGroupRequestDataType inherits HashDataType {
         const Fields = {
             "space_group_id": {
                 "type": IntType,
-                "display_name": "Space Group ID",
+                "display_name": "Space group ID",
                 "short_desc": "Space group to add the member to",
                 "desc": "The ID of the space group to add the member to",
                 "required": True,
@@ -124,7 +124,7 @@ public class CircleRemoveMemberFromSpaceGroupRequestDataType inherits HashDataTy
         const Fields = {
             "space_group_id": {
                 "type": IntType,
-                "display_name": "Space Group ID",
+                "display_name": "Space group ID",
                 "short_desc": "Space group to remove the member from",
                 "desc": "The ID of the space group to remove the member from",
                 "required": True,
@@ -162,19 +162,19 @@ public class CircleCreateSpaceRequestDataType inherits HashDataType {
             },
             "is_private": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Private",
+                "display_name": "Is private",
                 "short_desc": "Whether the space is private",
                 "desc": "Whether the space should be private. Default: `False`",
             },
             "is_hidden_from_non_members": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Hidden from Non-Members",
+                "display_name": "Hidden from non-members",
                 "short_desc": "Whether the space is hidden from non-members",
                 "desc": "Whether the space is hidden from users who are not members of it",
             },
             "is_hidden": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Hidden",
+                "display_name": "Is hidden",
                 "short_desc": "Whether the space is hidden",
                 "desc": "Whether the space is completely hidden",
             },
@@ -187,7 +187,7 @@ public class CircleCreateSpaceRequestDataType inherits HashDataType {
             },
             "space_type": {
                 "type": StringOrNothingType,
-                "display_name": "Space Type",
+                "display_name": "Space type",
                 "short_desc": "Type of space",
                 "desc": "The type of space to create",
                 "allowed_values": (
@@ -201,7 +201,7 @@ public class CircleCreateSpaceRequestDataType inherits HashDataType {
             },
             "is_post_disabled": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Posts Disabled",
+                "display_name": "Posts disabled",
                 "short_desc": "Whether posting is disabled",
                 "desc": "Whether member posting is disabled in this space",
             },
@@ -237,19 +237,19 @@ public class CircleUpdateSpaceRequestDataType inherits HashDataType {
             },
             "is_private": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Private",
+                "display_name": "Is private",
                 "short_desc": "Whether the space is private",
                 "desc": "Whether the space should be private",
             },
             "is_hidden_from_non_members": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Hidden from Non-Members",
+                "display_name": "Hidden from non-members",
                 "short_desc": "Whether the space is hidden from non-members",
                 "desc": "Whether the space is hidden from users who are not members of it",
             },
             "is_hidden": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Hidden",
+                "display_name": "Is hidden",
                 "short_desc": "Whether the space is hidden",
                 "desc": "Whether the space is completely hidden",
             },
@@ -261,19 +261,19 @@ public class CircleUpdateSpaceRequestDataType inherits HashDataType {
             },
             "is_post_disabled": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Posts Disabled",
+                "display_name": "Posts disabled",
                 "short_desc": "Whether posting is disabled",
                 "desc": "Whether member posting is disabled in this space",
             },
             "hide_post_settings": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Hide Post Settings",
+                "display_name": "Hide post settings",
                 "short_desc": "Whether post settings are hidden",
                 "desc": "Whether to hide post settings in this space",
             },
             "hide_from_featured_areas": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Hide from Featured Areas",
+                "display_name": "Hide from featured areas",
                 "short_desc": "Whether to hide from featured areas",
                 "desc": "Whether to hide this space from featured areas in the community",
             },

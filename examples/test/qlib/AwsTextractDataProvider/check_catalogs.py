@@ -11,7 +11,7 @@ TOKENS = re.compile(r"\x60[^\x60]+\x60|https?://[^\s)]+")
 root = json.loads((ROOT / "root.json").read_text())["locales"]["root"]["messages"]
 assert len(root) == 637, "Update the independently reviewed presentation inventory"
 assert any("Custom adapters support" in item["source"] for item in root.values())
-assert any("Free of Personally Identifiable Information" == item["source"] for item in root.values())
+assert any("Free of personally identifiable information" == item["source"] for item in root.values())
 assert any("Page selectors such as \x601\x60" in item["source"] for item in root.values())
 stems = dict(zip(LOCALES, ("Vlastní", "Benutzerdefinierte", "adaptadores", "adaptateurs",
     "adattatori", "カスタム", "어댑터", "adaptery", "Vlastné", "адаптери", "自訂", "自訂")))
@@ -27,7 +27,7 @@ for locale in LOCALES:
             locale, key, "code or URL changed")
         if item["source"] == "Custom adapters support the \x60QUERIES\x60 feature only.":
             assert stems[locale].casefold() in item["message"].casefold(), (locale, key, "query-only adapter description")
-        if item["source"] in ("Free of Adult Content", "Free of Personally Identifiable Information", "Human Review",
-                "Job Tag", "Dataset Config", "Manifest S3Object"):
+        if item["source"] in ("Free of adult content", "Free of personally identifiable information", "Human review",
+                "Job tag", "Dataset config", "Manifest S3Object"):
             assert item["message"] != item["source"], (locale, key, "content choice lacks translation")
 print(f"{len(root)} messages x {len(LOCALES)} locales: exact IDs/sources, protected syntax, nested regressions passed")

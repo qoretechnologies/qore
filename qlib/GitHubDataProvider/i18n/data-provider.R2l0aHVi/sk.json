@@ -480,7 +480,7 @@
           "message": "private"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.ZGVmYXVsdF9icmFuY2g.display_name": {
-          "source": "Default Branch",
+          "source": "Default branch",
           "message": "Predvolená vetva"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.ZGVmYXVsdF9icmFuY2g.short_desc": {
@@ -2520,7 +2520,7 @@
           "message": "parameter cesty"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLW9yLXVwZGF0ZS1maWxlLWNvbnRlbnRz.option.bWVzc2FnZQ.display_name": {
-          "source": "Commit Message",
+          "source": "Commit message",
           "message": "Správa commitu"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLW9yLXVwZGF0ZS1maWxlLWNvbnRlbnRz.option.bWVzc2FnZQ.short_desc": {
@@ -2696,7 +2696,7 @@
           "message": "parameter cesty"
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRlLWZpbGU.option.bWVzc2FnZQ.display_name": {
-          "source": "Commit Message",
+          "source": "Commit message",
           "message": "Správa commitu"
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRlLWZpbGU.option.bWVzc2FnZQ.short_desc": {
@@ -4164,7 +4164,7 @@
           "message": "všetky"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.YmFzZQ.display_name": {
-          "source": "Base Branch",
+          "source": "Base branch",
           "message": "Base vetva"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.YmFzZQ.short_desc": {
@@ -4296,7 +4296,7 @@
           "message": "Samotný názov repozitára, **nie** `owner/name`.\n\nPre `qoretechnologies/qorus` je to `qorus`."
         },
         "app.R2l0aHVi.action.cHVsbHMtZ2V0.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull request"
         },
         "app.R2l0aHVi.action.cHVsbHMtZ2V0.option.cHVsbF9udW1iZXI.short_desc": {
@@ -4356,7 +4356,7 @@
           "message": "Názov nového pull requestu. Povinné, pokiaľ nie je zadané `issue`."
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.aGVhZA.display_name": {
-          "source": "Head Branch",
+          "source": "Head branch",
           "message": "Head vetva"
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.aGVhZA.short_desc": {
@@ -4368,7 +4368,7 @@
           "message": "Názov vetvy, v ktorej sú implementované vaše zmeny. V prípade pull requestov medzi repozitármi v rovnakej sieti pridajte k `head` menný priestor používateľa takto: `username:branch`."
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.YmFzZQ.display_name": {
-          "source": "Base Branch",
+          "source": "Base branch",
           "message": "Base vetva"
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.YmFzZQ.short_desc": {
@@ -4476,7 +4476,7 @@
           "message": "Samotný názov repozitára, **nie** `owner/name`.\n\nPre `qoretechnologies/qorus` je to `qorus`."
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull request"
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.cHVsbF9udW1iZXI.short_desc": {
@@ -4532,7 +4532,7 @@
           "message": "closed"
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.YmFzZQ.display_name": {
-          "source": "Base Branch",
+          "source": "Base branch",
           "message": "Base vetva"
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.YmFzZQ.short_desc": {
@@ -4592,7 +4592,7 @@
           "message": "Samotný názov repozitára, **nie** `owner/name`.\n\nPre `qoretechnologies/qorus` je to `qorus`."
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdC1yZXF1ZXN0ZWQtcmV2aWV3ZXJz.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull request"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdC1yZXF1ZXN0ZWQtcmV2aWV3ZXJz.option.cHVsbF9udW1iZXI.short_desc": {
@@ -4640,7 +4640,7 @@
           "message": "Samotný názov repozitára, **nie** `owner/name`.\n\nPre `qoretechnologies/qorus` je to `qorus`."
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull request"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.short_desc": {
@@ -4664,7 +4664,7 @@
           "message": "Pole používateľských `login`, ktoré budú vyžiadané."
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.dGVhbV9yZXZpZXdlcnM.display_name": {
-          "source": "Team Reviewers",
+          "source": "Team reviewers",
           "message": "Tímoví recenzenti"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.dGVhbV9yZXZpZXdlcnM.short_desc": {
@@ -4712,7 +4712,7 @@
           "message": "Samotný názov repozitára, **nie** `owner/name`.\n\nPre `qoretechnologies/qorus` je to `qorus`."
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull request"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.short_desc": {
@@ -4736,7 +4736,7 @@
           "message": "Pole používateľských `login`, ktoré budú odstránené."
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.dGVhbV9yZXZpZXdlcnM.display_name": {
-          "source": "Team Reviewers",
+          "source": "Team reviewers",
           "message": "Tímoví recenzenti"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.dGVhbV9yZXZpZXdlcnM.short_desc": {
@@ -4964,7 +4964,7 @@
           "message": "Samotný názov repozitára, **nie** `owner/name`.\n\nPre `qoretechnologies/qorus` je to `qorus`."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.c2hh.display_name": {
-          "source": "Branch or Commit",
+          "source": "Branch or commit",
           "message": "Vetva alebo commit"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.c2hh.short_desc": {
@@ -5180,7 +5180,7 @@
           "message": "Názov vydania."
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLXJlbGVhc2U.option.Ym9keQ.display_name": {
-          "source": "Release Notes",
+          "source": "Release notes",
           "message": "Poznámky k vydaniu"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLXJlbGVhc2U.option.Ym9keQ.short_desc": {
@@ -5792,7 +5792,7 @@
           "message": "Samotný názov repozitára, **nie** `owner/name`.\n\nPre `qoretechnologies/qorus` je to `qorus`."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.display_name": {
-          "source": "Secret Name",
+          "source": "Secret name",
           "message": "Názov tajomstva"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.short_desc": {
@@ -5840,7 +5840,7 @@
           "message": "Samotný názov repozitára, **nie** `owner/name`.\n\nPre `qoretechnologies/qorus` je to `qorus`."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.c2VjcmV0X25hbWU.display_name": {
-          "source": "Secret Name",
+          "source": "Secret name",
           "message": "Názov tajomstva"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.c2VjcmV0X25hbWU.short_desc": {
@@ -5852,7 +5852,7 @@
           "message": "Názov tajomstva."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.ZW5jcnlwdGVkX3ZhbHVl.display_name": {
-          "source": "Encrypted Value",
+          "source": "Encrypted value",
           "message": "Zašifrovaná hodnota"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.ZW5jcnlwdGVkX3ZhbHVl.short_desc": {
@@ -5912,7 +5912,7 @@
           "message": "Samotný názov repozitára, **nie** `owner/name`.\n\nPre `qoretechnologies/qorus` je to `qorus`."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1kZWxldGUtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.display_name": {
-          "source": "Secret Name",
+          "source": "Secret name",
           "message": "Názov tajomstva"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1kZWxldGUtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.short_desc": {

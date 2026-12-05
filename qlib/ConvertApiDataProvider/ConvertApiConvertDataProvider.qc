@@ -33,7 +33,7 @@ public namespace ConvertApiDataProvider {
 public const ConvertApiFormatFields = {
     "from": {
         "type": StringType,
-        "display_name": "Source Format",
+        "display_name": "Source format",
         "short_desc": "The source format of the converter",
         "desc": "The source format of the converter, for example `docx`, `html`, `pdf`, `jpg` or `eml`.\n\n"
             "The list of converters is in the [ConvertAPI documentation](https://www.convertapi.com/doc).",
@@ -44,7 +44,7 @@ public const ConvertApiFormatFields = {
     },
     "to": {
         "type": StringType,
-        "display_name": "Destination Format",
+        "display_name": "Destination format",
         "short_desc": "The destination format of the converter",
         "desc": "The destination format of the converter, for example `pdf`, `jpg` or `txt`.\n\n"
             "Some converters are PDF tools, whose destination format names the operation, for example `pdf` to "

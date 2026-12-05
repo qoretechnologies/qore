@@ -29,7 +29,7 @@ public class TallyCreateFormRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "title": {
-                "display_name": "Form Title",
+                "display_name": "Form title",
                 "short_desc": "The title of the form",
                 "desc": "The title displayed at the top of the form; automatically creates the required "
                     "`FORM_TITLE` block as the first block",

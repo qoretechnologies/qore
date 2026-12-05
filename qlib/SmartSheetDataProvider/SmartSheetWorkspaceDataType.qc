@@ -40,7 +40,7 @@ public class SmartSheetWorkspaceDataType inherits DataProvider::HashDataType {
                 "desc": "The name of the workspace",
             },
             "accessLevel": {
-                "display_name": "Access Level",
+                "display_name": "Access level",
                 "type": SoftStringOrNothingType,
                 "short_desc": "User's access level",
                 "desc": "The access level the current user has on the workspace",
@@ -64,7 +64,7 @@ public class SmartSheetCreateWorkspaceRequestDataType inherits DataProvider::Has
     public {
         const Fields = {
             "name": {
-                "display_name": "Workspace Name",
+                "display_name": "Workspace name",
                 "type": SoftStringType,
                 "short_desc": "Name for the new workspace",
                 "desc": "The name for the new workspace",

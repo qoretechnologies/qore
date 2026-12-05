@@ -156,7 +156,7 @@ module BigCommerceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "customer_group_id": <ActionOptionInfo>{
-                    "display_name": "Customer Group ID",
+                    "display_name": "Customer group ID",
                     "short_desc": "Filter by customer group",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "customer_groups",
@@ -174,17 +174,17 @@ module BigCommerceDataProvider {
                     "preselected": True,
                 },
                 "name_like": <ActionOptionInfo>{
-                    "display_name": "Name (Like)",
+                    "display_name": "Name (like)",
                     "short_desc": "Filter by partial name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "date_created_min": <ActionOptionInfo>{
-                    "display_name": "Date Created (Min)",
+                    "display_name": "Date created (min)",
                     "short_desc": "Minimum creation date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "date_modified_min": <ActionOptionInfo>{
-                    "display_name": "Date Modified (Min)",
+                    "display_name": "Date modified (min)",
                     "short_desc": "Minimum modification date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
@@ -403,7 +403,7 @@ module BigCommerceDataProvider {
                     "preselected": True,
                 },
                 "name_like": <ActionOptionInfo>{
-                    "display_name": "Name (Like)",
+                    "display_name": "Name (like)",
                     "short_desc": "Filter by partial name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -441,12 +441,12 @@ module BigCommerceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "is_visible": <ActionOptionInfo>{
-                    "display_name": "Is Visible",
+                    "display_name": "Is visible",
                     "short_desc": "Filter by visibility",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
                 "date_modified_min": <ActionOptionInfo>{
-                    "display_name": "Date Modified (Min)",
+                    "display_name": "Date modified (min)",
                     "short_desc": "Minimum modification date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
@@ -571,7 +571,7 @@ module BigCommerceDataProvider {
             "action_code": DPAT_FIND,
             "options": {
                 "is_published": <ActionOptionInfo>{
-                    "display_name": "Is Published",
+                    "display_name": "Is published",
                     "short_desc": "Filter by published status",
                     "type": AbstractDataProviderTypeMap."*bool",
                     "preselected": True,
@@ -677,32 +677,32 @@ module BigCommerceDataProvider {
                     ),
                 },
                 "min_date_created": <ActionOptionInfo>{
-                    "display_name": "Min Date Created",
+                    "display_name": "Min date created",
                     "short_desc": "Minimum creation date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "max_date_created": <ActionOptionInfo>{
-                    "display_name": "Max Date Created",
+                    "display_name": "Max date created",
                     "short_desc": "Maximum creation date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "min_date_modified": <ActionOptionInfo>{
-                    "display_name": "Min Date Modified",
+                    "display_name": "Min date modified",
                     "short_desc": "Minimum modification date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "min_total": <ActionOptionInfo>{
-                    "display_name": "Min Total",
+                    "display_name": "Min total",
                     "short_desc": "Minimum order total",
                     "type": AbstractDataProviderTypeMap."*float",
                 },
                 "max_total": <ActionOptionInfo>{
-                    "display_name": "Max Total",
+                    "display_name": "Max total",
                     "short_desc": "Maximum order total",
                     "type": AbstractDataProviderTypeMap."*float",
                 },
                 "is_deleted": <ActionOptionInfo>{
-                    "display_name": "Is Deleted",
+                    "display_name": "Is deleted",
                     "short_desc": "Filter by deletion status",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },

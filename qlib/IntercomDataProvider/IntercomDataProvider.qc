@@ -73,7 +73,7 @@ public class IntercomDataProvider inherits RestSchemaActions::RestSchemaActionSe
                     "created for a call",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Access Token",
+                "display_name": "Access token",
                 "short_desc": "An Intercom access token",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "An Intercom access token, sent as a bearer token",

@@ -496,7 +496,7 @@
           "message": "Lista identyfikatorów tagów kontaktu do przypisania. Dowolna prawidłowa tablica zastąpi istniejące wartości"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Custom Attributes",
+          "source": "Custom attributes",
           "message": "Atrybuty niestandardowe"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Lista identyfikatorów tagów kontaktu do przypisania. Dowolna prawidłowa tablica zastąpi istniejące wartości"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Custom Attributes",
+          "source": "Custom attributes",
           "message": "Atrybuty niestandardowe"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Lista identyfikatorów tagów kontaktu do przypisania. Dowolna prawidłowa tablica zastąpi istniejące wartości"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBzZXJ0LWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Custom Attributes",
+          "source": "Custom attributes",
           "message": "Atrybuty niestandardowe"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBzZXJ0LWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Filtruj według adresu e-mail"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb250YWN0cw.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "Kursor After"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb250YWN0cw.option.YWZ0ZXI.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Filtruj według nazwy"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb250YWN0LXRhZ3M.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "Kursor After"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb250YWN0LXRhZ3M.option.YWZ0ZXI.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "Wybierz kontakt, którego przypisany tag chcesz usunąć"
         },
         "app.Q2xpY2tGdW5uZWxz.action.cmVtb3ZlLXRhZw.option.YXBwbGllZF90YWdfaWQ.display_name": {
-          "source": "Applied Tag",
+          "source": "Applied tag",
           "message": "Przypisany tag"
         },
         "app.Q2xpY2tGdW5uZWxz.action.cmVtb3ZlLXRhZw.option.YXBwbGllZF90YWdfaWQ.short_desc": {
@@ -1368,15 +1368,15 @@
           "message": "Typ zamówienia do utworzenia"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOm9uZS10aW1lLW9yZGVy.display_name": {
-          "source": "One-Time Order",
+          "source": "One-time order",
           "message": "Zamówienie jednorazowe"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOnN1YnNjcmlwdGlvbi1vcmRlcg.display_name": {
-          "source": "Subscription Order",
+          "source": "Subscription order",
           "message": "Zamówienie subskrypcyjne"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.bGl2ZV9tb2Rl.display_name": {
-          "source": "Live Mode",
+          "source": "Live mode",
           "message": "Tryb na żywo"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.bGl2ZV9tb2Rl.short_desc": {
@@ -1400,7 +1400,7 @@
           "message": "Lista pozycji zamówienia. Każda pozycja wymaga `variant_id`, `products_price_id` oraz `quantity`.\n\n**Uwaga**: w przypadku zamówień jednorazowych pozycje muszą odwoływać się do produktów jednorazowych. W przypadku zamówień subskrypcyjnych pozycje mogą zawierać zarówno produkty jednorazowe, jak i subskrypcyjne"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtc19hdHRyaWJ1dGVz.field.cHJvZHVjdHNfcHJpY2VfaWQ.display_name": {
-          "source": "Products Price ID",
+          "source": "Products price ID",
           "message": "ID ceny produktu"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtc19hdHRyaWJ1dGVz.field.cHJvZHVjdHNfcHJpY2VfaWQ.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "Kod waluty zamówienia (np. `USD`)"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JpZ2luYXRpb25fY2hhbm5lbF9pZA.display_name": {
-          "source": "Origination Channel ID",
+          "source": "Origination channel ID",
           "message": "ID kanału źródłowego"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JpZ2luYXRpb25fY2hhbm5lbF9pZA.short_desc": {
@@ -1460,7 +1460,7 @@
           "message": "ID kanału źródłowego"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JpZ2luYXRpb25fY2hhbm5lbF90eXBl.display_name": {
-          "source": "Origination Channel Type",
+          "source": "Origination channel type",
           "message": "Typ kanału źródłowego"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JpZ2luYXRpb25fY2hhbm5lbF90eXBl.short_desc": {
@@ -1568,7 +1568,7 @@
           "message": "Filtruj według kontaktu"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1vcmRlcnM.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "Kursor After"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1vcmRlcnM.option.YWZ0ZXI.short_desc": {
@@ -1676,7 +1676,7 @@
           "message": "Ścieżka URL dla produktu"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9zdG9yZQ.display_name": {
-          "source": "Visible in Store",
+          "source": "Visible in store",
           "message": "Widoczny w sklepie"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9zdG9yZQ.short_desc": {
@@ -1688,7 +1688,7 @@
           "message": "Określa, czy produkt jest widoczny w sklepie"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9jdXN0b21lcl9jZW50ZXI.display_name": {
-          "source": "Visible in Customer Center",
+          "source": "Visible in customer center",
           "message": "Widoczny w centrum klienta"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9jdXN0b21lcl9jZW50ZXI.short_desc": {
@@ -1700,7 +1700,7 @@
           "message": "Określa, czy produkt jest widoczny w centrum klienta"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.c2VvX3RpdGxl.display_name": {
-          "source": "SEO Title",
+          "source": "SEO title",
           "message": "Tytuł SEO"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.c2VvX3RpdGxl.short_desc": {
@@ -1808,7 +1808,7 @@
           "message": "Nowa ścieżka URL produktu"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9zdG9yZQ.display_name": {
-          "source": "Visible in Store",
+          "source": "Visible in store",
           "message": "Widoczny w sklepie"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9zdG9yZQ.short_desc": {
@@ -1820,7 +1820,7 @@
           "message": "Określa, czy produkt jest widoczny w sklepie"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9jdXN0b21lcl9jZW50ZXI.display_name": {
-          "source": "Visible in Customer Center",
+          "source": "Visible in customer center",
           "message": "Widoczny w centrum klienta"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9jdXN0b21lcl9jZW50ZXI.short_desc": {
@@ -1832,7 +1832,7 @@
           "message": "Określa, czy produkt jest widoczny w centrum klienta"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.c2VvX3RpdGxl.display_name": {
-          "source": "SEO Title",
+          "source": "SEO title",
           "message": "Tytuł SEO"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.c2VvX3RpdGxl.short_desc": {
@@ -1908,7 +1908,7 @@
           "message": "Filtruj według ID produktu"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1wcm9kdWN0cw.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "Kursor After"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1wcm9kdWN0cw.option.YWZ0ZXI.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "Filtruj według identyfikatora lejka"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mdW5uZWxz.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "Kursor After"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mdW5uZWxz.option.YWZ0ZXI.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "Filtruj według identyfikatora kursu"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb3Vyc2Vz.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "Kursor After"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb3Vyc2Vz.option.YWZ0ZXI.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "Określa, czy zapis powinien zostać zawieszony"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWVucm9sbG1lbnQ.option.c3VzcGVuc2lvbl9yZWFzb24.display_name": {
-          "source": "Suspension Reason",
+          "source": "Suspension reason",
           "message": "Powód zawieszenia"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWVucm9sbG1lbnQ.option.c3VzcGVuc2lvbl9yZWFzb24.short_desc": {
@@ -2360,7 +2360,7 @@
           "message": "Filtruj według kursu"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1lbnJvbGxtZW50cw.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "Kursor After"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1lbnJvbGxtZW50cw.option.YWZ0ZXI.short_desc": {
@@ -2468,7 +2468,7 @@
           "message": "Identyfikator lokalizacji realizacji, z której wysyłane są pozycje"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aW5jbHVkZWRfb3JkZXJzX2ludm9pY2VzX2xpbmVfaXRlbXNfYXR0cmlidXRlcw.display_name": {
-          "source": "Line Items to Fulfill",
+          "source": "Line items to fulfill",
           "message": "Pozycje do realizacji"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aW5jbHVkZWRfb3JkZXJzX2ludm9pY2VzX2xpbmVfaXRlbXNfYXR0cmlidXRlcw.short_desc": {
@@ -2480,7 +2480,7 @@
           "message": "Lista pozycji faktury do realizacji. Każda pozycja wymaga `invoices_line_item_id` oraz `quantity`"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aW5jbHVkZWRfb3JkZXJzX2ludm9pY2VzX2xpbmVfaXRlbXNfYXR0cmlidXRlcw.field.aW52b2ljZXNfbGluZV9pdGVtX2lk.display_name": {
-          "source": "Invoice Line Item ID",
+          "source": "Invoice line item ID",
           "message": "ID pozycji faktury"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aW5jbHVkZWRfb3JkZXJzX2ludm9pY2VzX2xpbmVfaXRlbXNfYXR0cmlidXRlcw.field.aW52b2ljZXNfbGluZV9pdGVtX2lk.short_desc": {
@@ -2528,7 +2528,7 @@
           "message": "Adres URL śledzenia przesyłki"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.display_name": {
-          "source": "Shipping Provider",
+          "source": "Shipping provider",
           "message": "Dostawca usług wysyłkowych"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.short_desc": {
@@ -2552,7 +2552,7 @@
           "message": "Określa, czy wysłać do klienta powiadomienie e-mail o realizacji"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aWdub3JlX291dF9vZl9zdG9jaw.display_name": {
-          "source": "Ignore Out of Stock",
+          "source": "Ignore out of stock",
           "message": "Ignoruj brak w magazynie"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aWdub3JlX291dF9vZl9zdG9jaw.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "Nowy adres URL śledzenia"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLWZ1bGZpbGxtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.display_name": {
-          "source": "Shipping Provider",
+          "source": "Shipping provider",
           "message": "Dostawca usług wysyłkowych"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLWZ1bGZpbGxtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.short_desc": {
@@ -2756,7 +2756,7 @@
           "message": "Filtruj według kontaktu"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mdWxmaWxsbWVudHM.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "Kursor After"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mdWxmaWxsbWVudHM.option.YWZ0ZXI.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "Filtruj według identyfikatora formularza"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mb3Jtcw.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "Kursor After"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mb3Jtcw.option.YWZ0ZXI.short_desc": {
@@ -3084,7 +3084,7 @@
           "message": "Filtruj według formularza"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mb3JtLXN1Ym1pc3Npb25z.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "Kursor After"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mb3JtLXN1Ym1pc3Npb25z.option.YWZ0ZXI.short_desc": {
@@ -3164,7 +3164,7 @@
           "message": "ID obszaru roboczego ClickFunnels"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1hcHBsaWVkLXRhZ3M.option.YXBwbGllZF90YWdfaWQ.display_name": {
-          "source": "Applied Tag ID",
+          "source": "Applied tag ID",
           "message": "Identyfikator przypisanego tagu"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1hcHBsaWVkLXRhZ3M.option.YXBwbGllZF90YWdfaWQ.short_desc": {
@@ -3188,7 +3188,7 @@
           "message": "Filtruj według tagu"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1hcHBsaWVkLXRhZ3M.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "Kursor After"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1hcHBsaWVkLXRhZ3M.option.YWZ0ZXI.short_desc": {

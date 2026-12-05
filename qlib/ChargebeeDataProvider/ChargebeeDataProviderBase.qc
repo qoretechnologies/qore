@@ -31,13 +31,13 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Base constructor options for Chargebee data providers
         const BaseConstructorOptions = {
             "chargebeerestclient": <DataProviderOptionInfo>{
-                "display_name": "Chargebee REST Client",
+                "display_name": "Chargebee REST client",
                 "short_desc": "The ChargebeeRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("ChargebeeRestClient::ChargebeeRestClientIo")),
                 "desc": "The `ChargebeeRestClientIo` object to use for API calls",
             },
             "chargebeerestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Chargebee REST Client Options",
+                "display_name": "Chargebee REST client options",
                 "short_desc": "Options for creating a ChargebeeRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ChargebeeRestClientIo` object if one is not provided directly",

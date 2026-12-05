@@ -33,7 +33,7 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             "format": {
                 "type": StringType,
                 "required": True,
-                "display_name": "Image Format",
+                "display_name": "Image format",
                 "short_desc": "The image format",
                 "desc": "The image format of the output files",
                 "allowed_values": (
@@ -50,7 +50,7 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "PageRange": {
                 "type": StringOrNothingType,
-                "display_name": "Page Range",
+                "display_name": "Page range",
                 "short_desc": "The pages to convert",
                 "desc": "The pages to convert, as a range or a comma-separated list.\n\n**Example**: `1-10` or "
                     "`1,2,5`; all pages are converted by default",
@@ -58,14 +58,14 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "Password": {
                 "type": StringOrNothingType,
-                "display_name": "Open Password",
+                "display_name": "Open password",
                 "short_desc": "The password to open a protected PDF",
                 "desc": "The password to open a protected PDF",
                 "sensitive": True,
             },
             "ImageResolution": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Image Resolution",
+                "display_name": "Image resolution",
                 "short_desc": "The image resolution in DPI",
                 "desc": "The image resolution in DPI; the default is `200`",
                 "example_value": 300,
@@ -95,7 +95,7 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "FitToSize": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Fit to Size",
+                "display_name": "Fit to size",
                 "short_desc": "Fit the images within the width and height",
                 "desc": "Set to `True` to scale the images to fit within both `ImageWidth` and `ImageHeight`, which "
                     "must both be given, keeping the aspect ratio.\n\n"
@@ -103,7 +103,7 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "ScaleProportions": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Scale Proportions",
+                "display_name": "Scale proportions",
                 "short_desc": "Keep the aspect ratio of the pages",
                 "desc": "Set to `False` to scale the images to `ImageWidth` and `ImageHeight` without keeping the "
                     "aspect ratio of the pages; it is kept by default.\n\n"
@@ -111,7 +111,7 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "Rotate": {
                 "type": StringOrNothingType,
-                "display_name": "Rotate Pages",
+                "display_name": "Rotate pages",
                 "short_desc": "Rotate the pages before converting them",
                 "desc": "The rotation of the pages before they are converted.\n\n"
                     "**Formats**: JPG, PNG and TIFF; for WebP, give the angle in degrees, from `-360` to `360`, as "
@@ -130,25 +130,25 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "CropTo": {
                 "type": StringOrNothingType,
-                "display_name": "Crop to Box",
+                "display_name": "Crop to box",
                 "short_desc": "The page box that the images show",
                 "desc": "The page box that the images are cropped to.\n\n"
                     "**Formats**: JPG, PNG and TIFF",
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "BoundingBox",
-                        "display_name": "Bounding Box",
+                        "display_name": "Bounding box",
                         "desc": "The content of the page (the default)",
                     },
-                    <AllowedValueInfo>{"value": "TrimBox", "display_name": "Trim Box"},
-                    <AllowedValueInfo>{"value": "MediaBox", "display_name": "Media Box"},
-                    <AllowedValueInfo>{"value": "ArtBox", "display_name": "Art Box"},
-                    <AllowedValueInfo>{"value": "BleedBox", "display_name": "Bleed Box"},
+                    <AllowedValueInfo>{"value": "TrimBox", "display_name": "Trim box"},
+                    <AllowedValueInfo>{"value": "MediaBox", "display_name": "Media box"},
+                    <AllowedValueInfo>{"value": "ArtBox", "display_name": "Art box"},
+                    <AllowedValueInfo>{"value": "BleedBox", "display_name": "Bleed box"},
                 ),
             },
             "BackgroundColor": {
                 "type": StringOrNothingType,
-                "display_name": "Background Color",
+                "display_name": "Background color",
                 "short_desc": "The background color of transparent pages",
                 "desc": "The background color of the images where the pages are transparent: a color name, RGB values "
                     "or a hexadecimal color code, or `transparent` to keep the transparency; the default is "
@@ -159,7 +159,7 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "TransparentColor": {
                 "type": StringOrNothingType,
-                "display_name": "Transparent Color",
+                "display_name": "Transparent color",
                 "short_desc": "The color to make transparent",
                 "desc": "The color that is made transparent in the images: a color name, RGB values with an optional "
                     "alpha value, or a hexadecimal color code.\n\n"
@@ -169,7 +169,7 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "ImageQuality": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Image Quality",
+                "display_name": "Image quality",
                 "short_desc": "The image quality in percent",
                 "desc": "The quality of the images in percent, from `10` to `100`; the default is `75`.\n\n"
                     "**Formats**: JPG and WebP",
@@ -177,7 +177,7 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "ColorSpace": {
                 "type": StringOrNothingType,
-                "display_name": "Color Space",
+                "display_name": "Color space",
                 "short_desc": "The color space of the images",
                 "desc": "The color space of the images.\n\n"
                     "**Formats**: JPG and PNG",
@@ -190,7 +190,7 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "ColorMode": {
                 "type": StringOrNothingType,
-                "display_name": "Color Mode",
+                "display_name": "Color mode",
                 "short_desc": "The color mode of the TIFF file",
                 "desc": "The color mode of the TIFF file.\n\n"
                     "**Formats**: TIFF",
@@ -203,23 +203,23 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "BitDepth": {
                 "type": StringOrNothingType,
-                "display_name": "Bit Depth",
+                "display_name": "Bit depth",
                 "short_desc": "The number of bits per color channel",
                 "desc": "The number of bits per color channel; more bits give more precise colors and smoother "
                     "gradients but larger files.\n\n"
                     "**Formats**: JPG, PNG and TIFF",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "default", "display_name": "Default", "desc": "The default"},
-                    <AllowedValueInfo>{"value": "1", "display_name": "1 Bit"},
-                    <AllowedValueInfo>{"value": "2", "display_name": "2 Bits"},
-                    <AllowedValueInfo>{"value": "4", "display_name": "4 Bits"},
-                    <AllowedValueInfo>{"value": "8", "display_name": "8 Bits"},
-                    <AllowedValueInfo>{"value": "16", "display_name": "16 Bits"},
+                    <AllowedValueInfo>{"value": "1", "display_name": "1 bit"},
+                    <AllowedValueInfo>{"value": "2", "display_name": "2 bits"},
+                    <AllowedValueInfo>{"value": "4", "display_name": "4 bits"},
+                    <AllowedValueInfo>{"value": "8", "display_name": "8 bits"},
+                    <AllowedValueInfo>{"value": "16", "display_name": "16 bits"},
                 ),
             },
             "CompressionLevel": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Compression Level",
+                "display_name": "Compression level",
                 "short_desc": "The compression level, from 0 to 9",
                 "desc": "The compression level, from `0` to `9`; a higher level gives smaller files, and for JPG "
                     "also a lower image quality.\n\n"
@@ -237,7 +237,7 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "MultiPage": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Multi-Page File",
+                "display_name": "Multi-page file",
                 "short_desc": "Create one multi-page TIFF file",
                 "desc": "Set to `False` to create a TIFF file for each page; by default, all pages are in one "
                     "multi-page TIFF file.\n\n"

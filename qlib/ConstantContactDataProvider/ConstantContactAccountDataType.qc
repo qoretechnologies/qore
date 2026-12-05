@@ -29,7 +29,7 @@ public class ConstantContactAccountDataType inherits HashDataType {
         const Fields = {
             "encoded_account_id": {
                 "type": StringOrNothingType,
-                "display_name": "Encoded Account ID",
+                "display_name": "Encoded account ID",
                 "short_desc": "The encoded account identifier",
                 "desc": "The encoded unique identifier for the account",
             },
@@ -89,7 +89,7 @@ public class ConstantContactAccountDataType inherits HashDataType {
             },
             "physical_address": {
                 "type": new ConstantContactPhysicalAddressDataType(AutoHashOrNothingType),
-                "display_name": "Physical Address",
+                "display_name": "Physical address",
                 "short_desc": "The physical address",
                 "desc": "The physical address associated with the account, containing "
                     "`address_line1`, `address_line2`, `city`, `state_code`, `postal_code`, "
@@ -97,7 +97,7 @@ public class ConstantContactAccountDataType inherits HashDataType {
             },
             "company_logo": {
                 "type": new ConstantContactCompanyLogoDataType(AutoHashOrNothingType),
-                "display_name": "Company Logo",
+                "display_name": "Company logo",
                 "short_desc": "Company logo URL info",
                 "desc": "The company logo information containing `url`, `external_url`, "
                     "and `internal_id` fields, if available",
@@ -212,7 +212,7 @@ public class ConstantContactEmailCampaignSummaryDataType inherits HashDataType {
             },
             "abuse_reports": {
                 "type": IntOrNothingType,
-                "display_name": "Abuse Reports",
+                "display_name": "Abuse reports",
                 "short_desc": "Number of abuse/spam reports",
                 "desc": "The total number of abuse/spam reports from this campaign",
             },
@@ -224,19 +224,19 @@ public class ConstantContactEmailCampaignSummaryDataType inherits HashDataType {
             },
             "not_opened": {
                 "type": IntOrNothingType,
-                "display_name": "Not Opened",
+                "display_name": "Not opened",
                 "short_desc": "Number not opened",
                 "desc": "The number of recipients who did not open the campaign",
             },
             "unique_opens": {
                 "type": IntOrNothingType,
-                "display_name": "Unique Opens",
+                "display_name": "Unique opens",
                 "short_desc": "Number of unique opens",
                 "desc": "The number of unique contacts who opened the campaign",
             },
             "unique_clicks": {
                 "type": IntOrNothingType,
-                "display_name": "Unique Clicks",
+                "display_name": "Unique clicks",
                 "short_desc": "Number of unique clicks",
                 "desc": "The number of unique contacts who clicked a link in the campaign",
             },

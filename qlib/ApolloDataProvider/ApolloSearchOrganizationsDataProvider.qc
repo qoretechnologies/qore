@@ -31,19 +31,19 @@ public class ApolloSearchOrganizationsRequestDataType inherits HashDataType {
         const Fields = {
             "organization_domains": {
                 "type": new ListDataType("DomainList", SoftStringType, True),
-                "display_name": "Organization Domains",
+                "display_name": "Organization domains",
                 "short_desc": "Company domains to search for",
                 "desc": "List of company domains to search for",
             },
             "organization_locations": {
                 "type": new ListDataType("LocationList", SoftStringType, True),
-                "display_name": "Organization Locations",
+                "display_name": "Organization locations",
                 "short_desc": "Locations to filter by",
                 "desc": "List of locations to filter by",
             },
             "organization_num_employees_ranges": {
                 "type": new ListDataType("EmployeeRangeList", SoftStringType, True),
-                "display_name": "Employee Count Ranges",
+                "display_name": "Employee count ranges",
                 "short_desc": "Employee count ranges",
                 "desc": "Employee count ranges (e.g., `1,10` or `1001,5000`)",
             },

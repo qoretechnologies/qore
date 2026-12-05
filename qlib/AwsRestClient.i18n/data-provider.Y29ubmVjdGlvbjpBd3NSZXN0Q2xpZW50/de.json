@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu AWS-Cloud-REST-API-Diensten"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "AWS REST Connection",
+          "source": "AWS REST connection",
           "message": "AWS-REST-Verbindung"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.desc": {

@@ -119,7 +119,7 @@ public class ElevenLabsSpeechToSpeechRequestType inherits HashDataType {
                 "ref_data": "models",
             },
             "voice_settings": {
-                "display_name": "Voice Settings",
+                "display_name": "Voice settings",
                 "short_desc": "Voice settings for the conversion",
                 "desc": "Voice settings overriding stored settings for the given voice. They are applied only on "
                     "the given request",
@@ -133,7 +133,7 @@ public class ElevenLabsSpeechToSpeechRequestType inherits HashDataType {
                 "allowed_values": OutputFormatAllowedValues,
             },
             "remove_background_noise": {
-                "display_name": "Remove Background Noise",
+                "display_name": "Remove background noise",
                 "short_desc": "Whether to remove background noise from the input audio",
                 "desc": "If `True`, background noise will be removed from the input audio before conversion",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -154,7 +154,7 @@ public class ElevenLabsSpeechToSpeechRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Other (Auto-detect)",
+                        "display_name": "Other (auto-detect)",
                         "value": "other",
                         "desc": "Auto-detect the audio format (default)",
                     },

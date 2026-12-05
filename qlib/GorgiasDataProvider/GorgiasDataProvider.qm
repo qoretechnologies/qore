@@ -153,7 +153,7 @@ module GorgiasDataProvider {
                     "preselected": True,
                 },
                 "assignee_user_id": <ActionOptionInfo>{
-                    "display_name": "Assignee User ID",
+                    "display_name": "Assignee user ID",
                     "short_desc": "Filter by assigned agent",
                     "type": AbstractDataProviderTypeMap."*int",
                     "ref_data": "users",

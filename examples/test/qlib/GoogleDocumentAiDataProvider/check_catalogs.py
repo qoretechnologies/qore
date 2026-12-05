@@ -32,14 +32,14 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--fresh", type=Path, help="fresh recursive extraction root.json")
 args = parser.parse_args()
 root = messages(CATALOGS / "root.json", "root")
-assert len(root) == 3973, "review recursive inventory changes before updating the count"
+assert len(root) == 3817, "review recursive inventory changes before updating the count"
 assert {p.stem for p in CATALOGS.glob("*.json")} == {"root", *LOCALES}
 if args.fresh:
     assert root == messages(args.fresh, "root"), "committed root differs from fresh recursive extraction"
 for locale, wait, money in zip(LOCALES, WAIT, MONEY):
     translated = messages(CATALOGS / (locale + ".json"), locale)
     assert translated.keys() == root.keys(), (locale, "catalog identity mismatch")
-    by_source = {}
+    captions = collections.defaultdict(set)
     for key, expected in root.items():
         item = translated[key]
         source, value = item["source"], item["message"]
@@ -51,11 +51,12 @@ for locale, wait, money in zip(LOCALES, WAIT, MONEY):
         assert source.count("**") == value.count("**"), (locale, key, "emphasis")
         assert source.count("\n") == value.count("\n"), (locale, key, "paragraph/list structure")
         assert not re.search(r"ZXQ|LITERAL\d+XZ", value), (locale, key, "draft marker")
-        by_source[source] = value
-    assert by_source["Wait for Operation"] == wait, locale
-    assert by_source["Money Value"] == money, locale
+        if key.endswith(".display_name"):
+            captions[source].add(value)
+    assert captions["Wait for operation"] == {wait}, locale
+    assert captions["Money value"] == {money}, locale
     # These specific UI concepts require translated prose; HTTP methods, MIME
     # labels, brands, and valid cognates are intentionally allowed to match English.
-    for source in ("Omit Document Images", "Text Anchor", "Dataset Split", "Image Quality Scores"):
-        assert by_source[source] != source, (locale, source)
+    for source in ("Omit document images", "Text anchor", "Dataset split", "Image quality scores"):
+        assert captions[source] and source not in captions[source], (locale, source)
 print(f"{len(root)} messages x {len(LOCALES)} locales: exact IDs/sources, protected syntax, and targeted translations passed")

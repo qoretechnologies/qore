@@ -85,13 +85,13 @@ public class KitUpdateBroadcastRequestDataType inherits HashDataType {
             },
             "send_at": {
                 "type": DateOrNothingType,
-                "display_name": "Send At",
+                "display_name": "Send at",
                 "short_desc": "When to send the broadcast",
                 "desc": "The timestamp when the broadcast should be sent; set to `null` for a draft",
             },
             "thumbnail_alt": {
                 "type": StringOrNothingType,
-                "display_name": "Thumbnail Alt",
+                "display_name": "Thumbnail alt",
                 "short_desc": "The thumbnail alt text",
                 "desc": "The alternative text for the broadcast thumbnail image",
             },
@@ -103,7 +103,7 @@ public class KitUpdateBroadcastRequestDataType inherits HashDataType {
             },
             "preview_text": {
                 "type": StringOrNothingType,
-                "display_name": "Preview Text",
+                "display_name": "Preview text",
                 "short_desc": "The preview text",
                 "desc": "The preview text shown in email clients before the email is opened",
             },

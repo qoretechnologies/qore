@@ -90,6 +90,15 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Multiplying the Result of a Function Named deprecated
+    When a call to a function named \c deprecated takes a string literal and is multiplied by a variable, put the
+    call in parentheses, as in <tt>(deprecated("text")) * n</tt>, to distinguish it from the
+    @ref deprecated-functions "declaration modifier" (issue #96).
+
+    @par Deprecated Closures Are No Longer Implicitly Synchronized
+    Closures declared with @ref deprecated-functions "deprecated" alone (without @ref synchronized "synchronized")
+    are no longer implicitly serialized on a per-closure lock; add \c synchronized explicitly if mutual exclusion
+    is required (see @ref closure).
     @par The Garbage Collection Option Has the Name of Its Constant
     The entry of @ref Qore::Option::HAVE_DETERMINISTIC_GC "HAVE_DETERMINISTIC_GC" in @ref Qore::get_qore_option_hash()
     "get_qore_option_hash()" and @ref Qore::get_qore_option_list() "get_qore_option_list()" has the constant's name; it
@@ -1454,6 +1463,12 @@
     another @ref Qore::Program "Program" reads or writes its values, calls its code, or creates objects in it; see
     @ref reflection_caller_privilege (<a href="https://github.com/qoretechnologies/qore/issues/5483">issue 5483</a>).
 
+    @par Method Calls Honor the Class Owner's Restrictions
+    Static calls through @ref reflectionintro "reflection" and C++ method calls honor the caller's and class owner's
+    functional-domain restrictions. Copying an object through reflection follows the same access rules as a direct copy.
+    A method reference or copy that requires a deleted owning %Program raises \c PROGRAM-ERROR
+    (see @ref reflection_caller_privilege, issues #8073, #8086, #8098, #8108 and #8121).
+
     @par Reflection Respects the Export Boundary of User Modules
     Sandboxed and restricted code no longer finds, calls, reads or writes through reflection what a user module does
     not export, nor constructs or uses the static members of a class it does not export; see
@@ -1656,11 +1671,36 @@
     host-chosen datasource (see @ref sandbox_raw_datasource_host_duties and <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Data Provider Request Observation
+    @ref DataProvider::AbstractDataProvider::doRequestObserved() "Data providers" can report the effective request
+    and outcome of a single call, with sensitive fields redacted.
+
+    @par Binary Modules Can Own the Classes That They Create on Demand
+    \c QoreClassOwnerModuleHelper (C++ API, \c _QORE_HAS_CLASS_OWNER_MODULE_HELPER) lets a binary module give the classes
+    that it creates for any %Program an owner of its own, so that compiled modules refer to them independently of the
+    order in which modules are loaded (<a href="https://github.com/qoretechnologies/qore/issues/7858">issue 7858</a>).
+
+    @par Debuggers Can Move a Thread to Another Statement
+    At a step event in an AST frame, @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" can move
+    execution to another statement in the current block or an enclosing block of the same function (\c thread/jump
+    in DebugProgramControl and \c jump in \c qdbg, see @ref debugger_jump, issue #5566).
+
+    @par Deprecation Messages
+    A function or method can supply a @ref deprecated-functions "deprecation message" for call-site warnings and
+    @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "getDeprecationMessage()"
+    (<a href="https://github.com/qoretechnologies/qore/issues/96">issue 96</a>).
+
     @par Data Breakpoints
-    A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local or closure-bound
-    variable, a member of an object or an element of its value, with conditions and hit conditions
+    A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local, closure-bound or
+    \c thread_local variable, a member of an object or an element of its value, with conditions and hit conditions
     (@ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"), also in \c qdbg (\c watch),
     Visual Studio Code and \c qdbg-mcp (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
+
+    @par Host Datasource Subclasses from a Creator Snapshot
+    @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" constructors take a
+    @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot", so a host's own subclass keeps a host-chosen
+    target under the sandbox's destination policy (see @ref sandbox_raw_datasource_host_duties;
+    <a href="https://github.com/qoretechnologies/qore/issues/8539">issue 8539</a>).
 
     @par JIT Compilation for Regular Expressions
     %Qore uses PCRE2 JIT when available and disables it under Valgrind when detected (on Linux and on other
@@ -1689,6 +1729,12 @@
     @ref <int>::bitLength() "<int>::bitLength()" and @ref <int>::bitCount() "<int>::bitCount()" return the minimal
     two's-complement bit length excluding the sign bit and the count of bits differing from the sign bit
     (<a href="https://github.com/qoretechnologies/qore/issues/874">issue 874</a>).
+
+    @par RPM Dependencies on the AOT Runtime Identity
+    RPM packages of AOT modules built with the %Qore RPM macros require the
+    @ref aot_module_runtime_identity "AOT runtime identity" that their modules were compiled for, which the package of
+    the %Qore library provides, so they cannot be installed with an incompatible %Qore library
+    (<a href="https://github.com/qoretechnologies/qore/issues/8479">issue 8479</a>).
 
     @par Optional-Module Variants of AOT Modules
     An AOT module compiled with a module that it requests with \c %try-module is loaded without that module from its
@@ -2302,6 +2348,12 @@
     and @ref Qore::SQL::Datasource::selectColumnar() "selectColumnar()" return typed results and
     @ref Qore::SQL::ColumnarResult "ColumnarResult" columns for Arrow and the @ref dataframeintro "dataframe" module.
 
+    @par Querying Available Parquet Compression Codecs
+    @ref Qore::DataFrame::DataFrame::getParquetCompressionCodecs() "DataFrame::getParquetCompressionCodecs()"
+    reports the Parquet codecs supported by the linked Apache Arrow library, and
+    @ref Qore::DataFrame::DataFrame::writeParquet() "DataFrame::writeParquet()" raises \c DATAFRAME-IO-ERROR naming
+    an unavailable codec (<a href="https://github.com/qoretechnologies/qore/issues/8537">issue 8537</a>).
+
     @par DBI Drivers Can Report an Error Closing a Connection
     A driver that registers the new \c QDBI_METHOD_CLOSE_SINK method can report a connection that it could not close
     cleanly: @ref Qore::SQL::Datasource::close() "Datasource::close()" raises the error, or reports it as a warning
@@ -2457,6 +2509,11 @@
     \c qore_register_program_cleanup_callback() lets a module release data it caches for a %Program's declarations
     (<a href="https://github.com/qoretechnologies/qore/issues/5517">issue 5517</a>).
 
+    @par C++ API: Finalizing a Builtin Class Without a Namespace
+    \c QoreClass::finalizeBuiltinWithoutRegistration() lets a @ref binary_modules "binary module" finalize a builtin
+    class that it does not add to a namespace, so that the subclasses created before the class was complete get its
+    members (<a href="https://github.com/qoretechnologies/qore/issues/7701">issue 7701</a>).
+
     @par Builtin Classes Can Hold Undeclared Members in External Storage
     A builtin class can handle writes to its undeclared members with a callback registered with
     \c QoreClass::setMemberWriteGate(), and its \c memberGate() method and write gate are inherited by %Qore
@@ -2535,10 +2592,11 @@
     @ref Qore::Thread::ThreadPool::detachCurrentThread() "ThreadPool::detachCurrentThread()", so that it no longer
     counts against the pool's limit; the HTTP server does so for the thread of a persistent HTTP/1.x connection.
 
-    @par ThreadPool Callback for Canceled Tasks
-    The Program that created a pool can set one callback, which the pool calls with each task that it cancels and
-    the task's cancel data, in the context of the task's submission, with
-    @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()".
+    @par ThreadPool Callbacks for Canceled and Failed Tasks
+    The Program that created a pool can set callbacks that the pool calls, with the task's cancel data, for each task
+    that it cancels (@ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()") and
+    for each task that raises an exception, which the callback can handle
+    (@ref Qore::Thread::ThreadPool::setTaskErrorCallback() "ThreadPool::setTaskErrorCallback()", <a href="https://github.com/qoretechnologies/qore/issues/8116">issue 8116</a>).
 
     @par Binary Modules Report the Errors of Their Program Data
     The %Program data of a binary module derived from the new C++ class \c AbstractQoreProgramExternalDataEx reports
@@ -2663,6 +2721,10 @@
       - a module can tell whether a connection option that names classes is the one that a creator that may load
         classes gave the connection (see @ref sandbox_lent_connections;
         <a href="https://github.com/qoretechnologies/qore/issues/5742">issue 5742</a>)
+      - declares the functional domains of its own code; code restricted from the network or the file system gets the
+        clients, async clients, data providers, pings and poll operations of its FTP, HTTP and file system connections
+        only by calling a connection that the host lent it, not through library code (see @ref sandbox_caller_domains;
+        <a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
       - see @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
@@ -2872,6 +2934,10 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7692">issue 7692</a>)
       - request error logs mask sensitive values in @ref HttpServer::http_mask_value() "header fields" and request URLs
         (<a href="https://github.com/qoretechnologies/qore/issues/8485">issue 8485</a>)
+      - logged request targets and handler arguments mask query values by a broad list of names, or all of them, as
+        @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking" selects
+        (see @ref httpserverutil_query_log_masking;
+        <a href="https://github.com/qoretechnologies/qore/issues/8627">issue 8627</a>)
       - see @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
@@ -3529,6 +3595,33 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
+      @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
+      rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)
+
+    - security fix: @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" and
+      @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()" on an established TLS connection now
+      fail closed and propagate any setup exception (such as \c SOCKET-SSL-ERROR for peer host name or CA setup errors)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8538">issue 8538</a>)
+
+    - a long option of the \c qore command line whose value is the next argument starting with \c = or \c :
+      (<tt>--exec-mode =jit</tt>, see @ref cmdline_option_values) no longer aborts the process with an invalid free
+      (<a href="https://github.com/qoretechnologies/qore/issues/8528">issue 8528</a>)
+
+    - long options after short options and blanks in one argument of the \c qore command line, as a \c #! line gives
+      them, are recognized, and a word there that does not start with \c - (<tt>-b G</tt>, formerly read as
+      <tt>-b -G</tt>) is an error (see @ref cmdline_grouped_options)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8557">issue 8557</a>)
+
+    - the AST interpreter destroys the value of an assignment that a cast takes as its operand in the expression or
+      the condition of a functional operator, such as <tt>cast<*C>(o = p)</tt>, with its element, as for a call or a
+      new object, not at the end of the statement (see @ref functional_element_temporaries;
+      <a href="https://github.com/qoretechnologies/qore/issues/8156">issue 8156</a>)
+    - the copies of a class in other @ref Qore::Program "Programs" no longer read the namespace that declared the class
+      without synchronization, nor use it once destroyed, when the Program that owns the namespace is destroyed while
+      the copies are in use: in method calls and in the C++ API's \c QoreClass::getProgram() and \c getNamespace()
+      (<a href="https://github.com/qoretechnologies/qore/issues/8155">issue 8155</a>)
+
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
       embedding application or a module sets with \c setlocale()
@@ -3538,6 +3631,10 @@
       the variants of the parent classes that the class does not override, so assigning the result of a variant that
       the parent class declares no longer fails with a false \c PARSE-TYPE-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/8489">issue 8489</a>)
+
+    - the arguments that a constructor gives to the constructor of a base class read the
+      @ref implicit_arguments "implicit arguments" of the constructor's call, not those of the code that made it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8550">issue 8550</a>)
 
     - @ref integer_overflow "integer arithmetic wraps at 64 bits and shift counts are taken modulo 64". A
       @ref range_operator "range", @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" or a list slice can end at the smallest or
@@ -3853,6 +3950,9 @@
       as a class created from Java by the \c jni module) gets the ancestors that the parent class gets afterwards,
       so that its objects are instances of them and keep their private data
       (<a href="https://github.com/qoretechnologies/qore/issues/7614">issue 7614</a>)
+    - such a subclass also gets the members of the parent class and of its later ancestors when the parent class is
+      registered, so that its objects initialize and find them
+      (<a href="https://github.com/qoretechnologies/qore/issues/7701">issue 7701</a>)
     - if allocation fails while @ref Qore::Program::importClass() "Program::importClass()" imports a class or while
       %Qore copies the classes of a %Program's namespace, it releases the copies made and leaves the source unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>, issues #7840 and #7841)
@@ -4114,6 +4214,10 @@
     - @ref httpserverintro "HttpServer" answers a handler's informational response (1xx) other than 101 with an error
       instead of sending it as the final response
       (<a href="https://github.com/qoretechnologies/qore/issues/7222">issue 7222</a>)
+    - the HTTP/2 and HTTP/3 response methods of the @ref Qore::Socket "Socket" class and the interactive stream requests
+      of @ref httpserverintro "HttpServer" refuse an informational status (1xx) as a final response, which made the
+      client fail the connection with its other streams or wait for the response forever
+      (<a href="https://github.com/qoretechnologies/qore/issues/7212">issue 7212</a>)
     - @ref providerindexutilintro "ProviderIndexUtil" applies @ref providerindexutil_sandbox "caller permissions"
       to process-wide logging and initialization
       (<a href="https://github.com/qoretechnologies/qore/issues/7060">issue 7060</a> and
@@ -4651,6 +4755,9 @@
       (such as \c list<*Foo>), and a class imported from such a Program, used the freed types of the Program and could
       crash; the declarations are now kept while anything can read them (see @ref program_deletion_types) (issues
       #5790, #6419)
+    - creating and deleting @ref Qore::Program "Program" objects whose code uses types derived from their declarations
+      (such as \c list<Foo> or a generic class with a type argument) no longer accumulates these types until the
+      library is cleaned up: they are freed with the declarations (see @ref program_deletion_types) (issue #6419)
     - releasing the last @ref references_overview "reference" to a captured local now propagates exceptions from
       destruction of its value instead of reporting an unhandled exception or aborting the process (issue #6013)
     - values replaced by @ref plus_equals_operator "+=" or removed by @ref minus_equals_operator "-=" from a hash
@@ -5089,8 +5196,9 @@
       reused connection, and raises \c HTTP1-CONNECTION-CLOSED for a request that is not idempotent; a \c 408 on a
       reused connection is not returned as the answer to the request
     - a TLS @ref Qore::Socket "Socket" stays open when a write fails because the peer closed the connection, so the
-      data the peer sent before can still be read, and \c SOCKET-SSL-ERROR for a network failure has the error number
-      as its argument; such a connection is closed without a TLS \c close_notify alert
+      data the peer sent before can still be read (see @ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE), and
+      \c SOCKET-SSL-ERROR for a network failure has the error number as its argument; such a connection is closed
+      without a TLS \c close_notify alert
     - fixed \c qget: \c ftp:// and \c ftps:// downloads, saving an empty body, the exit status and error output of a
       failed retrieval, and a \c Content-Disposition file name that could write outside the current directory
     - fixed \c sqlutil \c --dump with \c synonyms, which failed with \c METHOD-DOES-NOT-EXIST: an Oracle synonym is

@@ -70,7 +70,7 @@ public class IntercomReplyConversationRequestDataType inherits HashDataType {
                         },
                         <AllowedValueInfo>{
                             "value": "quick_reply",
-                            "display_name": "Quick Reply",
+                            "display_name": "Quick reply",
                             "desc": "A reply offering the contact the choices in \"reply_options\"",
                         },
                     ),
@@ -98,7 +98,7 @@ public class IntercomReplyConversationRequestDataType inherits HashDataType {
             },
             "reply_options": {
                 "type": ListOrNothingType,
-                "display_name": "Reply Options",
+                "display_name": "Reply options",
                 "short_desc": "The choices offered by a quick reply",
                 "desc": "The choices offered by a `quick_reply`, each `{text, uuid}`.\n\n"
                     "Only meaningful when `message_type` is `quick_reply`.",
@@ -119,7 +119,7 @@ public class IntercomReplyConversationRequestDataType inherits HashDataType {
             },
             "skip_notifications": {
                 "type": BoolOrNothingType,
-                "display_name": "Skip Notifications",
+                "display_name": "Skip notifications",
                 "short_desc": "Do not notify the contact about this reply",
                 "desc": "Add the reply without notifying the contact about it",
             },

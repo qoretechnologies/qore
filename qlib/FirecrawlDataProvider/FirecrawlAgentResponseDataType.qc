@@ -51,7 +51,7 @@ public class FirecrawlAgentResponseDataType inherits HashDataType {
                 "type": AutoHashOrNothingType,
             },
             "totalCreditsUsed": {
-                "display_name": "Total Credits Used",
+                "display_name": "Total credits used",
                 "short_desc": "Total API credits consumed",
                 "desc": "Total number of API credits consumed by this agent task",
                 "type": SoftIntOrNothingType,

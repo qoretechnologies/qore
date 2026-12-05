@@ -77,7 +77,7 @@ public class TallyWorkspaceDataType inherits HashDataType {
                 "type": new ListDataType("TallyWorkspaceMemberList", new TallyUserDataType(), True),
             },
             "invites": {
-                "display_name": "Pending Invites",
+                "display_name": "Pending invites",
                 "short_desc": "Pending workspace invitations",
                 "desc": "List of pending invitations for this workspace",
                 "type": new ListDataType("TallyWorkspaceInviteList",

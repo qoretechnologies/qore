@@ -31,7 +31,7 @@ public class InstantlyEventsDataProvider inherits InstantlyDataProviderBase {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
             "name": "events",
-            "display_name": "Instantly Events",
+            "display_name": "Instantly events",
             "short_desc": "Watch for Instantly email and lead events",
             "desc": "Instantly events data provider - watch for email and lead events via webhooks",
             "type": "InstantlyEventsDataProvider",

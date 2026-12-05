@@ -352,7 +352,7 @@
           "message": "將測量值發佈至 EmpathicBuilding 執行個體"
         },
         "app.RW1wYXRoaWNCdWlsZGluZw.action.Y3JlYXRlLW1lYXN1cmVtZW50cw.option.ZGF0YQ.display_name": {
-          "source": "Measurement Data",
+          "source": "Measurement data",
           "message": "測量資料"
         },
         "app.RW1wYXRoaWNCdWlsZGluZw.action.Y3JlYXRlLW1lYXN1cmVtZW50cw.option.ZGF0YQ.short_desc": {

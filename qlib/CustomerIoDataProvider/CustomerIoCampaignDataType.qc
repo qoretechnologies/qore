@@ -88,7 +88,7 @@ public class CustomerIoCampaignDataType inherits HashDataType {
             },
             "msg_templates": {
                 "type": AutoListOrNothingType,
-                "display_name": "Message Templates",
+                "display_name": "Message templates",
                 "short_desc": "Message templates",
                 "desc": "The message templates used by the campaign",
             },

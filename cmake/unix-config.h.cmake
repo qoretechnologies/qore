@@ -85,6 +85,7 @@
 #cmakedefine HAVE_LSTAT
 #cmakedefine HAVE_MEMMEM
 #cmakedefine HAVE_MEMMOVE
+#cmakedefine HAVE_MEMRCHR
 #cmakedefine HAVE_MEMSET
 #cmakedefine HAVE_MKFIFO
 #cmakedefine HAVE_MKFIFO

@@ -128,13 +128,13 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
         #! Constructor options
         const ConstructorOptions = {
             "aws_region": <DataProviderOptionInfo>{
-                "display_name": "AWS Region",
+                "display_name": "AWS region",
                 "short_desc": "The AWS region for Bedrock runtime calls",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The AWS region for Bedrock runtime calls (e.g. `us-east-1`)",
             },
             "aws_keyid": <DataProviderOptionInfo>{
-                "display_name": "AWS Access Key ID",
+                "display_name": "AWS access key ID",
                 "short_desc": "AWS access key ID for SigV4 signing",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "AWS access key ID for SigV4 signing; omit to use the "
@@ -142,14 +142,14 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                     "IMDSv2 / STS AssumeRole)",
             },
             "aws_secret": <DataProviderOptionInfo>{
-                "display_name": "AWS Secret Access Key",
+                "display_name": "AWS secret access key",
                 "short_desc": "AWS secret access key for SigV4 signing",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "AWS secret access key for SigV4 signing",
                 "sensitive": True,
             },
             "aws_token": <DataProviderOptionInfo>{
-                "display_name": "AWS Session Token",
+                "display_name": "AWS session token",
                 "short_desc": "STS-issued temporary session token",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "STS-issued temporary session token (when using "
@@ -157,7 +157,7 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                 "sensitive": True,
             },
             "aws_role_arn": <DataProviderOptionInfo>{
-                "display_name": "STS Role ARN",
+                "display_name": "STS role ARN",
                 "short_desc": "Optional STS AssumeRole ARN",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional STS AssumeRole ARN — when set, the data "
@@ -165,7 +165,7 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                     "credentials and uses the returned temporary credentials",
             },
             "aws_role_session_name": <DataProviderOptionInfo>{
-                "display_name": "STS Role Session Name",
+                "display_name": "STS role session name",
                 "short_desc": "Optional name for the assumed-role session",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Session name sent to AWS STS when `aws_role_arn` is set.",
@@ -179,38 +179,38 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                 "sensitive": True,
             },
             "aws_sts_endpoint": <DataProviderOptionInfo>{
-                "display_name": "STS Endpoint",
+                "display_name": "STS endpoint",
                 "short_desc": "Optional AWS STS endpoint override",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional AWS STS endpoint override for tests or private AWS-compatible environments.",
             },
             "aws_imds_disabled": <DataProviderOptionInfo>{
-                "display_name": "Disable Instance Metadata",
+                "display_name": "Disable instance metadata",
                 "short_desc": "Disable ECS and EC2 instance-role credential lookup",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Set to `True` to disable ECS task-role and EC2 IMDSv2 credential lookup.",
                 "default_value": False,
             },
             "aws_imds_url": <DataProviderOptionInfo>{
-                "display_name": "Instance Metadata Endpoint",
+                "display_name": "Instance metadata endpoint",
                 "short_desc": "Optional EC2 instance metadata endpoint override",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional IMDSv2 endpoint override for tests or private environments.",
             },
             "aws_imds_timeout": <DataProviderOptionInfo>{
-                "display_name": "Instance Metadata Timeout",
+                "display_name": "Instance metadata timeout",
                 "short_desc": "Credential metadata timeout in milliseconds",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Connection and response timeout for ECS and IMDS credential requests, in milliseconds.",
             },
             "runtime_url": <DataProviderOptionInfo>{
-                "display_name": "Runtime Endpoint",
+                "display_name": "Runtime endpoint",
                 "short_desc": "Optional Bedrock Runtime endpoint override",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional Bedrock Runtime endpoint override for private or AWS-compatible environments.",
             },
             "control_url": <DataProviderOptionInfo>{
-                "display_name": "Control-Plane Endpoint",
+                "display_name": "Control-plane endpoint",
                 "short_desc": "Optional Bedrock control-plane endpoint override",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional Bedrock control-plane endpoint override for private or AWS-compatible environments.",

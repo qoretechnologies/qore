@@ -31,7 +31,7 @@ public class SquareChangeInventoryRequestDataType inherits HashDataType {
         const Fields = {
             "change_type": {
                 "type": StringType,
-                "display_name": "Change Type",
+                "display_name": "Change type",
                 "short_desc": "Type of inventory change (required)",
                 "desc": "The type of change: ADJUSTMENT (add/remove stock) or "
                     "PHYSICAL_COUNT (set absolute count)",
@@ -39,7 +39,7 @@ public class SquareChangeInventoryRequestDataType inherits HashDataType {
             },
             "catalog_object_id": {
                 "type": StringType,
-                "display_name": "Catalog Object ID",
+                "display_name": "Catalog object ID",
                 "short_desc": "The item variation ID (required)",
                 "desc": "The ID of the catalog item variation to adjust",
                 "required": True,
@@ -80,7 +80,7 @@ public class SquareChangeInventoryRequestDataType inherits HashDataType {
             },
             "occurred_at": {
                 "type": StringOrNothingType,
-                "display_name": "Occurred At",
+                "display_name": "Occurred at",
                 "short_desc": "When the change occurred",
                 "desc": "The timestamp when the change occurred (RFC 3339 format, defaults to now)",
             },

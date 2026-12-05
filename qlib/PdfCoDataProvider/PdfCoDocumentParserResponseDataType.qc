@@ -50,7 +50,7 @@ public class PdfCoParsedObjectDataType inherits HashDataType {
             },
             "pageIndex": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Page Index",
+                "display_name": "Page index",
                 "short_desc": "Zero-based page index where the object was found",
                 "desc": "Zero-based page index where the object was located",
             },
@@ -107,7 +107,7 @@ public class PdfCoDocumentParserBodyDataType inherits HashDataType {
             },
             "elapsed": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Elapsed Seconds",
+                "display_name": "Elapsed seconds",
                 "short_desc": "Parsing duration in seconds",
                 "desc": "Parsing duration in seconds",
             },
@@ -157,7 +157,7 @@ public class PdfCoDocumentParserResponseDataType inherits HashDataType {
             },
             "remainingCredits": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Remaining Credits",
+                "display_name": "Remaining credits",
                 "short_desc": "Credits remaining in the account",
                 "desc": "The number of PDF.co credits remaining in the account after this operation",
             },

@@ -39,14 +39,14 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         #! Base constructor options for Tableau data providers
         const BaseConstructorOptions = {
             "tableaurestclient": <DataProviderOptionInfo>{
-                "display_name": "Tableau REST Client",
+                "display_name": "Tableau REST client",
                 "short_desc": "The TableauRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("TableauRestClient::TableauRestClientIo")),
                 "desc": "The `TableauRestClientIo` object to use for API calls",
             },
             "tableaurestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Tableau REST Client Options",
+                "display_name": "Tableau REST client options",
                 "short_desc": "Options for creating a TableauRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `TableauRestClientIo` object if one is not provided "

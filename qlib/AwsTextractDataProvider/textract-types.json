@@ -17,7 +17,7 @@
               }
             ],
             "description": "Adapter in the connection's AWS account and region.",
-            "title": "Adapter Id"
+            "title": "Adapter ID"
           },
           "Pages": {
             "allOf": [
@@ -129,7 +129,7 @@
         "properties": {
           "ManifestS3Object": {
             "$ref": "#/components/schemas/S3Object",
-            "title": "Manifest S3 Object",
+            "title": "Manifest S3 object",
             "description": "S3 object containing the adapter training dataset manifest."
           }
         },
@@ -302,7 +302,7 @@
               }
             ],
             "description": "Document features to extract; select at least one.",
-            "title": "Feature Types"
+            "title": "Feature types"
           },
           "HumanLoopConfig": {
             "allOf": [
@@ -311,7 +311,7 @@
               }
             ],
             "description": "Human review settings for existing Amazon A2I customers only.",
-            "title": "Human Loop Config"
+            "title": "Human loop config"
           },
           "QueriesConfig": {
             "allOf": [
@@ -320,7 +320,7 @@
               }
             ],
             "description": "Questions to answer when the `QUERIES` feature is selected.",
-            "title": "Queries Config"
+            "title": "Queries config"
           },
           "AdaptersConfig": {
             "allOf": [
@@ -329,7 +329,7 @@
               }
             ],
             "description": "Custom query adapters and versions to use for selected pages.",
-            "title": "Adapters Config"
+            "title": "Adapters config"
           }
         },
         "additionalProperties": false,
@@ -451,7 +451,7 @@
               }
             ],
             "description": "One or two images of a US passport or driver's license.",
-            "title": "Document Pages"
+            "title": "Document pages"
           }
         },
         "additionalProperties": false,
@@ -721,7 +721,7 @@
               }
             ],
             "description": "A descriptive name for the custom query adapter.",
-            "title": "Adapter Name"
+            "title": "Adapter name"
           },
           "ClientRequestToken": {
             "allOf": [
@@ -730,7 +730,7 @@
               }
             ],
             "description": "Idempotency token for safely retrying the same request.",
-            "title": "Client Request Token"
+            "title": "Client request token"
           },
           "Description": {
             "allOf": [
@@ -751,7 +751,7 @@
                 "QUERIES"
               ]
             },
-            "title": "Feature Types",
+            "title": "Feature types",
             "description": "Custom adapters support the `QUERIES` feature only."
           },
           "AutoUpdate": {
@@ -761,7 +761,7 @@
               }
             ],
             "description": "Whether AWS may automatically update the adapter.",
-            "title": "Auto Update"
+            "title": "Auto update"
           },
           "Tags": {
             "allOf": [
@@ -803,7 +803,7 @@
               }
             ],
             "description": "Adapter in the connection's AWS account and region.",
-            "title": "Adapter Id"
+            "title": "Adapter ID"
           },
           "ClientRequestToken": {
             "allOf": [
@@ -812,7 +812,7 @@
               }
             ],
             "description": "Idempotency token for safely retrying the same request.",
-            "title": "Client Request Token"
+            "title": "Client request token"
           },
           "DatasetConfig": {
             "allOf": [
@@ -821,7 +821,7 @@
               }
             ],
             "description": "S3 manifest identifying the training and test documents.",
-            "title": "Dataset Config"
+            "title": "Dataset config"
           },
           "KMSKeyId": {
             "allOf": [
@@ -830,11 +830,11 @@
               }
             ],
             "description": "KMS key ID or ARN for encrypting output; required permissions must be granted.",
-            "title": "KMS Key Id"
+            "title": "KMS key ID"
           },
           "OutputConfig": {
             "$ref": "#/components/schemas/OutputConfig",
-            "title": "Output Config",
+            "title": "Output config",
             "description": "S3 destination for analysis or training output."
           },
           "Tags": {
@@ -890,7 +890,7 @@
               }
             ],
             "description": "Adapter in the connection's AWS account and region.",
-            "title": "Adapter Id"
+            "title": "Adapter ID"
           }
         },
         "additionalProperties": false,
@@ -913,7 +913,7 @@
               }
             ],
             "description": "Adapter in the connection's AWS account and region.",
-            "title": "Adapter Id"
+            "title": "Adapter ID"
           },
           "AdapterVersion": {
             "allOf": [
@@ -922,7 +922,7 @@
               }
             ],
             "description": "Version belonging to the selected adapter.",
-            "title": "Adapter Version"
+            "title": "Adapter version"
           }
         },
         "additionalProperties": false,
@@ -1019,7 +1019,7 @@
               }
             ],
             "description": "Source object in an S3 bucket in the connection's AWS region.",
-            "title": "S3 Object"
+            "title": "S3 object"
           }
         },
         "additionalProperties": false,
@@ -1091,7 +1091,7 @@
               }
             ],
             "description": "Source object in an S3 bucket in the connection's AWS region.",
-            "title": "S3 Object"
+            "title": "S3 object"
           }
         },
         "additionalProperties": false,
@@ -1476,7 +1476,7 @@
               }
             ],
             "description": "Adapter in the connection's AWS account and region.",
-            "title": "Adapter Id"
+            "title": "Adapter ID"
           }
         },
         "additionalProperties": false,
@@ -1556,7 +1556,7 @@
               }
             ],
             "description": "Adapter in the connection's AWS account and region.",
-            "title": "Adapter Id"
+            "title": "Adapter ID"
           },
           "AdapterVersion": {
             "allOf": [
@@ -1565,7 +1565,7 @@
               }
             ],
             "description": "Version belonging to the selected adapter.",
-            "title": "Adapter Version"
+            "title": "Adapter version"
           }
         },
         "additionalProperties": false,
@@ -1673,7 +1673,7 @@
               }
             ],
             "description": "Job ID returned by the matching start action; AWS provides no job listing.",
-            "title": "Job Id"
+            "title": "Job ID"
           },
           "MaxResults": {
             "allOf": [
@@ -1682,7 +1682,7 @@
               }
             ],
             "description": "Maximum number of results in this response page.",
-            "title": "Max Results"
+            "title": "Max results"
           },
           "NextToken": {
             "allOf": [
@@ -1691,7 +1691,7 @@
               }
             ],
             "description": "Continuation token from the preceding response in the same operation.",
-            "title": "Next Token"
+            "title": "Next token"
           }
         },
         "additionalProperties": false,
@@ -1766,7 +1766,7 @@
               }
             ],
             "description": "Job ID returned by the matching start action; AWS provides no job listing.",
-            "title": "Job Id"
+            "title": "Job ID"
           },
           "MaxResults": {
             "allOf": [
@@ -1775,7 +1775,7 @@
               }
             ],
             "description": "Maximum number of results in this response page.",
-            "title": "Max Results"
+            "title": "Max results"
           },
           "NextToken": {
             "allOf": [
@@ -1784,7 +1784,7 @@
               }
             ],
             "description": "Continuation token from the preceding response in the same operation.",
-            "title": "Next Token"
+            "title": "Next token"
           }
         },
         "additionalProperties": false,
@@ -1859,7 +1859,7 @@
               }
             ],
             "description": "Job ID returned by the matching start action; AWS provides no job listing.",
-            "title": "Job Id"
+            "title": "Job ID"
           },
           "MaxResults": {
             "allOf": [
@@ -1868,7 +1868,7 @@
               }
             ],
             "description": "Maximum number of results in this response page.",
-            "title": "Max Results"
+            "title": "Max results"
           },
           "NextToken": {
             "allOf": [
@@ -1877,7 +1877,7 @@
               }
             ],
             "description": "Continuation token from the preceding response in the same operation.",
-            "title": "Next Token"
+            "title": "Next token"
           }
         },
         "additionalProperties": false,
@@ -1957,7 +1957,7 @@
               }
             ],
             "description": "Job ID returned by the matching start action; AWS provides no job listing.",
-            "title": "Job Id"
+            "title": "Job ID"
           },
           "MaxResults": {
             "allOf": [
@@ -1966,7 +1966,7 @@
               }
             ],
             "description": "Maximum number of results in this response page.",
-            "title": "Max Results"
+            "title": "Max results"
           },
           "NextToken": {
             "allOf": [
@@ -1975,7 +1975,7 @@
               }
             ],
             "description": "Continuation token from the preceding response in the same operation.",
-            "title": "Next Token"
+            "title": "Next token"
           }
         },
         "additionalProperties": false,
@@ -2050,7 +2050,7 @@
               }
             ],
             "description": "Job ID returned by the matching start action; AWS provides no job listing.",
-            "title": "Job Id"
+            "title": "Job ID"
           }
         },
         "additionalProperties": false,
@@ -2166,7 +2166,7 @@
               }
             ],
             "description": "Unique name for this human review in the AWS region.",
-            "title": "Human Loop Name"
+            "title": "Human loop name"
           },
           "FlowDefinitionArn": {
             "allOf": [
@@ -2175,7 +2175,7 @@
               }
             ],
             "description": "ARN of an existing Amazon A2I human review workflow.",
-            "title": "Flow Definition Arn"
+            "title": "Flow definition arn"
           },
           "DataAttributes": {
             "allOf": [
@@ -2184,7 +2184,7 @@
               }
             ],
             "description": "Content declarations used to route the document for human review.",
-            "title": "Data Attributes"
+            "title": "Data attributes"
           }
         },
         "additionalProperties": false,
@@ -2203,7 +2203,7 @@
               }
             ],
             "description": "Content declarations for the human review workflow.",
-            "title": "Content Classifiers"
+            "title": "Content classifiers"
           }
         },
         "additionalProperties": false
@@ -2522,7 +2522,7 @@
               }
             ],
             "description": "Adapter in the connection's AWS account and region.",
-            "title": "Adapter Id"
+            "title": "Adapter ID"
           },
           "AfterCreationTime": {
             "allOf": [
@@ -2531,7 +2531,7 @@
               }
             ],
             "description": "Return resources created after this time.",
-            "title": "After Creation Time"
+            "title": "After creation time"
           },
           "BeforeCreationTime": {
             "allOf": [
@@ -2540,7 +2540,7 @@
               }
             ],
             "description": "Return resources created before this time.",
-            "title": "Before Creation Time"
+            "title": "Before creation time"
           },
           "MaxResults": {
             "allOf": [
@@ -2549,7 +2549,7 @@
               }
             ],
             "description": "Maximum number of results in this response page.",
-            "title": "Max Results"
+            "title": "Max results"
           },
           "NextToken": {
             "allOf": [
@@ -2558,7 +2558,7 @@
               }
             ],
             "description": "Continuation token from the preceding response in the same operation.",
-            "title": "Next Token"
+            "title": "Next token"
           }
         },
         "additionalProperties": false
@@ -2595,7 +2595,7 @@
               }
             ],
             "description": "Return resources created after this time.",
-            "title": "After Creation Time"
+            "title": "After creation time"
           },
           "BeforeCreationTime": {
             "allOf": [
@@ -2604,7 +2604,7 @@
               }
             ],
             "description": "Return resources created before this time.",
-            "title": "Before Creation Time"
+            "title": "Before creation time"
           },
           "MaxResults": {
             "allOf": [
@@ -2613,7 +2613,7 @@
               }
             ],
             "description": "Maximum number of results in this response page.",
-            "title": "Max Results"
+            "title": "Max results"
           },
           "NextToken": {
             "allOf": [
@@ -2622,7 +2622,7 @@
               }
             ],
             "description": "Continuation token from the preceding response in the same operation.",
-            "title": "Next Token"
+            "title": "Next token"
           }
         },
         "additionalProperties": false
@@ -2723,7 +2723,7 @@
               }
             ],
             "description": "SNS topic ARN in the connection's region for completion notifications.",
-            "title": "SNS Topic Arn"
+            "title": "SNS topic arn"
           },
           "RoleArn": {
             "allOf": [
@@ -2732,7 +2732,7 @@
               }
             ],
             "description": "IAM role ARN allowing Textract to publish to the SNS topic.",
-            "title": "Role Arn"
+            "title": "Role arn"
           }
         },
         "additionalProperties": false,
@@ -2751,7 +2751,7 @@
               }
             ],
             "description": "S3 bucket to receive output; the caller must have permission to write it.",
-            "title": "S3 Bucket"
+            "title": "S3 bucket"
           },
           "S3Prefix": {
             "allOf": [
@@ -2760,7 +2760,7 @@
               }
             ],
             "description": "Object-key prefix for output files in the destination bucket.",
-            "title": "S3 Prefix"
+            "title": "S3 prefix"
           }
         },
         "additionalProperties": false,
@@ -3133,7 +3133,7 @@
               }
             ],
             "description": "S3 document location for an asynchronous analysis job.",
-            "title": "Document Location"
+            "title": "Document location"
           },
           "FeatureTypes": {
             "allOf": [
@@ -3142,7 +3142,7 @@
               }
             ],
             "description": "Document features to extract; select at least one.",
-            "title": "Feature Types"
+            "title": "Feature types"
           },
           "ClientRequestToken": {
             "allOf": [
@@ -3151,7 +3151,7 @@
               }
             ],
             "description": "Idempotency token for safely retrying the same request.",
-            "title": "Client Request Token"
+            "title": "Client request token"
           },
           "JobTag": {
             "allOf": [
@@ -3160,7 +3160,7 @@
               }
             ],
             "description": "A label included in the job completion notification.",
-            "title": "Job Tag"
+            "title": "Job tag"
           },
           "NotificationChannel": {
             "allOf": [
@@ -3169,7 +3169,7 @@
               }
             ],
             "description": "SNS topic and IAM role for asynchronous completion notifications.",
-            "title": "Notification Channel"
+            "title": "Notification channel"
           },
           "OutputConfig": {
             "allOf": [
@@ -3178,7 +3178,7 @@
               }
             ],
             "description": "S3 destination for analysis or training output.",
-            "title": "Output Config"
+            "title": "Output config"
           },
           "KMSKeyId": {
             "allOf": [
@@ -3187,11 +3187,11 @@
               }
             ],
             "description": "KMS key ID or ARN for encrypting output; required permissions must be granted.",
-            "title": "KMS Key Id"
+            "title": "KMS key ID"
           },
           "QueriesConfig": {
             "$ref": "#/components/schemas/QueriesConfig",
-            "title": "Queries Config",
+            "title": "Queries config",
             "description": "Questions to answer when the `QUERIES` feature is selected."
           },
           "AdaptersConfig": {
@@ -3201,7 +3201,7 @@
               }
             ],
             "description": "Custom query adapters and versions to use for selected pages.",
-            "title": "Adapters Config"
+            "title": "Adapters config"
           }
         },
         "additionalProperties": false,
@@ -3234,7 +3234,7 @@
               }
             ],
             "description": "S3 document location for an asynchronous analysis job.",
-            "title": "Document Location"
+            "title": "Document location"
           },
           "ClientRequestToken": {
             "allOf": [
@@ -3243,7 +3243,7 @@
               }
             ],
             "description": "Idempotency token for safely retrying the same request.",
-            "title": "Client Request Token"
+            "title": "Client request token"
           },
           "JobTag": {
             "allOf": [
@@ -3252,7 +3252,7 @@
               }
             ],
             "description": "A label included in the job completion notification.",
-            "title": "Job Tag"
+            "title": "Job tag"
           },
           "NotificationChannel": {
             "allOf": [
@@ -3261,7 +3261,7 @@
               }
             ],
             "description": "SNS topic and IAM role for asynchronous completion notifications.",
-            "title": "Notification Channel"
+            "title": "Notification channel"
           },
           "OutputConfig": {
             "allOf": [
@@ -3270,7 +3270,7 @@
               }
             ],
             "description": "S3 destination for analysis or training output.",
-            "title": "Output Config"
+            "title": "Output config"
           },
           "KMSKeyId": {
             "allOf": [
@@ -3279,7 +3279,7 @@
               }
             ],
             "description": "KMS key ID or ARN for encrypting output; required permissions must be granted.",
-            "title": "KMS Key Id"
+            "title": "KMS key ID"
           }
         },
         "additionalProperties": false,
@@ -3311,7 +3311,7 @@
               }
             ],
             "description": "S3 document location for an asynchronous analysis job.",
-            "title": "Document Location"
+            "title": "Document location"
           },
           "ClientRequestToken": {
             "allOf": [
@@ -3320,7 +3320,7 @@
               }
             ],
             "description": "Idempotency token for safely retrying the same request.",
-            "title": "Client Request Token"
+            "title": "Client request token"
           },
           "JobTag": {
             "allOf": [
@@ -3329,7 +3329,7 @@
               }
             ],
             "description": "A label included in the job completion notification.",
-            "title": "Job Tag"
+            "title": "Job tag"
           },
           "NotificationChannel": {
             "allOf": [
@@ -3338,7 +3338,7 @@
               }
             ],
             "description": "SNS topic and IAM role for asynchronous completion notifications.",
-            "title": "Notification Channel"
+            "title": "Notification channel"
           },
           "OutputConfig": {
             "allOf": [
@@ -3347,7 +3347,7 @@
               }
             ],
             "description": "S3 destination for analysis or training output.",
-            "title": "Output Config"
+            "title": "Output config"
           },
           "KMSKeyId": {
             "allOf": [
@@ -3356,7 +3356,7 @@
               }
             ],
             "description": "KMS key ID or ARN for encrypting output; required permissions must be granted.",
-            "title": "KMS Key Id"
+            "title": "KMS key ID"
           }
         },
         "additionalProperties": false,
@@ -3383,7 +3383,7 @@
         "properties": {
           "DocumentLocation": {
             "$ref": "#/components/schemas/DocumentLocation",
-            "title": "Document Location",
+            "title": "Document location",
             "description": "S3 document location for an asynchronous analysis job."
           },
           "ClientRequestToken": {
@@ -3393,7 +3393,7 @@
               }
             ],
             "description": "Idempotency token for safely retrying the same request.",
-            "title": "Client Request Token"
+            "title": "Client request token"
           },
           "JobTag": {
             "allOf": [
@@ -3402,16 +3402,16 @@
               }
             ],
             "description": "A label included in the job completion notification.",
-            "title": "Job Tag"
+            "title": "Job tag"
           },
           "NotificationChannel": {
             "$ref": "#/components/schemas/NotificationChannel",
-            "title": "Notification Channel",
+            "title": "Notification channel",
             "description": "SNS topic and IAM role for asynchronous completion notifications."
           },
           "OutputConfig": {
             "$ref": "#/components/schemas/OutputConfig",
-            "title": "Output Config",
+            "title": "Output config",
             "description": "S3 destination for analysis or training output."
           },
           "KMSKeyId": {
@@ -3421,7 +3421,7 @@
               }
             ],
             "description": "KMS key ID or ARN for encrypting output; required permissions must be granted.",
-            "title": "KMS Key Id"
+            "title": "KMS key ID"
           }
         },
         "additionalProperties": false,
@@ -3574,7 +3574,7 @@
               }
             ],
             "description": "Names of the resource tags to remove.",
-            "title": "Tag Keys"
+            "title": "Tag keys"
           }
         },
         "additionalProperties": false,
@@ -3598,7 +3598,7 @@
               }
             ],
             "description": "Adapter in the connection's AWS account and region.",
-            "title": "Adapter Id"
+            "title": "Adapter ID"
           },
           "Description": {
             "allOf": [
@@ -3616,7 +3616,7 @@
               }
             ],
             "description": "A descriptive name for the custom query adapter.",
-            "title": "Adapter Name"
+            "title": "Adapter name"
           },
           "AutoUpdate": {
             "allOf": [
@@ -3625,7 +3625,7 @@
               }
             ],
             "description": "Whether AWS may automatically update the adapter.",
-            "title": "Auto Update"
+            "title": "Auto update"
           }
         },
         "additionalProperties": false,

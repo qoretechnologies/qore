@@ -388,15 +388,15 @@
           "message": "Manutenzione"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hY2NvdW50cw.option.c3RhdHVz.allowed-value.aW50Oi0x.display_name": {
-          "source": "Connection Error",
+          "source": "Connection error",
           "message": "Errore di connessione"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hY2NvdW50cw.option.c3RhdHVz.allowed-value.aW50Oi0y.display_name": {
-          "source": "Soft Bounce",
+          "source": "Soft bounce",
           "message": "Soft Bounce"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hY2NvdW50cw.option.c3RhdHVz.allowed-value.aW50Oi0z.display_name": {
-          "source": "Sending Error",
+          "source": "Sending error",
           "message": "Errore di invio"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.display_name": {
@@ -456,7 +456,7 @@
           "message": "AirMail"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.ZGFpbHlfbGltaXQ.display_name": {
-          "source": "Daily Limit",
+          "source": "Daily limit",
           "message": "Limite giornaliero"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.ZGFpbHlfbGltaXQ.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Il numero massimo di email che possono essere inviate al giorno da questo account"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.d2FybXVwX3N0YXR1cw.display_name": {
-          "source": "Warmup Status",
+          "source": "Warmup status",
           "message": "Stato warmup"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.d2FybXVwX3N0YXR1cw.short_desc": {
@@ -536,7 +536,7 @@
           "message": "L'UUID univoco dell'account da aggiornare"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYWNjb3VudA.option.ZGFpbHlfbGltaXQ.display_name": {
-          "source": "Daily Limit",
+          "source": "Daily limit",
           "message": "Limite giornaliero"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYWNjb3VudA.option.ZGFpbHlfbGltaXQ.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Il numero massimo di email che possono essere inviate al giorno da questo account"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYWNjb3VudA.option.dHJhY2tpbmdfZG9tYWlu.display_name": {
-          "source": "Tracking Domain",
+          "source": "Tracking domain",
           "message": "Dominio di tracciamento"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYWNjb3VudA.option.dHJhY2tpbmdfZG9tYWlu.short_desc": {
@@ -780,7 +780,7 @@
           "message": "Completato"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jYW1wYWlnbnM.option.c3RhdHVz.allowed-value.aW50OjQ.display_name": {
-          "source": "Running Subsequences",
+          "source": "Running subsequences",
           "message": "Sottosequenze in esecuzione"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jYW1wYWlnbnM.option.bmFtZQ.display_name": {
@@ -832,7 +832,7 @@
           "message": "Elenco degli indirizzi email dell'account da utilizzare per l'invio in questa campagna"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZGFpbHlfbGltaXQ.display_name": {
-          "source": "Daily Limit",
+          "source": "Daily limit",
           "message": "Limite giornaliero"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZGFpbHlfbGltaXQ.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Il fuso orario per la pianificazione della campagna (es. `America/New_York`)"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.c3RvcF9vbl9yZXBseQ.display_name": {
-          "source": "Stop on Reply",
+          "source": "Stop on reply",
           "message": "Interrompi alla risposta"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.c3RvcF9vbl9yZXBseQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Se `True`, la campagna interromperà l'invio di email di follow-up a un lead dopo la sua risposta"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.bGlua190cmFja2luZw.display_name": {
-          "source": "Link Tracking",
+          "source": "Link tracking",
           "message": "Tracciamento link"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.bGlua190cmFja2luZw.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Se `True`, i link nelle email della campagna verranno tracciati per i clic"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.b3Blbl90cmFja2luZw.display_name": {
-          "source": "Open Tracking",
+          "source": "Open tracking",
           "message": "Tracciamento aperture"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.b3Blbl90cmFja2luZw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Il valore di ritardo prima dell'invio dell'email successiva; l'unità è determinata dal campo `delay_unit` (predefinito: giorni)"
         },
         "app.SW5zdGFudGx5.type.YWN0aW9uOlkzSmxZWFJsTFdOaGJYQmhhV2R1Okluc3RhbnRseUNhbXBhaWduU3RlcERhdGFUeXBlOmhhc2g8YXV0bz4jOGFlYjliOTZjNDQ1MjlkYjBjNTljOTBiMjE2MDczZTA0YzRlMGViM2Y2ZDFjOGE4NjlkYzNjMTY5NGE0OTY0Zg.field.ZGVsYXlfdW5pdA.display_name": {
-          "source": "Delay Unit",
+          "source": "Delay unit",
           "message": "Unità ritardo"
         },
         "app.SW5zdGFudGx5.type.YWN0aW9uOlkzSmxZWFJsTFdOaGJYQmhhV2R1Okluc3RhbnRseUNhbXBhaWduU3RlcERhdGFUeXBlOmhhc2g8YXV0bz4jOGFlYjliOTZjNDQ1MjlkYjBjNTljOTBiMjE2MDczZTA0YzRlMGViM2Y2ZDFjOGE4NjlkYzNjMTY5NGE0OTY0Zg.field.ZGVsYXlfdW5pdA.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "La riga dell'oggetto dell'email; supporta variabili modello come `{{firstName}}`"
         },
         "app.SW5zdGFudGx5.type.YWN0aW9uOlkzSmxZWFJsTFdOaGJYQmhhV2R1Okluc3RhbnRseUNhbXBhaWduVmFyaWFudERhdGFUeXBlOmhhc2g8YXV0bz4jMTBhYmU0Njc5Y2NhODM5ODYwOTEwYTIyOTIxNmVmYzY2MzFlMWRjOTlmZGYyOTczNzJjNDFhOGRkOTM3NTAzZg.field.dl9kaXNhYmxlZA.display_name": {
-          "source": "Variant Disabled",
+          "source": "Variant disabled",
           "message": "Variante disabilitata"
         },
         "app.SW5zdGFudGx5.type.YWN0aW9uOlkzSmxZWFJsTFdOaGJYQmhhV2R1Okluc3RhbnRseUNhbXBhaWduVmFyaWFudERhdGFUeXBlOmhhc2g8YXV0bz4jMTBhYmU0Njc5Y2NhODM5ODYwOTEwYTIyOTIxNmVmYzY2MzFlMWRjOTlmZGYyOTczNzJjNDFhOGRkOTM3NTAzZg.field.dl9kaXNhYmxlZA.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "Il nome aggiornato per la campagna"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY2FtcGFpZ24.option.ZGFpbHlfbGltaXQ.display_name": {
-          "source": "Daily Limit",
+          "source": "Daily limit",
           "message": "Limite giornaliero"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY2FtcGFpZ24.option.ZGFpbHlfbGltaXQ.short_desc": {
@@ -1164,7 +1164,7 @@
           "message": "Completato"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWNhbXBhaWduLXN0YXR1cw.option.c3RhdHVz.allowed-value.aW50OjQ.display_name": {
-          "source": "Running Subsequences",
+          "source": "Running subsequences",
           "message": "Sottosequenze in esecuzione"
         },
         "app.SW5zdGFudGx5.action.c2hhcmUtY2FtcGFpZ24.display_name": {
@@ -1300,7 +1300,7 @@
           "message": "Recupera un elenco di sottosequenze per una campagna con filtro opzionale."
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jYW1wYWlnbi1zdWJzZXF1ZW5jZXM.option.cGFyZW50X2NhbXBhaWdu.display_name": {
-          "source": "Parent Campaign",
+          "source": "Parent campaign",
           "message": "Campagna padre"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jYW1wYWlnbi1zdWJzZXF1ZW5jZXM.option.cGFyZW50X2NhbXBhaWdu.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "L'elenco degli UUID dei lead da spostare"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fY2FtcGFpZ25faWQ.display_name": {
-          "source": "To Campaign ID",
+          "source": "To campaign ID",
           "message": "ID campagna di destinazione"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fY2FtcGFpZ25faWQ.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "L'identificatore univoco (UUID) del lead da aggiornare"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.display_name": {
-          "source": "Interest Status",
+          "source": "Interest status",
           "message": "Stato di interesse"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "Interessato"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm5vdF9pbnRlcmVzdGVk.display_name": {
-          "source": "Not Interested",
+          "source": "Not interested",
           "message": "Non interessato"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm5ldXRyYWw.display_name": {
@@ -2068,11 +2068,11 @@
           "message": "Neutro"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm1lZXRpbmdfYm9va2Vk.display_name": {
-          "source": "Meeting Booked",
+          "source": "Meeting booked",
           "message": "Riunione prenotata"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm1lZXRpbmdfY29tcGxldGVk.display_name": {
-          "source": "Meeting Completed",
+          "source": "Meeting completed",
           "message": "Riunione completata"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOmNsb3NlZA.display_name": {
@@ -2080,11 +2080,11 @@
           "message": "Chiuso"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOm91dF9vZl9vZmZpY2U.display_name": {
-          "source": "Out of Office",
+          "source": "Out of office",
           "message": "Fuori sede"
         },
         "app.SW5zdGFudGx5.action.dXBkYXRlLWxlYWQtaW50ZXJlc3Qtc3RhdHVz.option.aW50ZXJlc3Rfc3RhdHVz.allowed-value.c3RyaW5nOndyb25nX3BlcnNvbg.display_name": {
-          "source": "Wrong Person",
+          "source": "Wrong person",
           "message": "Persona sbagliata"
         },
         "app.SW5zdGFudGx5.action.YnVsay1hc3NpZ24tbGVhZHM.display_name": {
@@ -2232,7 +2232,7 @@
           "message": "Recupera informazioni dettagliate su un elenco lead specifico."
         },
         "app.SW5zdGFudGx5.action.Z2V0LWxlYWQtbGlzdA.option.aWQ.display_name": {
-          "source": "Lead List ID",
+          "source": "Lead list ID",
           "message": "ID elenco lead"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWxlYWQtbGlzdA.option.aWQ.short_desc": {
@@ -2256,7 +2256,7 @@
           "message": "Aggiorna le proprietà di un elenco di lead esistente in Instantly."
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZC1saXN0.option.aWQ.display_name": {
-          "source": "Lead List ID",
+          "source": "Lead list ID",
           "message": "ID elenco lead"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZC1saXN0.option.aWQ.short_desc": {
@@ -2292,7 +2292,7 @@
           "message": "Elimina un elenco di lead da Instantly. Questa azione non può essere annullata."
         },
         "app.SW5zdGFudGx5.action.ZGVsZXRlLWxlYWQtbGlzdA.option.aWQ.display_name": {
-          "source": "Lead List ID",
+          "source": "Lead list ID",
           "message": "ID elenco lead"
         },
         "app.SW5zdGFudGx5.action.ZGVsZXRlLWxlYWQtbGlzdA.option.aWQ.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "Filtra le etichette per nome (es. `Hot Lead`)"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1sZWFkLWxhYmVscw.option.aW50ZXJlc3Rfc3RhdHVz.display_name": {
-          "source": "Interest Status",
+          "source": "Interest status",
           "message": "Stato di interesse"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1sZWFkLWxhYmVscw.option.aW50ZXJlc3Rfc3RhdHVz.short_desc": {
@@ -2388,7 +2388,7 @@
           "message": "Il nome dell'etichetta da creare"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQtbGFiZWw.option.aW50ZXJlc3Rfc3RhdHVzX2xhYmVs.display_name": {
-          "source": "Interest Status Label",
+          "source": "Interest status label",
           "message": "Etichetta stato di interesse"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQtbGFiZWw.option.aW50ZXJlc3Rfc3RhdHVzX2xhYmVs.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "Il nuovo nome per l'etichetta"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZC1sYWJlbA.option.aW50ZXJlc3Rfc3RhdHVzX2xhYmVs.display_name": {
-          "source": "Interest Status Label",
+          "source": "Interest status label",
           "message": "Etichetta stato di interesse"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZC1sYWJlbA.option.aW50ZXJlc3Rfc3RhdHVzX2xhYmVs.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "L'identificatore univoco (UUID) dell'etichetta da eliminare"
         },
         "app.SW5zdGFudGx5.action.ZGVsZXRlLWxlYWQtbGFiZWw.option.cmVhc3NpZ25lZF9zdGF0dXM.display_name": {
-          "source": "Reassigned Status",
+          "source": "Reassigned status",
           "message": "Stato riassegnato"
         },
         "app.SW5zdGFudGx5.action.ZGVsZXRlLWxlYWQtbGFiZWw.option.cmVhc3NpZ25lZF9zdGF0dXM.short_desc": {
@@ -2592,7 +2592,7 @@
           "message": "Filtra le email per UUID del lead"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1lbWFpbHM.option.dWVfdHlwZQ.display_name": {
-          "source": "Email Type",
+          "source": "Email type",
           "message": "Tipo di email"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1lbWFpbHM.option.dWVfdHlwZQ.short_desc": {
@@ -2872,7 +2872,7 @@
           "message": "Aggiungi una nuova email o dominio all'elenco di blocco per impedirne l'invio."
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWJsb2NrLWxpc3QtZW50cnk.option.YmxfdmFsdWU.display_name": {
-          "source": "Block List Value",
+          "source": "Block list value",
           "message": "Valore elenco di blocco"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWJsb2NrLWxpc3QtZW50cnk.option.YmxfdmFsdWU.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "L'UUID univoco della voce dell'elenco di blocco da aggiornare"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYmxvY2stbGlzdA.option.YmxfdmFsdWU.display_name": {
-          "source": "Block List Value",
+          "source": "Block list value",
           "message": "Valore elenco di blocco"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtYmxvY2stbGlzdA.option.YmxfdmFsdWU.short_desc": {
@@ -3248,7 +3248,7 @@
           "message": "Automatizzato"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWluYm94LXBsYWNlbWVudC10ZXN0.option.c2VuZGluZ19tZXRob2Q.display_name": {
-          "source": "Sending Method",
+          "source": "Sending method",
           "message": "Metodo di invio"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWluYm94LXBsYWNlbWVudC10ZXN0.option.c2VuZGluZ19tZXRob2Q.short_desc": {
@@ -3264,7 +3264,7 @@
           "message": "Da Instantly"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWluYm94LXBsYWNlbWVudC10ZXN0.option.c2VuZGluZ19tZXRob2Q.allowed-value.aW50OjI.display_name": {
-          "source": "From Outside",
+          "source": "From outside",
           "message": "Dall'esterno"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWluYm94LXBsYWNlbWVudC10ZXN0.display_name": {

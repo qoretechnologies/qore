@@ -109,25 +109,25 @@ module SendCloudDataProvider {
                     "preselected": True,
                 },
                 "external_reference": <ActionOptionInfo>{
-                    "display_name": "External Reference",
+                    "display_name": "External reference",
                     "short_desc": "Filter by external reference",
                     "desc": "Filter parcels by the merchant-supplied `external_reference` field",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "parcel_status": <ActionOptionInfo>{
-                    "display_name": "Parcel Status",
+                    "display_name": "Parcel status",
                     "short_desc": "Filter by parcel status ID",
                     "desc": "Numeric SendCloud parcel-status ID to filter on",
                     "type": AbstractDataProviderTypeMap."*int",
                 },
                 "announced_after": <ActionOptionInfo>{
-                    "display_name": "Announced After",
+                    "display_name": "Announced after",
                     "short_desc": "Earliest announcement date",
                     "desc": "Only return parcels announced to the carrier on or after this timestamp",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "updated_after": <ActionOptionInfo>{
-                    "display_name": "Updated After",
+                    "display_name": "Updated after",
                     "short_desc": "Earliest update date",
                     "desc": "Only return parcels updated on or after this timestamp",
                     "type": AbstractDataProviderTypeMap."*date",
@@ -275,7 +275,7 @@ module SendCloudDataProvider {
             },
             "options": {
                 "to_country": <ActionOptionInfo>{
-                    "display_name": "To Country",
+                    "display_name": "To country",
                     "short_desc": "Destination country filter",
                     "desc": "ISO 3166-1 alpha-2 destination country code; only methods shipping to this country are returned",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -283,7 +283,7 @@ module SendCloudDataProvider {
                     "ref_data": "countries",
                 },
                 "sender_address": <ActionOptionInfo>{
-                    "display_name": "Sender Address",
+                    "display_name": "Sender address",
                     "short_desc": "Filter methods by sender address",
                     "desc": "Only return shipping methods available for the given sender address ID",
                     "type": AbstractDataProviderTypeMap."*int",
@@ -291,7 +291,7 @@ module SendCloudDataProvider {
                     "ref_data": "sender_addresses",
                 },
                 "service_point_input": <ActionOptionInfo>{
-                    "display_name": "Service Point Input",
+                    "display_name": "Service point input",
                     "short_desc": "Service-point input filter",
                     "desc": "Filter methods by whether a service point is required, optional, or not used",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -311,7 +311,7 @@ module SendCloudDataProvider {
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
                 "price_breakdown": <ActionOptionInfo>{
-                    "display_name": "Price Breakdown",
+                    "display_name": "Price breakdown",
                     "short_desc": "Include detailed price breakdown",
                     "desc": "If `True`, include a detailed pricing breakdown on each method",
                     "type": AbstractDataProviderTypeMap."*bool",
@@ -427,7 +427,7 @@ module SendCloudDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
                 "near_postal_code": <ActionOptionInfo>{
-                    "display_name": "Near Postal Code",
+                    "display_name": "Near postal code",
                     "short_desc": "Postal code near-search origin",
                     "desc": "Postal code to search service points near (with distance returned)",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -496,13 +496,13 @@ module SendCloudDataProvider {
                     "ref_data": "parcels",
                 },
                 "created_at_from": <ActionOptionInfo>{
-                    "display_name": "Created From",
+                    "display_name": "Created from",
                     "short_desc": "Earliest creation date",
                     "desc": "Only return records created on or after this timestamp",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "created_at_to": <ActionOptionInfo>{
-                    "display_name": "Created To",
+                    "display_name": "Created to",
                     "short_desc": "Latest creation date",
                     "desc": "Only return records created on or before this timestamp",
                     "type": AbstractDataProviderTypeMap."*date",

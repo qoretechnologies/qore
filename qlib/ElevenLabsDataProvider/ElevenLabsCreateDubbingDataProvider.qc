@@ -97,27 +97,27 @@ public class ElevenLabsCreateDubbingRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "source_lang": {
-                "display_name": "Source Language",
+                "display_name": "Source language",
                 "short_desc": "The source language code",
                 "desc": "The language code of the source content (e.g., `en`)",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
             },
             "target_lang": {
-                "display_name": "Target Language",
+                "display_name": "Target language",
                 "short_desc": "The target language code",
                 "desc": "The language code to dub the content into (e.g., `es`)",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
             },
             "file": {
-                "display_name": "Source File",
+                "display_name": "Source file",
                 "short_desc": "Source audio or video file for dubbing",
                 "desc": "The source audio or video file to dub. Provide either `file` or `source_url`, not both",
                 "type": AbstractDataProviderTypeMap."*binary",
             },
             "num_speakers": {
-                "display_name": "Number of Speakers",
+                "display_name": "Number of speakers",
                 "short_desc": "Number of speakers in the content",
                 "desc": "The number of speakers in the source content. Set to `0` to automatically detect the "
                     "number of speakers",
@@ -130,13 +130,13 @@ public class ElevenLabsCreateDubbingRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "highest_resolution": {
-                "display_name": "Highest Resolution",
+                "display_name": "Highest resolution",
                 "short_desc": "Whether to use the highest resolution",
                 "desc": "If `True`, uses the highest resolution available for the dubbed content",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "drop_background_audio": {
-                "display_name": "Drop Background Audio",
+                "display_name": "Drop background audio",
                 "short_desc": "Whether to remove background audio",
                 "desc": "If `True`, removes background audio from the final dubbed output",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -154,7 +154,7 @@ public class ElevenLabsCreateDubbingRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "use_profanity_filter": {
-                "display_name": "Profanity Filter",
+                "display_name": "Profanity filter",
                 "short_desc": "Whether to censor profanities in transcripts",
                 "desc": "If `True`, profanities in the transcription will be censored. **Note**: this is a "
                     "beta feature",
@@ -179,7 +179,7 @@ public class ElevenLabsCreateDubbingResponseType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "expected_duration_sec": {
-                "display_name": "Expected Duration (seconds)",
+                "display_name": "Expected duration (seconds)",
                 "short_desc": "Expected processing duration",
                 "desc": "The expected duration in seconds for the dubbing to complete",
                 "type": AbstractDataProviderTypeMap."*float",
