@@ -3564,6 +3564,10 @@
       the parent class declares no longer fails with a false \c PARSE-TYPE-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/8489">issue 8489</a>)
 
+    - the arguments that a constructor gives to the constructor of a base class read the
+      @ref implicit_arguments "implicit arguments" of the constructor's call, not those of the code that made it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8550">issue 8550</a>)
+
     - @ref integer_overflow "integer arithmetic wraps at 64 bits and shift counts are taken modulo 64". A
       @ref range_operator "range", @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" or a list slice can end at the smallest or
       the largest integer instead of running out of memory, and @ref <int>::toBase() "<int>::toBase()" converts the

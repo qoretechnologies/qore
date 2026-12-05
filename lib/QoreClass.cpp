@@ -15904,18 +15904,22 @@ QORE_INTERN_ALWAYS_INLINE bool UserConstructorVariant::evalConstructorImpl(Lexic
         return false;
     }
 
-    // instantiate argv and push id on stack for base class constructors
+    // instantiate argv and set the call's implicit arguments for the base class constructors, whose arguments
+    // constructorPreludeImpl() evaluates: the implicit arguments are set until then (qore#8550); the body sets its own
+    std::optional<ArgvContextHelper> argv_helper;
     if (bcl) {
         ReferenceHolder<QoreListNode>& argv = uveh.getArgv();
         if (qore_instantiate_constructor_argv(signature, argv ? argv->listRefSelf() : nullptr, xsink)) {
             return false;
         }
-        ArgvContextHelper argv_helper(argv ? argv->listRefSelf() : nullptr, xsink);
+        argv_helper.emplace(argv ? argv->listRefSelf() : nullptr, xsink);
     }
 
     // Capture completion before argv and UVEH parameter cleanup can raise (#6086).
     bool completed = false;
-    if (!constructorPreludeImpl<Lexical>({}, thisclass, ceh, self, bcl, bceal, xsink)) {
+    int prelude_rc = constructorPreludeImpl<Lexical>({}, thisclass, ceh, self, bcl, bceal, xsink);
+    argv_helper.reset();
+    if (!prelude_rc) {
         evalIntern("constructor", uveh.getArgv(), nullptr, xsink,
             QoreConstructorCompletion{completed}).discard(xsink);
     }
@@ -16012,17 +16016,21 @@ bool UserConstructorVariant::evalDirectConstructor(const QoreClass& thisclass, Q
         return false;
     }
 
-    // argv for base class constructors: the call has no arguments beyond its parameters
+    // argv and the implicit arguments for base class constructors, set until their arguments are evaluated
+    // (qore#8550): the call has no arguments beyond its parameters
+    std::optional<ArgvContextHelper> argv_helper;
     if (bcl) {
         if (qore_instantiate_constructor_argv(signature, nullptr, xsink)) {
             return false;
         }
-        ArgvContextHelper argv_helper(nullptr, xsink);
+        argv_helper.emplace(nullptr, xsink);
     }
 
     bool completed = false;
     ReferenceHolder<QoreListNode> argv(xsink);
-    if (!constructorPreludeImpl<false>({}, thisclass, rc, self, bcl, bceal, xsink)) {
+    int prelude_rc = constructorPreludeImpl<false>({}, thisclass, rc, self, bcl, bceal, xsink);
+    argv_helper.reset();
+    if (!prelude_rc) {
         evalIntern("constructor", argv, nullptr, xsink, QoreConstructorCompletion{completed}).discard(xsink);
     }
 

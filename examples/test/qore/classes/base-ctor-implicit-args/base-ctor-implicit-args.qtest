@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class BaseCtorImplicitArgsTest
+
+class Base {
+    public {
+        auto value;
+        auto all;
+    }
+
+    constructor(auto v, auto a) {
+        value = v;
+        all = a;
+    }
+}
+
+#! the base class constructor's arguments read the implicit arguments ($1, $$) of the constructor's call
+class Implicit inherits Base {
+    constructor(...) : Base($1, $$) {
+    }
+}
+
+#! the same with a parameter: the implicit arguments are the call's arguments after its parameters (its argv)
+class ImplicitParam inherits Base {
+    constructor(int x, ...) : Base($1, $$) {
+    }
+}
+
+#! no arguments: the implicit arguments are none, not those of the code that makes the call
+class ImplicitNone inherits Base {
+    constructor() : Base($1, $$) {
+    }
+}
+
+#! an intermediate class: each level's arguments are its own call's
+class Middle inherits Implicit {
+    constructor(...) : Implicit($2, $1) {
+    }
+}
+
+#! raises an exception with the value given
+auto sub throw_value(auto v) {
+    throw "BASE-ARG-ERROR", sprintf("%y", v);
+}
+
+#! a base class constructor argument that raises an exception
+class Throwing inherits Base {
+    constructor(...) : Base(throw_value($1), $$) {
+    }
+}
+
+#! An expression in the arguments of a base class constructor that reads the implicit arguments gets those of the
+#! constructor's call (qore#8550)
+/** The constructor set the implicit arguments of its call for the base class constructor arguments in a block that
+    ended before they were evaluated, so that they read the implicit arguments of the code that made the call, such
+    as the element of a map operator.
+*/
+class BaseCtorImplicitArgsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("base class constructor arguments and implicit arguments", "1.0") {
+        addTestCase("direct call", \directTest());
+        addTestCase("call in a map operator", \mapTest());
+        addTestCase("intermediate class", \middleTest());
+        addTestCase("exception in a base class constructor argument", \exceptionTest());
+        set_return_value(main());
+    }
+
+    directTest() {
+        Implicit i(5, "x");
+        assertEq(5, i.value);
+        assertEq((5, "x"), i.all);
+        ImplicitParam p(1, "a", "b");
+        assertEq("a", p.value);
+        assertEq(("a", "b"), p.all);
+        ImplicitNone n();
+        assertEq(NOTHING, n.value);
+        assertEq(NOTHING, n.all);
+    }
+
+    mapTest() {
+        # the map operator's element is the implicit argument of the code that makes the calls
+        list<auto> l = map (new Implicit($1 * 10)).value, (1, 2, 3);
+        assertEq((10, 20, 30), l);
+        l = map (new ImplicitNone()).value, (1, 2, 3);
+        assertEq((NOTHING, NOTHING, NOTHING), l);
+        l = map (new ImplicitParam(0, $1 + 100)).value, (1, 2);
+        assertEq((101, 102), l);
+    }
+
+    middleTest() {
+        Middle m(1, 2);
+        assertEq(2, m.value);
+        assertEq((2, 1), m.all);
+        list<auto> l = map (new Middle("a", $1)).value, (7, 8);
+        assertEq((7, 8), l);
+    }
+
+    exceptionTest() {
+        assertThrows("BASE-ARG-ERROR", "\"x\"", sub () { new Throwing("x"); });
+        # the code that makes the call gets its own implicit arguments back after the exception
+        list<auto> l = map (string sub (auto v) {
+            try {
+                new Throwing(v * 2);
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.desc;
+            }
+            return "no exception";
+        }($1)) + ":" + $1, (1, 2);
+        assertEq(("2:1", "4:2"), l);
+    }
+}
